@@ -1295,5 +1295,5 @@ as it does while paused.
 While a debugger is attached, the guest's own debug exceptions come to notvm and are handed back to it: a BRK in the
 guest (a kernel `BUG()` or a program's breakpoint) still reaches the guest. The guest's own hardware breakpoints and
 single steps (a debugger inside the guest) are not dependable meanwhile, and have no effect while `hbreak` or a
-watchpoint of yours is set. A machine with a debugger attached cannot be
+watchpoint of yours is set; what the guest sets then is kept, and applies once yours are gone. A machine with a debugger attached cannot be
 suspended, and one that is also paused from the app or `notvm ctl` runs on only when both let it go.

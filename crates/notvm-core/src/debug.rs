@@ -97,11 +97,31 @@ impl Point {
     }
 }
 
-/// What the debug registers held before the debugger's points were put in them.
+/// The guest's own debug registers while the debugger's points are in the processor's: what they held before, and
+/// what the guest has written since. They go back into the processor once the points are gone.
+#[derive(Default)]
 struct Own {
     breakpoints: Vec<(u64, u64)>,
     watchpoints: Vec<(u64, u64)>,
     mdscr: u64,
+}
+
+impl Own {
+    /// The one the hypervisor calls `reg`, if the processor has it.
+    fn register(&mut self, reg: u16) -> Option<&mut u64> {
+        if reg == HV_SYS_REG_MDSCR_EL1 {
+            return Some(&mut self.mdscr);
+        }
+        let at = usize::from(reg.checked_sub(DBGBVR0 & !7)?);
+        let n = at / 8;
+        match DBGBVR0 & !7 | (at % 8) as u16 {
+            DBGBVR0 => self.breakpoints.get_mut(n).map(|p| &mut p.0),
+            DBGBCR0 => self.breakpoints.get_mut(n).map(|p| &mut p.1),
+            DBGWVR0 => self.watchpoints.get_mut(n).map(|p| &mut p.0),
+            DBGWCR0 => self.watchpoints.get_mut(n).map(|p| &mut p.1),
+            _ => None,
+        }
+    }
 }
 
 /// How many pairs of breakpoint registers and of watchpoint registers ID_AA64DFR0_EL1 says there are.
@@ -681,6 +701,17 @@ impl Debugger {
         hold
     }
 
+    /// The guest read the system register `reg`, or wrote `write` to it, and the access came to us. If it is a debug
+    /// register that the debugger's points are in the way of, the guest's own is read or written, and returned.
+    pub fn guest_register(&self, idx: usize, reg: u16, write: Option<u64>) -> Option<u64> {
+        let mut s = self.lock();
+        let slot = s.cpus[idx].own.as_mut()?.register(reg)?;
+        if let Some(value) = write {
+            *slot = value;
+        }
+        Some(*slot)
+    }
+
     /// The processor is switched off, and can be asked nothing until it is on again.
     pub fn offline(&self, idx: usize) {
         let mut s = self.lock();
@@ -801,7 +832,7 @@ fn program(vcpu: &Vcpu, cpu: &mut Cpu, points: &[Point], registers: (usize, usiz
     };
     set_pairs(vcpu, breakpoints, registers.0, &of(true))?;
     set_pairs(vcpu, watchpoints, registers.1, &of(false))?;
-    let mdscr = vcpu.get_sys_reg(HV_SYS_REG_MDSCR_EL1)?;
+    let mdscr = cpu.own.as_ref().map_or(0, |own| own.mdscr);
     vcpu.set_sys_reg(HV_SYS_REG_MDSCR_EL1, mdscr | MDE)
 }
 
@@ -1124,6 +1155,20 @@ mod tests {
         // Of two the access may have reached, the nearer one.
         let two = [point(Access::Write, 0x9030, 4), point(Access::Write, 0x9008, 4)];
         assert_eq!(hit(&two, write, 0, 0x9000), Some(Why::Watchpoint(Access::Write, 0x9008)));
+    }
+
+    #[test]
+    fn the_guests_own_debug_registers_are_kept_while_ours_are_in() {
+        let mut own = Own { breakpoints: vec![(1, 2); 6], watchpoints: vec![(3, 4); 4], mdscr: 5 };
+        assert_eq!(own.register(HV_SYS_REG_MDSCR_EL1).copied(), Some(5));
+        assert_eq!(own.register(DBGBVR0).copied(), Some(1));
+        assert_eq!(own.register(DBGBCR0 + 8 * 5).copied(), Some(2));
+        *own.register(DBGWCR0 + 8 * 3).unwrap() = 9;
+        assert_eq!(own.watchpoints[3], (3, 9));
+        // More than the processor has, and registers that are not for debugging.
+        assert_eq!(own.register(DBGWVR0 + 8 * 4), None);
+        assert_eq!(own.register(0x8010), None); // MDCCINT_EL1
+        assert_eq!(own.register(HV_SYS_REG_SCTLR_EL1), None);
     }
 
     #[test]
