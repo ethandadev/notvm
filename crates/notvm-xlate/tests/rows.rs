@@ -1,6 +1,6 @@
 //! Translated code that finds the guest's memory through rows, on the Mac itself: random blocks against
 //! the interpreter, with rows missing, read-only or refused at random; at every way out before an
-//! instruction, the registers, memory and the rebuilt flags must be those from before it.
+//! instruction, the registers, XMM ones too, memory and the rebuilt flags must be those from before it.
 //!
 //! `NOTVM_XLATE_BLOCKS` and `NOTVM_XLATE_SEED` set the random run.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -8,7 +8,7 @@
 use std::sync::atomic::Ordering;
 
 use notvm_x86::rows::Row;
-use notvm_x86::{decode, step, Access, Cpu, Fault, Insn, Memory, Mode, Ports};
+use notvm_x86::{decode, step, Access, Cpu, Fault, Insn, Memory, Mode, Op, Ports, Stop};
 use notvm_xlate::arm64::asm::branch_word;
 use notvm_xlate::{probe_vector, translate, translate_for, Block, Code, Jump, Options, Order, Through, JUMPS};
 
@@ -31,6 +31,7 @@ struct Start {
     fs: u64,
     gs: u64,
     data: Vec<u8>,
+    xmm: [u128; 16],
 }
 
 /// The test's own choices: what the host and its helper do.
@@ -60,9 +61,15 @@ struct Flat {
     data: Vec<u8>,
     /// An access that reached across a 16-byte line.
     crossed: bool,
+    /// The first byte written, which finds a pair of writes that is one access for translated code.
+    lowest: Option<u64>,
 }
 
 impl Flat {
+    fn new(code: &[u8], data: &[u8]) -> Flat {
+        Flat { code: code.to_vec(), data: data.to_vec(), crossed: false, lowest: None }
+    }
+
     fn byte(&mut self, at: u64) -> Result<&mut u8, Fault> {
         let fault = Fault::Pf { addr: at, code: 0 };
         if at >= DATA {
@@ -85,6 +92,7 @@ impl Memory for Flat {
 
     fn write(&mut self, _: &mut Cpu, at: u64, size: u8, value: u64, _: Access) -> Result<(), Fault> {
         self.crossed |= at % 16 + u64::from(size) > 16;
+        self.lowest = Some(self.lowest.map_or(at, |lowest| lowest.min(at)));
         self.byte(at.wrapping_add(u64::from(size) - 1))?;
         for i in 0..u64::from(size) {
             *self.byte(at.wrapping_add(i))? = (value >> (8 * i)) as u8;
@@ -120,6 +128,9 @@ fn processor(start: &Start) -> Cpu {
     cpu.rip = CODE;
     cpu.seg[4].base = start.fs;
     cpu.seg[5].base = start.gs;
+    cpu.xmm = start.xmm;
+    // OSFXSR: the guest may use SSE.
+    cpu.cr4 |= 1 << 9;
     cpu
 }
 
@@ -130,16 +141,39 @@ struct State {
     crossed: bool,
 }
 
-/// The interpreter over the instructions: the state before each, and after the last.
-fn interpret(code: &[u8], start: &Start, count: usize) -> Vec<State> {
+/// A 64-bit division whose dividend does not fit in 64 bits: translated code refuses it, though the
+/// interpreter may manage.
+fn wide_divide(insn: &Insn, cpu: &Cpu) -> bool {
+    let (low, high) = (cpu.gpr[0], cpu.gpr[2]);
+    insn.opsize == 8
+        && match insn.op {
+            Op::Div => high != 0,
+            Op::Idiv => high != ((low as i64) >> 63) as u64,
+            _ => false,
+        }
+}
+
+/// The interpreter over the instructions: the state before each, and after the last. Where one raises #DE or
+/// #GP the state before it is the last one.
+fn interpret(code: &[u8], start: &Start, count: usize, order: Order) -> Vec<State> {
     let mut cpu = processor(start);
-    let mut mem = Flat { code: code.to_vec(), data: start.data.clone(), crossed: false };
+    let mut mem = Flat::new(code, &start.data);
     let mut all = Vec::with_capacity(count + 1);
     for _ in 0..count {
         let (before, data) = (cpu.clone(), mem.data.clone());
-        mem.crossed = false;
-        step(&mut cpu, &mut mem, &mut NoPorts).unwrap_or_else(|e| panic!("{e:?} at {:x} of {code:02x?}", cpu.rip));
+        (mem.crossed, mem.lowest) = (false, None);
+        let insn = decode(&code[(cpu.rip - CODE) as usize..], Mode::Long64).expect("an instruction");
+        let stop = step(&mut cpu, &mut mem, &mut NoPorts);
+        // The interpreter makes two accesses of CMPXCHG8B, and translated code one if it is locked or ordered.
+        if insn.op == Op::Cmpxchg8b && insn.opsize == 4 && (insn.lock || order == Order::Acquire) {
+            mem.crossed = mem.lowest.is_some_and(|at| at % 16 > 8);
+        }
         all.push(State { cpu: before, data, crossed: mem.crossed });
+        match stop {
+            Ok(()) => {}
+            Err(Stop::Fault(Fault::De | Fault::Gp(0))) => return all,
+            Err(e) => panic!("{e:?} at {:x} of {code:02x?}", cpu.rip),
+        }
     }
     all.push(State { cpu, data: mem.data, crossed: false });
     all
@@ -171,6 +205,8 @@ struct Counts {
     over_pages: u64,
     /// Left without asking.
     over_16: u64,
+    /// Left before a division or a misaligned operand, by the code's own choice.
+    refused_by_code: u64,
     /// By kind of instruction.
     left: std::collections::BTreeMap<&'static str, u64>,
 }
@@ -203,10 +239,8 @@ fn with_rows(
     let at = host.scatter(random);
     host.put_data(at, &states[0].data);
     some_rows(host, at, random);
-    let mut xmm = [0u128; 16];
-    for v in &mut xmm {
-        *v = u128::from(random.next()) << 64 | u128::from(random.next());
-    }
+    // The interpreter raised a fault at the last state.
+    let faults = states.len() <= insns.len();
     let mut i = 0;
     let mut first = true;
     while i < insns.len() {
@@ -227,7 +261,7 @@ fn with_rows(
         entry.context.flags = before.cpu.flags;
         entry.context.fs_base = before.cpu.seg[4].base;
         entry.context.gs_base = before.cpu.seg[5].base;
-        entry.context.xmm = xmm;
+        entry.context.xmm = before.cpu.xmm;
         entry.context.left = 1000;
         entry.help.code = start;
         entry.help.sites = code.faults.clone();
@@ -239,32 +273,34 @@ fn with_rows(
             return Err(wrong.clone());
         }
         let context = entry.context;
-        if context.xmm != xmm {
-            return Err("an XMM register changed".into());
-        }
         let left = if options.linked { 1000 - code.done as i64 } else { 1000 };
         if context.left != left {
             return Err(format!("{} instructions left, not {left}", context.left));
         }
-        if context.site == 0 {
-            if entry.help.refused {
-                return Err("went on after a refusal".into());
+        if context.site == 0 && entry.help.refused {
+            return Err("went on after a refusal".into());
+        }
+        if context.site == 0 && context.refused == 0 {
+            if faults {
+                return Err("went on where the interpreter faults".into());
             }
             let after = &states[insns.len()];
             if context.gpr != after.cpu.gpr
                 || context.flags != after.cpu.flags
                 || context.rip != after.cpu.rip
-                || context.refused != 0
+                || context.xmm != after.cpu.xmm
                 || !host.data_is(at, &after.data)
             {
                 return Err(format!(
-                    "at the end: registers {:x?} not {:x?}, flags {:x} not {:x}, rip {:x} not {:x}, memory {}",
+                    "at the end: registers {:x?} not {:x?}, flags {:x} not {:x}, rip {:x} not {:x}, XMM \
+                     {}, memory {}",
                     context.gpr,
                     after.cpu.gpr,
                     context.flags,
                     after.cpu.flags,
                     context.rip,
                     after.cpu.rip,
+                    if context.xmm == after.cpu.xmm { "right" } else { "wrong" },
                     if host.data_is(at, &after.data) { "right" } else { "wrong" },
                 ));
             }
@@ -274,28 +310,39 @@ fn with_rows(
             }
             break;
         }
-        let word = (context.site - start) / 4;
-        let site = code.faults.iter().find(|s| u64::from(s.word) == word).ok_or("no site there")?;
-        let j = i + site.insn as usize;
-        let was = &states[j];
-        let flags = site.flags.rebuild(context.saved, context.nzcv, context.result, context.operands);
+        let (j, flags, rip) = if context.site != 0 {
+            let word = (context.site - start) / 4;
+            let site = code.faults.iter().find(|s| u64::from(s.word) == word).ok_or("no site there")?;
+            let flags = site.flags.rebuild(context.saved, context.nzcv, context.result, context.operands);
+            (i + site.insn as usize, flags, site.rip)
+        } else {
+            (i + context.refused as usize - 1, context.flags, context.rip)
+        };
+        let was = states.get(j).ok_or("went on where the interpreter faults")?;
+        let faults_here = faults && j + 1 == states.len();
         if context.gpr != was.cpu.gpr
             || flags != was.cpu.flags
-            || site.rip != was.cpu.rip
+            || rip != was.cpu.rip
+            || context.xmm != was.cpu.xmm
             || !host.data_is(at, &was.data)
         {
             return Err(format!(
-                "left at instruction {j}: registers {:x?} not {:x?}, flags {flags:x} not {:x}, rip {:x} not {:x}, \
-                 memory {}",
+                "left at instruction {j}: registers {:x?} not {:x?}, flags {flags:x} not {:x}, rip {rip:x} not {:x}, \
+                 XMM {}, memory {}",
                 context.gpr,
                 was.cpu.gpr,
                 was.cpu.flags,
-                site.rip,
                 was.cpu.rip,
+                if context.xmm == was.cpu.xmm { "right" } else { "wrong" },
                 if host.data_is(at, &was.data) { "right" } else { "wrong" },
             ));
         }
-        if entry.help.refused {
+        if context.site == 0 {
+            if !faults_here && !wide_divide(&insns[j], &was.cpu) {
+                return Err(format!("refused instruction {j} for no reason"));
+            }
+            counts.refused_by_code += 1;
+        } else if entry.help.refused {
             counts.refused_by_helper += 1;
         } else if was.crossed {
             counts.over_16 += 1;
@@ -303,6 +350,9 @@ fn with_rows(
             return Err(format!("left at instruction {j} for no reason"));
         }
         *counts.left.entry(insns[j].op.name()).or_default() += 1;
+        if faults_here {
+            break;
+        }
         // The interpreter does that one.
         host.put_data(at, &states[j + 1].data);
         i = j + 1;
@@ -334,7 +384,7 @@ fn random_blocks(host: &mut Host, order: Order) {
             start.gpr[14] += by;
         }
         let insns = decode_all(&code);
-        let states = interpret(&code, &start, insns.len());
+        let states = interpret(&code, &start, insns.len(), order);
         let block = Block { start: CODE, mode: Mode::Long64, insns: &insns };
         address.add(&translate(&block, order));
         let mut options = Options { through: Through::Rows, ..Options::new(order) };
@@ -354,8 +404,8 @@ fn random_blocks(host: &mut Host, order: Order) {
     }
     println!(
         "random blocks with rows, {order:?}, seeds from {seed}: {blocks} blocks, unlinked and linked, no difference; {} lookups asked the helper, which refused {}, {} of them for an access over two \
-         pages; {} left for an access across 16 bytes without asking",
-        counts.asked, counts.refused_by_helper, counts.over_pages, counts.over_16
+         pages; {} left for an access across 16 bytes without asking, {} for a division or a misaligned operand",
+        counts.asked, counts.refused_by_helper, counts.over_pages, counts.over_16, counts.refused_by_code
     );
     println!(
         "  arm64 words for each x86 instruction: {:.2} through addresses, {:.2} with rows, {:.2} with rows and \
@@ -366,7 +416,7 @@ fn random_blocks(host: &mut Host, order: Order) {
     );
     println!("  left before: {:?}", counts.left);
     // Every way of leaving was taken. What is ordered is aligned, so it never reaches a second page.
-    assert!(counts.refused_by_helper > counts.over_pages && counts.over_16 > 0);
+    assert!(counts.refused_by_helper > counts.over_pages && counts.over_16 > 0 && counts.refused_by_code > 0);
     assert!(order == Order::Acquire || counts.over_pages > 0);
 }
 
@@ -506,7 +556,7 @@ impl Program {
         let mut gpr = [0; 16];
         // RCX turns, RSP, RSI in the data, and F in R8.
         (gpr[1], gpr[4], gpr[6], gpr[8]) = (3, DATA + 0x400, DATA + 0x100, CODE + F);
-        Start { gpr, flags: 0, fs: 0, gs: 0, data: vec![0; REGION] }
+        Start { gpr, flags: 0, fs: 0, gs: 0, data: vec![0; REGION], xmm: [0; 16] }
     }
 
     /// The interpreter from the start over whole blocks, while the budget `left` allows and as far as `end`.
@@ -514,7 +564,7 @@ impl Program {
     fn interpreted(&self, left: i64, end: u64) -> (Cpu, Vec<u8>, i64) {
         let start = self.start();
         let mut cpu = processor(&start);
-        let mut mem = Flat { code: self.code.clone(), data: start.data, crossed: false };
+        let mut mem = Flat::new(&self.code, &start.data);
         let mut left = left;
         while cpu.rip != end {
             let count = self.insns[self.block(cpu.rip).expect("a block")].1.len();
@@ -653,8 +703,8 @@ fn exits(host: &mut Host) {
     };
     // jz +16: on, and there.
     assert_eq!(links(&[0x74, 0x10]), [2, 18]);
-    // inc eax, then a DIV, which the block ends before: it falls through to it.
-    assert_eq!(links(&[0xff, 0xc0, 0xf7, 0xf1]), [2]);
+    // inc eax, then a CPUID, which the block ends before: it falls through to it.
+    assert_eq!(links(&[0xff, 0xc0, 0x0f, 0xa2]), [2]);
     // jmp to another page, jmp rax and ret go through the table.
     assert_eq!(links(&[0xe9, 0, 0x10, 0, 0]), []);
     assert_eq!(links(&[0xff, 0xe0]), []);
