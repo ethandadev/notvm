@@ -90,6 +90,143 @@ pub(crate) fn read_zero_filled(file: &File, buf: &mut [u8], off: u64) -> io::Res
     Ok(())
 }
 
+/// Memory that the kernel reads a file into, or writes one from, with no buffer of ours between: pieces, in order.
+/// The guest may touch it at the same time, so it is never had as a slice.
+pub(crate) type Places = [libc::iovec];
+
+pub(crate) fn places_len(places: &Places) -> usize {
+    places.iter().map(|p| p.iov_len).sum()
+}
+
+/// `len` bytes of `places`, from byte `from` on.
+fn cut(places: &Places, mut from: usize, mut len: usize) -> Vec<libc::iovec> {
+    let mut out = Vec::with_capacity(places.len());
+    for place in places {
+        if from >= place.iov_len {
+            from -= place.iov_len;
+            continue;
+        }
+        let n = (place.iov_len - from).min(len);
+        if n == 0 {
+            break;
+        }
+        out.push(libc::iovec { iov_base: place.iov_base.wrapping_byte_add(from), iov_len: n });
+        (from, len) = (0, len - n);
+    }
+    out
+}
+
+/// # Safety
+/// Every place is memory of this process that stays mapped and may be written.
+unsafe fn zero_places(places: &Places) {
+    for place in places {
+        // SAFETY: the caller's promise.
+        unsafe { std::ptr::write_bytes(place.iov_base.cast::<u8>(), 0, place.iov_len) };
+    }
+}
+
+/// Call `transfer` (`preadv` or `pwritev`, which return how much they did) until all of `places` is done or it does
+/// nothing more; returns how much was done.
+fn transfer(places: &Places, transfer: impl Fn(&Places, usize) -> isize) -> io::Result<usize> {
+    let len = places_len(places);
+    let mut done = 0;
+    while done < len {
+        let rest;
+        let left = if done == 0 {
+            places
+        } else {
+            rest = cut(places, done, len - done);
+            &rest
+        };
+        // No more pieces in one call than the system takes.
+        match transfer(&left[..left.len().min(libc::IOV_MAX as usize)], done) {
+            0 => break,
+            n if n > 0 => done += n as usize,
+            _ => match Error::last_os_error() {
+                e if e.kind() == ErrorKind::Interrupted => {}
+                e => return Err(e),
+            },
+        }
+    }
+    Ok(done)
+}
+
+/// As [`read_zero_filled`], into `places`.
+///
+/// # Safety
+/// Every place is memory of this process that stays mapped and may be written.
+pub(crate) unsafe fn read_file_places(file: &File, places: &Places, off: u64) -> io::Result<()> {
+    let done = transfer(places, |left, done| {
+        let at = (off + done as u64) as libc::off_t;
+        // SAFETY: an open descriptor; the places are the caller's promise.
+        unsafe {
+            match left {
+                [one] => libc::pread(file.as_raw_fd(), one.iov_base, one.iov_len, at),
+                _ => libc::preadv(file.as_raw_fd(), left.as_ptr(), left.len() as i32, at),
+            }
+        }
+    })?;
+    let len = places_len(places);
+    if done < len {
+        // SAFETY: a part of what the caller promised.
+        unsafe { zero_places(&cut(places, done, len - done)) };
+    }
+    Ok(())
+}
+
+/// Write `places` at `off`, all of it.
+///
+/// # Safety
+/// Every place is memory of this process that stays mapped.
+unsafe fn write_places(file: &File, places: &Places, off: u64) -> io::Result<()> {
+    let done = transfer(places, |left, done| {
+        let at = (off + done as u64) as libc::off_t;
+        // SAFETY: an open descriptor; the places are the caller's promise.
+        unsafe {
+            match left {
+                [one] => libc::pwrite(file.as_raw_fd(), one.iov_base, one.iov_len, at),
+                _ => libc::pwritev(file.as_raw_fd(), left.as_ptr(), left.len() as i32, at),
+            }
+        }
+    })?;
+    if done < places_len(places) {
+        return Err(ErrorKind::WriteZero.into());
+    }
+    Ok(())
+}
+
+/// Whether [`write_at`] would do more with these than write them: they fill only a part of a block, or they begin
+/// with zeros, which may lie over a hole.
+///
+/// # Safety
+/// Every place is memory of this process that stays mapped.
+unsafe fn needs_a_look(places: &Places, off: u64) -> bool {
+    let len = places_len(places);
+    if !off.is_multiple_of(HOST_PAGE) || !(len as u64).is_multiple_of(HOST_PAGE) {
+        return true;
+    }
+    let mut start = [0u8; 128];
+    if len < HOLE_WORTH {
+        return false;
+    }
+    let mut at = 0;
+    for piece in cut(places, 0, start.len()) {
+        // SAFETY: the caller's promise; `cut` gives no more than there is room for.
+        unsafe { std::ptr::copy_nonoverlapping(piece.iov_base.cast::<u8>(), start[at..].as_mut_ptr(), piece.iov_len) };
+        at += piece.iov_len;
+    }
+    all_zeros(&start)
+}
+
+/// [`Image::write_places`] of a raw disk.
+///
+/// # Safety
+/// Every place is memory of this process that stays mapped.
+pub(crate) unsafe fn write_file_places(file: &File, places: &Places, off: u64) -> Option<io::Result<()>> {
+    // SAFETY: the caller's promise, passed on.
+    unsafe { (!needs_a_look(places, off)).then(|| write_places(file, places, off)) }
+}
+
 /// The next offset at or after `off` that is not in a hole of the file.
 pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
     let Ok(from) = libc::off_t::try_from(off) else { return Ok(None) };
@@ -624,6 +761,34 @@ impl Image {
         }
     }
 
+    /// As [`Image::read`], straight into `places`. `None`, with nothing done, is for [`Image::read`]: an encrypted
+    /// disk, or an `.ndisk` where some of it is in the image underneath.
+    ///
+    /// # Safety
+    /// Every place is memory of this process that stays mapped and may be written.
+    pub(crate) unsafe fn read_places(&self, places: &Places, off: u64) -> Option<io::Result<()>> {
+        // SAFETY: the caller's promise, passed on.
+        match self {
+            Image::Raw(file) => Some(unsafe { read_file_places(file, places, off) }),
+            Image::Cow(cow) => unsafe { cow.read_places(places, off) },
+            Image::Encrypted(_) => None,
+        }
+    }
+
+    /// As [`Image::write_shared`], straight from `places`. `None`, with nothing done, is for that: what needs more
+    /// than being written.
+    ///
+    /// # Safety
+    /// Every place is memory of this process that stays mapped.
+    pub(crate) unsafe fn write_places(&self, places: &Places, off: u64) -> Option<io::Result<()>> {
+        // SAFETY: the caller's promise, passed on.
+        match self {
+            Image::Raw(file) => unsafe { write_file_places(file, places, off) },
+            Image::Cow(cow) => unsafe { cow.write_places(places, off) },
+            Image::Encrypted(_) => None,
+        }
+    }
+
     /// Make `len` bytes at `off` read as zeros, and with `deallocate` give back the room they took where that can be.
     pub fn write_zeroes(&mut self, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
         match self {
@@ -668,6 +833,15 @@ fn pieces(off: u64, len: usize) -> impl Iterator<Item = (usize, u64, usize, usiz
         done += n;
         Some(piece)
     })
+}
+
+/// Whether the cluster at `entry` begins in the file where a run ends that began at `first` and is `end` bytes long;
+/// or both have nothing of their own, and read as zeros or from underneath.
+fn follows(first: u64, end: u64, entry: u64) -> bool {
+    match first {
+        ABSENT | ZEROS => entry == first,
+        _ => entry == first + end,
+    }
 }
 
 impl Cow {
@@ -740,6 +914,65 @@ impl Cow {
         (self.check(off, buf.len()).is_ok() && pieces(off, buf.len()).all(has_room)).then(|| {
             pieces(off, buf.len()).try_for_each(|(cluster, within, from, n)| {
                 write_at(&self.file, &buf[from..from + n], self.table[cluster] + within)
+            })
+        })
+    }
+
+    /// The entries of the clusters that `[off, off+len)` touches, as runs: (entry, offset in the first cluster, offset
+    /// in the range, length). Clusters that follow each other in the file are one run, and so one call.
+    fn runs(&self, off: u64, len: usize) -> Vec<(u64, u64, usize, usize)> {
+        let mut runs: Vec<(u64, u64, usize, usize)> = Vec::new();
+        for (cluster, within, from, n) in pieces(off, len) {
+            let entry = self.table[cluster];
+            match runs.last_mut() {
+                Some((first, start, _, long)) if within == 0 && follows(*first, *start + *long as u64, entry) => {
+                    *long += n
+                }
+                _ => runs.push((entry, within, from, n)),
+            }
+        }
+        runs
+    }
+
+    /// # Safety
+    /// As [`Image::read_places`].
+    unsafe fn read_places(&self, places: &Places, off: u64) -> Option<io::Result<()>> {
+        let len = places_len(places);
+        if let Err(e) = self.check(off, len) {
+            return Some(Err(e));
+        }
+        let runs = self.runs(off, len);
+        if self.under.is_some() && runs.iter().any(|run| run.0 == ABSENT) {
+            return None;
+        }
+        Some(runs.into_iter().try_for_each(|(entry, within, from, n)| {
+            let into = cut(places, from, n);
+            // SAFETY: the caller's promise, passed on.
+            unsafe {
+                match entry {
+                    ABSENT | ZEROS => {
+                        zero_places(&into);
+                        Ok(())
+                    }
+                    at => read_file_places(&self.file, &into, at + within),
+                }
+            }
+        }))
+    }
+
+    /// # Safety
+    /// As [`Image::write_places`].
+    unsafe fn write_places(&self, places: &Places, off: u64) -> Option<io::Result<()>> {
+        let len = places_len(places);
+        self.check(off, len).ok()?;
+        // SAFETY: the caller's promise, passed on; `cut` stays inside the places.
+        let as_it_is = |(cluster, within, from, n): (usize, u64, usize, usize)| {
+            !matches!(self.table[cluster], ABSENT | ZEROS) && !unsafe { needs_a_look(&cut(places, from, n), within) }
+        };
+        pieces(off, len).all(as_it_is).then(|| {
+            self.runs(off, len).into_iter().try_for_each(|(entry, within, from, n)| {
+                // SAFETY: as above.
+                unsafe { write_places(&self.file, &cut(places, from, n), entry + within) }
             })
         })
     }
@@ -1422,6 +1655,85 @@ mod tests {
             }
         }
         assert!(failed > 0, "the volume never filled");
+    }
+
+    /// Pieces of `memory`, of odd lengths and not in order of address, that make up `len` bytes.
+    fn scattered(memory: &mut [u8], len: usize, random: &mut impl FnMut(u64) -> u64) -> Vec<libc::iovec> {
+        let mut places = Vec::new();
+        let (mut left, mut rest) = (len, memory);
+        while left > 0 {
+            let n = (1 + random(9000) as usize).min(left);
+            let (piece, after) = rest.split_at_mut(n);
+            places.push(libc::iovec { iov_base: piece.as_mut_ptr().cast(), iov_len: n });
+            (left, rest) = (left - n, after);
+        }
+        places.reverse();
+        places
+    }
+
+    fn gathered(places: &Places) -> Vec<u8> {
+        // SAFETY: the test's own memory.
+        let piece = |p: &libc::iovec| unsafe { std::slice::from_raw_parts(p.iov_base.cast::<u8>(), p.iov_len) };
+        places.iter().flat_map(piece).copied().collect()
+    }
+
+    #[test]
+    fn what_goes_straight_to_and_from_memory_is_what_goes_through_a_buffer() {
+        let dir = directory("places");
+        create(&dir.join("base.ndisk"), 1 << 20, None).unwrap();
+        create(&dir.join("d.ndisk"), 1 << 20, None).unwrap();
+        create(&dir.join("top.ndisk"), 1 << 20, Some(Path::new("base.ndisk"))).unwrap();
+        let raw = Image::Raw(raw(&dir, 1 << 19));
+        let mut state = 7u64;
+        let mut random = |n: u64| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) % n
+        };
+        for mut disk in [raw, open(&dir.join("d.ndisk")).unwrap(), open(&dir.join("top.ndisk")).unwrap()] {
+            let mut expected = vec![0u8; 1 << 20];
+            let mut memory = vec![0u8; 1 << 20];
+            let (mut read, mut written) = (0, 0);
+            for step in 0..600u32 {
+                let unit = if random(4) == 0 { 512 } else { 4096 };
+                let off = random((1 << 20) / unit) * unit;
+                let len = ((1 + random(60)) * unit).min((1 << 20) - off) as usize;
+                let places = scattered(&mut memory, len, &mut random);
+                let range = off as usize..off as usize + len;
+                if step % 2 == 0 {
+                    let byte = if random(3) == 0 { 0 } else { step as u8 };
+                    // SAFETY: the places are `memory`, which nothing else touches.
+                    unsafe {
+                        places.iter().for_each(|p| std::ptr::write_bytes(p.iov_base.cast::<u8>(), byte, p.iov_len));
+                        match disk.write_places(&places, off) {
+                            Some(done) => (written += 1, done.unwrap()).1,
+                            None => disk.write(&gathered(&places), off).unwrap(),
+                        }
+                    }
+                    expected[range].fill(byte);
+                } else {
+                    // SAFETY: as above.
+                    match unsafe { disk.read_places(&places, off) } {
+                        Some(done) => (read += 1, done.unwrap()).1,
+                        None => continue,
+                    }
+                    assert!(gathered(&places) == expected[range], "step {step}");
+                }
+                if step % 97 == 0 {
+                    let from = random(12) * CLUSTER;
+                    disk.write_zeroes(from, 2 * CLUSTER, true).unwrap();
+                    expected[from as usize..(from + 2 * CLUSTER) as usize].fill(0);
+                }
+            }
+            assert!(read > 50 && written > 50, "{read} read and {written} written the short way");
+            assert!(bytes(&disk, 0, 1 << 20) == expected);
+            let places = scattered(&mut memory, 8192, &mut random);
+            if !disk.grows() {
+                // SAFETY: as above.
+                assert!(unsafe { disk.read_places(&places, (1 << 20) - 4096) }.unwrap().is_err(), "past the end");
+                assert!(unsafe { disk.write_places(&places, (1 << 20) - 4096) }.is_none());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

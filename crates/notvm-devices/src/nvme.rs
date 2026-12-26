@@ -341,6 +341,28 @@ impl Shared {
         }
     }
 
+    /// Read straight into guest memory, or say that it takes a buffer (`None`, with nothing done).
+    fn read_places(&self, places: &image::Places, off: u64) -> Option<std::io::Result<()>> {
+        // SAFETY: the places are guest memory (`host_places`), which is mapped for as long as `ram` is there.
+        unsafe {
+            match &self.raw {
+                Some(file) => Some(image::read_file_places(file, places, off)),
+                None => self.disk.read().unwrap().read_places(places, off),
+            }
+        }
+    }
+
+    /// Write straight from guest memory, as `read_places`.
+    fn write_places(&self, places: &image::Places, off: u64) -> Option<std::io::Result<()>> {
+        // SAFETY: as above.
+        unsafe {
+            match &self.raw {
+                Some(file) => image::write_file_places(file, places, off),
+                None => self.disk.read().unwrap().write_places(places, off),
+            }
+        }
+    }
+
     fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
         match &self.raw {
             Some(file) => image::write_at(file, buf, off),
@@ -445,15 +467,25 @@ impl Shared {
                     return (0, SC_INVALID_FIELD, 0);
                 }
                 let (prp1, prp2) = (Nvme::qw(cmd, 6), Nvme::qw(cmd, 8));
+                let Some(places) = host_places(&self.ram, prp1, prp2, len) else { return (0, 0x04, 0) };
                 if op == 0x02 {
+                    match self.read_places(&places, slba * LBA) {
+                        Some(Ok(())) => return (0, SC_OK, 0),
+                        Some(Err(_)) => return (0, 0x04, 0),
+                        None => {}
+                    }
                     buffer.clear();
                     buffer.resize(len, 0);
                     if self.read_disk(buffer, slba * LBA).is_err() || !copy_to_guest(&self.ram, prp1, prp2, buffer) {
                         return (0, 0x04, 0); // data transfer error
                     }
                 } else {
-                    let Some(data) = copy_from_guest(&self.ram, prp1, prp2, len) else { return (0, 0x04, 0) };
-                    if self.write_disk(&data, slba * LBA).is_err() {
+                    let written = self.write_places(&places, slba * LBA).unwrap_or_else(|| {
+                        let data =
+                            copy_from_guest(&self.ram, prp1, prp2, len).ok_or(std::io::ErrorKind::InvalidInput)?;
+                        self.write_disk(&data, slba * LBA)
+                    });
+                    if written.is_err() {
                         return (0, 0x04, 0);
                     }
                     // Force Unit Access: this write itself is to be on the drive, as a journal's commit record is.
@@ -507,6 +539,24 @@ fn prp_segments(ram: &GuestRam, prp1: u64, prp2: u64, len: u64) -> Option<Vec<(u
         idx += 1;
     }
     Some(segs)
+}
+
+/// Where on the Mac the `len` bytes that a PRP pair names are, with pages that follow each other as one piece. `None`
+/// if any of it is not guest memory.
+fn host_places(ram: &GuestRam, prp1: u64, prp2: u64, len: usize) -> Option<Vec<libc::iovec>> {
+    // Most commands are of one page.
+    if len as u64 <= PAGE - (prp1 & (PAGE - 1)) {
+        return Some(vec![libc::iovec { iov_base: ram.host_at(prp1, len)?.cast(), iov_len: len }]);
+    }
+    let mut places: Vec<libc::iovec> = Vec::new();
+    for (addr, n) in prp_segments(ram, prp1, prp2, len as u64)? {
+        let (at, n) = (ram.host_at(addr, n as usize)?, n as usize);
+        match places.last_mut() {
+            Some(last) if last.iov_base.wrapping_byte_add(last.iov_len) == at.cast() => last.iov_len += n,
+            _ => places.push(libc::iovec { iov_base: at.cast(), iov_len: n }),
+        }
+    }
+    Some(places)
 }
 
 fn copy_to_guest(ram: &GuestRam, prp1: u64, prp2: u64, data: &[u8]) -> bool {
@@ -718,7 +768,10 @@ impl Nvme {
                 self.shared.carry_out(job, &mut Vec::new());
             }
         }
-        self.shared.comp.lock().unwrap().update_irq();
+        // The answers to the others announce themselves.
+        if sqid == 0 {
+            self.shared.comp.lock().unwrap().update_irq();
+        }
     }
 
     fn dw(cmd: &[u8; 64], i: usize) -> u32 {
