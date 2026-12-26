@@ -85,7 +85,7 @@ struct SnapshotsView: View {
             } else {
                 ForEach(names, id: \.self) { snapshot in row(snapshot) }
             }
-            if let total = library.snapshotSizes[machine.id].map({ $0.values.reduce(0, +) }), total > 0 {
+            if let total = library.snapshotSizes[machine.id].map({ $0.values.reduce(0, +) }), names.count > 1, total > 0 {
                 Text("Together they take up to \(DiskSpace.capacity(total)). On this Mac’s file system a snapshot shares what the disk has not changed since, so they take less.")
                     .font(.caption).foregroundStyle(.secondary)
             }
