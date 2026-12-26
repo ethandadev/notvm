@@ -380,6 +380,84 @@ fn the_clock_service_is_two_files_and_clock_remove_takes_both() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// The script's power functions, run against a `powerprofilesctl` that keeps the profile in a file.
+struct Power {
+    dir: PathBuf,
+    functions: String,
+}
+
+impl Power {
+    fn new(name: &str, profile: &str) -> Power {
+        let start = LINUX.find("# The machine's power profile").unwrap();
+        let end = LINUX.find("# Stop a helper that is running").unwrap();
+        let (dir, _) = scratch(name, LINUX, "helper.sh");
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let d = dir.display();
+        let tool = format!(
+            "#!/bin/sh\ncase $1 in\nget) cat '{d}/profile' ;;\nset) echo \"$2\" >'{d}/profile' ;;\nesac\n"
+        );
+        fs::write(bin.join("powerprofilesctl"), tool).unwrap();
+        fs::set_permissions(bin.join("powerprofilesctl"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let power = Power { dir, functions: LINUX[start..end].to_string() };
+        power.pick(profile);
+        power
+    }
+
+    /// A helper, started anew, that does `commands`.
+    fn run(&self, commands: &str) {
+        let script = format!("data='{0}/data'\npower_note=$data/power-before\n{1}{commands}\n", self.dir.display(), self.functions);
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .env("PATH", format!("{}:/usr/bin:/bin", self.dir.join("bin").display()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+    }
+
+    fn pick(&self, profile: &str) {
+        fs::write(self.dir.join("profile"), format!("{profile}\n")).unwrap();
+    }
+
+    fn profile(&self) -> String {
+        fs::read_to_string(self.dir.join("profile")).unwrap().trim().to_string()
+    }
+}
+
+impl Drop for Power {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn a_profile_picked_while_the_mac_saves_power_stays() {
+    for before in ["balanced", "power-saver"] {
+        let power = Power::new("picked", before);
+        power.run("power saver");
+        assert_eq!(power.profile(), "power-saver");
+        power.pick("performance");
+        power.run("power saver; power saver");
+        assert_eq!(power.profile(), "performance", "{before}");
+        power.run("power normal");
+        assert_eq!(power.profile(), "performance", "{before}");
+    }
+}
+
+#[test]
+fn a_restart_of_the_helper_keeps_a_profile_picked_while_the_mac_saves_power() {
+    let power = Power::new("restart", "balanced");
+    power.run("power saver");
+    power.run("power_stop");
+    assert_eq!(power.profile(), "balanced", "stopping puts the profile back");
+    power.run("power saver");
+    power.pick("performance");
+    power.run("power_stop");
+    power.run("power saver");
+    assert_eq!(power.profile(), "performance");
+}
+
 #[test]
 fn the_windows_script_says_what_it_adds_and_where() {
     let text = WINDOWS;
