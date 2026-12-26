@@ -1,10 +1,11 @@
 //! The x86 front end: which instructions are translated and what each does to the flags.
 
-use notvm_x86::decode::sse::V;
 use notvm_x86::{Insn, Op, Operand};
 
 use crate::ir::{Effect, Flags};
 use crate::Options;
+
+pub mod sse;
 
 /// The flags condition `cc`, the low four bits of a Jcc's opcode, looks at.
 pub fn condition_reads(cc: u8) -> Flags {
@@ -83,16 +84,14 @@ pub fn modifies_memory(insn: &Insn) -> bool {
 }
 
 /// `None` for what is left to the interpreter.
-pub fn effect(insn: &Insn, _options: &Options) -> Option<Effect> {
+pub fn effect(insn: &Insn, options: &Options) -> Option<Effect> {
     use Op::*;
     let memory = insn.operands.iter().any(|o| matches!(o, Operand::Mem { .. }));
     let all = Flags::ALL;
     let none = Flags::NONE;
     let (reads, writes) = match insn.op {
         Nop | Pause | Hint => return Some(Effect::default()),
-        Simd => {
-            return matches!(insn.vector?.op, V::Lfence | V::Mfence | V::Sfence).then(Effect::default);
-        }
+        Simd => return sse::effect(insn, insn.vector?, options),
         _ if !insn.operands.iter().all(|&o| plain_operand(o)) => return None,
         Mov | Movnti | Movzx | Movsx | Movsxd | Lea | Xchg | Bswap | Not | Cbw | Cwd | Push | Pop | Leave => {
             (none, none)
