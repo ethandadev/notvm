@@ -120,7 +120,7 @@ Only ARM (arm64) systems run. [The details, and which apps and games were tried]
 - A private network between machines, or one with nothing beyond your Mac.
 - A game controller, a serial port, and disk images plugged in while the machine runs.
 - A [fingerprint reader](docs/fingerprint.md) answered by Touch ID. The Touch ID prompt itself is untried.
-- [x86-64 programs in a Linux machine](docs/x86-programs.md), through box64: `notvm guest x86-setup`.
+- [x86-64 programs in a Linux machine](docs/x86-programs.md), through box64 or FEX-Emu: `notvm guest x86-setup`.
 - `notvm scorecard`, which shows [what virtualization detectors still see](docs/scorecard.md).
 
 Everything is in the [command line guide](docs/command-line.md), with the keys that work in a machine's window.
