@@ -390,6 +390,8 @@ import Testing
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let text = SnapshotOrder.relative(now.addingTimeInterval(-7200), now: now)
         #expect(!text.isEmpty)
+        // One just taken is not “in 0 seconds”.
+        #expect(!SnapshotOrder.relative(now, now: now).contains("0"))
         #expect(!SnapshotOrder.absolute(now).isEmpty)
     }
 }

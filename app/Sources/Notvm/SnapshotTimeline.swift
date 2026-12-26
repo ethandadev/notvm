@@ -41,10 +41,11 @@ enum SnapshotOrder {
         return (2...).lazy.map { "\(day)-\(words[start])-\($0)" }.first { !taken.contains($0) }!
     }
 
-    /// `date` as time passed, such as “2 hours ago”.
+    /// `date` as time passed, such as “2 hours ago”, or “now” rather than “in 0 seconds”.
     static func relative(_ date: Date, now: Date = .now) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
+        formatter.dateTimeStyle = .named
         return formatter.localizedString(for: date, relativeTo: now)
     }
 
