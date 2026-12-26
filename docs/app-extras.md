@@ -1,7 +1,7 @@
 # Mac app extras
 
-Small per-machine conveniences in the app. Nothing is installed in the guest, and every one is off or invisible until
-used. They only look at what the Mac already sees of the machine: its screen, and the processor time it uses.
+What the app adds around your machines, beyond starting and stopping them. Nothing is installed in the guest. Where the app
+watches a machine, it looks only at what the Mac already sees of it: its screen, and the processor time it uses.
 
 ## Snapshot pictures
 
@@ -20,7 +20,8 @@ been busy for a minute or more and is then idle for the minutes you set: an inst
 The app reads the machine process's processor time once a second and smooths it over about half a minute; busy is a
 quarter of the machine's cores or more, idle is under a twentieth. Said once, then again only after it has been busy.
 It sees the processor only, so a machine that waits on the network or the disk can look idle. A paused machine is
-not watched. The first notification asks the Mac for permission, as the "machine has stopped" one (**Tell me when a machine stops or a download ends** in Settings, for a machine that has ended) does.
+not watched. The first notification asks the Mac for permission, as the ones about stopped machines do (see [Notices and
+notifications](#notices-and-notifications)).
 
 ## Suspend by itself
 
@@ -66,7 +67,7 @@ The code is in `Intents.swift`. Shortcuts and Spotlight find App Intents by a `M
 Resources, which Xcode's build step makes and `swift build` does not. `scripts/build-app.sh` makes it: it builds with the
 compiler writing down constant values of the intents (`-emit-const-values`, for the protocols in
 `scripts/appintents-protocols.json`) and runs Apple's `appintentsmetadataprocessor` over them into
-`Contents/Resources/Metadata.appintents`, before the app is signed. If that fails the build goes on and prints a warning.
+`Contents/Resources/Metadata.appintents`, before the app is signed. If that fails, a build for your own Mac goes on with a warning, and a release build stops.
 
 What was tried: the same commands, run by hand on a scratch release build of this checkout, wrote the metadata with the
 five actions and `MachineEntity`, and the phrases of `NotvmShortcuts`. What was not tried: `build-app.sh` itself was
@@ -94,11 +95,8 @@ tests; the real Dock is not.
   run” finds the running Windows machine). Capitals and accents do not matter.
 - **Rename**: F2 or Rename in the machine’s menu; Return confirms, Escape cancels. A blank or unchanged name changes nothing.
 - **Start or resume**: Return on the selected machine. Double-click shows its window.
-- **Dock menu**: right-click the Dock icon for each machine, with Start, Resume, Shut Down or Show Window.
-- **Pin and tags**: a machine can be pinned and given tags; the page remembers when it last started.
-- **Undo**: taking a machine off the list keeps its disk, and a notice at the foot of the window offers Undo, which
-  lists it again in its place under the same number.
-- **Notices**: after a snapshot, a copy or an export a notice says so, with a link to see it.
+- **Pin, tags, color and symbol**: pin a machine to keep it at the top. The color and symbol you choose also show in the
+  Dock menu and the menu bar. Search finds tags too.
 
 ## New machines
 
@@ -112,16 +110,65 @@ snapshots. Nothing is asked of the machine. It goes away once done, or when hidd
 Snapshots show when they were made, as a list or as a timeline (the choice is remembered). A suggested name is the day
 and a calm word, the first not already taken. A running machine cannot be snapshotted: shut it down or suspend it first.
 
-## Filming, sending files and the machine's menu
+## Restart, and changes that wait
 
-- **Film the screen**: from the machine's header, or `notvm ctl <disk> record`; an MP4, with the machine's sound if
-  chosen.
-- **Send files**: drop files or folders anywhere on a running machine's page, or use Send Files in the Machine menu.
-  With the guest helper on and answering they go to its Downloads; otherwise a machine with USB gets them on a USB
-  stick, and a notice says which.
-- **The machine’s menu** (right-click in the sidebar, or the Machine menu) has Start or Resume, Pause, Shut Down,
-  Suspend, Rename, Duplicate, Take Snapshot, Export…, Show Disk in Finder, Copy ssh Command, Report a Problem and
-  Remove…, each with help text.
+- **Restart** (Machine menu, Power menu, command palette, menu bar, Dock menu) asks the system to shut down, then starts
+  the machine again. It never cuts the power: a system that has not shut down in 90 seconds is left as it is.
+- **Changes are waiting**: settings changed while a machine runs apply at its next start. Its page says so, with
+  **Restart Now**.
+- **Shut Down, Snapshot and Start Again**, on the Snapshots tab of a running machine, does the three in a row. If the
+  system does not shut down, no snapshot is taken.
+- **Shut Down All** and **Suspend All** are in the Machine menu when two or more machines run. Quitting offers **Suspend
+  and Quit** when every running machine can be suspended.
+
+These are checked by tests. They have not been tried with a real guest in the built app.
+
+## A look at the screen
+
+- **Quick Look**: Space on a machine in the sidebar or on its card, or ⌘Y. The picture is live while the machine runs, and
+  the last one seen while it is off. Return goes to the machine's page.
+- **Float Small Window** (Machine menu) keeps a running machine's screen in a small window over everything else. You can
+  only look at it; click it to go to the machine's own window.
+- **Copy Screenshot** and **Save Screenshot** show a small picture in a notice. You can drag it out or share it.
+- **Record the Screen** is in the machine's header, with or without its sound, and in the Machine menu. It writes an MP4,
+  as `notvm ctl <disk> record` does.
+
+## Ports
+
+On a machine's General tab you can add a port while it runs, and it opens at once. A port you remove closes when the
+machine next starts. The usual web ports have **Open in Browser**, and there is an ssh command to copy.
+
+## Sending files
+
+Drop files or folders anywhere on a running machine's page, or use **Send Files…** in the Machine menu. With the
+[guest helper](sharing.md) on and answering they go to its Downloads. Otherwise a machine with USB gets them on a
+read-only USB stick. A notice says which. **Eject USB Sticks** pulls those sticks out again.
+
+The helper's command, in the machine's settings, has a **Copy** button and one that types it into the machine. Nothing
+runs there until you press Return.
+
+## Downloads
+
+An installer's download shows beside **Get an Installer**, as a card in All Machines and as a bar on the Dock icon, with how
+much has come and about how long is left. One that would not fit on the Mac is not begun. The Mac stays awake until it
+ends. An image that is built for Intel, going by its name, is warned of but not refused: notvm runs ARM systems only.
+
+After an install, when the machine has been shut down, its page asks once whether you want to eject the installer or take
+a snapshot. Nothing is deleted.
+
+## Notices and notifications
+
+- A notice at the foot of the window says that a snapshot, a copy, an export or a download is done, with a link to it.
+- **Tell me when a machine stops or a download ends**, in Settings, sends a macOS notification. Clicking one opens the
+  machine's page, and it can have a button: Start, Resume, Suspend or Show Window.
+- **Undo**: taking a machine off the list keeps its disk. The notice offers Undo, and the Edit menu can put the last one
+  back later.
+
+## The menu bar and the Dock
+
+Both list your machines, pinned ones first, with the things you do most: start, resume, pause, suspend, shut down, show
+the window, and New Machine. The menu bar item also shows how many are running. **Start in the menu bar**, under Open
+at Login in Settings, opens no window when notvm starts at login.
 
 ## Settings
 
