@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod decode;
+pub mod f80;
 pub mod flags;
 pub mod insn;
 pub mod interp;
