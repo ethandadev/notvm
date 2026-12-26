@@ -1246,12 +1246,14 @@ Connecting stops every processor, and each is a thread (`info threads`, `thread 
 pc, cpsr, the vector registers, fpsr and fpcr, and EL1's stack pointers, ELR, SPSR, ESR, FAR, VBAR, SCTLR, TCR, TTBR0,
 TTBR1, MAIR and TPIDR. Memory is read and written at virtual addresses through the current thread's page tables, or at
 physical ones after `monitor phys on` (`monitor phys off` goes back). Breakpoints are BRK instructions put into guest
-memory; `hbreak` and watchpoints are not supported. A step moves only the thread stepped, with its interrupts masked for
+memory; `hbreak`, `watch`, `rwatch` and `awatch` use the processor's own breakpoint and watchpoint registers, of which
+there are only a few, and take virtual addresses only. A step moves only the thread stepped, with its interrupts masked for
 that one instruction, while the others stay stopped. Ctrl-C stops the machine, `detach` (or quitting the debugger) takes
 the breakpoints out and lets it run on, and `kill` cuts its power. The guest's clock stands still while it is stopped,
 as it does while paused.
 
 While a debugger is attached, the guest's own debug exceptions come to notvm and are handed back to it: a BRK in the
 guest (a kernel `BUG()` or a program's breakpoint) still reaches the guest. The guest's own hardware breakpoints and
-single steps (a debugger inside the guest) are not dependable meanwhile. A machine with a debugger attached cannot be
+single steps (a debugger inside the guest) are not dependable meanwhile, and have no effect while `hbreak` or a
+watchpoint of yours is set. A machine with a debugger attached cannot be
 suspended, and one that is also paused from the app or `notvm ctl` runs on only when both let it go.
