@@ -404,8 +404,8 @@ impl Gpu for Metal {
 
     fn commit(&self, queue: &Queue, frames: &[&Frames], value: u64) -> Result<()> {
         self.loss.check()?;
-        let mut progress = lock(&queue.shared.progress);
-        if value <= progress.given {
+        let mut given = lock(&queue.shared.given);
+        if value <= *given {
             return Err(Error::Invalid("queue counter"));
         }
         // All or nothing: a frame that has not ended, or has run, or is named twice refuses all.
@@ -420,17 +420,14 @@ impl Gpu for Metal {
                 let mut buffers: Vec<NonNull<ProtocolObject<dyn MTL4CommandBuffer>>> =
                     frames.iter().map(|frame| frame.command_buffer()).collect();
                 let options = MTL4CommitOptions::new();
-                let (loss, shared) = (self.loss.clone(), queue.shared.clone());
+                let loss = self.loss.clone();
                 let block = RcBlock::new(move |feedback: NonNull<ProtocolObject<dyn MTL4CommitFeedback>>| {
                     // SAFETY: Metal gives the handler a valid object for the time of the call.
                     let feedback = unsafe { feedback.as_ref() };
                     if let Some(error) = feedback.error() {
-                        // Before the value is taken off, so that whoever sees it done sees this.
                         loss.lose(error.localizedDescription().to_string());
                     }
-                    shared.fed_back(value);
                 });
-                progress.pending.push_back(value);
                 // SAFETY: the block has the handler's signature and Metal keeps a copy of it.
                 // `buffers` holds `len` ended command buffers that are not in flight, which
                 // `claim` checked; the frames are borrowed for the call.
@@ -444,7 +441,7 @@ impl Gpu for Metal {
             queue.raw.signalEvent_value(event, value);
             Ok::<_, Error>(())
         })?;
-        progress.given = value;
+        *given = value;
         for frame in frames {
             frame.flying(&queue.shared, value);
         }
