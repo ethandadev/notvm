@@ -238,7 +238,7 @@ impl<G: notvm_mtl::Gpu> Copy for DepthAttachment<G> {}
 
 /// A command of a command buffer. It borrows what a front end already has, so that recording
 /// copies once.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Cmd<'a, G: notvm_mtl::Gpu> {
     BeginRendering {
         /// Only this part may change.
@@ -320,6 +320,15 @@ pub enum Cmd<'a, G: notvm_mtl::Gpu> {
     /// Everything before is done before anything after. Inside a rendering it is refused.
     Barrier,
 }
+
+// A derived one would ask the same of `G`, which a GPU need not be.
+impl<G: notvm_mtl::Gpu> Clone for Cmd<'_, G> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<G: notvm_mtl::Gpu> Copy for Cmd<'_, G> {}
 
 /// Where a picture's rows are in a buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
