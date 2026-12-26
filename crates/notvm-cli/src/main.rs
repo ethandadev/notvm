@@ -84,18 +84,6 @@ fn check_cpus(cpus: u32, host: u32) -> Result<(), String> {
     Err(format!("--cpus takes 1 to {most} on this Mac, not {cpus}"))
 }
 
-fn list_usb() -> ! {
-    match notvm_devices::libusb::list() {
-        Ok(lines) if lines.is_empty() => println!("no USB devices are plugged in"),
-        Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
-        Err(e) => {
-            eprintln!("notvm: {e}");
-            std::process::exit(1);
-        }
-    }
-    std::process::exit(0);
-}
-
 fn yes_no(on: bool) -> &'static str {
     if on {
         "yes"

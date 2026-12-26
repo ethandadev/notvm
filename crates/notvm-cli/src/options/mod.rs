@@ -1,5 +1,6 @@
 //! The command line: what notvm is asked to do, and the text that says what it can be asked.
 
+mod devices;
 mod machine;
 mod network;
 mod sharing;
@@ -8,7 +9,6 @@ mod storage;
 mod tests;
 mod usage;
 
-use crate::list_usb;
 use crate::{gdb, password, setup, stealth};
 use notvm_devices::virtiofs;
 
@@ -271,29 +271,13 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
             || storage::take(&mut a, &k, &mut val)
             || network::take(&mut a, &k, &mut val)
             || sharing::take(&mut a, &k, &mut val)
+            || devices::take(&mut a, &k, &mut val)
         {
             continue;
         }
         match k.as_str() {
-            "--pointer" => match val().as_str() {
-                "tablet" => (a.tablet, a.touchpad) = (true, false),
-                "mouse" => (a.tablet, a.touchpad) = (false, false),
-                "touchpad" => (a.tablet, a.touchpad) = (false, true),
-                _ => refuse(&k),
-            },
             "--gpu" => a.gpu = true,
-            "--no-usb" => a.usb = false,
-            "--no-audio" => a.audio = false,
-            "--microphone" => a.microphone = true,
-            "--camera" => a.camera = true,
             "--no-usb-display" => a.no_usb_display = true,
-            "--fingerprint" => a.fingerprint = true,
-            "--fingerprint-ctl-only" => (a.fingerprint, a.fingerprint_ctl_only) = (true, true),
-            "--usb" => match val().as_str() {
-                "list" => list_usb(),
-                id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| refuse(&k))),
-            },
-            "--usb-image" => a.usb_images.push(val()),
             "--timings" => a.timings = true,
             "--verbose" => a.verbose = true,
             "--dpi" => {
@@ -329,7 +313,6 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
             "--serial-baud" => {
                 a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
             }
-            "--gamepad" => a.gamepad = true,
             "--shortcuts" => {
                 a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
                     eprintln!("notvm: {e}");
