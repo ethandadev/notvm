@@ -936,7 +936,7 @@ mod tests {
     use super::*;
 
     #[derive(Clone, Default)]
-    struct Kept(Arc<Mutex<Vec<u8>>>, Arc<Mutex<Vec<(String, String)>>>, Arc<AtomicBool>);
+    struct Kept(Arc<Mutex<Vec<u8>>>, Arc<Mutex<Vec<(String, String)>>>, Arc<AtomicBool>, Arc<AtomicUsize>);
 
     impl Board for Kept {
         fn saving_power(&self) -> bool {
@@ -946,6 +946,7 @@ mod tests {
             self.0.lock().unwrap().clone()
         }
         fn set(&self, text: &[u8]) {
+            self.3.fetch_add(1, Ordering::SeqCst);
             *self.0.lock().unwrap() = text.to_vec();
         }
         fn notify(&self, title: &str, body: &str) {
@@ -1339,7 +1340,7 @@ mod tests {
             ),
             (
                 "xclip",
-                "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD\" ;;\n*TARGETS*) exit 1 ;;\n*) cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
+                "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD.new\" && mv \"$FAKE_CLIPBOARD.new\" \"$FAKE_CLIPBOARD\"; sleep 2 ;;\n*TARGETS*) exit 1 ;;\n*) cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
                     .to_string(),
             ),
         ];
@@ -1396,9 +1397,14 @@ mod tests {
             asked.lines().any(|a| a.contains(&format!("X-Since: {count} -H X-Wait: 25")))
         };
         until("the script asks to be told of a copy", &|| held_from("from the Mac".len()));
+        // What the script has put in the guest is not taken for a copy made there, though the stand-in is slow to
+        // return: sent back, it would take the place of whatever the Mac had copied since.
+        let set = || kept.3.load(Ordering::SeqCst);
+        assert_eq!(set(), 1, "the Mac's text came back from the guest");
         kept.set(b"copied later on the Mac");
         until("the Mac's next copy reaches the guest", &|| here() == "copied later on the Mac");
         until("and it asks again from there", &|| held_from("copied later on the Mac".len()));
+        assert_eq!(set(), 2, "the Mac's text came back from the guest");
         // And a copy in the guest reaches the Mac.
         fs::write(&clip, "typed in the guest").unwrap();
         until("the guest's text reaches the Mac", &|| kept.get() == b"typed in the guest");

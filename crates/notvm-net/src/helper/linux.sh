@@ -541,7 +541,10 @@ fi
 echo "notvm: sharing with your Mac. Put files for the Mac in: $outbox"
 echo "notvm: Ctrl-C stops it."
 # What is already here is not sent, so starting this never replaces what the Mac has copied. The text last known to be
-# on both sides is kept in a file, which this and the loop that follows the Mac both go by.
+# on both sides is kept in a file, which this and the loop that follows the Mac both go by, one at a time: in between,
+# what one has just put here looks like a copy made here, and would be sent back over what the Mac has copied since.
+hold() { while ! mkdir "$scratch/held" 2>/dev/null; do sleep 0.1; done; }
+release() { rmdir "$scratch/held"; }
 printf %s "$(get)" >"$scratch/last"
 picture >"$scratch/here.png"
 pictured=$(cksum <"$scratch/here.png")
@@ -555,10 +558,12 @@ follow() {
         count=$(sed -n 's/^[Xx]-[Cc]hange: *//p' "$scratch/head" 2>/dev/null | tr -d '\r\n')
         if [ "$code" = 200 ] || [ "$code" = 204 ]; then
             mac=$(cat "$scratch/mac.txt")
+            hold
             if [ "$code" = 200 ] && [ -n "$mac" ] && [ "$mac" != "$(cat "$scratch/last")" ]; then
                 printf %s "$mac" | put
                 printf %s "$mac" >"$scratch/last"
             fi
+            release
             [ -n "$count" ] && since=$count && continue
         fi
         # Not answered, or by one that does not hold requests: not faster than once a second.
@@ -573,11 +578,13 @@ since=none
 # What separates the fields of the list of files.
 tab=$(printf '\t')
 while :; do
+    hold
     last=$(cat "$scratch/last")
     here=$(get)
     if [ -n "$here" ] && [ "$here" != "$last" ]; then
-        printf %s "$here" | ask --data-binary @- "$base/clipboard" >/dev/null && printf %s "$here" >"$scratch/last"
+        printf %s "$here" | ask -m 30 --data-binary @- "$base/clipboard" >/dev/null && printf %s "$here" >"$scratch/last"
     fi
+    release
 
     # A picture the Mac copied since the last one is shown here; one copied here goes to the Mac. The Mac's count of
     # what was copied says which is newer.
