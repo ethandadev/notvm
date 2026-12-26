@@ -695,6 +695,10 @@ final class Library {
     func isUntouchedTrial(_ machine: Machine) -> Bool {
         guard machine.isThrowaway, machine.template != true, machine.startWithApp != true, machine.pinned != true,
               machine.secondDisk == nil, machine.notes?.isEmpty ?? true, machine.tags?.isEmpty ?? true else { return false }
+        // What the launch record takes from the list, so that the comparison below cannot see it. None is set on a new
+        // machine.
+        guard machine.accent == nil, machine.glyph == nil, machine.sshUser?.isEmpty ?? true, machine.advanced.forward.isEmpty,
+              machine.autoSuspend == nil, machine.macSuspend == nil, machine.notifyWhenQuiet == nil else { return false }
         // Renamed, or its settings changed, since it was started.
         if let started = launchRecord(of: machine.id),
            started.name != machine.name || Self.hardwareDiffers(started, now: machine) { return false }

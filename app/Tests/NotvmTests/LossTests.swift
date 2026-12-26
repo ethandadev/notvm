@@ -78,7 +78,8 @@ import Testing
     #expect(trashed.isEmpty)
 }
 
-@MainActor @Test(arguments: ["snapshots", "name", "disk", "settings"]) func aTrialThatMayBeMoreIsKept(sign: String) throws {
+@MainActor @Test(arguments: ["snapshots", "name", "disk", "settings", "colour", "symbol", "port", "user", "suspend",
+                              "mac rule", "quiet"]) func aTrialThatMayBeMoreIsKept(sign: String) throws {
     let keep = try Keep("doubt")
     var machine = try trial(keep)
     try JSONEncoder().encode(machine).write(
@@ -88,6 +89,13 @@ import Testing
         try FileManager.default.createDirectory(atPath: machine.disk + ".snapshots", withIntermediateDirectories: true)
     case "name": machine.name = "Work"
     case "settings": machine.cpus += 1
+    case "colour": machine.accent = "teal"
+    case "symbol": machine.glyph = "flask"
+    case "port": machine.advanced.forward = "2222:22"
+    case "user": machine.sshUser = "debian"
+    case "suspend": machine.autoSuspend = .init()
+    case "mac rule": machine.macSuspend = .init()
+    case "quiet": machine.notifyWhenQuiet = 5
     default: try Data("a system".utf8).write(to: URL(fileURLWithPath: machine.disk))
     }
     keep.library.update(machine)
