@@ -7,6 +7,10 @@
 //! It starts itself once for each driver and round, with `VK_DRIVER_FILES` set, one at a time and
 //! in turning order. Every picture is compared with the first driver's. A run beside a busy GPU is
 //! repeated. The loader is `libvulkan.1.dylib`, or what `VKBENCH_LOADER` names.
+//!
+//! A row's time depends on the rows drawn before it in the same run: on KosmicKrisp the frame of
+//! 2,000 draws takes 1.1 ms alone and 0.8 ms after the rows before it. Compare times only between
+//! runs of the same `--rows`.
 
 mod json;
 mod loader;
