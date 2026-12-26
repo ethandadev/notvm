@@ -111,6 +111,8 @@ pub(crate) struct Module<'a> {
     pub globals: HashMap<u32, Global>,
     pub functions: HashMap<u32, Function<'a>>,
     pub glsl: HashSet<u32>,
+    /// The sets whose instructions have no effect: `SPV_KHR_non_semantic_info`.
+    non_semantic: HashSet<u32>,
     pub has_kill: bool,
     /// Whether it asks about not-a-number or infinity, or names one.
     pub special_floats: bool,
@@ -398,6 +400,8 @@ impl<'a> Module<'a> {
                             module.functions.insert(id, f);
                         }
                     }
+                    // Debug information, which may stand in any block.
+                    12 if inst.args.get(2).is_some_and(|set| module.non_semantic.contains(set)) => {}
                     248 => {
                         let label = inst.arg(0)?;
                         module.define(&inst, label)?;
@@ -431,7 +435,9 @@ impl<'a> Module<'a> {
                     let (name, _) = literal_string(inst.rest(1)?);
                     if name == b"GLSL.std.450" {
                         module.glsl.insert(id);
-                    } else if !name.starts_with(b"NonSemantic.") {
+                    } else if name.starts_with(b"NonSemantic.") {
+                        module.non_semantic.insert(id);
+                    } else {
                         return Err(Error::Unsupported("an extended instruction set".into()));
                     }
                 }
