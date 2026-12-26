@@ -53,8 +53,9 @@ kept in the machine's `<disk>.identity` file, as a line `hardware 2`:
   the firmware tables, the NVMe and xHCI configuration space, identify data and registers, and the graphics' names with
   what a v0.9.0 checkout makes). That is every machine made by 0.8 or 0.9, with or without `--stealth`, and any machine
   with no file.
-- A machine made by this version (`notvm img create`, the app, a raw disk that nothing has run on) gets `hardware 2`
-  when its file is made.
+- A machine made by this version (`notvm img create`, the app, a raw disk that nothing has run on) gets the newest
+  revision when its file is made. From revision 5 it starts with [another firmware](firmware.md#two-firmwares), which
+  has BGRT and FPDT tables and calls its boot menu `Setup`.
 - The line is copied with the file: a duplicate, a fork, a snapshot (and a restore), a disk laid on another one and a
   suspended machine all keep the revision of the machine they came from, and `fork --new-identity` draws new serial
   numbers and keeps it. A machine suspended by 0.9 and resumed here has no line, so it resumes on the hardware it was
@@ -281,12 +282,12 @@ the sound controller (and with 3D the virtio display) does not. The other eight 
 
 ### Residual tells this audit left
 
-- **EDK II's `UiApp` boot entry**: comes from the platform boot manager in `firmware/`; renaming it needs an EDK II rebuild.
+- **EDK II's `UiApp` boot entry**, on a machine of a hardware revision before 5. Later ones call it `Setup`.
 - **cpufreq**: real laptops have `/sys/devices/system/cpu/cpu0/cpufreq` (CPPC in ACPI); a machine
   from before hardware revision 3 has no `_CPC`.
 - **No Wi-Fi, Bluetooth, camera, backlight or sound** on a laptop; adding devices a guest then loads firmware for would
   fill `dmesg` with failures, which is a worse tell.
-- **ACPI**: no IORT, DBG2, FPDT or BGRT, which an Arm laptop's firmware has. The MSI controller is a GICv2m on a GICv3
+- **ACPI**: no IORT or DBG2, which an Arm laptop's firmware has (nor, before hardware revision 5, FPDT and BGRT). The MSI controller is a GICv2m on a GICv3
   machine; a Snapdragon laptop uses an ITS. Every table carries the same creator revision.
 - **USB**: a Logitech keyboard and two mice are the only devices; no webcam, no Bluetooth controller, no fingerprint
   reader as a laptop has.

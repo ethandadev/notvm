@@ -9,10 +9,32 @@ Needs `brew install llvm lld acpica mtools e2fsprogs` and an EDK2 checkout (test
 
 ```sh
 git clone --recurse-submodules https://github.com/tianocore/edk2.git artifacts/edk2-src
-./scripts/build-firmware.sh          # RELEASE; use DEBUG for verbose serial logs
+./scripts/build-firmware.sh                    # RELEASE; use DEBUG for verbose serial logs
+./scripts/build-firmware.sh RELEASE laptop     # the firmware of hardware revision 5 and later
 ```
 
-The result is `artifacts/notvm-efi.fd`.
+The results are `artifacts/notvm-efi.fd` and `artifacts/notvm-efi-5.fd`.
+
+## Two firmwares
+
+A TPM measures the firmware, so a machine that exists keeps the one it has: a system that sealed a key to it
+(BitLocker) would ask for its recovery key after a change. `notvm-efi.fd` is that firmware. A machine of
+[hardware revision](stealth.md#the-hardware-revision) 5 started with a file of that name gets `notvm-efi-5.fd` from the
+same folder instead, if it is there; any other `--firmware` file is used as it is. Releases keep shipping the last
+release's `notvm-efi.fd` (`scripts/release.sh`).
+
+`notvm-efi-5.fd` differs in what a guest sees:
+
+- an ACPI **BGRT** table. The splash picture it describes is a plain white ring, drawn by `NotvmLaptopDxe`; it needs a
+  screen, so a machine started without one has no BGRT;
+- an ACPI **FPDT** table. When the loader was loaded and started is recorded only for a boot through a `Boot####` entry,
+  not through the disk's fallback loader, and the reset's end is always 0. Linux reads it only if built with
+  `CONFIG_ACPI_FPDT` (Debian 13's arm64 kernel is not);
+- the boot menu's entry is called **Setup**, not `UiApp`. An `nvram` file that already has the entry keeps its name;
+- BGRT, FPDT, XSDT and RSDP carry the OEM ID of the other tables, which matters for the Dell and Surface profiles.
+
+The firmware file holds the path it was built at. Build one that is to be released from a folder that names nobody:
+`release.sh` stops otherwise.
 
 ## Boot Arch through it
 
