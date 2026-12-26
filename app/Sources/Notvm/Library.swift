@@ -156,6 +156,9 @@ final class Library {
     var stateRevision = 0
     var inputs: [UUID: Pipe] = [:]
     private var timer: Timer?
+    /// Whether the list is brought up to date every second. Not in the tests, which say themselves who answers: a test
+    /// held up for ten seconds would otherwise find its throwaway machine, which never ran, already swept away.
+    @ObservationIgnored var refreshesItself = !TestRun.isOne
     private var meter = Meter()
     /// Kept here, not in the view, so that a download goes on being shown when the page is left and come back to.
     @ObservationIgnored let downloads = Downloads()
@@ -248,7 +251,10 @@ final class Library {
             }
         }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                guard let self, self.refreshesItself else { return }
+                self.refresh()
+            }
         }
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
         RunLoop.main.add(timer, forMode: .common)
