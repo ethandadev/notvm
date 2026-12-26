@@ -35,7 +35,7 @@ guest (`sh x86-setup.sh plan box64`).
 Only signed apt packages are installed. If the guest's sources have no box64 (an older Debian, another distribution),
 the script stops and says so; it does not download box64 from GitHub instead. FEX is not packaged for Debian, and the
 PPA's packages are built against Ubuntu's libraries, so `--engine fex` refuses a guest that is not Ubuntu.
-`fex-emu-binfmt64` conflicts with `qemu-user-static`; where that is installed the set-up stops and leaves it.
+`fex-emu-binfmt64` conflicts with `qemu-user-static`; where that is installed the set-up stops and leaves it. A set-up of FEX that fails in apt takes the PPA and its key off again, so that the guest's own `apt-get update` still works.
 
 With both box64 and FEX set up, an x86_64 program started by its name runs under the one registered last. Name the one
 you want to be sure: `box64 ./program` or `FEX ./program`.

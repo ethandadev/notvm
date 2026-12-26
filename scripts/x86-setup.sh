@@ -164,6 +164,13 @@ apply_box64() {
   reload_binfmt
 }
 
+# $had says whether the PPA was there before this run.
+fex_failed() {
+  [ -z "$had" ] || die "$1"
+  $SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
+  die "$1; its PPA and signing key have been taken off the guest again"
+}
+
 apply_fex() {
   [ "$DISTRO" = ubuntu ] || die "FEX-Emu is packaged only for Ubuntu; this guest is $DISTRO (use box64)"
   [ -n "$CODENAME" ] || die "no VERSION_CODENAME in /etc/os-release"
@@ -176,14 +183,17 @@ apply_fex() {
   got=$(gpg --batch --with-colons --show-keys "$tmp/key.asc" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
   [ "$got" = "$FEX_PPA_FINGERPRINT" ] || die "the key server gave a key with fingerprint '$got', not $FEX_PPA_FINGERPRINT"
   gpg --batch --dearmor <"$tmp/key.asc" >"$tmp/key.gpg"
+  # A PPA that apt cannot use would fail every later apt-get update of the guest, so one added here comes off again.
+  had=
+  if [ -e "$FEX_SOURCES" ]; then had=yes; fi
   $SUDO install -d -m 0755 /etc/apt/keyrings
   $SUDO install -m 0644 "$tmp/key.gpg" "$FEX_KEYRING"
   echo "deb [signed-by=$FEX_KEYRING] https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu $CODENAME main" |
     $SUDO tee "$FEX_SOURCES" >/dev/null
-  $APT update
+  $APT update || fex_failed "apt-get update failed with FEX-Emu's PPA for $CODENAME"
   # The emulator's package registers nothing: that is fex-emu-binfmt64's part. It conflicts with qemu-user-static,
   # which is the person's to remove.
-  $APT install --no-remove "$(fex_package)" fex-emu-binfmt64
+  $APT install --no-remove "$(fex_package)" fex-emu-binfmt64 || fex_failed "FEX-Emu could not be installed"
   reload_binfmt
   if [ -n "$ROOTFS" ]; then
     command -v FEXRootFSFetcher >/dev/null 2>&1 || die "no FEXRootFSFetcher after installing $(fex_package)"
