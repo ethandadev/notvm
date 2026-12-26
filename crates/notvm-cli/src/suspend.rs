@@ -132,7 +132,9 @@ pub fn write_after(
     let partial = partial_of(disk);
     let written = (|| {
         stamp(disk)?.iter().for_each(|&v| header.u64(v));
-        let second = second_stamp(shape)?;
+        let second = second_stamp(shape).map_err(|e| {
+            io::Error::new(e.kind(), format!("the second disk, renamed, moved or unplugged since the start: {e}"))
+        })?;
         header.bool(second.is_some());
         second.unwrap_or_default().iter().for_each(|&v| header.u64(v));
         // Last, where `low_memory` looks for it.
@@ -371,6 +373,10 @@ mod tests {
         write(&disk, &shape, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
         assert_eq!(low_memory(&disk), Some(256));
         assert!(open(&disk, &shape).unwrap().is_some());
+        // Renamed under a running machine, which still has it open: saving fails, and says what it could not find.
+        let gone = Shape { second: Some(dir.join("renamed.img")), ..shape.clone() };
+        let why = write(&disk, &gone, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap_err();
+        assert!(why.contains("the second disk"), "{why}");
         // Moved, and on a drive that rounds its times.
         let moved = Shape { second: Some(dir.join("moved.img")), ..shape.clone() };
         fs::rename(&second, dir.join("moved.img")).unwrap();
