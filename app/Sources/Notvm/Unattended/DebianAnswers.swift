@@ -1,0 +1,138 @@
+import Foundation
+
+/// The account a system is to be installed with. The password is not kept: only its hash, made as this is.
+struct Account: Equatable, Sendable {
+    var fullName: String
+    var userName: String
+    let passwordHash: String
+
+    init(fullName: String, userName: String, password: String) {
+        // A new line in a name would be a line of its own in the answers, and a backslash joins two.
+        self.fullName = String(fullName.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.union(.newlines).contains($0) && $0 != "\\"
+        }.map(Character.init)).trimmingCharacters(in: .whitespaces)
+        self.userName = userName
+        passwordHash = PasswordHash.sha512(password)
+    }
+
+    /// Names the installed system has already, which it refuses for a person.
+    private static let taken: Set<String> = [
+        "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy", "backup",
+        "list", "irc", "nobody", "admin", "adm", "tty", "disk", "kmem", "dialout", "fax", "voice", "cdrom",
+        "floppy", "tape", "sudo", "audio", "dip", "operator", "src", "shadow", "utmp", "video", "sasl", "plugdev",
+        "staff", "users", "nogroup", "messagebus", "sshd", "avahi", "polkitd", "lightdm", "colord", "geoclue",
+    ]
+
+    /// Whether the installer takes `name` for a person: lower-case letters, digits, `-` and `_`, a letter first.
+    static func canBeUser(_ name: String) -> Bool {
+        name.wholeMatch(of: #/[a-z][a-z0-9_-]{0,31}/#) != nil && !taken.contains(name) && !name.hasPrefix("systemd-")
+    }
+
+    /// A user name made of a person's name, to start the field with.
+    static func userName(from fullName: String) -> String {
+        let plain = fullName.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        let first = plain.split(separator: " ").first.map(String.init) ?? ""
+        return String(first.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+            .drop { $0.isNumber }.prefix(32))
+    }
+}
+
+/// What the Debian installer is told, so that it asks nothing: the answers, and the menu of the boot loader that starts
+/// it with them.
+struct DebianAnswers: Sendable {
+    enum Desktop: String, CaseIterable, Sendable {
+        case xfce, gnome
+
+        var title: String { self == .xfce ? "Xfce" : "GNOME" }
+        var task: String { "\(rawValue)-desktop" }
+    }
+
+    /// A keyboard of the Mac and what the installer calls it.
+    enum Keyboard: String, CaseIterable, Sendable {
+        case us, gb, de, fr, es, jp
+
+        /// The one most likely in use where the Mac is.
+        static func of(region: String?) -> Keyboard { region.flatMap { Keyboard(rawValue: $0.lowercased()) } ?? .us }
+    }
+
+    var account: Account
+    var desktop: Desktop
+    var keyboard: Keyboard = .us
+    var timeZone = TimeZone.current.identifier
+
+    /// The disk the machine was made with. The installer is given no other to erase.
+    static let disk = "/dev/nvme0n1"
+    /// The label of the drive the answers are on.
+    static let label = "NOTVM"
+    /// What the installer writes into the last sector of that drive once it is done, and at which sector.
+    static let done = "NOTVM-INSTALLED"
+    static let doneSector = AnswerDrive.size / 512 - 1
+
+    var preseed: String {
+        // Last of all, say on the drive that the end was reached. The drive is found by its label.
+        let finished = "for d in $(list-devices disk; list-devices usb-partition); do "
+            + "[ \"$(block-attr --label $d 2>/dev/null)\" = \(Self.label) ] "
+            + "&& printf \(Self.done) | dd of=$d bs=512 seek=\(Self.doneSector) conv=notrunc; done; true"
+        let answers: [(owner: String, question: String, kind: String, value: String)] = [
+            ("d-i", "debian-installer/locale", "string", "en_US.UTF-8"),
+            ("d-i", "keyboard-configuration/xkb-keymap", "select", keyboard.rawValue),
+            ("d-i", "netcfg/choose_interface", "select", "auto"),
+            ("d-i", "netcfg/get_hostname", "string", "debian"),
+            ("d-i", "netcfg/get_domain", "string", ""),
+            ("d-i", "netcfg/hostname", "string", "debian"),
+            ("d-i", "mirror/country", "string", "manual"),
+            ("d-i", "mirror/http/hostname", "string", "deb.debian.org"),
+            ("d-i", "mirror/http/directory", "string", "/debian"),
+            ("d-i", "mirror/http/proxy", "string", ""),
+            ("d-i", "passwd/root-login", "boolean", "false"),
+            ("d-i", "passwd/user-fullname", "string", account.fullName),
+            ("d-i", "passwd/username", "string", account.userName),
+            ("d-i", "passwd/user-password-crypted", "password", account.passwordHash),
+            ("d-i", "clock-setup/utc", "boolean", "true"),
+            ("d-i", "time/zone", "string", timeZone),
+            ("d-i", "clock-setup/ntp", "boolean", "true"),
+            // The new disk, whole. Nothing here says yes to taking apart what another system left, so a disk that had
+            // something on it would stop at a question.
+            ("d-i", "partman-auto/disk", "string", Self.disk),
+            ("d-i", "partman-auto/method", "string", "regular"),
+            ("d-i", "partman-auto/choose_recipe", "select", "atomic"),
+            ("d-i", "partman-partitioning/confirm_write_new_label", "boolean", "true"),
+            ("d-i", "partman/choose_partition", "select", "finish"),
+            ("d-i", "partman/confirm", "boolean", "true"),
+            ("d-i", "partman/confirm_nooverwrite", "boolean", "true"),
+            ("d-i", "apt-setup/cdrom/set-first", "boolean", "false"),
+            ("tasksel", "tasksel/first", "multiselect", "standard, desktop, \(desktop.task)"),
+            ("popularity-contest", "popularity-contest/participate", "boolean", "false"),
+            ("d-i", "grub-installer/only_debian", "boolean", "true"),
+            ("d-i", "grub-installer/bootdev", "string", Self.disk),
+            ("d-i", "finish-install/reboot_in_progress", "note", ""),
+            // Off rather than round again, so that the app can take the installer and the answers out first.
+            ("d-i", "debian-installer/exit/poweroff", "boolean", "true"),
+            ("d-i", "preseed/late_command", "string", finished),
+        ]
+        return answers.map { "\($0.owner) \($0.question) \($0.kind) \($0.value)\n" }.joined()
+    }
+
+    /// The boot loader's menu, which has none: it starts the installer of the image with the identifier `media` (the
+    /// name of the file in its `.disk/id`), with the answers put beside the installer's own files.
+    static func menu(media: String) -> String {
+        """
+        set timeout=0
+        search --no-floppy --file --set=media /.disk/id/\(media)
+        linux ($media)/install.a64/vmlinuz auto=true priority=critical --- quiet
+        initrd ($media)/install.a64/gtk/initrd.gz newc:preseed.cfg:($root)/preseed.cfg
+        boot
+
+        """
+    }
+
+    /// The drive: the image's own signed boot loader, which looks for its menu here, the menu and the answers.
+    func drive(media: String, shim: Data, grub: Data) -> Data {
+        AnswerDrive.image(label: Self.label, files: [
+            ("EFI/boot/bootaa64.efi", shim),
+            ("EFI/boot/grubaa64.efi", grub),
+            ("EFI/debian/grub.cfg", Data(Self.menu(media: media).utf8)),
+            ("preseed.cfg", Data(preseed.utf8)),
+        ])
+    }
+}

@@ -38,4 +38,42 @@ struct UnattendedTests {
         check.waitUntilExit()
         #expect(check.terminationStatus == 0)
     }
+
+    @Test func theAnswersHoldTheHashAndNeverThePassword() {
+        let account = Account(fullName: "Ann\nd-i evil string 1 \\", userName: "ann", password: "correct horse")
+        let answers = DebianAnswers(account: account, desktop: .gnome, keyboard: .de, timeZone: "Europe/Berlin")
+        #expect(account.passwordHash.hasPrefix("$6$"))
+        #expect(answers.preseed.contains("passwd/user-password-crypted password \(account.passwordHash)\n"))
+        #expect(!answers.preseed.contains("correct horse"))
+        #expect(answers.preseed.contains("xkb-keymap select de\n"))
+        #expect(answers.preseed.contains("standard, desktop, gnome-desktop\n"))
+        // A name cannot add a line of its own.
+        #expect(!answers.preseed.contains("\nd-i evil"))
+        let drive = answers.drive(media: "abc", shim: Data([1]), grub: Data([2]))
+        #expect(drive.range(of: Data("correct horse".utf8)) == nil)
+    }
+
+    /// Only the disk the machine was made with is ever named, and nothing agrees to taking a system apart.
+    @Test func theInstallerIsGivenOneDisk() {
+        let answers = DebianAnswers(account: Account(fullName: "A", userName: "a", password: "p"), desktop: .xfce)
+        #expect(answers.preseed.contains("partman-auto/disk string /dev/nvme0n1\n"))
+        #expect(!answers.preseed.contains("device_remove"))
+        #expect(answers.preseed.contains("exit/poweroff boolean true\n"))
+        #expect(DebianAnswers.menu(media: "abc").contains("search --no-floppy --file --set=media /.disk/id/abc\n"))
+    }
+
+    @Test func userNames() {
+        for good in ["ann", "a1-b_c"] { #expect(Account.canBeUser(good)) }
+        for bad in ["", "Ann", "1a", "root", "admin", "a b", "systemd-x", String(repeating: "a", count: 33)] {
+            #expect(!Account.canBeUser(bad))
+        }
+        #expect(Account.userName(from: "Zoë van Dam") == "zoe")
+        #expect(Account.userName(from: "") == "")
+    }
+
+    @Test func theKeyboardFollowsTheRegion() {
+        #expect(DebianAnswers.Keyboard.of(region: "DE") == .de)
+        #expect(DebianAnswers.Keyboard.of(region: "BR") == .us)
+        #expect(DebianAnswers.Keyboard.of(region: nil) == .us)
+    }
 }
