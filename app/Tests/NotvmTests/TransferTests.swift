@@ -399,6 +399,19 @@ private final class TwoMacs {
         _ = try await macs.send(shutDown: false, asked: { asked += 1 })
         #expect(asked == 2)
         #expect(try macs.copy() == nil)
+        // A card or more processors chosen on the setup screen, which the other Mac does not keep.
+        macs.from.library.machines[0].cpus = 2
+        for choice in ["nic = \"virtio\"", "nic = \"usb\"", "cpus = 100"] {
+            try Data("\(choice)\n".utf8).write(to: URL(fileURLWithPath: macs.machine.disk + ".setup"))
+            _ = try await macs.send(shutDown: false, asked: { asked += 1 })
+        }
+        #expect(asked == 5)
+        #expect(try macs.copy() == nil)
+        // What it keeps as it is does not hold the state back.
+        try Data("nic = \"none\"\ncpus = 2\n".utf8).write(to: URL(fileURLWithPath: macs.machine.disk + ".setup"))
+        _ = try await macs.send(shutDown: false, asked: { asked += 1 })
+        #expect(asked == 5)
+        #expect(FileManager.default.fileExists(atPath: try #require(try macs.copy()).disk + ".suspend"))
     }
 
     /// A receiver that does not know the code and says whatever it likes gets nothing of the machine.

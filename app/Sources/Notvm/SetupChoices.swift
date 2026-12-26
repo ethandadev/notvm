@@ -12,6 +12,25 @@ enum SetupChoices {
                        memoryMB: max(Machine.mostMemoryGB, 2) * 1024)
     }
 
+    /// Whether a Mac with this many processors and this much memory keeps all that the file at `url` sets. What an
+    /// import drops or cuts gives the machine other hardware there.
+    static func keptWhole(at url: URL, cores: Int, memoryMB: Int) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        guard Library.isPlainFile(url), let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let parts = line.prefix { $0 != "#" }.split(separator: "=", maxSplits: 1)
+                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\" \t")) }
+            guard parts.count == 2 else { continue }
+            switch parts[0] {
+            case "nic" where parts[1] != "none": return false
+            case "cpus" where Int(parts[1]).map({ $0 > cores }) != false: return false
+            case "mem" where Int(parts[1]).map({ $0 > memoryMB }) != false: return false
+            default: break
+            }
+        }
+        return true
+    }
+
     /// Every line written again from what was understood of it, with processors and memory cut to what this Mac has.
     /// One line that is not understood and nothing is kept, which is what notvm does with such a file too.
     static func cleaned(_ text: String, cores: Int, memoryMB: Int) -> String? {
