@@ -825,7 +825,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 `notvm ctl <disk> mute on` silences a running machine on the Mac, and `mute off` lets it be heard again. The guest is
 not told and goes on playing, the sound fades over 10 ms so that nothing clicks, and a recording with `--sound` keeps
 it. About 50 ms already on its way out is still heard. `notvm ctl <disk> status` says `muted yes` or `muted no` on a
-second line. It is not saved: a machine carried on from a suspend or made by a fork starts unmuted.
+second line. A restart inside the guest keeps it. It is not saved: a machine carried on from a suspend or made by a
+fork starts unmuted.
 
 ## Recording the screen
 

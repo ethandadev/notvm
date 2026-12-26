@@ -6,9 +6,9 @@
 //! hands it to the card at the speed of the stream, silence where there is none. The input is only opened while the
 //! guest records, so the Mac's microphone indicator means what it says.
 use super::{Command, Format, State};
+use notvm_core::sound::muted;
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -240,20 +240,8 @@ fn run_output(ring: Arc<Ring>, commands: Receiver<Command>) {
     close(&mut output);
 }
 
-/// Whether the Mac is to stay silent. One machine to a process, so one flag.
-static MUTED: AtomicBool = AtomicBool::new(false);
-
 /// How long muting and unmuting take, in milliseconds: a step in the samples would click.
 const FADE: u32 = 10;
-
-/// Silence the Mac, or let it be heard again. The guest is not told, and a recording keeps the sound.
-pub fn set_muted(muted: bool) {
-    MUTED.store(muted, Ordering::Relaxed);
-}
-
-pub fn muted() -> bool {
-    MUTED.load(Ordering::Relaxed)
-}
 
 /// How loud the Mac is to be: all or nothing.
 fn loudness() -> f32 {

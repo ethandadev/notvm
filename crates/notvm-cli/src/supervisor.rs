@@ -10,7 +10,7 @@
 
 use crate::broker::Broker;
 use crate::password;
-use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE};
+use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE, RESET_MUTED};
 use notvm_devices::crypto::Secret;
 use notvm_devices::encrypted::{self, DataKey, UNLOCKED};
 use std::fs::File;
@@ -26,6 +26,16 @@ const VMM_ENV: &str = "NOTVM_VMM";
 /// Set for a child that follows a reset: "debug" or "normal", as the log of the one before it was when it ended. It
 /// counts over how notvm was started, since the log can be switched while a machine runs.
 const DEBUG_ENV: &str = "NOTVM_DEBUG_CARRIED";
+
+/// Set for a child that follows a reset of a muted machine.
+const MUTED_ENV: &str = "NOTVM_MUTED_CARRIED";
+
+/// What a run of the VMM hands on to the one after a reset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Carried {
+    debug: bool,
+    muted: bool,
+}
 
 /// Set for the child to the descriptor of the disk it runs on.
 const DISK_ENV: &str = "NOTVM_DISK_FD";
@@ -118,6 +128,7 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
         if let Ok(level) = std::env::var(DEBUG_ENV) {
             notvm_core::log::set_debug(level == "debug");
         }
+        notvm_core::sound::set_muted(std::env::var_os(MUTED_ENV).is_some());
         return;
     }
     let held = disk.map(|disk| {
@@ -143,7 +154,8 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
             std::process::exit(1);
         })
     });
-    let code = supervise(|debug| {
+    let code = supervise(|carried| {
+        let debug = carried.map(|c| c.debug);
         // The supervisor's own lines follow the switch too.
         if let Some(on) = debug {
             notvm_core::log::set_debug(on);
@@ -156,6 +168,10 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
             match debug {
                 Some(on) => child.env(DEBUG_ENV, if on { "debug" } else { "normal" }),
                 None => child.env_remove(DEBUG_ENV),
+            };
+            match carried {
+                Some(Carried { muted: true, .. }) => child.env(MUTED_ENV, "1"),
+                _ => child.env_remove(MUTED_ENV),
             };
             if let Some(disk) = &held {
                 child.env(DISK_ENV, disk.as_raw_fd().to_string());
@@ -189,15 +205,18 @@ pub fn enter(disk: Option<&Path>, disposable: bool, password: Option<&password::
     std::process::exit(code);
 }
 
-/// Run `vmm` again for as long as it reports a guest reset, telling each run after one whether the debug log was on.
-fn supervise(mut vmm: impl FnMut(Option<bool>) -> i32) -> i32 {
-    let mut debug = None;
+/// Run `vmm` again for as long as it reports a guest reset, telling each run after one what the run before it was
+/// like when it ended.
+fn supervise(mut vmm: impl FnMut(Option<Carried>) -> i32) -> i32 {
+    let mut carried = None;
     loop {
-        debug = Some(match vmm(debug) {
-            RESET_EXIT_CODE => false,
-            RESET_DEBUG_EXIT_CODE => true,
-            code => return code,
-        });
+        let code = vmm(carried);
+        let more = code - RESET_EXIT_CODE;
+        let (debug, muted) = (RESET_DEBUG_EXIT_CODE - RESET_EXIT_CODE, RESET_MUTED);
+        if !(0..=debug + muted).contains(&more) {
+            return code;
+        }
+        carried = Some(Carried { debug: more & debug != 0, muted: more & muted != 0 });
         // Give the kernel a moment to finish releasing the previous VM.
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -230,13 +249,26 @@ mod tests {
     fn the_debug_log_stays_as_it_was_through_a_reset() {
         let mut codes = [RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE, RESET_DEBUG_EXIT_CODE, 0].into_iter();
         let mut told = Vec::new();
-        let code = supervise(|debug| {
-            told.push(debug);
+        let code = supervise(|carried| {
+            told.push(carried.map(|c| c.debug));
             codes.next().unwrap()
         });
         assert_eq!(code, 0);
         // The first run goes by how notvm was started.
         assert_eq!(told, [None, Some(true), Some(false), Some(true)]);
+    }
+
+    #[test]
+    fn a_muted_machine_stays_muted_through_a_reset() {
+        let mut codes =
+            [RESET_EXIT_CODE + RESET_MUTED, RESET_DEBUG_EXIT_CODE + RESET_MUTED, RESET_EXIT_CODE, 0].into_iter();
+        let mut told = Vec::new();
+        let code = supervise(|carried| {
+            told.push(carried.map(|c| (c.debug, c.muted)));
+            codes.next().unwrap()
+        });
+        assert_eq!(code, 0);
+        assert_eq!(told, [None, Some((false, true)), Some((true, true)), Some((false, false))]);
     }
 
     #[test]

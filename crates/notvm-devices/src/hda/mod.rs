@@ -6,8 +6,8 @@ mod coreaudio;
 
 use crate::pci::{PciConfig, PciFunction};
 use codec::Codec;
-pub use coreaudio::{muted, set_muted};
 use notvm_core::mem::GuestRam;
+pub use notvm_core::sound::{muted, set_muted};
 use notvm_core::state::{damaged, Reader, Writer};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};

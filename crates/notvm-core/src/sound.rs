@@ -11,6 +11,17 @@ pub type Listener = Box<dyn FnMut(&[u8], u32, u32) + Send>;
 static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
 static LISTENING: AtomicBool = AtomicBool::new(false);
 static CARD: AtomicBool = AtomicBool::new(false);
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// Silence the Mac, or let it be heard again. The guest is not told, and a listener keeps the sound. One machine to a
+/// process, so one flag.
+pub fn set_muted(muted: bool) {
+    MUTED.store(muted, Ordering::Relaxed);
+}
+
+pub fn muted() -> bool {
+    MUTED.load(Ordering::Relaxed)
+}
 
 /// The machine has a sound card.
 pub fn card_present() {

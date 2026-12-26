@@ -42,6 +42,15 @@ pub const RESET_EXIT_CODE: i32 = 64;
 /// The same from a process whose debug log is on, so that the next one has it on too.
 pub const RESET_DEBUG_EXIT_CODE: i32 = 65;
 
+/// Added to either of the two when the Mac's sound is muted, so that the next process stays silent.
+pub const RESET_MUTED: i32 = 2;
+
+/// The status for a process to end with when the machine is to be started again.
+pub fn reset_exit_code() -> i32 {
+    let code = if crate::log::enabled() { RESET_DEBUG_EXIT_CODE } else { RESET_EXIT_CODE };
+    code + if crate::sound::muted() { RESET_MUTED } else { 0 }
+}
+
 /// How a processor's thread is told to begin.
 enum Start {
     /// As PSCI's CPU_ON does: at an address, with one argument.
@@ -731,8 +740,7 @@ impl Machine {
                 self.print_stats();
                 self.end();
                 // Either way the process ends; the exit code tells the supervisor whether to start a new VM.
-                let reset = if crate::log::enabled() { RESET_DEBUG_EXIT_CODE } else { RESET_EXIT_CODE };
-                std::process::exit(if func == PSCI_SYSTEM_RESET { reset } else { 0 });
+                std::process::exit(if func == PSCI_SYSTEM_RESET { reset_exit_code() } else { 0 });
             }
             _ => {
                 crate::debug_limited!(10, "psci", "a call notvm does not have: {func:#x}");
