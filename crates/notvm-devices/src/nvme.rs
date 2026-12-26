@@ -6,10 +6,12 @@ use crate::image::{self, Image};
 use crate::irqline::Line;
 use crate::msix::{self, Msix};
 use crate::pci::{PciConfig, PciFunction};
+use notvm_core::bus;
 use notvm_core::cores::{Follow, Role};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -104,7 +106,8 @@ fn health_log(serial: &str, now: u64) -> Vec<u8> {
     page
 }
 
-/// A command taken from an I/O queue, to be carried out by one of the threads and answered.
+/// A command taken from an I/O queue, to be carried out and answered: by one of the threads, or by the processor that
+/// rang the doorbell once it has let the controller go.
 struct Job {
     /// Counts the commands taken, so that a flush can tell which were taken before it.
     seq: u64,
@@ -114,6 +117,13 @@ struct Job {
     /// How far the submission queue had been read once this command was out of it.
     sq_head: u32,
     cmd: [u8; 64],
+    /// The processor does it.
+    here: bool,
+}
+
+thread_local! {
+    /// Room for the data of a command carried out by a processor.
+    static SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What goes into one completion queue entry.
@@ -189,6 +199,8 @@ struct Work {
     /// The commands taken and not yet answered, by number: those waiting and those being carried out. Each says
     /// whether it is a flush.
     open: BTreeMap<u64, bool>,
+    /// How many of those processors are carrying out.
+    here: usize,
     next: u64,
     threads: usize,
     closed: bool,
@@ -224,7 +236,7 @@ impl Shared {
         job.seq = work.next;
         work.next += 1;
         // A thread for each command taken, up to the most. One that has just answered counts as free.
-        if work.open.len() >= work.threads && work.threads < IO_THREADS {
+        if work.open.len() - work.here >= work.threads && work.threads < IO_THREADS {
             let me = self.clone();
             if std::thread::Builder::new().name("nvme-io".into()).spawn(move || me.thread()).is_ok() {
                 work.threads += 1;
@@ -239,13 +251,27 @@ impl Shared {
         Ok(())
     }
 
-    /// Whether this command is small enough, and the disk quick enough, to be carried out here and now. Nothing may be
-    /// under way, so that this cannot overtake what the guest sent before it.
-    fn inline(&self, cmd: &[u8; 64]) -> bool {
+    /// Take this command for the processor that rang the doorbell, if it is small enough, and the disk quick enough, to
+    /// be carried out here and now. No thread may have one under way, so that this cannot overtake what the guest sent
+    /// before it; what other processors are doing the same way is as short as this. Like any other, the command counts
+    /// as under way until it is answered.
+    fn take_here(&self, job: &mut Job) -> bool {
+        let cmd = &job.cmd;
         let small = matches!(cmd[0], 0x01 | 0x02)
             && Nvme::dw(cmd, 12) & FUA == 0
             && ((Nvme::dw(cmd, 12) & 0xffff) as u64 + 1) * LBA <= INLINE_BYTES;
-        small && self.recent.load(Ordering::Relaxed) <= INLINE_NS && self.work.lock().unwrap().open.is_empty()
+        if !small || self.recent.load(Ordering::Relaxed) > INLINE_NS {
+            return false;
+        }
+        let mut work = self.work.lock().unwrap();
+        if work.open.len() > work.here {
+            return false;
+        }
+        (job.seq, job.here) = (work.next, true);
+        work.next += 1;
+        work.here += 1;
+        work.open.insert(job.seq, false);
+        true
     }
 
     /// Wait until every command taken so far has been answered.
@@ -300,7 +326,11 @@ impl Shared {
             comp.complete(&self.ram, &answer);
             comp.update_irq();
         }
-        self.work.lock().unwrap().open.remove(&job.seq);
+        {
+            let mut work = self.work.lock().unwrap();
+            work.open.remove(&job.seq);
+            work.here -= usize::from(job.here);
+        }
         self.answered.notify_all();
     }
 
@@ -519,8 +549,6 @@ pub struct Nvme {
     asq: u64,
     acq: u64,
     sqs: [Sq; MAX_QUEUES],
-    /// Room for the data of a command carried out by the processor.
-    scratch: Vec<u8>,
     /// The hardware revision shown (`notvm_core::hardware`).
     hardware: u32,
 }
@@ -612,7 +640,6 @@ impl Nvme {
             asq: 0,
             acq: 0,
             sqs: [Sq::default(); MAX_QUEUES],
-            scratch: Vec::new(),
             hardware: notvm_core::hardware::V0_9,
         })
     }
@@ -675,14 +702,18 @@ impl Nvme {
                 continue;
             }
             let (cqid, sq_head) = (sq.cqid as usize, self.sqs[sqid].head);
-            // The last of what the doorbell announced, and an easy one: it is done here.
-            if self.sqs[sqid].head == self.sqs[sqid].tail && self.shared.inline(&cmd) {
-                let (sct, sc, dw0) = self.shared.execute(&cmd, &mut self.scratch);
-                let answer = Answer { cqid, sqid, sq_head, cid, dw0, sct, sc };
-                self.shared.comp.lock().unwrap().complete(&self.shared.ram, &answer);
+            let mut job = Job { seq: 0, sqid, cqid, sq_head, cmd, here: false };
+            // The last of what the doorbell announced, and an easy one: this processor does it, but only once it has
+            // let go of the lock all PCI devices share, so that the others can ring their own doorbells meanwhile.
+            if self.sqs[sqid].head == self.sqs[sqid].tail && self.shared.take_here(&mut job) {
+                let shared = self.shared.clone();
+                let work = Box::new(move || SCRATCH.with_borrow_mut(|buffer| shared.carry_out(job, buffer)));
+                if let Err(work) = bus::afterwards(work) {
+                    work();
+                }
                 continue;
             }
-            if let Err(job) = self.shared.submit(Job { seq: 0, sqid, cqid, sq_head, cmd }) {
+            if let Err(job) = self.shared.submit(job) {
                 // Not a thread to be had: it is done here.
                 self.shared.carry_out(job, &mut Vec::new());
             }
@@ -1853,24 +1884,32 @@ mod tests {
     #[test]
     fn a_command_is_done_on_the_spot_only_if_it_is_small_and_the_disk_quick_and_nothing_is_ahead_of_it() {
         let rig = Rig::new();
-        let command = |op: u8, blocks: u32, flags: u32| {
+        let shared = &rig.n.shared;
+        let here = |op: u8, blocks: u32, flags: u32| {
             let mut cmd = [0u8; 64];
             cmd[0] = op;
             cmd[48..52].copy_from_slice(&((blocks - 1) | flags).to_le_bytes());
-            cmd
+            let mut job = Job { seq: 0, sqid: 1, cqid: 1, sq_head: 0, cmd, here: false };
+            let taken = shared.take_here(&mut job);
+            let mut work = shared.work.lock().unwrap();
+            assert_eq!((job.here, work.here), (taken, usize::from(taken)));
+            if taken {
+                assert_eq!(work.open.remove(&job.seq), Some(false), "under way, for a flush or a reset to wait for");
+                work.here = 0;
+            }
+            taken
         };
-        let shared = &rig.n.shared;
-        assert!(shared.inline(&command(0x02, 8, 0)));
-        assert!(shared.inline(&command(0x01, 32, 0)));
-        assert!(!shared.inline(&command(0x02, 33, 0)), "too large");
-        assert!(!shared.inline(&command(0x01, 8, FUA)), "waits for the drive");
-        assert!(!shared.inline(&command(0x00, 1, 0)), "a flush");
-        assert!(!shared.inline(&command(0x09, 1, 0)));
+        assert!(here(0x02, 8, 0));
+        assert!(here(0x01, 32, 0));
+        assert!(!here(0x02, 33, 0), "too large");
+        assert!(!here(0x01, 8, FUA), "waits for the drive");
+        assert!(!here(0x00, 1, 0), "a flush");
+        assert!(!here(0x09, 1, 0));
         shared.recent.store(INLINE_NS + 1, Ordering::Relaxed);
-        assert!(!shared.inline(&command(0x02, 8, 0)), "the disk has been slow");
+        assert!(!here(0x02, 8, 0), "the disk has been slow");
         shared.recent.store(0, Ordering::Relaxed);
-        shared.work.lock().unwrap().open.insert(0, false);
-        assert!(!shared.inline(&command(0x02, 8, 0)), "something is ahead of it");
+        shared.work.lock().unwrap().open.insert(1 << 40, false);
+        assert!(!here(0x02, 8, 0), "a thread has something that is ahead of it");
         shared.work.lock().unwrap().open.clear();
     }
 
