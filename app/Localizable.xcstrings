@@ -442,6 +442,9 @@
     "A machine that hides that it is virtual has no game controller." : {
 
     },
+    "A machine that hides that it is virtual has no light sensor." : {
+
+    },
     "A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
 
     },
@@ -1504,6 +1507,9 @@
     "Extras" : {
 
     },
+    "Fan noise" : {
+
+    },
     "Fedora Server" : {
 
     },
@@ -1737,6 +1743,9 @@
 
     },
     "Hardware profile" : {
+
+    },
+    "Hear a laptop’s fan on this Mac when the machine works hard." : {
 
     },
     "Hear the machine again" : {
@@ -2117,6 +2126,9 @@
 
     },
     "Letters, digits, dots, dashes and underscores. Spaces become dashes." : {
+
+    },
+    "Light sensor" : {
 
     },
     "Links" : {
@@ -2640,6 +2652,9 @@
 
     },
     "Only a running Linux or Windows machine can be forked." : {
+
+    },
+    "Only machines made with notvm 1.4 or later can have it." : {
 
     },
     "Only other machines (private)" : {
@@ -4240,6 +4255,9 @@
 
     },
     "The machine needs an SSH server, sign-in with a key and sudo without a password. box64 is in Debian 13 and recent Ubuntu; FEX-Emu is for Ubuntu only." : {
+
+    },
+    "The machine sees how bright it is around this Mac, for its automatic brightness." : {
 
     },
     "The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac’s own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself." : {

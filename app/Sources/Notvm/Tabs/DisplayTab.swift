@@ -2,6 +2,20 @@ import SwiftUI
 
 /// The Display part of a machine's page.
 extension MachineView {
+    private var lightSensor: some View {
+        Toggle(isOn: flag(\.lightSensor)) {
+            Text("Light sensor")
+            if machine.hidden {
+                Text("A machine that hides that it is virtual has no light sensor.")
+            } else if !machine.hasHardwareForLightSensor {
+                Text("Only machines made with notvm 1.4 or later can have it.")
+            } else {
+                Text("The machine sees how bright it is around this Mac, for its automatic brightness.")
+            }
+        }
+        .disabled(!machine.canHaveLightSensor || !machine.hasHardwareForLightSensor)
+    }
+
     @ViewBuilder var displayTab: some View {
                 Section("Display and sound") {
                     Group {
@@ -20,6 +34,13 @@ extension MachineView {
                         }
                     }
                     .disabled(frozen)
+                    if machine.system != .macos {
+                        Toggle(isOn: flag(\.fanNoise)) {
+                            Text("Fan noise")
+                            Text("Hear a laptop’s fan on this Mac when the machine works hard.")
+                        }
+                        if HostLight.readable { lightSensor.disabled(frozen) }
+                    }
                     Toggle("Start in full screen", isOn: flag(\.fullScreen))
                     Toggle("Setup screen at start (F2 or Delete)", isOn: Binding(
                         get: { machine.setupScreen != false },
