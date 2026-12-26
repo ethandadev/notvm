@@ -120,7 +120,12 @@ fn an_unmasked_zero_divide_changes_nothing_and_faults_at_the_next_instruction() 
     assert_eq!(m.cpu.x87.opcode, 0x6f9);
     assert_eq!(m.run(FWAIT), Err(Stop::Fault(Fault::Mf)));
     assert_eq!(m.run(FADDP), Err(Stop::Fault(Fault::Mf)));
-    // The "no wait" instructions go on.
+    // FNOP waits, whatever its name says.
+    assert_eq!(m.run(&[0xd9, 0xd0]), Err(Stop::Fault(Fault::Mf)));
+    // The "no wait" instructions go on, the 8087's and 287's among them.
+    for modrm in [0xe0, 0xe1, 0xe4] {
+        m.ok(&[0xdb, modrm]);
+    }
     m.ok(&[0xdf, 0xe0]);
     assert_eq!(m.cpu.gpr[0] as u16 & (ZE | ES), ZE | ES);
     m.ok(&[0xdb, 0xe2]);

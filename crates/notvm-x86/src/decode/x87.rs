@@ -116,8 +116,10 @@ pub enum X87Op {
     },
     Push(Constant),
     Apply(Function),
-    /// FNOP, and the 8087's and 287's FNENI, FNDISI and FNSETPM.
+    /// FNOP, which waits despite its name.
     Nop,
+    /// The 8087's and 287's FNENI, FNDISI and FNSETPM, which do nothing now.
+    Ignored,
     DecrementTop,
     IncrementTop,
     Initialize,
@@ -175,7 +177,7 @@ impl X87Op {
         use X87Op::*;
         !matches!(
             self,
-            Nop | Initialize | ClearExceptions | StoreControl | StoreStatus { .. } | StoreEnvironment | Save
+            Ignored | Initialize | ClearExceptions | StoreControl | StoreStatus { .. } | StoreEnvironment | Save
         )
     }
 
@@ -184,7 +186,8 @@ impl X87Op {
         use X87Op::*;
         matches!(
             self,
-            Nop | Initialize
+            Nop | Ignored
+                | Initialize
                 | ClearExceptions
                 | LoadControl
                 | StoreControl
@@ -300,7 +303,7 @@ pub fn x87(fop: u16) -> Option<X87Op> {
         (2, _) if modrm == 0xe9 => Compare { with: Place::St(1), quiet: true, pops: 2 },
         (3, 0..=3) => moves(true),
         (3, 4) => match i {
-            0 | 1 | 4 => Nop,
+            0 | 1 | 4 => Ignored,
             2 => ClearExceptions,
             3 => Initialize,
             _ => return None,

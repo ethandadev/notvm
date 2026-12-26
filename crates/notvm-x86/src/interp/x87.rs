@@ -604,7 +604,7 @@ impl Step<'_> {
                 unit.push(v);
             }
             Apply(function) => unit.apply(function),
-            Nop => {}
+            Nop | Ignored => {}
             DecrementTop | IncrementTop => {
                 unit.x.set_top(unit.x.top() + if op == DecrementTop { 7 } else { 1 });
                 unit.x.condition(C1, 0);
