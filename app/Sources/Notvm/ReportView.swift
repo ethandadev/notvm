@@ -116,6 +116,8 @@ struct ReportView: View {
                 .controlSize(.large)
                 .padding(12)
                 .background(Color(nsColor: .windowBackgroundColor))
+                // Only ever in a picture, where real glass draws nothing and takes the rest of the picture with it.
+                .environment(\.stillFrame, true)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
