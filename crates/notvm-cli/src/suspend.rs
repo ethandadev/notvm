@@ -3,12 +3,17 @@
 //! It holds the whole of the guest's memory, secrets included, so only the user may read it. It is used once: the
 //! guest runs on from it and changes its disk, after which going back to the same memory would corrupt the disk's
 //! filesystem.
+//!
+//! Beside an encrypted disk all but the file's first 12 bytes is sealed (see [`notvm_devices::sealed`]), and it
+//! names what the UEFI variables and the TPM held, so that others are not put beside the memory.
 
+use notvm_core::boot::NVRAM_SIZE;
 use notvm_core::bus::Bus;
 use notvm_core::cpus::Processors;
 use notvm_core::hardware::{V1_1, V1_2};
 use notvm_core::ramfile;
 use notvm_core::state::{Reader, Writer};
+use notvm_devices::sealed::{self, Purpose, Sealer};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -26,6 +31,9 @@ const WITH_HARDWARE_1_2: u32 = 6;
 /// display adapter's state has each. No release that reads it lacks [`V1_2`]; hardware newer than that needs another
 /// number here too. A machine with one monitor is written as before.
 const WITH_MONITORS: u32 = 7;
+/// Sealed: what an encrypted disk's machine writes, and all it reads. A number no release without sealing knows,
+/// whatever the hardware, and its header always says how many monitors there are.
+const SEALED: u32 = 8;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
@@ -86,7 +94,7 @@ fn second_stamp(shape: &Shape) -> io::Result<Option<[u64; 2]>> {
     shape.second.as_deref().map(|disk| stamp(disk).map(|[length, seconds, _]| [length, seconds])).transpose()
 }
 
-fn part(out: &mut impl Write, data: &[u8]) -> io::Result<()> {
+fn part(out: &mut (impl Write + ?Sized), data: &[u8]) -> io::Result<()> {
     out.write_all(&(data.len() as u64).to_le_bytes())?;
     out.write_all(data)
 }
@@ -107,6 +115,28 @@ fn read_part(input: &mut impl Read) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// What the variables and the TPM beside `disk` hold, told apart from anything else by the disk's key. Nothing is
+/// all zeros.
+fn beside_digests(disk: &Path, key: &Sealer) -> io::Result<[[u8; 32]; 2]> {
+    let digest = |ending: &str| -> io::Result<[u8; 32]> {
+        let mut name = disk.as_os_str().to_owned();
+        name.push(ending);
+        let path = PathBuf::from(name);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok([0; 32]),
+            Err(e) => return Err(e),
+        };
+        // What is inside, not how it was sealed this time. One that does not open is taken as it lies.
+        let inside = match ending {
+            ".nvram" => sealed::load_flash(&File::open(&path)?, key, NVRAM_SIZE as usize).map(|(image, _)| image),
+            _ => key.open(Purpose::Tpm, &bytes),
+        };
+        Ok(key.digest(&inside.unwrap_or(bytes)))
+    };
+    Ok([digest(".nvram")?, digest(".tpm")?])
+}
+
 /// Write a held, frozen machine to the file of `disk`. The file appears whole or not at all.
 /// `hardware` is the revision the machine is shown.
 pub fn write(
@@ -123,6 +153,19 @@ pub fn write(
 /// The same, with `prepare` run once the devices have written out what they held and before `disk` is looked at: a
 /// fork copies the running machine's files to `disk` then.
 pub fn write_after(
+    disk: &Path,
+    shape: &Shape,
+    hardware: u32,
+    processors: &Processors,
+    bus: &Bus,
+    memories: &[&[u8]],
+    prepare: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    write_with(sealed::current(), disk, shape, hardware, processors, bus, memories, prepare)
+}
+
+fn write_with(
+    key: Option<&Sealer>,
     disk: &Path,
     shape: &Shape,
     hardware: u32,
@@ -158,8 +201,11 @@ pub fn write_after(
         })?;
         header.bool(second.is_some());
         second.unwrap_or_default().iter().for_each(|&v| header.u64(v));
-        if shape.monitors > 1 {
+        if shape.monitors > 1 || key.is_some() {
             header.u32(shape.monitors);
+        }
+        if let Some(key) = key {
+            beside_digests(disk, key)?.iter().for_each(|digest| header.0.extend_from_slice(digest));
         }
         // Last, where `low_memory` looks for it.
         header.0.extend_from_slice(&low.0);
@@ -167,17 +213,29 @@ pub fn write_after(
         let mut file = File::options().write(true).create_new(true).mode(0o600).open(&partial)?;
         file.write_all(MAGIC)?;
         let version = match hardware {
+            _ if key.is_some() => SEALED,
             _ if shape.monitors > 1 => WITH_MONITORS,
             V1_2.. => WITH_HARDWARE_1_2,
             V1_1.. => WITH_HARDWARE_1_1,
             _ => VERSION,
         };
         file.write_all(&version.to_le_bytes())?;
-        for data in [&header.0, &cpus.0, &devices.0] {
-            part(&mut file, data)?;
-        }
-        for memory in memories {
-            ramfile::write(&mut file, memory)?;
+        let body = |out: &mut dyn Write| -> io::Result<()> {
+            for data in [&header.0, &cpus.0, &devices.0] {
+                part(out, data)?;
+            }
+            for memory in memories {
+                ramfile::write(&mut &mut *out, memory)?;
+            }
+            Ok(())
+        };
+        match key {
+            Some(key) => {
+                let mut out = key.writer(Purpose::Suspend, &mut file)?;
+                body(&mut out)?;
+                out.finish()?;
+            }
+            None => body(&mut file)?,
         }
         file.sync_all()?;
         fs::rename(&partial, &target)
@@ -191,32 +249,42 @@ pub fn write_after(
 /// How large the low bank was on the machine that is waiting on `disk`, if one is: its memory has to be laid out that
 /// way again, whatever a machine started afresh would get. A file that cannot be read is left for `open` to refuse.
 pub fn low_memory(disk: &Path) -> Option<u64> {
+    low_memory_with(sealed::current(), disk)
+}
+
+fn low_memory_with(key: Option<&Sealer>, disk: &Path) -> Option<u64> {
     let mut file = File::open(file_of(disk)).ok()?;
     let mut start = [0; 12];
     file.read_exact(&mut start).ok()?;
     if start[..8] != MAGIC[..] {
         return None;
     }
-    if start[8..] == OLDER.to_le_bytes() {
-        return Some(0);
-    }
-    let header = read_part(&mut file).ok()?;
+    let version = u32::from_le_bytes(start[8..].try_into().unwrap());
+    let header = match (key, version) {
+        (None, OLDER) => return Some(0),
+        (None, VERSION | WITHOUT_SECOND | WITH_HARDWARE_1_1 | WITH_HARDWARE_1_2 | WITH_MONITORS) => {
+            read_part(&mut file).ok()?
+        }
+        (Some(key), SEALED) => read_part(&mut key.reader(Purpose::Suspend, BufReader::new(file)).ok()?).ok()?,
+        _ => return None,
+    };
     let last = header.len().checked_sub(8)?;
-    [WITH_MONITORS, WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND]
-        .iter()
-        .any(|v| start[8..] == v.to_le_bytes())
-        .then(|| u64::from_le_bytes(header[last..].try_into().unwrap()))
+    Some(u64::from_le_bytes(header[last..].try_into().unwrap()))
 }
 
 /// A saved machine, read up to its memory.
 pub struct Saved {
     pub processors: Processors,
     devices: Vec<u8>,
-    rest: BufReader<File>,
+    rest: Box<dyn Read>,
 }
 
 /// The saved state of `disk`, if there is one and a machine of this shape can carry on from it.
 pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
+    open_with(sealed::current(), disk, shape)
+}
+
+fn open_with(key: Option<&Sealer>, disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     let path = file_of(disk);
     let file = match File::open(&path) {
         Ok(f) => f,
@@ -229,11 +297,16 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     let mut start = [0; 12];
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
     let version = u32::from_le_bytes(start[8..].try_into().unwrap());
-    if start[..8] != MAGIC[..]
-        || ![WITH_MONITORS, WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER].contains(&version)
-    {
+    let versions = [SEALED, WITH_MONITORS, WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER];
+    if start[..8] != MAGIC[..] || !versions.contains(&version) {
         return Err(refuse("another version of notvm wrote it"));
     }
+    let mut rest: Box<dyn Read> = match (key, version == SEALED) {
+        (Some(key), true) => Box::new(key.reader(Purpose::Suspend, rest).map_err(|_| refuse("it is cut short"))?),
+        (None, false) => Box::new(rest),
+        (Some(_), false) => return Err(refuse("it is not encrypted, and so not one of this encrypted disk's")),
+        (None, true) => return Err(refuse("it is encrypted, and this disk is not")),
+    };
     let mut next = || read_part(&mut rest).map_err(|_| refuse("it is damaged"));
     let (header, cpus, devices) = (next()?, next()?, next()?);
 
@@ -253,19 +326,27 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
         };
         let then = [r.u64()?, r.u64()?, r.u64()?];
         let second = match version {
-            VERSION | WITH_HARDWARE_1_1 | WITH_HARDWARE_1_2 | WITH_MONITORS => Some((r.bool()?, [r.u64()?, r.u64()?])),
+            SEALED | VERSION | WITH_HARDWARE_1_1 | WITH_HARDWARE_1_2 | WITH_MONITORS => {
+                Some((r.bool()?, [r.u64()?, r.u64()?]))
+            }
             _ => None,
         };
-        if version == WITH_MONITORS {
+        if version == WITH_MONITORS || version == SEALED {
             shape.monitors = r.u32()?;
+        }
+        let mut beside = [[0; 32]; 2];
+        if version == SEALED {
+            for byte in beside.iter_mut().flatten() {
+                *byte = r.u8()?;
+            }
         }
         if version != OLDER {
             shape.low_mb = r.u64()?;
         }
-        Ok::<_, String>((shape, then, second))
+        Ok::<_, String>((shape, then, second, beside))
     })()
     .map_err(|e| refuse(&e))?;
-    let (was, then, second) = saved;
+    let (was, then, second, beside) = saved;
     if was.monitors != shape.monitors {
         return Err(refuse(&format!("the machine was suspended with --monitors {}", was.monitors)));
     }
@@ -277,6 +358,11 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     }
     if stamp(disk).map_err(|e| refuse(&e.to_string()))? != then {
         return Err(refuse("the disk has changed since"));
+    }
+    if let Some(key) = key {
+        if beside_digests(disk, key).map_err(|e| refuse(&e.to_string()))? != beside {
+            return Err(refuse("the UEFI variables or the TPM's state beside the disk have changed since"));
+        }
     }
     if let Some((had, [length, seconds])) = second {
         let now = second_stamp(shape).map_err(|e| refuse(&format!("the second disk: {e}")))?;
@@ -302,6 +388,10 @@ impl Saved {
     pub fn restore(mut self, bus: &Bus, memories: &mut [&mut [u8]]) -> Result<Processors, String> {
         for memory in memories {
             ramfile::read(&mut self.rest, memory).map_err(|e| e.to_string())?;
+        }
+        // Nothing may follow, and a sealed stream that lacks its last chunk says so here.
+        if self.rest.read(&mut [0]).map_err(|e| e.to_string())? != 0 {
+            return Err("the saved state is longer than it should be".into());
         }
         let mut r = Reader::new(&self.devices);
         bus.restore(&mut r)?;
@@ -383,6 +473,71 @@ mod tests {
         fs::write(&left, "half").unwrap();
         remove_unfinished(&disk);
         assert!(!left.exists() && file_of(&disk).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An encrypted disk's state: nothing of it in the clear, refused beside other variables or TPM, and useless
+    /// cut off anywhere.
+    #[test]
+    fn a_sealed_state_is_read_whole_with_its_key_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("notvm-suspend-sealed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let disk = dir.join("disk.nenc");
+        fs::write(&disk, "a disk").unwrap();
+        let key = Sealer::new(&[3; 64]);
+        let tpm = dir.join("disk.nenc.tpm");
+        fs::write(&tpm, key.seal(Purpose::Tpm, b"one").unwrap()).unwrap();
+        let shape = Shape {
+            cpus: 1,
+            memory_mb: 1,
+            screen: (0, 0),
+            firmware: true,
+            tpm: true,
+            accelerated: false,
+            vulkan: false,
+            low_mb: 256,
+            second: None,
+            monitors: 1,
+        };
+        let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
+        let memory = b"a secret".repeat(1 << 13);
+        let save = || write_with(Some(&key), &disk, &shape, V1_2, &processors, &Bus::default(), &[&memory], || Ok(()));
+        save().unwrap();
+        let whole = fs::read(file_of(&disk)).unwrap();
+        assert_eq!(whole[8..12], SEALED.to_le_bytes());
+        assert!(!whole.windows(8).any(|w| w == b"a secret"));
+
+        // None, if the file does not give the machine back whole.
+        let resume = |key: Option<&Sealer>| -> Option<Vec<u8>> {
+            let saved = open_with(key, &disk, &shape).ok()??;
+            let mut back = vec![0; memory.len()];
+            saved.restore(&Bus::default(), &mut [&mut back]).ok()?;
+            Some(back)
+        };
+        assert!(resume(Some(&key)).unwrap() == memory);
+        assert_eq!(low_memory_with(Some(&key), &disk), Some(256));
+        assert!(resume(None).is_none() && low_memory_with(None, &disk).is_none());
+        assert!(resume(Some(&Sealer::new(&[4; 64]))).is_none());
+        // The same state sealed again is the same TPM; another is not.
+        fs::write(&tpm, key.seal(Purpose::Tpm, b"one").unwrap()).unwrap();
+        assert!(resume(Some(&key)).is_some());
+        fs::write(&tpm, key.seal(Purpose::Tpm, b"two").unwrap()).unwrap();
+        assert!(open_with(Some(&key), &disk, &shape).err().unwrap().contains("TPM"));
+        fs::write(&tpm, key.seal(Purpose::Tpm, b"one").unwrap()).unwrap();
+
+        for cut in (0..whole.len()).step_by(211).chain(whole.len() - 80..whole.len()) {
+            fs::write(file_of(&disk), &whole[..cut]).unwrap();
+            assert!(resume(Some(&key)).is_none(), "cut at {cut}");
+        }
+        for at in (0..whole.len()).step_by(509) {
+            let mut bad = whole.clone();
+            bad[at] ^= 1;
+            fs::write(file_of(&disk), bad).unwrap();
+            assert!(resume(Some(&key)).is_none(), "byte {at}");
+        }
+        // One in the clear is not this disk's.
+        write_with(None, &disk, &shape, V1_2, &processors, &Bus::default(), &[&memory], || Ok(())).unwrap();
+        assert!(open_with(Some(&key), &disk, &shape).err().unwrap().contains("not encrypted"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -568,7 +723,7 @@ mod tests {
             bytes[8..12].copy_from_slice(&number.to_le_bytes());
             fs::write(file_of(&disk), &bytes).unwrap();
             refused(&shape);
-            bytes[8..12].copy_from_slice(&8u32.to_le_bytes());
+            bytes[8..12].copy_from_slice(&9u32.to_le_bytes());
             fs::write(file_of(&disk), &bytes).unwrap();
             assert!(refused(&shape).contains("another version"));
         }
