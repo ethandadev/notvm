@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod arm64;
+pub mod ir;
 mod translate;
 
 pub use translate::{translate, Block, Code, Order};
