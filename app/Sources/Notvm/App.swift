@@ -972,6 +972,8 @@ struct NoMachines: View {
                         Button("Get an Installer") { library.page = .installers }
                             .actionButton(.glass)
                     }
+                    // At their words' width: the space offered here is narrower, and would cut them.
+                    .fixedSize()
                 }
             }
             .controlSize(.large)
