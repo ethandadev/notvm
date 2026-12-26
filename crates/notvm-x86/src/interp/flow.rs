@@ -124,10 +124,7 @@ impl Step<'_> {
     fn pop_flags(&mut self) -> Done {
         let size = self.insn.opsize;
         let v = self.pop(size)?;
-        let privilege = match self.mode {
-            Mode::Real16 => 0,
-            _ => u64::from(self.cpu.seg[CS].selector & 3),
-        };
+        let privilege = u64::from(self.cpu.cpl());
         let mut which = WRITABLE & flags::mask(size);
         if privilege > 0 {
             which &= !flags::IOPL;
@@ -196,7 +193,7 @@ impl Step<'_> {
     }
 
     fn halt(&mut self) -> Done {
-        if self.mode != Mode::Real16 && self.cpu.seg[CS].selector & 3 != 0 {
+        if self.cpu.cpl() != 0 {
             return Err(Fault::Gp(0).into());
         }
         Err(Stop::Halt)
