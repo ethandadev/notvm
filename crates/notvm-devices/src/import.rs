@@ -254,6 +254,9 @@ const SUBCLUSTERS: u64 = 32;
 /// A disk kept as blocks found through two levels of tables: qcow2 and sparse VMDK.
 struct Blocks {
     file: File,
+    /// The other file the clusters are in, if a qcow2 image keeps them in one (`data_file`).
+    data: Option<File>,
+    /// How long the file with the clusters is.
     length: u64,
     size: u64,
     block: u64,
@@ -276,6 +279,10 @@ enum Kind {
 }
 
 impl Blocks {
+    fn clusters(&self) -> &File {
+        self.data.as_ref().unwrap_or(&self.file)
+    }
+
     fn entry_bytes(&self) -> u64 {
         match self.kind {
             Kind::Qcow2 { split: false, .. } => 8,
@@ -311,6 +318,9 @@ impl Blocks {
         match self.kind {
             Kind::Qcow2 { version, split, .. } => {
                 if entry & 1 << 62 != 0 {
+                    if self.data.is_some() {
+                        return Err(bad("the image's table is damaged"));
+                    }
                     let bits = self.block.trailing_zeros();
                     let split = 62 - (bits - 8);
                     let at = entry & ((1 << split) - 1);
@@ -322,18 +332,20 @@ impl Blocks {
                     return Ok(Block::Packed { at, len });
                 }
                 let at = entry & 0x00ff_ffff_ffff_fe00;
+                // In another file, the first byte is a place like any other: the top bit says a cluster is there.
+                let nowhere = at == 0 && !(self.data.is_some() && entry & 1 << 63 != 0);
                 if !split && version >= 3 && entry & 1 != 0 {
                     return Ok(Block::Zeros);
                 }
                 if split {
                     let (there, zeros) = (map & 0xffff_ffff, map >> 32);
-                    if there & zeros != 0 || there != 0 && at == 0 {
+                    if there & zeros != 0 || there != 0 && nowhere {
                         return Err(bad("the image's table is damaged"));
                     }
                     if there == 0 {
                         return Ok(if map == 0 { Block::Unallocated } else { Block::Split { at: 0, map } });
                     }
-                } else if at == 0 {
+                } else if nowhere {
                     return Ok(Block::Unallocated);
                 }
                 if !at.is_multiple_of(self.block) {
@@ -374,7 +386,7 @@ impl Blocks {
         match self.find(index)? {
             Block::Zeros => into.fill(0),
             Block::Unallocated => self.read_parent(into, index * self.block + within)?,
-            Block::At(at) => padded(&self.file, into, at + within)?,
+            Block::At(at) => padded(self.clusters(), into, at + within)?,
             Block::Split { at, map } => {
                 let sub = self.block / SUBCLUSTERS;
                 let mut done = 0;
@@ -384,7 +396,7 @@ impl Blocks {
                     let into = &mut into[done..done + n];
                     let bit = here / sub;
                     if map & 1 << bit != 0 {
-                        padded(&self.file, into, at + here)?;
+                        padded(self.clusters(), into, at + here)?;
                     } else if map & 1 << (bit + SUBCLUSTERS) != 0 {
                         into.fill(0);
                     } else {
@@ -470,7 +482,8 @@ impl Blocks {
                 (None, _) => false,
                 (Some((e, map)), Kind::Qcow2 { split: true, .. }) => e & 1 << 62 != 0 || map & 0xffff_ffff != 0,
                 (Some((e, _)), Kind::Qcow2 { version, .. }) => {
-                    e & 1 << 62 != 0 || e & 0x00ff_ffff_ffff_fe00 != 0 && !(version >= 3 && e & 1 != 0)
+                    let there = e & 0x00ff_ffff_ffff_fe00 != 0 || self.data.is_some() && e & 1 << 63 != 0;
+                    e & 1 << 62 != 0 || there && !(version >= 3 && e & 1 != 0)
                 }
                 (Some((e, _)), Kind::Vmdk { zeroed, .. }) => e != 0 && !(zeroed && e == 1),
             };
@@ -519,9 +532,18 @@ impl Chain {
     /// Where the image that `name` says another sits on is, if the name is one that is read: a file in the folder of
     /// the chosen image or below it, named by a relative path from the folder of the image that gives it.
     fn parent_path(&self, from: &Path, name: &str) -> io::Result<PathBuf> {
+        self.named_by(from, name, "sits on another one")
+    }
+
+    /// [`Chain::parent_path`] for the file a qcow2 image keeps its clusters in.
+    fn other_file(&self, from: &Path, name: &str) -> io::Result<PathBuf> {
+        self.named_by(from, name, "keeps its data in another file")
+    }
+
+    fn named_by(&self, from: &Path, name: &str, does: &str) -> io::Result<PathBuf> {
         let refuse = |why: &str| {
             unsupported(format!(
-                "the image sits on another one, {name:?}, which notvm does not read because {why}. Only a file in the same \
+                "the image {does}, {name:?}, which notvm does not read because {why}. Only a file in the same \
                  folder (or below it) is followed; put the images together, or join them first with qemu-img convert"
             ))
         };
@@ -561,6 +583,31 @@ enum Expect {
 }
 
 const BACKING_FORMAT: u32 = 0xe279_2aca;
+const DATA_FILE: u32 = 0x4441_5441;
+
+/// What the extension of a kind in a qcow2 header holds. The extensions follow the header's fields, in its cluster.
+fn extension_of(file: &File, want: u32, from: u64, end: u64) -> io::Result<Option<Vec<u8>>> {
+    if from + 8 > end {
+        return Ok(None);
+    }
+    let region = exactly(file, from, (end - from) as usize, "the header")?;
+    let mut at = 0usize;
+    while at + 8 <= region.len() {
+        let kind = u32::from_be_bytes(region[at..at + 4].try_into().unwrap());
+        let len = u32::from_be_bytes(region[at + 4..at + 8].try_into().unwrap()) as usize;
+        if kind == 0 {
+            break;
+        }
+        let Some(data) = region.get(at + 8..).and_then(|rest| rest.get(..len)) else {
+            return Err(bad("the image's header is damaged"));
+        };
+        if kind == want {
+            return Ok(Some(data.to_vec()));
+        }
+        at += 8 + len.next_multiple_of(8);
+    }
+    Ok(None)
+}
 
 /// The name of the image a qcow2 image sits on, and the format it says that has, if it has one.
 fn qcow2_backing(
@@ -582,36 +629,19 @@ fn qcow2_backing(
     }
     let name = exactly(file, offset, size as usize, "the backing file's name")?;
     let name = String::from_utf8(name).map_err(|_| bad("the image's backing file name is damaged"))?;
-    // The format is in an extension of the header, which lists them in the cluster after the header's fields.
-    let mut format = Expect::Anything;
-    let end = block.min(length);
-    if extensions_at + 8 <= end {
-        let region = exactly(file, extensions_at, (end - extensions_at) as usize, "the header")?;
-        let mut at = 0usize;
-        while at + 8 <= region.len() {
-            let (kind, len) = (u32_at(&region, at), u32_at(&region, at + 4) as usize);
-            if kind == 0 {
-                break;
-            }
-            let Some(data) = region.get(at + 8..at + 8 + len) else {
-                return Err(bad("the image's header is damaged"));
-            };
-            if kind == BACKING_FORMAT {
-                format = match data {
-                    b"raw" => Expect::Raw,
-                    b"qcow2" => Expect::Qcow2,
-                    b"vmdk" => Expect::Vmdk,
-                    other => {
-                        return Err(unsupported(format!(
-                        "the image sits on one of the format {:?}, which notvm does not read (qcow2, VMDK and raw are)",
-                        String::from_utf8_lossy(other)
-                    )))
-                    }
-                };
-            }
-            at += 8 + len.next_multiple_of(8);
+    // The format is in an extension of the header.
+    let format = match extension_of(file, BACKING_FORMAT, extensions_at, block.min(length))?.as_deref() {
+        None => Expect::Anything,
+        Some(b"raw") => Expect::Raw,
+        Some(b"qcow2") => Expect::Qcow2,
+        Some(b"vmdk") => Expect::Vmdk,
+        Some(other) => {
+            return Err(unsupported(format!(
+                "the image sits on one of the format {:?}, which notvm does not read (qcow2, VMDK and raw are)",
+                String::from_utf8_lossy(other)
+            )))
         }
-    }
+    };
     Ok(Some((name, format)))
 }
 
@@ -630,7 +660,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
              qemu-img convert, with the image's password, to qcow2 or raw",
         ));
     }
-    let (mut zstd, mut split) = (false, false);
+    let (mut zstd, mut split, mut apart) = (false, false, false);
     let mut extensions_at = 72;
     if version == 3 {
         let more = exactly(&file, 72, 33, "the header")?;
@@ -641,9 +671,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
         if features & 1 << 1 != 0 {
             return Err(bad("the image says it is damaged; repair it with qemu-img check -r all"));
         }
-        if features & 1 << 2 != 0 {
-            return Err(unsupported("the image keeps its data in another file, which notvm does not read"));
-        }
+        apart = features & 1 << 2 != 0;
         // Bit 3: clusters are compressed with something else than zlib, which the byte after the header says.
         let method = if header_length > 104 { more[32] } else { 0 };
         match (features & 1 << 3 != 0, method) {
@@ -687,7 +715,22 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
             (table == 0 || whole).then_some(table).ok_or_else(|| bad("the image's first table is damaged"))
         })
         .collect::<io::Result<Vec<u64>>>()?;
-    // What it sits on, last: the chain is only followed once this image is known to be one.
+    // The other files, last: they are only opened once this image is known to be one.
+    let data = if apart {
+        let name = extension_of(&file, DATA_FILE, extensions_at, block.min(length))?
+            .and_then(|name| String::from_utf8(name).ok())
+            .ok_or_else(|| bad("the image keeps its data in another file, and does not say which"))?;
+        let other = chain.other_file(path, &name)?;
+        let data = plain(&other, false)?;
+        chain.enter(&data, &other)?;
+        Some(data)
+    } else {
+        None
+    };
+    let length = match &data {
+        Some(data) => data.metadata()?.len(),
+        None => length,
+    };
     let parent = match qcow2_backing(&file, &h, length, block, extensions_at)? {
         None => None,
         Some((name, format)) => {
@@ -697,6 +740,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
     };
     Ok(Blocks {
         file,
+        data,
         length,
         size,
         block,
@@ -830,6 +874,7 @@ fn sparse(file: File, listed: bool) -> io::Result<(Blocks, Option<Described>)> {
         .collect::<io::Result<Vec<u64>>>()?;
     let blocks = Blocks {
         file,
+        data: None,
         length,
         size: capacity * SECTOR,
         block: grain * SECTOR,

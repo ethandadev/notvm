@@ -245,7 +245,7 @@ fn turns_down_qcow2_it_cannot_or_must_not_read() {
     check(32, &1u32.to_be_bytes(), "encrypted");
     check(32, &2u32.to_be_bytes(), "encrypted");
     check(8, &200u64.to_be_bytes(), "backing file name is damaged");
-    for (bit, why) in [(1, "damaged"), (2, "another file"), (3, "compression type"), (9, "feature")] {
+    for (bit, why) in [(1, "damaged"), (2, "does not say which"), (3, "compression type"), (9, "feature")] {
         check(72, &(1u64 << bit).to_be_bytes(), why);
     }
     for bits in [0u32, 8, 22, 63, u32::MAX] {
@@ -559,6 +559,49 @@ fn reads_qcow2_subclusters() {
     refused(&dir.file("b.qcow2", &q), "damaged");
 }
 
+/// A qcow2 image, built by hand, whose clusters are in `name`: its first and third of four, the first at byte 0.
+fn data_apart(name: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let mut q = vec![0; 3 * Q];
+    put(&mut q, 0, b"QFI\xfb");
+    put(&mut q, 4, &3u32.to_be_bytes());
+    put(&mut q, 20, &12u32.to_be_bytes());
+    put(&mut q, 24, &(4 * Q as u64).to_be_bytes());
+    put(&mut q, 36, &1u32.to_be_bytes());
+    put(&mut q, 40, &(Q as u64).to_be_bytes());
+    put(&mut q, 72, &(1u64 << 2).to_be_bytes());
+    put(&mut q, 96, &4u32.to_be_bytes());
+    put(&mut q, 100, &104u32.to_be_bytes());
+    put(&mut q, 104, &DATA_FILE.to_be_bytes());
+    put(&mut q, 108, &(name.len() as u32).to_be_bytes());
+    put(&mut q, 112, name.as_bytes());
+    put(&mut q, Q, &((2 * Q as u64) | 1 << 63).to_be_bytes());
+    put(&mut q, 2 * Q, &(1u64 << 63).to_be_bytes());
+    put(&mut q, 2 * Q + 16, &((2 * Q as u64) | 1 << 63).to_be_bytes());
+    let mut data = vec![0; 3 * Q];
+    data[..Q].fill(0x11);
+    data[2 * Q..].fill(0x22);
+    let mut disk = data.clone();
+    disk.resize(4 * Q, 0);
+    (q, data, disk)
+}
+
+#[test]
+fn reads_qcow2_with_its_data_in_another_file() {
+    let dir = Dir::new("apart");
+    let (q, data, disk) = data_apart("d.data");
+    let path = dir.file("a.qcow2", &q);
+    assert!(Foreign::open(&path).is_err(), "the other file is not there");
+    dir.file("d.data", &data);
+    assert!(read_all(&path).unwrap() == disk);
+    assert!(copies(&dir, &path) == disk);
+    for name in ["../d.data", "/etc/hosts", "json:{}"] {
+        refused(&dir.file("b.qcow2", &data_apart(name).0), "does not read because");
+    }
+    std::os::unix::fs::symlink("/etc/hosts", dir.0.join("link")).unwrap();
+    refused(&dir.file("c.qcow2", &data_apart("link").0), "link");
+    refused(&dir.file("s.qcow2", &data_apart("s.qcow2").0), "comes back");
+}
+
 #[test]
 fn damage_is_an_error_and_never_a_panic() {
     let dir = Dir::new("damage");
@@ -574,9 +617,11 @@ fn damage_is_an_error_and_never_a_panic() {
         ("o.qcow2", over_base(&dir).0),
         ("v.vmdk", over_vmdk(&dir).0),
         ("x.qcow2", subclusters(None).0),
+        ("e.qcow2", data_apart("d.data").0),
     ];
+    dir.file("d.data", &data_apart("d.data").1);
     // The images that the others sit on: now and then one of these is damaged instead, or as well.
-    let under = ["base.qcow2", "mid.vmdk", "base.vmdk", "base-flat.vmdk", "p.vmdk"];
+    let under = ["base.qcow2", "mid.vmdk", "base.vmdk", "base-flat.vmdk", "p.vmdk", "d.data"];
     let clean: Vec<Vec<u8>> = under.iter().map(|n| std::fs::read(dir.0.join(n)).unwrap()).collect();
     let mut hurt = None;
     for seed in crate::fuzz::seeds("importers", 3000) {
