@@ -267,15 +267,17 @@ impl Engine {
         if window == 0 || blob.at.is_some() || !inside || offset % PAGE != 0 {
             return Err(ERR_PARAMETER);
         }
+        // The guest chose where the window is, which can be at the very end of the address space.
+        let at = window.checked_add(offset).ok_or(ERR_PARAMETER)?;
         let memory = blob.memory.as_ref().ok_or(ERR_PARAMETER)?;
         let flags = HV_MEMORY_READ | HV_MEMORY_WRITE;
         // SAFETY: the memory is at least `size` long and is unmapped from the machine before it is let go.
-        let mapped = unsafe { notvm_hv::map_memory(memory.pointer(), window + offset, blob.size as usize, flags) };
+        let mapped = unsafe { notvm_hv::map_memory(memory.pointer(), at, blob.size as usize, flags) };
         mapped.map_err(|e| {
             eprintln!("[notvm] GPU memory: {e}");
             ERR_UNSPEC
         })?;
-        blob.at = Some(window + offset);
+        blob.at = Some(at);
         // Cached, as the memory is here; then padding.
         Ok([1u32, 0].iter().flat_map(|w| w.to_le_bytes()).collect())
     }
@@ -585,7 +587,10 @@ mod tests {
 
     /// A file holding `contents`, with no name left behind.
     fn scratch_file(contents: &[u8]) -> File {
-        let path = std::env::temp_dir().join(format!("notvm-blob-test-{}", std::process::id()));
+        // Tests run side by side, so each file needs a name of its own.
+        static FILES: AtomicU64 = AtomicU64::new(0);
+        let nth = FILES.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("notvm-blob-test-{}-{nth}", std::process::id()));
         std::fs::write(&path, contents).unwrap();
         let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
@@ -598,6 +603,21 @@ mod tests {
         assert_eq!(may_hold(held.iter(), PAGE), Ok(()));
         assert_eq!(may_hold(held.iter(), 2 * PAGE), Err(ERR_NO_MEMORY));
         assert_eq!(may_hold(held.iter(), u64::MAX), Err(ERR_NO_MEMORY));
+    }
+
+    #[test]
+    fn a_window_at_the_end_of_the_address_space_maps_nothing_past_it() {
+        let (gpu, _, _) = adapter();
+        let file = scratch_file(&[0; 4096]);
+        let mut port = MemoryPort::new().unwrap();
+        let memory = of(&file, 4096, &mut port).unwrap();
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, Blob { memory: Some(memory), ..blob(4096, true) });
+        e.window.store(u64::MAX - 0xfff, Ordering::Release);
+        // Resource 1, padding, and an offset of one page.
+        let mut req = vec![0; 24];
+        [1u32, 0, PAGE as u32, 0].iter().for_each(|w| req.extend_from_slice(&w.to_le_bytes()));
+        assert_eq!(e.map_blob(&req), Err(ERR_PARAMETER));
     }
 
     #[test]
