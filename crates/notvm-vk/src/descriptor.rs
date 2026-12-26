@@ -1,42 +1,105 @@
-//! Descriptor pools and sets. **A stub:** milestone V0 fills memory here, by [`notvm_msl::layout`].
+//! Descriptor pools and sets. A pool is one slice of memory, and a set is a range of it that holds
+//! what [`notvm_msl::layout`] says: 16 bytes for each descriptor.
+//!
+//! A set keeps its pool's memory alive, so that no address of a set ever leads to memory of
+//! somebody else, even when the guest destroys the pool too early or rewrites a set that the GPU
+//! reads. What the guest gets then is its own wrong data.
+//!
+//! Images and samplers in descriptors are a later milestone: they are refused here.
 
-use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use notvm_msl::layout::DESCRIPTOR_SIZE;
 use notvm_msl::SetLayout;
 use notvm_mtl::Gpu;
 
-use crate::memory::Memory;
+use crate::memory::{Memory, Slice};
 use crate::objects::Objects;
-use crate::{Error, PoolDesc, Result, Write};
+use crate::{caps, DescriptorKind, Error, PoolDesc, Result, Value, Write};
+
+/// Tells the pools of all devices apart, for [`Pool::owns`].
+static POOLS: AtomicU64 = AtomicU64::new(0);
 
 /// `VkDescriptorPool`: one slice of memory that its sets share.
 pub struct Pool<G: Gpu> {
-    left: u32,
-    kind: PhantomData<fn() -> G>,
+    number: u64,
+    memory: Arc<Slice<G>>,
+    /// The ranges of `memory` that no set has, as offset and size, by offset and not touching.
+    free: Vec<(u64, u64)>,
+    sets_left: u32,
 }
 
 impl<G: Gpu> Pool<G> {
-    pub fn new(_memory: &Memory<G>, desc: &PoolDesc) -> Result<Self> {
-        Ok(Self { left: desc.max_sets, kind: PhantomData })
+    pub fn new(memory: &Memory<G>, desc: &PoolDesc) -> Result<Self> {
+        let size = u64::from(desc.descriptors) * u64::from(DESCRIPTOR_SIZE);
+        let slice = Arc::new(memory.alloc(size.max(u64::from(DESCRIPTOR_SIZE)))?);
+        let free = if size == 0 { Vec::new() } else { vec![(0, size)] };
+        let number = POOLS.fetch_add(1, Ordering::Relaxed);
+        Ok(Self { number, memory: slice, free, sets_left: desc.max_sets })
     }
 
     /// A set whose descriptors name nothing. [`Error::OutOfPool`] when there is no room.
     pub fn allocate(&mut self, layout: &Arc<SetLayout>) -> Result<Set<G>> {
-        self.left = self.left.checked_sub(1).ok_or(Error::OutOfPool)?;
-        Ok(Set { layout: layout.clone(), kind: PhantomData })
+        let sets_left = self.sets_left.checked_sub(1).ok_or(Error::OutOfPool)?;
+        let size = u64::from(layout.size());
+        let mut offset = 0;
+        if size != 0 {
+            let at = self.free.iter().position(|&(_, room)| room >= size).ok_or(Error::OutOfPool)?;
+            offset = self.free[at].0;
+            // The memory may have been another set's.
+            let zeros = [0; 4096];
+            for start in (0..size).step_by(zeros.len()) {
+                let len = (size - start).min(zeros.len() as u64) as usize;
+                self.memory.write(offset + start, &zeros[..len])?;
+            }
+            let room = &mut self.free[at];
+            *room = (room.0 + size, room.1 - size);
+            if room.1 == 0 {
+                self.free.remove(at);
+            }
+        }
+        self.sets_left = sets_left;
+        let slack = (0..layout.dynamic_count()).map(|_| AtomicU64::new(0)).collect();
+        Ok(Set { layout: layout.clone(), pool: self.number, memory: self.memory.clone(), offset, size, slack })
+    }
+
+    /// Whether this pool made the set.
+    pub fn owns(&self, set: &Set<G>) -> bool {
+        set.pool == self.number
     }
 
     /// Takes the memory of a set back. Only sets of this pool are given.
-    pub fn free(&mut self, _set: Set<G>) {
-        self.left += 1;
+    pub fn free(&mut self, set: Set<G>) {
+        if !self.owns(&set) {
+            return;
+        }
+        self.sets_left += 1;
+        let Set { offset, size, .. } = set;
+        if size == 0 {
+            return;
+        }
+        let at = self.free.partition_point(|&(start, _)| start < offset);
+        self.free.insert(at, (offset, size));
+        if self.free.get(at + 1).is_some_and(|next| offset + size == next.0) {
+            self.free[at].1 += self.free.remove(at + 1).1;
+        }
+        if at > 0 && self.free[at - 1].0 + self.free[at - 1].1 == offset {
+            self.free[at - 1].1 += self.free.remove(at).1;
+        }
     }
 }
 
 /// `VkDescriptorSet`.
 pub struct Set<G: Gpu> {
     layout: Arc<SetLayout>,
-    kind: PhantomData<fn() -> G>,
+    pool: u64,
+    memory: Arc<Slice<G>>,
+    offset: u64,
+    size: u64,
+    /// For each dynamic descriptor, the largest dynamic offset that keeps its range inside its
+    /// buffer. 0 while it names nothing.
+    slack: Box<[AtomicU64]>,
 }
 
 impl<G: Gpu> Set<G> {
@@ -46,15 +109,95 @@ impl<G: Gpu> Set<G> {
 
     /// The GPU address of its memory, which a draw's root names. 0 for a set of no size.
     pub fn address(&self) -> u64 {
-        0
+        if self.size == 0 {
+            return 0;
+        }
+        self.memory.address() + self.offset
     }
+
+    /// The memory [`address`](Self::address) is in.
+    pub(crate) fn memory(&self) -> &Arc<Slice<G>> {
+        &self.memory
+    }
+
+    /// The largest offset allowed for the dynamic descriptor with this index.
+    pub(crate) fn slack(&self, index: usize) -> u64 {
+        self.slack.get(index).map_or(0, |slack| slack.load(Ordering::Relaxed))
+    }
+}
+
+struct Checked<'a, G: Gpu> {
+    set: &'a Set<G>,
+    at: u32,
+    bytes: [u8; DESCRIPTOR_SIZE as usize],
+    /// The index of a dynamic descriptor and its new slack.
+    dynamic: Option<(u32, u64)>,
 }
 
 /// Writes descriptors: checks everything, then writes everything. Values past the end of a
 /// binding's array go on in the next binding, as Vulkan says.
 pub fn write<G: Gpu>(_gpu: &G, objects: &Objects<G>, writes: &[Write<'_, G>]) -> Result<()> {
+    let mut checked = Vec::new();
     for write in writes {
-        objects.sets.get(write.set)?;
+        check(objects, write, &mut checked)?;
+    }
+    for Checked { set, at, bytes, dynamic } in checked {
+        set.memory.write(set.offset + u64::from(at), &bytes)?;
+        if let Some((index, slack)) = dynamic {
+            if let Some(place) = set.slack.get(index as usize) {
+                place.store(slack, Ordering::Relaxed);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Vec<Checked<'a, G>>) -> Result<()> {
+    let set = objects.sets.get(write.set)?;
+    let bindings = set.layout.bindings();
+    let first = bindings.binary_search_by_key(&write.binding, |binding| binding.number);
+    let mut at = first.map_err(|_| Error::Invalid("binding of a descriptor write"))?;
+    let kind = bindings[at].kind;
+    let align = match kind {
+        DescriptorKind::UniformBuffer | DescriptorKind::UniformBufferDynamic => caps::UNIFORM_ALIGN,
+        DescriptorKind::StorageBuffer | DescriptorKind::StorageBufferDynamic => caps::STORAGE_ALIGN,
+        _ => return Err(Error::Unsupported("images and samplers in descriptors")),
+    };
+    if write.values.is_empty() {
+        return Err(Error::Invalid("descriptor write of nothing"));
+    }
+    let mut element = write.element;
+    for value in write.values {
+        let binding = loop {
+            let binding = bindings.get(at).ok_or(Error::Invalid("descriptor write past the last binding"))?;
+            if element < binding.count {
+                break binding;
+            }
+            element -= binding.count;
+            at += 1;
+        };
+        if binding.kind != kind {
+            return Err(Error::Invalid("descriptor write across kinds"));
+        }
+        let Value::Buffer { buffer, range } = *value else {
+            return Err(Error::Invalid("image for a buffer descriptor"));
+        };
+        let buffer = objects.buffers.get(buffer)?;
+        if !range.offset.is_multiple_of(align) {
+            return Err(Error::Invalid("descriptor offset"));
+        }
+        let (address, size) = buffer.address(range)?;
+        if size == 0 {
+            return Err(Error::Invalid("descriptor of no bytes"));
+        }
+        let mut bytes = [0; DESCRIPTOR_SIZE as usize];
+        bytes[..8].copy_from_slice(&address.to_le_bytes());
+        bytes[8..].copy_from_slice(&size.to_le_bytes());
+        let place = set.layout.offset(binding.number, element).ok_or(Error::Invalid("descriptor"))?;
+        let slack = buffer.size - range.offset - size;
+        let dynamic = set.layout.dynamic_index(binding.number, element).map(|index| (index, slack));
+        out.push(Checked { set, at: place, bytes, dynamic });
+        element += 1;
     }
     Ok(())
 }
