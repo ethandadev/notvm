@@ -3217,4 +3217,117 @@ mod tests {
             while rx.try_recv().is_ok() {}
         }
     }
+
+    // ---- Datagrams longer than a packet ----
+
+    /// `packet`'s payload as the guest sends it over IPv4, in fragments of at most `size` bytes.
+    fn fragments4(dst: Ipv4Addr, proto: u8, id: u16, l4: &[u8], size: usize) -> Vec<Vec<u8>> {
+        let chunks = l4.chunks(size).enumerate();
+        chunks
+            .map(|(i, part)| {
+                let mut p = ipv4_packet(GUEST_IP, dst, proto, part);
+                p[4..6].copy_from_slice(&id.to_be_bytes());
+                let more = if i * size + part.len() < l4.len() { 0x2000 } else { 0 };
+                p[6..8].copy_from_slice(&(more | (i * size / 8) as u16).to_be_bytes());
+                p[10..12].fill(0);
+                let sum = checksum(&p[..20], 0);
+                p[10..12].copy_from_slice(&sum.to_be_bytes());
+                eth_frame(GW_MAC, GMAC, ETH_IPV4, &p)
+            })
+            .collect()
+    }
+
+    /// The next datagram for the guest over IPv4, put together: how many frames it took, and what it carried.
+    fn next_whole4(rx: &Receiver<Vec<u8>>) -> (usize, Vec<u8>) {
+        let mut r = Reassembly::default();
+        for frames in 1.. {
+            let f = rx.recv_timeout(Duration::from_secs(5)).expect("no frame");
+            assert!(f.len() <= 14 + MTU, "a frame of {} bytes", f.len());
+            assert_eq!(checksum(&f[14..34], 0), 0, "bad header checksum");
+            let ip = parse_ipv4(&f).unwrap();
+            if !ip.fragmented() {
+                return (frames, ip.payload.to_vec());
+            }
+            assert_eq!(f[20] & 0x40, 0, "a fragment marked don't-fragment");
+            if let Some((_, data)) = r.add(Instant::now(), &ip.fragment()) {
+                return (frames, data);
+            }
+        }
+        unreachable!()
+    }
+
+    /// A UDP server on the Mac's loopback that sends one datagram back as it came.
+    fn echo_server(at: &str) -> u16 {
+        let server = UdpSocket::bind(at).unwrap();
+        roomy(&server);
+        server.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut buf = vec![0; 65536];
+            if let Ok((n, from)) = server.recv_from(&mut buf) {
+                server.send_to(&buf[..n], from).unwrap();
+            }
+        });
+        port
+    }
+
+    fn pattern(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i % 251) as u8).collect()
+    }
+
+    #[test]
+    fn a_long_datagram_goes_both_ways_over_ipv4() {
+        for (n, frames) in [(1472, 1), (1473, 2), (4000, 3), (20_000, 14), (65_507, 45)] {
+            let (nat, rx) = setup();
+            let port = echo_server("127.0.0.1:0");
+            let data = pattern(n);
+            let udp = udp_datagram(GUEST_IP, GW_IP, 40000, port, &data);
+            for f in fragments4(GW_IP, PROTO_UDP, 7, &udp, 1480) {
+                nat.handle(&f);
+            }
+            let (took, got) = next_whole4(&rx);
+            assert_eq!((took, &got[8..]), (frames, &data[..]), "{n} bytes");
+            assert_eq!(checksum(&got, pseudo_sum(GW_IP.into(), GUEST_IP.into(), PROTO_UDP, got.len())), 0);
+        }
+    }
+
+    #[test]
+    fn a_long_ping_of_the_gateway_is_answered_in_fragments() {
+        let (nat, rx) = setup();
+        let mut echo = vec![8, 0, 0, 0, 0, 1, 0, 1];
+        echo.extend(pattern(4000));
+        for f in fragments4(GW_IP, PROTO_ICMP, 8, &echo, 1480) {
+            nat.handle(&f);
+        }
+        let (frames, got) = next_whole4(&rx);
+        assert_eq!((frames, got[0], &got[8..]), (3, 0, &echo[8..]));
+        assert_eq!(checksum(&got, 0), 0);
+    }
+
+    #[test]
+    fn hostile_fragments_get_nowhere() {
+        let (nat, rx) = setup();
+        let port = echo_server("127.0.0.1:0");
+        let udp = udp_datagram(GUEST_IP, GW_IP, 40000, port, &pattern(4000));
+        let parts = fragments4(GW_IP, PROTO_UDP, 9, &udp, 1480);
+        // Thousands of first fragments of datagrams that never end, then one with a hole, then one that overlaps.
+        for id in 0..5000 {
+            nat.handle(&fragments4(GW_IP, PROTO_UDP, 100 + id, &udp, 1480)[0]);
+        }
+        nat.handle(&parts[0]);
+        nat.handle(&parts[2]);
+        nat.handle(&parts[0]);
+        nat.handle(&parts[1]);
+        // A last fragment that would end past 65535.
+        let mut far = parts[2].clone();
+        far[20..22].copy_from_slice(&0x1fff_u16.to_be_bytes());
+        nat.handle(&far);
+        assert!(nat.0.udp.lock().unwrap().is_empty(), "a datagram was made of them");
+        assert!(rx.try_recv().is_err());
+        // And the network goes on.
+        for f in &fragments4(GW_IP, PROTO_UDP, 10, &udp, 1480) {
+            nat.handle(f);
+        }
+        assert_eq!(next_whole4(&rx).1.len(), udp.len());
+    }
 }
