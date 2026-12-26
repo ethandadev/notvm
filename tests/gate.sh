@@ -143,21 +143,35 @@ wait_gone() { # seconds
   [ "$status" = 0 ] || { echo "notvm ended with status $status"; tail -20 "$M/lab.log"; return 1; }
 }
 # The guest powers itself off, and the process ends by itself: no kill.
+# On a busy Mac an ssh connection can be lost, so the guest is asked again until it goes.
 power_off() {
-  guest 'sync; sudo systemctl poweroff' || true
-  wait_gone 90
+  local end=$((SECONDS + 90)) again=0
+  while [ -n "$(ours)" ] && [ $SECONDS -lt "$end" ]; do
+    if [ $SECONDS -ge $again ]; then
+      guest 'sync; sudo systemctl poweroff' || true
+      again=$((SECONDS + 10))
+    fi
+    sleep 1
+  done
+  wait_gone 0
 }
 boot_id() { guest cat /proc/sys/kernel/random/boot_id; }
 same() { # what, expected, got
   [ "$2" = "$3" ] || { echo "$1: expected '$2', got '$3'"; return 1; }
 }
 reboot_guest() {
-  local before end now
+  local before end now again=0
   before=$(boot_id)
-  guest 'sync; sudo systemctl reboot' || true
   end=$((SECONDS + 180))
   while [ $SECONDS -lt "$end" ]; do
-    if now=$(boot_id 2>/dev/null) && [ -n "$now" ] && [ "$now" != "$before" ]; then return 0; fi
+    # Asked again, should the request have been lost, for as long as the first boot answers.
+    if now=$(boot_id 2>/dev/null) && [ -n "$now" ]; then
+      [ "$now" = "$before" ] || return 0
+      if [ $SECONDS -ge $again ]; then
+        guest 'sync; sudo systemctl reboot' || true
+        again=$((SECONDS + 15))
+      fi
+    fi
     sleep 2
   done
   echo "no second boot within 180 s"
