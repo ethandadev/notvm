@@ -4,6 +4,7 @@
 //! before the guest has a display driver, nothing can be noticed, so it is copied about 120 times a second. macOS only
 //! allows windows on the main thread, so [`run`] must be called there, with the VM running on other threads.
 
+pub mod fan_noise;
 mod immersive;
 mod input;
 mod layer;
