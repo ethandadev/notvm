@@ -1340,7 +1340,7 @@ mod tests {
             ),
             (
                 "xclip",
-                "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD.new\" && mv \"$FAKE_CLIPBOARD.new\" \"$FAKE_CLIPBOARD\"; sleep 2 ;;\n*TARGETS*) exit 1 ;;\n*) cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
+                "#!/bin/sh\ncase \" $* \" in\n*\" -i \"*) cat >\"$FAKE_CLIPBOARD.new\" && mv \"$FAKE_CLIPBOARD.new\" \"$FAKE_CLIPBOARD\"; sleep 2 ;;\n*TARGETS*) exit 1 ;;\n*) while [ -e \"$FAKE_HUNG\" ]; do : >\"$FAKE_HUNG.seen\"; sleep 0.1; done; cat \"$FAKE_CLIPBOARD\" 2>/dev/null ;;\nesac\n"
                     .to_string(),
             ),
         ];
@@ -1349,9 +1349,11 @@ mod tests {
             fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
         /// Stops the helper however the test ends: one that failed would otherwise leave it running.
-        struct Stopped(std::process::Child);
+        struct Stopped(std::process::Child, std::path::PathBuf);
         impl Drop for Stopped {
             fn drop(&mut self) {
+                // The stand-in that hangs would otherwise keep the script from ending.
+                let _ = fs::remove_file(&self.1);
                 if matches!(self.0.try_wait(), Ok(None)) {
                     // SAFETY: a signal to the child, which is ours and has not been waited for.
                     unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
@@ -1366,6 +1368,7 @@ mod tests {
             .env("TMPDIR", &dir)
             .env("DISPLAY", ":0")
             .env("FAKE_CLIPBOARD", &clip)
+            .env("FAKE_HUNG", dir.join("hung"))
             .env("FAKE_ASKED", dir.join("asked"))
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("XDG_RUNTIME_DIR")
@@ -1375,7 +1378,7 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let mut child = Stopped(child);
+        let mut child = Stopped(child, dir.join("hung"));
         // Every step takes a dozen programs or more, which a busy Mac can be slow to start: waited for as long as that
         // may take, not as long as it should.
         let until = |what: &str, done: &dyn Fn() -> bool| {
@@ -1408,6 +1411,12 @@ mod tests {
         // And a copy in the guest reaches the Mac.
         fs::write(&clip, "typed in the guest").unwrap();
         until("the guest's text reaches the Mac", &|| kept.get() == b"typed in the guest");
+        // A program in the guest that does not answer when asked for its text keeps none of the Mac's from arriving.
+        fs::write(dir.join("hung"), "").unwrap();
+        until("the script is asking the program that hangs", &|| dir.join("hung.seen").exists());
+        kept.set(b"copied past a program that hangs");
+        until("the Mac's text arrives all the same", &|| here() == "copied past a program that hangs");
+        fs::remove_file(dir.join("hung")).unwrap();
         // A file and a folder given to the guest arrive in its Downloads, names with spaces as they are.
         fs::create_dir_all(dir.join("a folder")).unwrap();
         fs::write(dir.join("a folder/inner.txt"), "inner").unwrap();

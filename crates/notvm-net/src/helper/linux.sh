@@ -578,10 +578,12 @@ since=none
 # What separates the fields of the list of files.
 tab=$(printf '\t')
 while :; do
-    hold
+    # Read before the lock is taken: a program here that does not answer must not keep the Mac's text from arriving.
+    # If that has arrived meanwhile, what was read may be it, so nothing is sent this time.
     last=$(cat "$scratch/last")
     here=$(get)
-    if [ -n "$here" ] && [ "$here" != "$last" ]; then
+    hold
+    if [ -n "$here" ] && [ "$here" != "$last" ] && [ "$last" = "$(cat "$scratch/last")" ]; then
         printf %s "$here" | ask -m 30 --data-binary @- "$base/clipboard" >/dev/null && printf %s "$here" >"$scratch/last"
     fi
     release
