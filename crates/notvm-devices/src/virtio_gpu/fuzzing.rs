@@ -298,7 +298,12 @@ struct Rig {
 
 fn rig(seed: u64) -> Rig {
     let ram = Arc::new(GuestRam::new(BASE, 1 << 18));
-    let gpu = VirtioGpu::with_irq(ram, Arc::new(Framebuffer::new(64, 32)), Box::new(|_| {}), false);
+    let screen = Arc::new(Framebuffer::new(64, 32));
+    // Every other seed has two monitors.
+    if !seed.is_multiple_of(2) {
+        screen.add_monitor();
+    }
+    let gpu = VirtioGpu::with_irq(ram, screen, Box::new(|_| {}), false);
     {
         let mut engine = gpu.engine.lock().unwrap();
         // Now and then only: each leaves a little behind in the kernel.
@@ -327,10 +332,12 @@ fn request(rng: &mut Rng) -> Vec<u8> {
     let address = BASE + rng.below(1 << 14);
     let (low, high) = (address as u32, (address >> 32) as u32);
     let side = [1, 2, 16, 64][rng.below(4) as usize];
+    // A monitor's number, now and then of one there is not.
+    let monitor = rng.below(3) as u32;
     let mut words: Vec<u32> = match kind {
         0x101 => vec![id, 2, side, side],
         0x102 | 0x107 | 0x202 | 0x203 | 0x209 => vec![id, 0],
-        0x103 => vec![0, 0, side, side, 0, id],
+        0x103 => vec![0, 0, side, side, monitor, id],
         0x104 => vec![0, 0, side, side, id, 0],
         0x105 => vec![0, 0, side, side, 0, 0, id, 0],
         0x106 => vec![id, 2, low, high, 4096, 0, low, high, 64, 0],
@@ -342,7 +349,7 @@ fn request(rng: &mut Rng) -> Vec<u8> {
             words.extend([low, high, 4096, 0].iter().take(4 * count as usize));
             words
         }
-        0x10d => vec![0, 0, side, side, 0, id, side, side, 2, 0, side * 4, 0, 0, 0, 0, 0, 0, 0],
+        0x10d => vec![0, 0, side, side, monitor, id, side, side, 2, 0, side * 4, 0, 0, 0, 0, 0, 0, 0],
         0x200 => vec![4, [0, 2, 4][rng.below(3) as usize], 0x7a7a_7566, 0],
         0x201 => vec![],
         0x204 => vec![id, rng.below(9) as u32, 1, 2, side, side, 1, 1, rng.below(3) as u32, 0, 0, 0],
@@ -355,7 +362,7 @@ fn request(rng: &mut Rng) -> Vec<u8> {
             words
         }
         0x208 => vec![id, 0, 4096 * rng.below(4) as u32, 0],
-        0x300 | 0x301 => vec![0, 1, 2, 0, id, 0, 0, 0],
+        0x300 | 0x301 => vec![monitor, 1, 2, 0, id, 0, 0, 0],
         _ => vec![],
     };
     if kind != 0x207 {
