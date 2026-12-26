@@ -98,3 +98,13 @@ private func run(_ plan: inout ShutdownPlan, load: Double = 0, paused: Bool = fa
     #expect(content.categoryIdentifier == "shutdown")
     #expect(NotificationRoute.Category.shutdown.actions == [.keepRunning])
 }
+
+@Test(arguments: [true, false]) func timePausedOrAsleepIsNotQuietTime(paused: Bool) {
+    var plan = ShutdownPlan(.finished, now: start)
+    #expect(run(&plan, load: 0.8, from: 1, to: 300).isEmpty)
+    // Quiet for less than the two minutes it takes, then an hour paused, or with the Mac asleep.
+    #expect(run(&plan, from: 301, to: 370).isEmpty)
+    if paused { #expect(run(&plan, paused: true, from: 371, to: 3970).isEmpty) }
+    let steps = run(&plan, from: 3971, to: 4200)
+    #expect(steps.first?.1 == .warn && (steps.first?.0 ?? 0) >= 4090)
+}

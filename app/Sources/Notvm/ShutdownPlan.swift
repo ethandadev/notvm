@@ -31,6 +31,8 @@ struct ShutdownPlan: Equatable {
     private(set) var warned = false
     private var quiet = Quiet()
     private var looked: Date?
+    /// When it was last seen to run again, after a pause or a sleep of the Mac, which do not count as quiet.
+    private var awake: Date?
 
     init(_ when: When, now: Date) {
         self.when = when
@@ -44,13 +46,16 @@ struct ShutdownPlan: Equatable {
         looked = now
         // A paused machine would not hear the button. It is warned of again once it runs.
         if paused {
+            awake = now
             guard warned else { return .nothing }
             stand()
             return .withdraw
         }
         if when == .finished, let load { quiet.add(load: load, now: now) }
+        if gap > Self.slept { awake = now }
         if !warned {
-            let near = when == .finished ? quiet.finishedWork(after: quietMinutes, now: now)
+            let awakeLong = awake.map { now.timeIntervalSince($0) >= Double(quietMinutes) * 60 } ?? true
+            let near = when == .finished ? awakeLong && quiet.finishedWork(after: quietMinutes, now: now)
                 : due.map { now >= $0.addingTimeInterval(-Self.warning) } ?? false
             guard near else { return .nothing }
             warned = true
