@@ -63,7 +63,9 @@ impl Default for Uart {
             lcr: 0,
             mcr: 0,
             scratch: 0,
-            divisor: [0; 2],
+            // As firmware leaves it, at 115200 baud: this PC has none, and Linux divides by the latch
+            // when its console is given without a speed.
+            divisor: [1, 0],
             fifos: false,
             trigger: 1,
             received: VecDeque::new(),

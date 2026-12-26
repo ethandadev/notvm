@@ -58,6 +58,14 @@ fn autoconfig_finds_a_16550a() {
 }
 
 #[test]
+fn the_latch_of_a_new_port_is_not_zero() {
+    let mut uart = Uart::new();
+    uart.write(LCR, 0x80);
+    // 115200 baud.
+    assert_eq!((uart.read(DATA), uart.read(IER)), (1, 0));
+}
+
+#[test]
 fn startup_and_the_handler() {
     let mut uart = Uart::new();
     uart.write(FCR, 0x07);
