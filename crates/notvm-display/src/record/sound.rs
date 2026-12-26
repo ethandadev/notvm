@@ -244,13 +244,18 @@ impl Track {
 
     /// Take in what the card played since the last time, and give the writer what it is ready for, up to `now`.
     pub(super) fn tend(&mut self, now: Duration) -> Result<(), String> {
+        self.take_in();
+        // Nothing playing is silence, kept up with the clock so that the track has no holes.
+        self.silence_to(Self::frame_at(now.saturating_sub(BEHIND)));
+        self.give()
+    }
+
+    /// Put what the card played since the last time where its time says.
+    fn take_in(&mut self) {
         let pieces = std::mem::take(&mut *self.heard.lock().unwrap());
         for (came, piece) in pieces {
             self.place(Self::frame_at(came.saturating_duration_since(self.began)), &piece);
         }
-        // Nothing playing is silence, kept up with the clock so that the track has no holes.
-        self.silence_to(Self::frame_at(now.saturating_sub(BEHIND)));
-        self.give()
     }
 
     fn silence_to(&mut self, frame: u64) {
@@ -319,12 +324,8 @@ impl Track {
 
     /// Fill the track to `end`, give it all, and say there is no more.
     pub(super) fn finish(&mut self, end: Duration) -> Result<(), String> {
-        let pieces = std::mem::take(&mut *self.heard.lock().unwrap());
-        let last = Self::frame_at(end);
-        for (_, piece) in pieces {
-            self.waiting.extend(piece);
-        }
-        self.silence_to(last);
+        self.take_in();
+        self.silence_to(Self::frame_at(end));
         let waited = Instant::now();
         while !self.waiting.is_empty() && waited.elapsed() < Duration::from_secs(5) {
             self.give()?;
@@ -371,6 +372,18 @@ mod tests {
         track.place(55_200, &[5; 9600]);
         assert_eq!(frames(&track), 55_200);
         assert_eq!(&track.waiting[2 * 52_800..][..2], [5, 5]);
+    }
+
+    #[test]
+    fn a_sound_that_begins_before_the_stop_is_put_at_its_time() {
+        let began = Instant::now();
+        let mut track = Track::new(Track::input(), Heard::default(), began).unwrap();
+        track.silence_to(48_000);
+        // 10 ms of it, over 100 ms after the silence.
+        track.heard.lock().unwrap().push((began + Duration::from_millis(1100), vec![7; 960]));
+        track.take_in();
+        assert_eq!(track.waiting.len(), 2 * 52_800);
+        assert_eq!(&track.waiting[2 * 52_320 - 2..][..4], [0, 0, 7, 7]);
     }
 
     #[test]
