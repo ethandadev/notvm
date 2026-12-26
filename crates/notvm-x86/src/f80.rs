@@ -233,6 +233,8 @@ impl Format {
         Format { precision, min: 1 - BIAS, max: BIAS }
     }
 
+    const SINGLE: Format = Format { precision: 24, min: -126, max: 127 };
+    const DOUBLE: Format = Format { precision: 53, min: -1022, max: 1023 };
 }
 
 /// A rounded result: `significand * 2^(exponent - 63)`; a significand without the integer bit
@@ -567,4 +569,6 @@ pub fn compare(a: Arg, b: Arg, quiet_allowed: bool, env: &mut Env) -> Order {
     }
 }
 
+mod convert;
 
+pub use convert::{from_bcd, from_double, from_single, to_bcd, to_double, to_integer, to_single};
