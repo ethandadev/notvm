@@ -228,7 +228,7 @@ pub(crate) fn copy(dir: RawFd, name: &CStr, to: RawFd, new: &CStr, depth: usize)
 }
 
 /// The lengths of the files of `name` in `dir`, added up, a link not followed. Where there is too much to count
-/// (too deep, too many) it is `u64::MAX`, so that a quota is not got round by hiding files from the count.
+/// (too deep, too many, no descriptors left) it is `u64::MAX`, so that a quota is not got round by hiding files from the count.
 pub(crate) fn size(dir: RawFd, name: &CStr) -> u64 {
     fn add(dir: RawFd, name: &CStr, depth: usize, left: &mut u64) -> Option<u64> {
         *left = left.checked_sub(1)?;
@@ -243,8 +243,16 @@ pub(crate) fn size(dir: RawFd, name: &CStr) -> u64 {
         if depth >= DEPTH {
             return None;
         }
-        let Ok(inside) = open_dir(dir, name) else { return Some(0) };
-        let Ok(children) = names(inside.as_raw_fd(), c".") else { return Some(0) };
+        // A folder that could not be opened for want of descriptors is not an empty one.
+        let none = |e: io::Error| (!matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))).then_some(0);
+        let inside = match open_dir(dir, name) {
+            Ok(inside) => inside,
+            Err(e) => return none(e),
+        };
+        let children = match names(inside.as_raw_fd(), c".") {
+            Ok(children) => children,
+            Err(e) => return none(e),
+        };
         children
             .iter()
             .try_fold(0u64, |sum, child| Some(sum.saturating_add(add(inside.as_raw_fd(), child, depth + 1, left)?)))
