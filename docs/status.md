@@ -131,7 +131,8 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Hardware breakpoints and watchpoints over `--gdb`, tried with LLDB
 - [x] Ambient light sensor (`--light-sensor`), read by a Debian guest
 - [ ] Fan noise (`--fan-noise`): written, never heard
-- [ ] Quick Look for `.notvm` files, the window's kept place and its picture sizes: written and tested, not yet seen in use
+- [ ] Quick Look for `.notvm` files: seen with `qlmanage -p` and a test copy of the extension, not yet in the Finder
+- [ ] The window's kept place and its picture sizes: written and tested, not yet seen in use
 - [x] `tests/gate.sh`: boot, reboot, suspend, snapshot, sandbox, second disk, 3D, and updating machines of 1.0.0 and 0.9.0
 - [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
