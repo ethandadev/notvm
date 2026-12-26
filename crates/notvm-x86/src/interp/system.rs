@@ -4,9 +4,10 @@
 use super::event::Source;
 use super::far::Link;
 use super::{Done, Step, Stop};
+use crate::cpuid::cpuid;
 use crate::flags::{self, mask};
 use crate::insn::{Op, Operand};
-use crate::state::{Access, Fault, Mode, Segment, CS, RCX, RDX, RSP, SS};
+use crate::state::{Access, Fault, Mode, Segment, CS, RAX, RCX, RDX, RSP, SS};
 use crate::sys::{attr, canonical};
 
 const SCE: u64 = 1;
@@ -33,6 +34,7 @@ impl Step<'_> {
             Sysret => Self::sysret,
             Sysenter => Self::sysenter,
             Sysexit => Self::sysexit,
+            Cpuid => Self::identify,
             _ => return None,
         };
         // A far transfer changes more than `step` gives back after a fault.
@@ -183,6 +185,14 @@ impl Step<'_> {
         self.cpu.seg[SS] = flat(base.wrapping_add(8) | 3, false, false);
         self.cpu.gpr[RSP] = sp;
         self.next = to;
+        Ok(())
+    }
+
+    fn identify(&mut self) -> Done {
+        let [a, b, c, d] = cpuid(self.cpu, self.reg(RAX, 4) as u32, self.reg(RCX, 4) as u32);
+        for (n, v) in [(RAX, a), (3, b), (RCX, c), (RDX, d)] {
+            self.set_reg(n, 4, v.into());
+        }
         Ok(())
     }
 }

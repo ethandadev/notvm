@@ -122,7 +122,7 @@ fn invalid_and_too_long_instructions() {
 
 #[test]
 fn what_is_not_done_yet_says_so_and_changes_nothing() {
-    for (code, op) in [(&[0x0f, 0x58, 0xc1][..], Op::Simd), (&[0x0f, 0xa2], Op::Cpuid)] {
+    for (code, op) in [(&[0x0f, 0x58, 0xc1][..], Op::Simd)] {
         let (mut cpu, mut ram) = machine(Cpu::prot32(), code);
         let before = cpu.clone();
         assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Unsupported(op)));

@@ -21,6 +21,8 @@ pub mod mmu;
 pub mod state;
 pub mod sys;
 
+mod cpuid;
+
 pub use decode::{decode, Short};
 pub use insn::{Insn, MemRef, Op, Operand};
 pub use interp::{deliver, step, Event, Stop, X87};

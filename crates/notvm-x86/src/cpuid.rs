@@ -1,0 +1,61 @@
+//! What CPUID answers: x86-64-v2, an Intel processor with no AVX.
+
+use crate::state::{Cpu, Mode};
+
+/// Bits of physical address, which also bounds CR3.
+pub(crate) const PHYSICAL_BITS: u32 = 40;
+
+const fn bits(of: &[u32]) -> u32 {
+    let (mut v, mut i) = (0, 0);
+    while i < of.len() {
+        v |= 1 << of[i];
+        i += 1;
+    }
+    v
+}
+
+/// Leaf 1, ECX: SSE3, PCLMULQDQ, SSSE3, CMPXCHG16B, PCID, SSE4.1, SSE4.2, POPCNT, AES.
+const FEATURES_C: u32 = bits(&[0, 1, 9, 13, 17, 19, 20, 23, 25]);
+/// Leaf 1, EDX: FPU, DE, PSE, TSC, MSR, PAE, MCE, CX8, SEP, PGE, MCA, CMOV, PAT, PSE36, CLFSH, MMX,
+/// FXSR, SSE, SSE2.
+const FEATURES_D: u32 = bits(&[0, 2, 3, 4, 5, 6, 7, 8, 11, 13, 14, 15, 16, 17, 19, 23, 24, 25, 26]);
+const APIC: u32 = 1 << 9;
+
+/// Twelve bytes of text in three registers.
+fn text(s: &[u8; 16], at: usize) -> u32 {
+    u32::from_le_bytes([s[at], s[at + 1], s[at + 2], s[at + 3]])
+}
+
+/// EAX, EBX, ECX and EDX for a leaf and subleaf.
+pub(crate) fn cpuid(cpu: &Cpu, leaf: u32, sub: u32) -> [u32; 4] {
+    const BASIC: u32 = 7;
+    const EXTENDED: u32 = 0x8000_0008;
+    let apic = if cpu.sys.apic_base & (1 << 11) != 0 { APIC } else { 0 };
+    let brand = [b"notvm x86-64 pro", b"cessor\0\0\0\0\0\0\0\0\0\0", &[0; 16]];
+    match leaf {
+        0 => [BASIC, u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ntel"), u32::from_le_bytes(*b"ineI")],
+        // Family 6; a CLFLUSH line of 64 bytes, one logical processor.
+        1 => [0x0006_0100, 0x0001_0800, FEATURES_C, FEATURES_D | apic],
+        // SMEP and SMAP.
+        7 if sub == 0 => [0, bits(&[7, 20]), 0, 0],
+        2..=7 => [0; 4],
+        0x8000_0000 => [EXTENDED, 0, 0, 0],
+        0x8000_0001 => {
+            // LAHF in 64-bit code; SYSCALL shows only there; NX, RDTSCP, long mode.
+            let syscall = if cpu.mode() == Mode::Long64 { 1 << 11 } else { 0 };
+            [0, 0, 1, syscall | bits(&[20, 27, 29])]
+        }
+        0x8000_0002..=0x8000_0004 => {
+            let s = brand[(leaf - 0x8000_0002) as usize];
+            [text(s, 0), text(s, 4), text(s, 8), text(s, 12)]
+        }
+        // 256 KiB of second-level cache in 64-byte lines.
+        0x8000_0006 => [0, 0, 0x0100_6040, 0],
+        // The time-stamp counter runs at one rate.
+        0x8000_0007 => [0, 0, 0, 1 << 8],
+        EXTENDED => [PHYSICAL_BITS | 48 << 8, 0, 0, 0],
+        0x8000_0005 => [0; 4],
+        // Past the last leaf an Intel processor answers as for the highest basic one.
+        _ => cpuid(cpu, BASIC, sub),
+    }
+}
