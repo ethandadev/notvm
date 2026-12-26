@@ -40,3 +40,12 @@ private func machine(_ system: Machine.System = .linux) -> Machine {
     // A resume takes the new choice all the same.
     #expect(Library.keepingLaunchedHardware(started, now: now).keyboard == now.keyboard)
 }
+
+@MainActor @Test func theEnrolledFingersGoWithTheDisk() throws {
+    let keep = try Keep("fingers")
+    let disk = try keep.file("a.img", in: keep.disks)
+    let fingers = try keep.file("a.img.fingerprint", in: keep.disks)
+    let machine = try keep.add(Machine(name: "a", system: .linux, disk: disk.path))
+    keep.library.remove(machine.id, trash: true)
+    #expect(!FileManager.default.fileExists(atPath: fingers.path))
+}
