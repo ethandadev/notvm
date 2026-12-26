@@ -1,7 +1,7 @@
 //! The fake GPU, wrapped so that a test can read what is in its heaps and see every address it was
 //! given.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -26,6 +26,8 @@ pub struct Spy {
     pub compiled: AtomicUsize,
     /// How long a compile takes, so that threads meet in it.
     pub compile_time: Duration,
+    /// While set the GPU does not say that anything is done.
+    pub busy: AtomicBool,
 }
 
 impl Default for Spy {
@@ -42,6 +44,7 @@ impl Spy {
             named: Arc::default(),
             compiled: AtomicUsize::new(0),
             compile_time: Duration::ZERO,
+            busy: AtomicBool::new(false),
         }
     }
 
@@ -178,6 +181,9 @@ impl Gpu for Spy {
     }
 
     fn completed(&self, queue: &Self::Queue) -> Result<u64> {
+        if self.busy.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
         self.fake.completed(queue)
     }
 

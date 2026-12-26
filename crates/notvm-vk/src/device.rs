@@ -1,7 +1,7 @@
 //! The way in for a front end: one device with one queue. Its functions follow Vulkan's, and any
 //! thread may call them.
 
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use notvm_msl::{Layout, SetLayout};
 use notvm_mtl::api::TextureDesc;
@@ -24,6 +24,9 @@ pub struct Device<G: Gpu> {
     pipelines: Pipelines<G>,
     queue: Queue<G>,
     objects: RwLock<Objects<G>>,
+    /// Held while sets are written or freed, and from the check of a submit's sets until it is
+    /// made. Taken after `objects`, never before.
+    sets_in_use: Mutex<()>,
 }
 
 /// `VkCommandBuffer`. The front end keeps it, and uses it from one thread at a time.
@@ -69,6 +72,7 @@ impl<G: Gpu> Device<G> {
             pipelines: Pipelines::new(gpu.clone()),
             queue: Queue::new(gpu.clone(), memory.clone())?,
             objects: RwLock::default(),
+            sets_in_use: Mutex::default(),
             memory,
             gpu,
         })
@@ -294,7 +298,8 @@ impl<G: Gpu> Device<G> {
             match result {
                 Ok(id) => made.push(id),
                 Err(error) => {
-                    Self::forget_sets(&mut objects, pool, &made)?;
+                    // No list has seen them.
+                    Self::forget_sets(&mut objects, pool, &made, u64::MAX)?;
                     return Err(error);
                 }
             }
@@ -304,15 +309,20 @@ impl<G: Gpu> Device<G> {
 
     /// Frees sets of this pool: the front end knows which sets are whose.
     pub fn free_sets(&self, pool: Id<Pool<G>>, sets: &[Id<Set<G>>]) -> Result<()> {
-        Self::forget_sets(&mut self.change(), pool, sets)
+        let mut objects = self.change();
+        let _in_use = lock(&self.sets_in_use);
+        Self::forget_sets(&mut objects, pool, sets, self.queue.completed()?)
     }
 
-    /// All of them, or none when one is not this pool's.
-    fn forget_sets(objects: &mut Objects<G>, pool: Id<Pool<G>>, sets: &[Id<Set<G>>]) -> Result<()> {
+    /// All of them, or none when one is not this pool's or is in use.
+    fn forget_sets(objects: &mut Objects<G>, pool: Id<Pool<G>>, sets: &[Id<Set<G>>], completed: u64) -> Result<()> {
         let owner = objects.pools.get(pool)?;
         for &id in sets {
             if !owner.owns(objects.sets.get(id)?) {
                 return Err(Error::Invalid("set of another pool"));
+            }
+            if objects.sets.get(id)?.stamp().in_use(completed) {
+                return Err(Error::Invalid("freeing a set in use"));
             }
         }
         for &id in sets {
@@ -323,7 +333,9 @@ impl<G: Gpu> Device<G> {
     }
 
     pub fn write_sets(&self, writes: &[Write<'_, G>]) -> Result<()> {
-        descriptor::write(&*self.gpu, &self.read(), writes)
+        let objects = self.read();
+        let _in_use = lock(&self.sets_in_use);
+        descriptor::write(&objects, writes, self.queue.completed()?)
     }
 
     // Command buffers.
@@ -371,6 +383,19 @@ impl<G: Gpu> Device<G> {
             if batch.commands.iter().any(|buffer| !matches!(buffer.state, State::Executable { .. })) {
                 return Err(Error::Invalid("submitting a command buffer that was not ended"));
             }
+            for (semaphore, value) in batch.waits {
+                if !semaphore.wait(*value, 10_000_000_000)? {
+                    return Err(Error::Lost("a semaphore was not signaled for ten seconds".into()));
+                }
+            }
+            // From here no set is written or freed until the submit is made.
+            let in_use = lock(&self.sets_in_use);
+            let mut stamps = Vec::new();
+            for buffer in &batch.commands {
+                if let State::Executable { list, .. } = &buffer.state {
+                    list.stamps(&mut stamps)?;
+                }
+            }
             let mut work = Vec::with_capacity(batch.commands.len());
             for buffer in batch.commands {
                 let State::Executable { list, ready } = &mut buffer.state else {
@@ -384,12 +409,12 @@ impl<G: Gpu> Device<G> {
                     buffer.state = State::Invalid;
                 }
             }
-            for (semaphore, value) in batch.waits {
-                if !semaphore.wait(*value, 10_000_000_000)? {
-                    return Err(Error::Lost("a semaphore was not signaled for ten seconds".into()));
-                }
+            let number = self.queue.submit(work)?;
+            for stamp in stamps {
+                stamp.submitted(number);
             }
-            last = Some(self.queue.submit(work)?);
+            drop(in_use);
+            last = Some(number);
             for (semaphore, value) in batch.signals {
                 semaphore.signal(*value)?;
             }
