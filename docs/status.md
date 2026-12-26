@@ -55,6 +55,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] `--stealth --gpu`: a hidden machine that has 3D. The adapter shows as virtio-gpu (cannot be disguised); everything
   else stays hidden ([stealth.md](stealth.md#stealth-with-3d))
 - [x] A repeatable graphics benchmark, `scripts/bench-gpu.sh` ([bench/README.md](../bench/README.md))
+- [x] A renderer that crashes twice in a row is turned off for that machine, and the app says so
 - [ ] 3D on by default, once it has had real use in a window and under a long run (needs: crash-free hours of Plasma,
   Vulkan checked on a Mac without Homebrew, a decision on what the guest's commands may reach on the Mac)
 - [x] Port forwarding (SSH into the guest), pasting into the window
