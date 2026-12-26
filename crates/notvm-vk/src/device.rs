@@ -218,6 +218,12 @@ impl<G: Gpu> Device<G> {
         self.change().shaders.insert(Shader { words: words.into() })
     }
 
+    /// Takes the translator's place, once. Only for tests with shaders written by hand.
+    #[doc(hidden)]
+    pub fn translate_by_hand(&self, translator: crate::pipeline::Translator) {
+        self.pipelines.translate_by_hand(translator);
+    }
+
     pub fn destroy_shader(&self, id: Id<Shader>) -> Result<()> {
         self.change().shaders.remove(id).map(drop)
     }
