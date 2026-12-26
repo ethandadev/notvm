@@ -85,7 +85,7 @@ struct MockNotification: View {
                 .fill(Color(hex: 0x0071E3))
                 .frame(width: 30, height: 30)
                 .overlay {
-                    Image(systemName: "notequal").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    Image(nsImage: LaptopMark.image).resizable().scaledToFit().frame(width: 20).foregroundStyle(.white)
                 }
             VStack(alignment: .leading, spacing: 1) {
                 Text(machine).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.primary(scheme))
