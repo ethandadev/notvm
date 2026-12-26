@@ -65,6 +65,7 @@ mod prototype {
             levels: 1,
             layers: 1,
             bytes_per_row: None,
+            views: false,
         };
         let pixels = gpu.new_heap(gpu.texture_requirements(&desc)?.size.next_multiple_of(PAGE))?;
         let texture = gpu.new_texture(&pixels, 0, &desc)?;
