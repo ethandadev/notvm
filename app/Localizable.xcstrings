@@ -340,6 +340,9 @@
     "A ThinkPad" : {
 
     },
+    "A USB gamepad in the machine follows the controller connected to this Mac while the machine’s window is in front." : {
+
+    },
     "A Zenbook" : {
 
     },
@@ -421,6 +424,12 @@
     "A machine is still being suspended" : {
 
     },
+    "A machine that hides that it is virtual cannot be bridged." : {
+
+    },
+    "A machine that hides that it is virtual has no gamepad." : {
+
+    },
     "A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
 
     },
@@ -428,6 +437,9 @@
 
     },
     "A machine was last started with it" : {
+
+    },
+    "A machine with no network cannot be bridged." : {
 
     },
     "A name with a line break in it cannot be sent. Rename the file." : {
@@ -562,6 +574,9 @@
     "Also in the Edit menu" : {
 
     },
+    "Also on it: %@." : {
+
+    },
     "An EliteBook" : {
 
     },
@@ -661,10 +676,16 @@
     "Boot timings and exit counts" : {
 
     },
+    "Bridge to" : {
+
+    },
     "Bring an ARM64 Windows 11 image (.iso) and a license of your own. The machine has what Windows 11 checks for." : {
 
     },
     "Bring the machine’s window to the front" : {
+
+    },
+    "British" : {
 
     },
     "Camera (the machine can see you)" : {
@@ -775,6 +796,9 @@
     "Choose an installer file (.iso) built for ARM." : {
 
     },
+    "Choose the layout set inside the machine, so that pasted text comes out as written." : {
+
+    },
     "Choose what to send to “%@”." : {
 
     },
@@ -860,6 +884,9 @@
 
     },
     "Copy All" : {
+
+    },
+    "Copy Bridge Command" : {
 
     },
     "Copy Command" : {
@@ -1076,6 +1103,12 @@
 
     },
     "Detach" : {
+
+    },
+    "Devices" : {
+
+    },
+    "Did not shut down. Look at its window, or use Force Stop." : {
 
     },
     "Discard" : {
@@ -1306,6 +1339,9 @@
     "Everything done since it started is thrown away." : {
 
     },
+    "Everything this Mac does" : {
+
+    },
     "Existing disk" : {
 
     },
@@ -1355,6 +1391,9 @@
 
     },
     "Find…" : {
+
+    },
+    "Fingerprint reader (Touch ID)" : {
 
     },
     "Finished installing?" : {
@@ -1417,6 +1456,9 @@
     "Freeze the machine where it is, or let it go on" : {
 
     },
+    "French" : {
+
+    },
     "From my own image" : {
 
     },
@@ -1435,10 +1477,16 @@
     "GPU name" : {
 
     },
+    "Game controller" : {
+
+    },
     "Games" : {
 
     },
     "General" : {
+
+    },
+    "German" : {
 
     },
     "Get an ARM64 Installer" : {
@@ -1622,6 +1670,9 @@
     "Indigo" : {
 
     },
+    "Input" : {
+
+    },
     "Install" : {
 
     },
@@ -1753,6 +1804,9 @@
     "Its window was out of sight for %lld minutes." : {
 
     },
+    "Japanese" : {
+
+    },
     "Join" : {
 
     },
@@ -1816,6 +1870,9 @@
     "Later" : {
 
     },
+    "Layout inside the machine" : {
+
+    },
     "Lead a port of this Mac to a port of the machine" : {
 
     },
@@ -1868,6 +1925,9 @@
 
     },
     "Linux and others" : {
+
+    },
+    "Linux in the machine can ask for your Touch ID as a fingerprint, and learns only whether it was you; the machine runs outside the sandbox." : {
 
     },
     "Linux machine" : {
@@ -1961,6 +2021,9 @@
 
     },
     "Machines set to start when notvm opens then start with the Mac." : {
+
+    },
+    "Machines set to this reach only each other, and you give them their addresses inside them." : {
 
     },
     "Made to try an image: deleted, disk and all, when it powers off. Turning this off keeps the machine, but not what was done before its next start." : {
@@ -2218,6 +2281,9 @@
     "No networks found. Try looking again." : {
 
     },
+    "No other machine is on it yet." : {
+
+    },
     "No paired devices. Pair one in System Settings." : {
 
     },
@@ -2336,7 +2402,13 @@
     "One machine could not be read. The rest are here, and the old list is at %@." : {
 
     },
+    "Only other machines (private)" : {
+
+    },
     "Only the names it reports change, not the hardware. New Linux and Windows machines start with these; change them on a machine’s Hardware tab." : {
+
+    },
+    "Only this Mac (host-only)" : {
 
     },
     "Only this Mac can reach it." : {
@@ -2508,6 +2580,9 @@
     "Plays a short film about notvm, with sound" : {
 
     },
+    "Pointer" : {
+
+    },
     "Port %@ of this Mac is already forwarded." : {
 
     },
@@ -2637,6 +2712,9 @@
     "Puts every choice in Settings back as it was when notvm was new. Your machines, snapshots and downloads are not changed." : {
 
     },
+    "Putting the machine on your own network (bridged) needs an administrator, so notvm does not start it: run the copied command in Terminal." : {
+
+    },
     "Quick Look" : {
 
     },
@@ -2659,6 +2737,9 @@
 
     },
     "Quitting stops it, and it starts from the beginning next time." : {
+
+    },
+    "Reaches" : {
 
     },
     "Ready when" : {
@@ -2795,9 +2876,6 @@
 
     },
     "Restart %@…" : {
-
-    },
-    "Restart Now" : {
 
     },
     "Restart “%@”?" : {
@@ -3320,6 +3398,9 @@
     "Space" : {
 
     },
+    "Spanish" : {
+
+    },
     "Star" : {
 
     },
@@ -3620,6 +3701,9 @@
     "The clipboard and files are shared over the network, which this machine has none of." : {
 
     },
+    "The clipboard and files are shared over the usual network, which a machine on the private one is not on." : {
+
+    },
     "The clipboard holds too much to type." : {
 
     },
@@ -3689,6 +3773,9 @@
     "The folder is shared over the network, which this machine has none of." : {
 
     },
+    "The folder is shared over the usual network, which a machine on the private one is not on." : {
+
+    },
     "The image is no longer where it was. Try the distribution’s own page." : {
 
     },
@@ -3718,6 +3805,12 @@
 
     },
     "The machine" : {
+
+    },
+    "The machine can talk to this Mac and to nothing beyond it, the internet included." : {
+
+    },
+    "The machine gets the character a key types on this Mac, rather than the key’s place." : {
 
     },
     "The machine has gone quiet. Its work may be finished." : {
@@ -3794,6 +3887,9 @@
 
     },
     "The second disk is kept on top of another image, which would be left behind. Make it a disk of its own with “notvm img convert” first." : {
+
+    },
+    "The shared folder “%@” is served to this machine over this network." : {
 
     },
     "The system inside is asked to shut down, as by its power button, and the machine is started again once it has. Save your work first." : {
@@ -3988,6 +4084,9 @@
     "Type the clipboard into the machine" : {
 
     },
+    "Type what this Mac’s keys show" : {
+
+    },
     "Typing %lld characters into the machine" : {
 
     },
@@ -3995,6 +4094,9 @@
 
     },
     "Typing a line leaves Return for you to press." : {
+
+    },
+    "US" : {
 
     },
     "USB device" : {
@@ -4202,6 +4304,9 @@
 
     },
     "Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”." : {
+
+    },
+    "Without port forwards, printers or a network shared folder" : {
 
     },
     "Work" : {
