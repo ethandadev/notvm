@@ -286,7 +286,7 @@ fn with_rows(
             }
             let after = &states[insns.len()];
             if context.gpr != after.cpu.gpr
-                || context.flags != after.cpu.flags
+                || context.rflags() != after.cpu.flags
                 || context.rip != after.cpu.rip
                 || context.xmm != after.cpu.xmm
                 || !host.data_is(at, &after.data)
@@ -296,7 +296,7 @@ fn with_rows(
                      {}, memory {}",
                     context.gpr,
                     after.cpu.gpr,
-                    context.flags,
+                    context.rflags(),
                     after.cpu.flags,
                     context.rip,
                     after.cpu.rip,
@@ -313,10 +313,10 @@ fn with_rows(
         let (j, flags, rip) = if context.site != 0 {
             let word = (context.site - start) / 4;
             let site = code.faults.iter().find(|s| u64::from(s.word) == word).ok_or("no site there")?;
-            let flags = site.flags.rebuild(context.saved, context.nzcv, context.result, context.operands);
+            let flags = site.flags.rebuild(&context.left_with());
             (i + site.insn as usize, flags, site.rip)
         } else {
-            (i + context.refused as usize - 1, context.flags, context.rip)
+            (i + context.refused as usize - 1, context.rflags(), context.rip)
         };
         let was = states.get(j).ok_or("went on where the interpreter faults")?;
         let faults_here = faults && j + 1 == states.len();
@@ -602,7 +602,7 @@ impl Program {
         assert_eq!(context.site, 0, "{why}");
         assert_eq!(context.rip, cpu.rip, "{why}");
         assert_eq!(context.left, rest, "{why}");
-        assert_eq!((context.gpr, context.flags), (cpu.gpr, cpu.flags), "{why}");
+        assert_eq!((context.gpr, context.rflags()), (cpu.gpr, cpu.flags), "{why}");
         assert_eq!(context.refused, 0, "{why}");
         assert!(host.data_is(at, &data), "{why}");
     }

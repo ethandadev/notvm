@@ -322,7 +322,8 @@ impl Native {
         let area = self.area.as_ref()?;
         let block = self.cache.block(n);
         let code = block.code;
-        let given = left.min(i64::MAX as u64) as i64;
+        // As many as the code can count.
+        let given = left.min((1 << 47) - 1) as i64;
         let rows = mem.rows(cpu);
         let mut mask = Signals::LOOK;
         if interruptible(cpu) {
@@ -342,6 +343,7 @@ impl Native {
                 mask: mask.into(),
                 miss: area.miss,
                 leave: area.leave,
+                settle: area.settle,
                 helper: miss::<P> as *const () as u64,
                 xmm: cpu.xmm,
                 ..Context::default()
@@ -362,12 +364,12 @@ impl Native {
         let c = frame.context;
         // Each block takes its instructions off as it starts.
         let taken = (given - c.left) as u64;
-        let (mut rip, mut flags, mut undone, mut interpret) = (c.rip, c.flags, 0, false);
+        let (mut rip, mut flags, mut undone, mut interpret) = (c.rip, c.rflags(), 0, false);
         if c.site != 0 {
             let block = self.cache.at_address(c.site).expect("a miss is in a block");
             let word = ((c.site - block.code) / 4) as u32;
             let site = block.faults[block.faults.binary_search_by_key(&word, |s| s.word).expect("a site")];
-            (rip, flags) = (site.rip, site.flags.rebuild(c.saved, c.nzcv, c.result, c.operands));
+            (rip, flags) = (site.rip, site.flags.rebuild(&c.left_with()));
             (undone, interpret) = (block.done() - u64::from(site.insn), true);
             self.counts.unanswered += 1;
         } else if c.refused != 0 {

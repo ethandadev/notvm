@@ -15,17 +15,14 @@ extern "C" {
 
 const AREA: usize = 1 << 20;
 /// Where the code goes, past the glue.
-const CODE_AT: usize = 1024;
+const CODE_AT: usize = 8192;
 
 /// A [`Context`] and, past it, what a cut block leaves behind for its fault table to be read.
 #[repr(C)]
 #[derive(Default)]
 pub struct Entry {
     pub context: Context,
-    pub saved: u64,
     pub nzcv: u64,
-    pub result: u64,
-    pub operands: u64,
 }
 
 pub struct Host {
@@ -41,11 +38,8 @@ fn cut(words: &[u32], site: &Site) -> Vec<u32> {
     words[at] = branch_word(false, 4 * (words.len() - at) as i64).unwrap();
     let mut a = Asm::new();
     let into = |offset: usize| Addr::off(X28, offset as i64);
-    a.str(Width::X, X19, into(offset_of!(Entry, saved))).unwrap();
     a.mrs(X16, SysReg::NZCV).unwrap();
     a.str(Width::X, X16, into(offset_of!(Entry, nzcv))).unwrap();
-    a.str(Width::X, X20, into(offset_of!(Entry, result))).unwrap();
-    a.str(Width::X, X21, into(offset_of!(Entry, operands))).unwrap();
     a.ret(X30);
     words.extend(a.finish().unwrap());
     words

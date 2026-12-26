@@ -63,16 +63,23 @@ impl Emit {
     pub(super) fn refuse_unless_zero(&mut self, value: Reg) -> Result {
         let out = self.asm.label();
         self.asm.cbnz(Size::X, value, out)?;
-        self.refusals.push(Refusal { out, flags: self.places, insn: self.index, rip: self.rip });
+        self.refusals.push(Refusal {
+            out,
+            flags: self.places,
+            cached: self.cached,
+            open: self.open,
+            insn: self.index,
+            rip: self.rip,
+        });
         Ok(())
     }
 
     /// Where the refusals go: the flags written out as they were.
     pub(super) fn refusal_tails(&mut self) -> Result {
-        for Refusal { out, flags, insn, rip } in core::mem::take(&mut self.refusals) {
+        for Refusal { out, flags, cached, open, insn, rip } in core::mem::take(&mut self.refusals) {
             self.asm.bind(out)?;
-            self.places = flags;
-            self.save(Flags::ALL)?;
+            (self.places, self.cached, self.open) = (flags, cached, open);
+            self.hand_over()?;
             self.asm.mov_imm(Size::X, NEXT, rip)?;
             self.asm.mov_imm(Size::X, T1, insn as u64 + 1)?;
             self.leave_with(T1)?;
@@ -81,8 +88,13 @@ impl Emit {
     }
 
     pub(super) fn jcc(&mut self, insn: &Insn) -> Result {
-        let cond = self.condition(insn.cc)?;
+        let mut cond = self.condition(insn.cc)?;
         if self.linked {
+            // The block's end saves the flags with the condition still in NZCV.
+            if self.mixed() && self.saving_takes_nzcv(Flags::ALL) {
+                self.save(Flags::ALL)?;
+                cond = self.condition(insn.cc)?;
+            }
             let to = self.fixed_target(insn)?.ok_or(Error::Form)?;
             self.exit = Exit::Either { cond, to };
             return Ok(());
@@ -152,16 +164,11 @@ impl Emit {
         self.asm.ldr(Width::X, ADDR2, context(offset_of!(Context, mask)))?;
         self.asm.logic(Logic::And, Size::W, ADDR, ADDR, ADDR2, Shift::Lsl, 0)?;
         self.asm.cbnz(Size::W, ADDR, not_now)?;
-        self.asm.ldr(Width::X, ADDR, context(offset_of!(Context, left)))?;
-        match u32::try_from(instructions) {
-            Ok(n) if n <= 0xfff => self.asm.subs_imm(Size::X, ADDR, ADDR, n)?,
-            _ => {
-                self.asm.mov_imm(Size::X, ADDR2, instructions as u64)?;
-                self.asm.add_sub(AddSub::Subs, Size::X, ADDR, ADDR, ADDR2, Shift::Lsl, 0)?;
-            }
-        }
-        self.asm.b_cond(Cond::Lt, not_now)?;
-        self.asm.str(Width::X, ADDR, context(offset_of!(Context, left)))
+        let n = u32::try_from(instructions).map_err(|_| Error::Immediate)?;
+        self.asm.sub_imm(Size::X, ADDR, SAVED, n)?;
+        self.asm.tbnz(ADDR, SPENT, not_now)?;
+        self.asm.mov(Size::X, SAVED, ADDR);
+        Ok(())
     }
 
     /// Leave with nothing of the block done.
@@ -171,7 +178,7 @@ impl Emit {
         self.leave_at_next()
     }
 
-    /// Leave a linked block with the RIP in x26; the flags are in the context already.
+    /// Leave a linked block with the RIP in x26; the flags are saved already.
     fn leave_at_next(&mut self) -> Result {
         self.asm.str(Width::X, NEXT, context(offset_of!(Context, rip)))?;
         self.asm.str(Width::X, ZR, context(offset_of!(Context, refused)))?;
@@ -181,9 +188,8 @@ impl Emit {
     /// A linked block's end.
     pub(super) fn go_on(&mut self, ended: bool) -> Result {
         let exit = if ended { self.exit } else { Exit::To(self.next) };
-        // This reads NZCV and leaves it, for the condition of a Jcc.
-        self.save(Flags::ALL)?;
-        self.asm.str(Width::X, SAVED, context(offset_of!(Context, flags)))?;
+        // NZCV stays, for the condition of a Jcc.
+        self.hand_over()?;
         match exit {
             Exit::Computed => self.through_jumps(),
             Exit::To(to) => self.go_to(to),
@@ -230,9 +236,8 @@ impl Emit {
         self.asm.ldr(Width::X, ADDR2, at(ADDR, offset_of!(Jump, rip)))?;
         self.asm.logic(Logic::Eor, Size::X, ADDR2, ADDR2, NEXT, Shift::Lsl, 0)?;
         self.asm.cbnz(Size::X, ADDR2, out)?;
-        self.asm.ldr(Width::X, TAG, context(offset_of!(Context, rows)))?;
         self.asm.field(Field::Ubfx, Size::X, ADDR2, NEXT, 12, ROWS.trailing_zeros())?;
-        self.asm.add_sub(AddSub::Add, Size::X, TAG, TAG, ADDR2, Shift::Lsl, row)?;
+        self.asm.add_sub(AddSub::Add, Size::X, TAG, TABLE, ADDR2, Shift::Lsl, row)?;
         self.asm.ldr(Width::X, ADDR2, at(TAG, offset_of!(Row, fetch)))?;
         self.asm.and_imm(Size::X, FLAG, NEXT, !0xfff)?;
         self.asm.logic(Logic::Eor, Size::X, ADDR2, ADDR2, FLAG, Shift::Lsl, 0)?;

@@ -15,7 +15,7 @@ extern "C" {
 
 const AREA: usize = 1 << 20;
 /// Where code goes, past the glue.
-const CODE_AT: usize = 4096;
+const CODE_AT: usize = 8192;
 /// Host pages that a guest's page may be put in.
 const SLOTS: usize = 64;
 pub const PAGE: u64 = 4096;
@@ -124,6 +124,7 @@ pub struct Host {
     enter: usize,
     leave: usize,
     miss: usize,
+    settle: usize,
     slots: *mut u8,
     pub rows: Box<[Row]>,
     pub jumps: Box<[Jump]>,
@@ -150,6 +151,7 @@ impl Host {
             enter: glue.enter,
             leave: glue.leave,
             miss: glue.miss.expect("a miss"),
+            settle: glue.settle,
             slots,
             rows: vec![Row::NONE; ROWS].into_boxed_slice(),
             jumps: vec![Jump::default(); JUMPS].into_boxed_slice(),
@@ -245,6 +247,7 @@ impl Host {
             mask: !0,
             miss: self.area as u64 + self.miss as u64,
             leave: self.area as u64 + self.leave as u64,
+            settle: self.area as u64 + self.settle as u64,
             helper: helper as *const () as u64,
             ..Context::default()
         };

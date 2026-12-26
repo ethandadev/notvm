@@ -83,6 +83,58 @@ pub fn modifies_memory(insn: &Insn) -> bool {
     changes && matches!(insn.operands[0], Operand::Mem { .. })
 }
 
+/// The guest's registers that the instruction may write, a bit for each. Every one it does is there.
+pub fn written(insn: &Insn) -> u16 {
+    use Op::*;
+    const RAX: u16 = 1 << 0;
+    const RCX: u16 = 1 << 1;
+    const RDX: u16 = 1 << 2;
+    const RSP: u16 = 1 << 4;
+    const RBP: u16 = 1 << 5;
+    const RSI: u16 = 1 << 6;
+    const RDI: u16 = 1 << 7;
+    let register = |o: Operand| match o {
+        Operand::Reg { n, .. } | Operand::High(n) => 1 << n,
+        _ => 0,
+    };
+    let [first, second, _] = insn.operands;
+    match insn.op {
+        Cmp | Test | Bt | Jcc | Jmp | Nop | Pause | Hint => 0,
+        Push | Pushf | Call | Ret => RSP,
+        Pop => register(first) | RSP,
+        Leave | Enter => RSP | RBP,
+        Xchg | Xadd => register(first) | register(second),
+        Cmpxchg => register(first) | RAX,
+        Mul | Div | Idiv | Cmpxchg8b => RAX | RDX,
+        Imul if second == Operand::None => RAX | RDX,
+        Cwd => RDX,
+        Cbw | Lahf | Xlat => RAX,
+        Movs | Cmps | Stos | Scas | Lods => RAX | RSI | RDI,
+        Loop | Loope | Loopne => RCX,
+        _ => register(first),
+    }
+}
+
+/// How many values the flags of the instruction may have to be remembered by that are in no register of the
+/// guest's, if it leaves some flags as they were.
+pub fn kept_values(insn: &Insn) -> usize {
+    use Op::*;
+    match insn.op {
+        Inc | Dec | Rol | Ror if matches!(insn.operands[0], Operand::Reg { .. }) => 0,
+        Inc | Dec | Rol | Ror | Bsf | Bsr | Tzcnt | Lzcnt => 1,
+        Mul | Imul => 2,
+        _ => 0,
+    }
+}
+
+/// The flags it looks at as a condition or a carry, best found in NZCV.
+pub fn reads_at_once(insn: &Insn, effect: &Effect) -> Flags {
+    match insn.op {
+        Op::Jcc | Op::Cmovcc | Op::Setcc | Op::Adc | Op::Sbb => effect.reads,
+        _ => Flags::NONE,
+    }
+}
+
 /// `None` for what is left to the interpreter.
 pub fn effect(insn: &Insn, options: &Options) -> Option<Effect> {
     use Op::*;

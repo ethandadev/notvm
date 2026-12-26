@@ -1,9 +1,7 @@
 //! The back end: one block to arm64 words.
 //!
-//! Flags are lazy. Before it starts, [`block`] works out backwards which flags anybody looks at
-//! after each instruction: a later instruction, the block's end, or a fault. An instruction makes
-//! only those, and leaves them where they cost least: N, Z, C and V for SF, ZF, CF and OF, the last
-//! result for PF, the operands for AF. [`Emit::save`] moves one into the saved RFLAGS.
+//! Flags are lazy: see [`flags`]. Before it starts, [`block`] works out backwards which flags anybody looks at
+//! after each instruction, and apart from that which a later instruction looks at before they change.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -19,12 +17,15 @@ mod alu;
 mod bits;
 mod dispatch;
 mod divide;
+mod flags;
 mod flow;
 mod memory;
 mod shift;
 mod simd;
 mod string;
 mod transfer;
+
+pub(crate) use flags::settle;
 
 use core::mem::offset_of;
 
@@ -38,7 +39,12 @@ pub(crate) fn block(block: &Block, effects: &[Effect], options: &Options) -> cor
     // What is looked at after each instruction: everything, at the end.
     let mut after = vec![Flags::ALL; effects.len()];
     let mut live = Flags::ALL;
+    // What is looked at as a condition or a carry, for which NZCV is the place.
+    let mut soon = vec![Flags::NONE; effects.len()];
+    let mut at_once = Flags::NONE;
     for (i, effect) in effects.iter().enumerate().rev() {
+        soon[i] = at_once;
+        at_once = (at_once - effect.writes) | crate::x86::reads_at_once(&block.insns[i], effect);
         after[i] = if keep_flags { Flags::ALL } else { live };
         live = (live - effect.writes) | effect.reads;
         if effect.faults {
@@ -47,22 +53,22 @@ pub(crate) fn block(block: &Block, effects: &[Effect], options: &Options) -> cor
     }
 
     let mut e = Emit::new(block.start, order, through);
-    e.linked = linked;
+    if linked {
+        e.linked = true;
+        e.open = false;
+        e.places = FlagState([Place::Before; 6]);
+    }
     // Where a linked block goes when it may not start.
     let not_now = e.asm.label();
     if linked {
         e.enter_block(effects.len(), not_now).map_err(|_| 0usize)?;
     }
-    if e.rows() && effects.iter().any(|effect| effect.faults) {
-        e.asm.ldr(Width::X, TABLE, context(offset_of!(Context, rows))).map_err(|_| 0usize)?;
-    }
-    e.asm.ldr(Width::X, SAVED, context(offset_of!(Context, flags))).map_err(|_| 0usize)?;
     let mut ended = false;
     for (i, (insn, effect)) in block.insns.iter().zip(effects).enumerate() {
         e.index = i;
         e.rip = e.next;
         e.next = e.rip.wrapping_add(insn.len.into());
-        (e.after, e.effect) = (after[i], *effect);
+        (e.after, e.soon, e.effect) = (after[i], soon[i], *effect);
         e.instruction(insn).map_err(|_| i)?;
         if keep_flags {
             e.save(Flags::ALL).map_err(|_| i)?;
@@ -117,10 +123,6 @@ pub(crate) fn vector_probe(
     let at = |base| notvm_x86::MemRef { seg: 3, base: Some(base), index: None, scale: 1, disp: 0, rip: false };
     let mut e = Emit::new(0, order, through);
     e.effect.faults = true;
-    if e.rows() {
-        e.asm.ldr(Width::X, TABLE, context(offset_of!(Context, rows)))?;
-    }
-    e.asm.ldr(Width::X, SAVED, context(offset_of!(Context, flags)))?;
     e.load_vector(V0, &at(1), bytes)?;
     e.store_vector(V0, &at(2), bytes)?;
     e.leave_block(false)?;
@@ -142,9 +144,19 @@ pub(crate) struct Emit {
     exit: flow::Exit,
     links: Vec<Link>,
     places: FlagState,
+    /// Which flags are in NZCV besides where `places` says: CF maybe the other way round.
+    cached: [Option<bool>; 6],
+    /// The upper part of [`SAVED`] holds saved flags of this block. Until then it is as the block before left it.
+    open: bool,
+    /// Which of [`FIRST`] and [`SECOND`] the instruction in hand has put something into.
+    taken: [bool; 2],
+    /// The guest's registers that the instruction in hand writes, a bit for each.
+    written: u16,
     sites: Vec<Site>,
     /// The flags looked at after the instruction in hand.
     after: Flags,
+    /// Those that a later instruction takes from NZCV before they change.
+    soon: Flags,
     effect: Effect,
     index: usize,
     /// The address size of the instruction in hand.
@@ -162,6 +174,8 @@ pub(crate) struct Emit {
 struct Refusal {
     out: Label,
     flags: FlagState,
+    cached: [Option<bool>; 6],
+    open: bool,
     insn: usize,
     rip: u64,
 }
@@ -178,8 +192,13 @@ impl Emit {
             exit: flow::Exit::default(),
             links: Vec::new(),
             places: FlagState::default(),
+            cached: [None; 6],
+            open: true,
+            taken: [false; 2],
+            written: 0,
             sites: Vec::new(),
             after: Flags::ALL,
+            soon: Flags::NONE,
             effect: Effect::default(),
             index: 0,
             adsize: 8,
@@ -201,9 +220,8 @@ impl Emit {
         self.leave_with(ZR)
     }
 
-    /// Put away the flags, the next RIP and `refused`, and return.
+    /// Put away the next RIP and `refused`, and return: the glue does the rest.
     fn leave_with(&mut self, refused: impl RegZr) -> Result {
-        self.asm.str(Width::X, SAVED, context(offset_of!(Context, flags)))?;
         self.asm.str(Width::X, NEXT, context(offset_of!(Context, rip)))?;
         self.asm.str(Width::X, refused, context(offset_of!(Context, refused)))?;
         self.go_out()
@@ -219,176 +237,6 @@ impl Emit {
             self.asm.ret(X30);
         }
         Ok(())
-    }
-
-    // Flags.
-
-    /// The flags of the instruction in hand that somebody will look at.
-    fn wanted(&self) -> Flags {
-        let may = self.effect.writes;
-        self.after & may
-    }
-
-    fn place(&self, flag: Flags) -> Place {
-        self.places.0[index_of(flag)]
-    }
-
-    fn set_place(&mut self, flags: Flags, place: Place) {
-        for (at, flag) in Flags::EACH.into_iter().enumerate() {
-            if flags.has(flag) {
-                self.places.0[at] = place;
-            }
-        }
-    }
-
-    /// Put these flags in their bits of the saved RFLAGS. NZCV is read, not changed.
-    fn save(&mut self, flags: Flags) -> Result {
-        for flag in Flags::EACH {
-            if !flags.has(flag) {
-                continue;
-            }
-            match self.place(flag) {
-                Place::Saved => continue,
-                Place::Zero => self.asm.field(Field::Bfi, Size::X, SAVED, ZR, flag.bit(), 1)?,
-                Place::Nzcv | Place::NzcvInverted => {
-                    let cond = self.holds(flag);
-                    self.asm.cset(Size::W, FLAG, cond)?;
-                    self.asm.field(Field::Bfi, Size::X, SAVED, FLAG, flag.bit(), 1)?;
-                }
-                Place::Lazy if flag == Flags::PF => {
-                    self.parity(FLAG, RESULT)?;
-                    self.asm.field(Field::Bfi, Size::X, SAVED, FLAG, flag.bit(), 1)?;
-                }
-                Place::Lazy => {
-                    self.asm.logic(Logic::Eor, Size::W, FLAG, OPERANDS, RESULT, Shift::Lsl, 0)?;
-                    self.asm.field(Field::Ubfx, Size::W, FLAG, FLAG, 4, 1)?;
-                    self.asm.field(Field::Bfi, Size::X, SAVED, FLAG, flag.bit(), 1)?;
-                }
-            }
-            self.set_place(flag, Place::Saved);
-        }
-        Ok(())
-    }
-
-    /// PF of the low byte of `from`, in bit 0 of `d`; the bits above are to be ignored.
-    fn parity(&mut self, d: Reg, from: Reg) -> Result {
-        self.asm.logic(Logic::Eor, Size::W, d, from, from, Shift::Lsr, 4)?;
-        self.asm.logic(Logic::Eor, Size::W, d, d, d, Shift::Lsr, 2)?;
-        // Not the parity: PF is set for an even number of ones.
-        self.asm.logic(Logic::Eon, Size::W, d, d, d, Shift::Lsr, 1)
-    }
-
-    /// The condition on NZCV that is true when a flag held there is set.
-    fn holds(&self, flag: Flags) -> Cond {
-        match (flag, self.place(flag)) {
-            (Flags::SF, _) => Cond::Mi,
-            (Flags::ZF, _) => Cond::Eq,
-            (Flags::OF, _) => Cond::Vs,
-            (_, Place::NzcvInverted) => Cond::Lo,
-            _ => Cond::Hs,
-        }
-    }
-
-    /// NZCV is about to be overwritten: save what is in it and still wanted.
-    fn free_nzcv(&mut self, keep: Flags) -> Result {
-        let mut held = Flags::NONE;
-        for flag in Flags::EACH {
-            if matches!(self.place(flag), Place::Nzcv | Place::NzcvInverted) {
-                held = held | flag;
-            }
-        }
-        // A fault later in this instruction wants every flag as it was before it.
-        let keep = if self.effect.faults { Flags::ALL } else { keep };
-        self.save(held & keep)?;
-        self.set_place(held, Place::Saved);
-        Ok(())
-    }
-
-    /// Before an instruction that sets all of NZCV: what it does not write itself must survive.
-    fn free_nzcv_for_writes(&mut self) -> Result {
-        let keep = self.after - self.effect.writes;
-        self.free_nzcv(keep)
-    }
-
-    /// CF as 0 or 1 in `d`, leaving NZCV alone.
-    fn carry_value(&mut self, d: Reg) -> Result {
-        match self.place(Flags::CF) {
-            Place::Saved => self.asm.field(Field::Ubfx, Size::X, d, SAVED, 0, 1),
-            Place::Zero => self.asm.mov_imm(Size::W, d, 0),
-            _ => {
-                let cond = self.holds(Flags::CF);
-                self.asm.cset(Size::W, d, cond)
-            }
-        }
-    }
-
-    /// Have CF in C, as it is or (`inverted`) the other way round. The rest of NZCV stays.
-    fn carry_to_c(&mut self, inverted: bool) -> Result {
-        match self.place(Flags::CF) {
-            Place::Nzcv if inverted => self.asm.cfinv(),
-            Place::NzcvInverted if !inverted => self.asm.cfinv(),
-            Place::Nzcv | Place::NzcvInverted => {}
-            Place::Zero => {
-                self.asm.rmif(ZR, 0, 0b0010)?;
-                if inverted {
-                    self.asm.cfinv();
-                }
-            }
-            _ => {
-                // CF is bit 0; turned left by one it lands on C.
-                self.asm.rmif(SAVED, 63, 0b0010)?;
-                if inverted {
-                    self.asm.cfinv();
-                }
-            }
-        }
-        let place = if inverted { Place::NzcvInverted } else { Place::Nzcv };
-        self.set_place(Flags::CF, place);
-        Ok(())
-    }
-
-    /// Put into NZCV what condition `cc` looks at, and say which arm64 condition means it.
-    fn condition(&mut self, cc: u8) -> core::result::Result<Cond, Error> {
-        let needed = crate::x86::condition_reads(cc);
-        if needed == Flags::PF {
-            self.save(Flags::PF)?;
-            // PF goes into Z, where ZF may be.
-            if matches!(self.place(Flags::ZF), Place::Nzcv) {
-                self.save(Flags::ZF)?;
-            }
-            self.asm.rmif(SAVED, 0, 0b0100)?;
-            return Ok(if cc & 1 == 0 { Cond::Eq } else { Cond::Ne });
-        }
-        for (flag, turn, bit) in [(Flags::SF, 4, 0b1000), (Flags::ZF, 4, 0b0100), (Flags::OF, 11, 0b0001)] {
-            if needed.has(flag) && !matches!(self.place(flag), Place::Nzcv) {
-                match self.place(flag) {
-                    Place::Zero => self.asm.rmif(ZR, 0, bit)?,
-                    _ => self.asm.rmif(SAVED, turn, bit)?,
-                }
-                self.set_place(flag, Place::Nzcv);
-            }
-        }
-        if needed.has(Flags::CF) && !matches!(self.place(Flags::CF), Place::Nzcv | Place::NzcvInverted) {
-            self.carry_to_c(false)?;
-        }
-        // Unsigned "below or equal" is arm64's LS only with the carry as a subtraction leaves it.
-        if cc >> 1 == 3 && self.place(Flags::CF) == Place::Nzcv {
-            self.carry_to_c(true)?;
-        }
-        let cond = match cc >> 1 {
-            0 => Cond::Vs,
-            1 => self.holds(Flags::CF),
-            2 => Cond::Eq,
-            3 => Cond::Ls,
-            4 => Cond::Mi,
-            6 => Cond::Lt,
-            _ => Cond::Le,
-        };
-        if cc & 1 == 0 {
-            Ok(cond)
-        } else {
-            cond.invert().ok_or(Error::Form)
-        }
     }
 
     // Registers.
@@ -470,16 +318,5 @@ impl Emit {
             Operand::Mem { at, size } => self.store(from, &at, size),
             _ => self.write_register(to, bytes, from),
         }
-    }
-}
-
-fn index_of(flag: Flags) -> usize {
-    match flag {
-        Flags::CF => 0,
-        Flags::PF => 1,
-        Flags::AF => 2,
-        Flags::ZF => 3,
-        Flags::SF => 4,
-        _ => 5,
     }
 }
