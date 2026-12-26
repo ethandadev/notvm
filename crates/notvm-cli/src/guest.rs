@@ -169,11 +169,21 @@ fn run_in_guest(target: &Target, identity: Option<&Path>, words: &[String]) -> R
     });
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = writer.join();
-    // ssh's own failures (no connection, a refused key) are 255.
-    if status.code() == Some(255) {
-        return Err(format!("ssh to {}@{}:{} failed", target.user, target.host, target.port));
+    ssh_ended(status.code(), target, words.first().map_or("", String::as_str))
+}
+
+/// What ssh's end says: its own failures (no connection, a refused key, a lost line) are 255, and it has no code when
+/// a signal killed it. Then a set-up or removal that had begun goes on in the guest, and the person is told so.
+fn ssh_ended(code: Option<i32>, target: &Target, mode: &str) -> Result<bool, String> {
+    let at = format!("{}@{}:{}", target.user, target.host, target.port);
+    match code {
+        Some(255) | None if mode == "apply" || mode == "remove" => Err(format!(
+            "the connection to {at} was lost, or never made; work that had begun goes on there by itself: \
+             look in a few minutes with --check"
+        )),
+        Some(255) | None => Err(format!("ssh to {at} failed")),
+        Some(code) => Ok(code == 0),
     }
-    Ok(status.success())
 }
 
 fn confirm(question: &str) -> Result<bool, String> {
@@ -308,6 +318,19 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_connection_is_not_a_failed_set_up() {
+        let target = Target { user: "lab".into(), host: "h".into(), port: 22 };
+        for code in [Some(255), None] {
+            for mode in ["apply", "remove"] {
+                assert!(ssh_ended(code, &target, mode).unwrap_err().contains("goes on there by itself"));
+            }
+            assert_eq!(ssh_ended(code, &target, "plan"), Err("ssh to lab@h:22 failed".into()));
+        }
+        assert_eq!(ssh_ended(Some(0), &target, "apply"), Ok(true));
+        assert_eq!(ssh_ended(Some(1), &target, "apply"), Ok(false));
+    }
+
+    #[test]
     fn fex_is_installed_with_the_package_that_registers_it() {
         assert!(X86_SCRIPT.contains(r#"$APT install --no-remove "$(fex_package)" fex-emu-binfmt64"#));
     }
@@ -350,6 +373,25 @@ mod tests {
         std::fs::remove_file(dir.join("x86_64")).unwrap();
         std::fs::remove_dir(&dir).unwrap();
         assert_eq!(found, ("x86_64\n".to_string(), String::new()));
+    }
+
+    /// The script's own way of following its worker, with a `tail` that fails as one does when nobody listens.
+    #[test]
+    fn the_workers_log_goes_when_the_connection_is_lost() {
+        let start = X86_SCRIPT.find("\ncase ${1:-} in\n  apply | remove)").unwrap();
+        let block = &X86_SCRIPT[start..start + X86_SCRIPT[start..].find("\nesac\n").unwrap() + 6];
+        let dir = std::env::temp_dir().join(format!("notvm-x86-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("log");
+        let script = format!(
+            "set -eu\nmktemp() {{ : >'{log}'; echo '{log}'; }}\ntail() {{ return 141; }}\n{block}",
+            log = log.display()
+        );
+        let out = Command::new("/bin/bash").args(["-c", &script, "/dev/null", "apply"]).output().unwrap();
+        let left = log.exists();
+        let _ = std::fs::remove_file(&log);
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(!out.status.success() && !left, "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     /// The script's own `remove` for FEX, with stand-ins for dpkg-query and apt-get: what was run, and whether it

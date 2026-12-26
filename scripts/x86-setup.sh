@@ -25,12 +25,15 @@ case ${1:-} in
   apply | remove)
     if [ -z "${X86_SETUP_WORKER:-}" ]; then
       log=$(mktemp)
+      # A lost connection ends this shell at its next write, by tail's failure or by a signal: the log goes either way.
+      # The worker keeps writing to the file it has open.
+      trap 'rm -f "$log"' EXIT
+      trap 'exit 1' HUP PIPE TERM
       X86_SETUP_WORKER=1 nohup sh "$0" "$@" >"$log" 2>&1 </dev/null &
       worker=$!
       tail -n +1 -f --pid="$worker" "$log"
       status=0
       wait "$worker" || status=$?
-      rm -f "$log"
       exit "$status"
     fi
     ;;
