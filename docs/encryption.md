@@ -24,7 +24,7 @@ duplicated, converted to a new key, exported and imported, and sent suspended to
 it carried on. notvm was killed eight times while the guest wrote files and UEFI variables, and nothing the guest had
 been told was written was lost (cutting the Mac's own power was not tried). A search of the disk, its snapshot, the
 variables, the TPM's state, the suspended memory and the export for text the guest held in each of them found none, and
-found it in the same files of an unencrypted copy. Windows, and a guest that unlocks its own disk with the TPM, have
+found it in an unencrypted copy's disk, variables, TPM state and suspended memory. Windows, and a guest that unlocks its own disk with the TPM, have
 not been tried.
 
 A disk is encrypted because its name ends in `.nenc`, as a `.ndisk` is copy-on-write because of its name. Nothing is
