@@ -8,6 +8,7 @@
 use super::{Command, Format, State};
 use std::collections::VecDeque;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -239,6 +240,44 @@ fn run_output(ring: Arc<Ring>, commands: Receiver<Command>) {
     close(&mut output);
 }
 
+/// Whether the Mac is to stay silent. One machine to a process, so one flag.
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// How long muting and unmuting take, in milliseconds: a step in the samples would click.
+const FADE: u32 = 10;
+
+/// Silence the Mac, or let it be heard again. The guest is not told, and a recording keeps the sound.
+pub fn set_muted(muted: bool) {
+    MUTED.store(muted, Ordering::Relaxed);
+}
+
+pub fn muted() -> bool {
+    MUTED.load(Ordering::Relaxed)
+}
+
+/// How loud the Mac is to be: all or nothing.
+fn loudness() -> f32 {
+    if muted() {
+        0.0
+    } else {
+        1.0
+    }
+}
+
+/// Scale `samples` by `gain`, which moves to `to` a little with every frame.
+fn fade(samples: &mut [u8], format: Format, gain: &mut f32, to: f32) {
+    if *gain == 1.0 && to == 1.0 {
+        return;
+    }
+    let step = 1000.0 / (format.rate.max(1) * FADE) as f32;
+    for frame in samples.chunks_exact_mut(format.channels as usize * 2) {
+        *gain = if *gain < to { (*gain + step).min(to) } else { (*gain - step).max(to) };
+        for sample in frame.as_chunks_mut::<2>().0 {
+            *sample = ((i16::from_le_bytes(*sample) as f32 * *gain) as i16).to_le_bytes();
+        }
+    }
+}
+
 /// A stream that is running: since when, and how many of its frames have been taken.
 struct Playing {
     format: Format,
@@ -259,6 +298,7 @@ pub fn spawn(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
     // This one keeps the stream moving at its own speed, whether or not there is an output.
     std::thread::spawn(move || {
         let mut playing: Option<Playing> = None;
+        let mut gain = loudness();
         loop {
             let command = match playing {
                 Some(_) => commands.recv_timeout(Duration::from_millis(5)),
@@ -271,6 +311,8 @@ pub fn spawn(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
                         ring.resize(CUSHION * millisecond(format), 0);
                     }
                     playing = Some(Playing { format, since: Instant::now(), taken: 0 });
+                    // Muted before the stream began: not even the fade is to be heard.
+                    gain = loudness();
                     let _ = to_output.send(Command::Start(format));
                 }
                 Ok(Command::Stop) => {
@@ -290,6 +332,8 @@ pub fn spawn(state: Arc<Mutex<State>>, commands: Receiver<Command>) {
             state.lock().unwrap().pull(&mut samples);
             // For a recording of the screen, if one is made with its sound.
             notvm_core::sound::heard(&samples, rate, channels);
+            // After that, so that a recording has the sound of a muted machine.
+            fade(&mut samples, stream.format, &mut gain, loudness());
             let millisecond = millisecond(stream.format);
             let mut ring = ring.lock().unwrap();
             ring.extend(samples);
@@ -380,6 +424,27 @@ fn close_queue(queue: Option<Queue>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muting_fades_to_silence_and_back_without_a_step() {
+        let format = Format { rate: 48000, channels: 2 };
+        let loud = 10000i16.to_le_bytes().repeat(2 * 960);
+        let levels = |samples: &[u8]| samples.as_chunks::<2>().0.iter().map(|&s| i16::from_le_bytes(s)).collect();
+        let smooth = |v: &Vec<i16>| v.windows(2).all(|w| (w[0] as i32 - w[1] as i32).abs() <= 30);
+        let mut gain = 1.0;
+        let mut samples = loud.clone();
+        fade(&mut samples, format, &mut gain, 1.0);
+        assert_eq!(samples, loud);
+        fade(&mut samples, format, &mut gain, 0.0);
+        let out: Vec<i16> = levels(&samples);
+        assert!(smooth(&out), "a click going out");
+        assert!(out[0] > 9900 && out[2 * 500..].iter().all(|&s| s == 0));
+        let mut samples = loud.clone();
+        fade(&mut samples, format, &mut gain, 1.0);
+        let back: Vec<i16> = levels(&samples);
+        assert!(smooth(&back), "a click coming back");
+        assert!(back[0] < 100 && back[2 * 959] == 10000);
+    }
 
     #[test]
     fn starts_and_stops_do_not_wait_in_line() {
