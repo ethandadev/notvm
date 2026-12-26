@@ -161,7 +161,9 @@ extension Library {
         var there = transferredSettings(machine).imported()
         (there.id, there.name, there.disk) = (machine.id, machine.name, machine.disk)
         there.secondDisk = exportedSecondDisk(of: machine) == nil ? nil : machine.secondDisk
+        // Typed names do not travel, and the launch record, which a changed setting is put back from, stays behind.
         return there.arguments(firmware: "f", capture: "c") == machine.arguments(firmware: "f", capture: "c")
+            && there.hardwareProfile == machine.hardwareProfile && asLaunched(machine) == nil
     }
 
     private nonisolated static func offerFile(_ role: String, _ file: URL) throws -> TransferOffer.File {

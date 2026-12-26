@@ -348,6 +348,31 @@ private final class TwoMacs {
         #expect(asked == 3 && none == nil)
     }
 
+    /// Hardware that the arguments do not show, or that differs from the run which was suspended.
+    @Test func aSavedStateStaysWhereTheHardwareWouldBeAnother() async throws {
+        let macs = try TwoMacs("hardware")
+        try Data("memory".utf8).write(to: URL(fileURLWithPath: macs.machine.disk + ".suspend"))
+        var asked = 0
+        // Names typed by hand are not carried.
+        var identity = Identity()
+        identity.serial = "PF0ABCDE"
+        identity.disk = "My Disk"
+        macs.from.library.machines[0].identity = identity
+        _ = try await macs.send(shutDown: false, asked: { asked += 1 })
+        #expect(asked == 1)
+        // Another number of processors than the run that was suspended had.
+        macs.from.library.machines[0].identity = nil
+        macs.from.library.machines[0].cpus = 2
+        let state = macs.machine.disk + ".suspend"
+        try FileManager.default.removeItem(atPath: state)
+        macs.from.library.noteLaunch(of: macs.from.library.machines[0])
+        try Data("memory".utf8).write(to: URL(fileURLWithPath: state))
+        macs.from.library.machines[0].cpus = 3
+        _ = try await macs.send(shutDown: false, asked: { asked += 1 })
+        #expect(asked == 2)
+        #expect(try macs.copy() == nil)
+    }
+
     /// A receiver that does not know the code and says whatever it likes gets nothing of the machine.
     @Test func aReceiverThatDoesNotKnowTheCodeGetsNothing() async throws {
         let macs = try TwoMacs("fake")
