@@ -73,8 +73,6 @@ pub struct Native {
     pending: Option<(u64, u64)>,
     hot: u32,
     room: usize,
-    through: Through,
-    linked: bool,
 }
 
 /// What translated code is given, and past it what [`miss`] needs.
@@ -136,8 +134,6 @@ impl Native {
             pending: None,
             hot: HOT,
             room: AREA,
-            through: Through::Rows,
-            linked: false,
         }
     }
 
@@ -223,7 +219,8 @@ impl Native {
                 break;
             }
         }
-        let options = Options { through: self.through, linked: self.linked, sse: key.sse, ..Options::new(Order::Tso) };
+        // One processor needs no order between its accesses.
+        let options = Options { through: Through::Rows, linked: true, sse: key.sse, ..Options::new(Order::Tso) };
         let code = translate_for(&Block { start: key.rip, mode: Mode::Long64, insns: &insns }, &options);
         if code.done == 0 {
             self.counts.untranslated += 1;
@@ -295,12 +292,10 @@ impl Native {
         if self.cache.block(n).done() > left {
             return None;
         }
-        if self.linked {
-            self.chain(cpu, mem, n);
-        }
+        self.chain(cpu, mem, n);
         let area = self.area.as_ref()?;
         let block = self.cache.block(n);
-        let (code, done) = (block.code, block.done());
+        let code = block.code;
         let given = left.min(i64::MAX as u64) as i64;
         let rows = mem.rows(cpu);
         let mut mask = Signals::LOOK;
@@ -339,8 +334,8 @@ impl Native {
         self.counts.filled += frame.filled;
 
         let c = frame.context;
-        // A linked block counts for itself, and so do those it led to.
-        let taken = if self.linked { (given - c.left) as u64 } else { done };
+        // Each block takes its instructions off as it starts.
+        let taken = (given - c.left) as u64;
         let (mut rip, mut flags, mut undone, mut interpret) = (c.rip, c.flags, 0, false);
         if c.site != 0 {
             let block = self.cache.at_address(c.site).expect("a miss is in a block");
@@ -351,14 +346,9 @@ impl Native {
             self.counts.unanswered += 1;
         } else if c.refused != 0 {
             let n = c.refused as usize - 1;
-            undone = match self.linked {
-                false => done - n as u64,
-                // The block is one of those on the page where it stopped.
-                true => {
-                    let at = mem.peek(cpu, c.rip, Access::Fetch).expect("the page it ran from");
-                    self.cache.rest(at, c.rip, n, sse).expect("a block that does this instruction")
-                }
-            };
+            // The block is one of those on the page where it stopped.
+            let at = mem.peek(cpu, c.rip, Access::Fetch).expect("the page it ran from");
+            undone = self.cache.rest(at, c.rip, n, sse).expect("a block that does this instruction");
             interpret = true;
             self.counts.refused += 1;
         } else if c.link != 0 {

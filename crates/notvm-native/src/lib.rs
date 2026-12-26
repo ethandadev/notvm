@@ -3,13 +3,9 @@
 //! This is a test bench, not where notvm will run a PC: that is a small VM of our own
 //! (docs/x86-emulation-plan.md, "Where translated code runs"). Here the translator, chaining, exits and code
 //! that rewrites itself are proved against the interpreter without the VM. The guest's addresses go through
-//! `notvm_x86::rows`, its one processor needs no memory order, and nothing here is offered to a user.
+//! `notvm_x86::rows`, its blocks lead straight to each other, its one processor needs no memory order, and nothing here is offered to a user.
 //!
 //! What is cold or not translated is run by a [`Blocks`](notvm_x86::Blocks) of its own.
-//!
-//! As far as the translator goes: translated code reaches memory through the rows, and nothing is linked
-//! ([`Options::linked`](notvm_xlate::Options) translates nothing yet). What this crate does for links and for
-//! [`Jump`](notvm_xlate::Jump) rows follows the contract of `notvm-xlate`'s documentation and has not run yet.
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 

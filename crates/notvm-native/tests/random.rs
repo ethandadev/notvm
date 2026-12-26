@@ -651,7 +651,7 @@ fn native_does_what_stepper_does() {
     // The programs must get somewhere, translated, for this to say anything.
     assert!(ran > CASES * 2000, "only {ran} instructions in {CASES} cases");
     assert!(all.translated > ran / 10 && all.dropped > CASES, "{all:?}");
-    assert!(all.filled > CASES && all.unanswered > CASES, "{all:?}");
+    assert!(all.filled > CASES && all.unanswered > CASES && all.links > CASES, "{all:?}");
 }
 
 /// Fewer without optimisation, where each takes longer.
