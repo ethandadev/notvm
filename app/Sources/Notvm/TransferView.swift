@@ -345,7 +345,7 @@ struct TransferView: View {
         }
         if !transfer.busy && !library.unfinishedTransfers.isEmpty {
             Section {
-                LabeledContent("Another machine arrived only in part.") {
+                LabeledContent("A machine arrived only in part.") {
                     Button("Discard It") { library.discardUnfinishedTransfers() }
                 }
             }
