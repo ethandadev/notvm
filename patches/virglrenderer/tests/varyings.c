@@ -1,6 +1,6 @@
 // What passes between the stages of a shader, drawn in a guest: clip distances in every stage, the sample mask, and
 // arrays of varyings. Each case fills one tile of a sheet. Run it on the virtual GPU and on Mesa's llvmpipe
-// (LIBGL_ALWAYS_SOFTWARE=1) and compare the two sheets; see run.sh.
+// (LIBGL_ALWAYS_SOFTWARE=1) and compare the two sheets with compare.py.
 //
 //   cc -O1 -o varyings varyings.c -lEGL -lepoxy
 //   ./varyings sheet.ppm
@@ -25,6 +25,7 @@ struct program {
 
 #define V330 "#version 330 core\n"
 #define V410 "#version 410 core\n"
+#define AOA "#extension GL_ARB_arrays_of_arrays : require\n"
 // a triangle that covers the whole target
 #define CORNER "vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0; gl_Position = vec4(p, 0.0, 1.0);\n"
 #define GREEN V330 "out vec4 c; void main() { c = vec4(0.0, 1.0, 0.0, 1.0); }\n"
@@ -66,7 +67,7 @@ static const struct program programs[] = {
     0, GREEN, 2, 0},
    {"clip-through-tess",
     V410 "out float gl_ClipDistance[1];\nvoid main() { " CORNER " gl_ClipDistance[0] = p.x - p.y; }\n",
-    V410 "layout(vertices = 3) out;\nout gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; } gl_out[];\n"
+    V410 "layout(vertices = 3) out;\n"
     "void main() { gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;\n"
     " gl_out[gl_InvocationID].gl_ClipDistance[0] = gl_in[gl_InvocationID].gl_ClipDistance[0];\n"
     " gl_TessLevelOuter[0] = 2.0; gl_TessLevelOuter[1] = 2.0; gl_TessLevelOuter[2] = 2.0; gl_TessLevelInner[0] = 2.0; }\n",
@@ -116,18 +117,18 @@ static const struct program programs[] = {
     V330 "out vec4 v[3];\nvoid main() { " CORNER
     " for (int i = 0; i < 3; i++) v[i] = vec4(float(i == 0), float(i == 1), float(i == 2), 1.0) * (p.x * 0.25 + 0.75); }\n",
     0, 0,
-    V330 "layout(triangles) in; layout(triangle_strip, max_vertices = 3) out;\nin vec4 v[][3];\nout vec4 w[3];\n"
+    V330 AOA "layout(triangles) in; layout(triangle_strip, max_vertices = 3) out;\nin vec4 v[][3];\nout vec4 w[3];\n"
     "void main() { for (int i = 0; i < 3; i++) { gl_Position = gl_in[i].gl_Position;\n"
     " for (int j = 0; j < 3; j++) w[j] = v[i][(j + 1) % 3]; EmitVertex(); } }\n",
     V330 "in vec4 w[3];\nout vec4 c;\nvoid main() { c = w[int(gl_FragCoord.x) / 22]; }\n", 0, 0},
    {"array-tess",
     V410 "out vec4 v[2];\nvoid main() { " CORNER " v[0] = vec4(p * 0.5 + 0.5, 0.0, 1.0); v[1] = vec4(0.0, p * 0.5 + 0.5, 1.0); }\n",
-    V410 "layout(vertices = 3) out;\nin vec4 v[][2];\nout vec4 w[][2];\npatch out vec4 tint[2];\n"
+    V410 AOA "layout(vertices = 3) out;\nin vec4 v[][2];\nout vec4 w[][2];\npatch out vec4 tint[2];\n"
     "void main() { gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;\n"
     " for (int i = 0; i < 2; i++) w[gl_InvocationID][i] = v[gl_InvocationID][i];\n"
     " tint[0] = vec4(1.0); tint[1] = vec4(0.5);\n"
     " gl_TessLevelOuter[0] = 2.0; gl_TessLevelOuter[1] = 2.0; gl_TessLevelOuter[2] = 2.0; gl_TessLevelInner[0] = 2.0; }\n",
-    V410 "layout(triangles) in;\nin vec4 w[][2];\npatch in vec4 tint[2];\nout vec4 u[2];\n"
+    V410 AOA "layout(triangles) in;\nin vec4 w[][2];\npatch in vec4 tint[2];\nout vec4 u[2];\n"
     "void main() { gl_Position = gl_TessCoord.x * gl_in[0].gl_Position + gl_TessCoord.y * gl_in[1].gl_Position\n"
     " + gl_TessCoord.z * gl_in[2].gl_Position; for (int i = 0; i < 2; i++) u[i] = (gl_TessCoord.x * w[0][i]\n"
     " + gl_TessCoord.y * w[1][i] + gl_TessCoord.z * w[2][i]) * tint[i]; }\n",
