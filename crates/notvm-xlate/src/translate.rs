@@ -135,6 +135,35 @@ mod tests {
     }
 
     #[test]
+    fn each_order_gets_its_loads_stores_and_barriers() {
+        // mov rax, [rcx]; mov [rdx], rax
+        let plain = [0x48, 0x8b, 0x01, 0x48, 0x89, 0x02];
+        let words = |bytes: &[u8], order| {
+            let mut a = Vec::new();
+            for word in code(bytes, order).words {
+                a.push(word);
+            }
+            a
+        };
+        // LDAPR X and STLR X, whatever the registers.
+        let ordered = |words: &[u32]| {
+            let loads = words.iter().filter(|&&w| w & 0xffff_fc00 == 0xf8bf_c000).count();
+            let stores = words.iter().filter(|&&w| w & 0xffff_fc00 == 0xc89f_fc00).count();
+            (loads, stores)
+        };
+        assert_eq!(ordered(&words(&plain, Order::Tso)), (0, 0));
+        assert_eq!(ordered(&words(&plain, Order::Acquire)), (1, 1));
+        // DMB ISH for MFENCE and after LOCK ADD, in either order; an LSE add that acquires and releases.
+        const DMB_ISH: u32 = 0xd503_3bbf;
+        for order in [Order::Tso, Order::Acquire] {
+            assert!(words(&[0x0f, 0xae, 0xf0], order).contains(&DMB_ISH));
+            let add = words(&[0xf0, 0x48, 0x01, 0x01], order);
+            assert!(add.contains(&DMB_ISH));
+            assert!(add.iter().any(|w| w & 0xffe0_fc00 == 0xf8e0_0000));
+        }
+    }
+
+    #[test]
     fn dropped_flags_cost_nothing() {
         // add rax, rbx; add rax, rbx
         let bytes = [0x48, 0x01, 0xd8, 0x48, 0x01, 0xd8];

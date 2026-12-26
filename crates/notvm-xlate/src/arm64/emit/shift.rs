@@ -111,9 +111,6 @@ impl Emit {
             }
             _ => self.rotate_through_carry(insn)?,
         }
-        if op == Op::Rcl || op == Op::Rcr {
-            // These left N as the count.
-        }
         self.write(to, bytes, R)?;
         self.shift_flags(known.is_some(), changed, want, bytes)
     }
@@ -184,7 +181,7 @@ impl Emit {
             self.asm.mov(Size::X, by, N);
         }
         self.carry_value(C)?;
-        let (rest, part, carry_out) = (ADDR, ADDR2, V);
+        let (rest, part) = (ADDR, ADDR2);
         // rest = bits - by.
         self.asm.mov_imm(Size::X, part, bits.into())?;
         self.asm.add_sub(AddSub::Sub, Size::X, rest, part, by, Shift::Lsl, 0)?;
@@ -209,7 +206,6 @@ impl Emit {
             self.bit_of(rest, part, 0)?;
         }
         // `rest` is now the CF that comes out. A turn of nothing keeps both as they were.
-        let _ = carry_out;
         self.free_nzcv(self.after | self.effect.reads)?;
         self.asm.subs_imm(Size::X, ZR, by, 0)?;
         self.asm.select(Select::Csel, Size::X, R, V, R, Cond::Eq);
