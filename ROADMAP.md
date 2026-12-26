@@ -80,8 +80,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate and the
   window shows all 120 pictures a second; the guest's flush is not timed to the display, and Windows is not tried)
 - [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, with the guest's sound if `--sound`, headless
-  too; with a 3D guest over ten minutes, picture and sound stayed within 20 ms of each other nine times in ten; what was filmed survives the machine being
-  killed; also from a machine's header in the app, which has not been tried by hand)
+  too; with a 3D guest over ten minutes, picture and sound stayed within 20 ms of each other nine times in ten; what
+  was filmed survives the machine being killed; also from a machine's header in the app, which has not been tried by
+  hand)
 
 ## Input
 
