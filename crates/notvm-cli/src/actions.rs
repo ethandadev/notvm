@@ -112,8 +112,8 @@ pub(crate) struct Offers {
     pub(crate) drives: Vec<std::path::PathBuf>,
     /// The fingerprint reader's fingers, with `--fingerprint`.
     pub(crate) finger: Option<Finger>,
-    /// The disk is encrypted, so the memory is not to be written to a file.
-    pub(crate) sealed: bool,
+    /// The second disk is encrypted and the first is not, so the memory would be written to a file in the clear.
+    pub(crate) clear: bool,
 }
 
 /// What `notvm ctl` and the app can ask of the running machine.
@@ -126,7 +126,7 @@ pub(crate) fn actions(
     window: Option<Arc<AtomicU8>>,
     offers: Offers,
 ) -> control::Actions {
-    let Offers { helper, nat, cable, own_disks, drives, finger, sealed } = offers;
+    let Offers { helper, nat, cable, own_disks, drives, finger, clear } = offers;
     let opened = opened_as(&drives);
     use control::Request;
     let paused = machine.clone();
@@ -151,9 +151,9 @@ pub(crate) fn actions(
                 restore_terminal();
                 std::process::exit(0);
             }
-            Request::Suspend | Request::Fork(_) if sealed => {
-                return Err("the disk is encrypted, and suspending or forking would write the memory, its secrets \
-                            included, to a file in the clear"
+            Request::Suspend | Request::Fork(_) if clear => {
+                return Err("the second disk is encrypted and the first is not, so suspending or forking would write \
+                            the memory, that disk's secrets included, to a file in the clear"
                     .into());
             }
             Request::Suspend => {
