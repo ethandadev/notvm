@@ -94,16 +94,18 @@ pub(crate) struct State<G: Gpu> {
 }
 
 impl<G: Gpu> State<G> {
-    /// Waits for the GPU to be done with all that was submitted, for `limit` at most.
+    /// Waits for the GPU to be done with all that was submitted, for `limit` at most. A lost
+    /// device has nothing left to do.
     pub fn idle(&self, limit: Duration) -> bool {
+        !matches!(self.finish(limit), Ok(false))
+    }
+
+    /// True when all that was submitted has run to its end.
+    fn finish(&self, limit: Duration) -> notvm_vk::Result<bool> {
         // An empty submit is the one way to a number that all before it are done with.
         let queue = self.core.queue();
         let nanoseconds = u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX);
-        match queue.submit(Vec::new()) {
-            // A lost device has nothing left to do.
-            Ok(number) => !matches!(queue.wait(number, nanoseconds), Ok(false)),
-            Err(_) => true,
-        }
+        queue.wait(queue.submit(Vec::new())?, nanoseconds)
     }
 }
 
@@ -369,7 +371,8 @@ impl<G: Gpu> Driver for CoreDriver<G> {
     }
 
     fn wait_idle(&mut self, handle: u64, limit: Duration) -> bool {
-        self.state(handle).is_ok_and(|state| state.idle(limit))
+        // Work that failed is not done: the guest must not read its memory as good.
+        self.state(handle).is_ok_and(|state| matches!(state.finish(limit), Ok(true)))
     }
 }
 
@@ -382,5 +385,25 @@ impl<G: Gpu> CoreDriver<G> {
             return Ok(result);
         }
         objects::answer(self, command, reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use notvm_mtl::fake::Fake;
+
+    use super::*;
+
+    fn gpu(driver: &CoreDriver<Fake>) -> &Fake {
+        driver.devices[0].as_ref().expect("a device").core.gpu()
+    }
+
+    #[test]
+    fn a_lost_device_is_not_idle() {
+        let mut driver = CoreDriver::new(Box::new(|| Ok(Fake::new())));
+        let device = driver.create_device(1, Device::new(Fake::new()).expect("a device")).expect("room");
+        assert!(driver.wait_idle(device, Duration::from_millis(1)));
+        gpu(&driver).lose();
+        assert!(!driver.wait_idle(device, Duration::from_millis(1)));
     }
 }
