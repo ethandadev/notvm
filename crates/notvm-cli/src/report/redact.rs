@@ -196,10 +196,11 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--dpi" | "--refresh" | "--shortcuts" | "--midr" | "--share-quota" | "--share-file-max" | "--clock"
         | "--clock-run" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
-        | "--serial-device" | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile"
-        | "--install" => Takes::Path { extension: true },
-        // A port, or the path of a socket.
-        "--gdb" => Takes::Path { extension: false },
+        | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile" | "--install" => {
+            Takes::Path { extension: true }
+        }
+        // A port or the path of a socket, and a device whose name, after a dot, can say whose it is.
+        "--gdb" | "--serial-device" => Takes::Path { extension: false },
         "--share" | "--share-ro" | "--web-share" | "--web-share-ro" => Takes::Path { extension: false },
         "--title" => Takes::Token("<title>"),
         // The name of one of the Mac's printers, which can say whose it is.
@@ -1088,6 +1089,12 @@ mod tests {
             redact(&Private::default(), "Arguments: /usr/bin/notvm run /Users/bob/x/secret.toml --verbose"),
             "Arguments: notvm run <machine file> --verbose"
         );
+    }
+
+    #[test]
+    fn the_name_of_a_serial_device_is_not_told() {
+        let mut redactor = Redactor::new(&Private::default(), &[]);
+        assert_eq!(redactor.options("--serial-device /dev/cu.SamsBuds --gpu"), "--serial-device <serial-device> --gpu");
     }
 
     #[test]

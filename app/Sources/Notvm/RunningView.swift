@@ -79,7 +79,7 @@ struct ScreenPreview: View {
             }
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
-        .clipShape(.rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: Corner.panel))
         // Only light and colour change here, but a spring is for what moves.
         .animation(reduceMotion ? .fade : .flow, value: paused)
         .animation(.settle, value: running)
@@ -95,19 +95,54 @@ struct UsageLine: View {
 
     var body: some View {
         if let usage = library.usage[machine.id] {
-            HStack(spacing: 14) {
-                Label("\(Int((usage.cores * 100 / Double(max(1, machine.cpus))).rounded()))% of \(machine.cpus) cores",
-                      systemImage: "cpu")
-                Label(DiskSpace.capacity(Int64(usage.memory)), systemImage: "memorychip")
-                if let since = library.since[machine.id] {
-                    Label { Text(since, style: .timer) } icon: { Image(systemName: "clock") }
-                }
-                Spacer()
-                if sparkline { UsageSparkline(machine: machine) }
+            let percent = Int((usage.cores * 100 / Double(max(1, machine.cpus))).rounded())
+            let memory = DiskSpace.capacity(Int64(usage.memory))
+            let since = library.since[machine.id]
+            let words = words(percent: percent, memory: memory, since: since)
+            // Where there is not room for all of it, the time goes first and then the graph: nothing wraps.
+            ViewThatFits(in: .horizontal) {
+                line(percent: percent, memory: memory, since: since, graph: sparkline)
+                line(percent: percent, memory: memory, since: nil, graph: sparkline)
+                line(percent: percent, memory: memory, since: nil, graph: false)
             }
             .font(.callout.monospacedDigit())
             .foregroundStyle(.secondary)
+            // What the short line leaves out is still here.
+            .help(words)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(words)
         }
+    }
+
+    private func line(percent: Int, memory: String, since: Date?, graph: Bool) -> some View {
+        HStack(spacing: 12) {
+            figure("cpu") { Text(Double(percent) / 100, format: .percent.precision(.fractionLength(0))) }
+            figure("memorychip") { Text(memory) }
+            if let since {
+                figure("clock") { Text(since, style: .timer) }
+            }
+            Spacer(minLength: 0)
+            if graph { UsageSparkline(machine: machine) }
+        }
+        .lineLimit(1)
+    }
+
+    /// A symbol and its number, closer than a `Label` sets them, and never cut: that is how the line's width is known.
+    private func figure(_ symbol: String, _ text: () -> Text) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+            text()
+        }
+        .fixedSize()
+    }
+
+    private func words(percent: Int, memory: String, since: Date?) -> String {
+        guard let since else {
+            return String(localized: "Processor \(percent)% of \(machine.cpus) cores, memory \(memory)")
+        }
+        let time = Duration.seconds(max(0, Date.now.timeIntervalSince(since)))
+            .formatted(.units(allowed: [.days, .hours, .minutes], width: .wide))
+        return String(localized: "Processor \(percent)% of \(machine.cpus) cores, memory \(memory), running for \(time)")
     }
 }
 
@@ -117,6 +152,9 @@ struct OverviewView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("overviewSort") private var sort = OverviewSort.library
     @AppStorage("overviewGroupByState") private var grouped = false
+    /// Whether the cards have come in once since the app opened. After that they are there at once, and take a click.
+    private static var arrived = false
+    @State private var entrance = !OverviewView.arrived
     /// What is typed in the sidebar's search field: the overview has none of its own.
     private var query: String { library.machineQuery }
 
@@ -184,8 +222,11 @@ struct OverviewView: View {
                             ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
                                 OverviewCard(machine: machine, state: state(of: machine),
                                              order: groups.flatMap { $0.machines.map(\.id) })
-                                    .tilts(by: 5, lift: 1.015, corner: 22, casts: false)
-                                    .arrives(order)
+                                    .tilts(by: 5, lift: 1.015, corner: Corner.card, casts: false)
+                                    .arrives(order, enabled: entrance)
+                                    // One that is made or removed later grows in or shrinks away where it is.
+                                    .transition(.moving(.scale(scale: 0.96).combined(with: .opacity),
+                                                        still: reduceMotion))
                             }
                         }
                     }
@@ -193,7 +234,13 @@ struct OverviewView: View {
                 .padding(20)
             }
         }
-        .animation(.moves(still: reduceMotion), value: groups.flatMap { $0.machines.map(\.id) })
+        .animation(.moves(still: reduceMotion), value: groups.map { $0.machines.map(\.id) })
+        .onAppear { Self.arrived = true }
+        // What is added once they are all in has its own way in.
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            entrance = false
+        }
         // The focus stays in the field, so VoiceOver is told what the search left.
         .onChange(of: found.count) { _, count in
             guard filtering else { return }
@@ -205,6 +252,7 @@ struct OverviewView: View {
 /// One machine of the overview: its screen, what it is doing, and what can be done to it.
 private struct OverviewCard: View {
     @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let machine: Machine
     let state: MachineState
     /// The cards as they are laid out, for the preview's arrows.
@@ -243,16 +291,23 @@ private struct OverviewCard: View {
                         .accessibilityLabel("Pinned")
                 }
                 Spacer()
+                // A circle, as a single symbol is everywhere. A plain fill: the card scrolls and tilts, and glass would cost.
                 action
+                    .controlSize(.large)
+                    .buttonBorderShape(.circle)
             }
-            if running, library.usage[machine.id] != nil {
-                UsageLine(machine: machine, sparkline: true)
-            } else {
-                summary
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            Group {
+                if running, library.usage[machine.id] != nil {
+                    UsageLine(machine: machine, sparkline: true)
+                } else {
+                    summary
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
+            // As high as the line with its graph, so that the grid does not jump as a machine starts or stops.
+            .frame(height: 18, alignment: .leading)
             if let footnote {
                 Text(footnote)
                     .font(.caption)
@@ -265,17 +320,19 @@ private struct OverviewCard: View {
         }
         // True when anything inside has the focus.
         .focused($onButton)
+        // What a machine starting or stopping changes here moves there.
+        .animation(.moves(still: reduceMotion), value: state)
         .padding(12)
         // Content, not something that floats over it: a fill and a hairline, not glass.
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 22))
-        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.separator).allowsHitTesting(false) }
-        .contrastEdge(.rect(cornerRadius: 22))
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: Corner.card))
+        .overlay { RoundedRectangle(cornerRadius: Corner.card).strokeBorder(.separator).allowsHitTesting(false) }
+        .contrastEdge(.rect(cornerRadius: Corner.card))
         // One card to move through, named for the machine and what it is doing, with its buttons inside.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(machine.name), \(state.title)")
         // Reached by the keyboard as one thing: Return opens its page, Space looks at its screen.
         .focusable()
-        .contentShape(.focusEffect, .rect(cornerRadius: 22))
+        .contentShape(.focusEffect, .rect(cornerRadius: Corner.card))
         // Left to a button inside that has the keyboard.
         .onKeyPress(.return) {
             guard !onButton else { return .ignored }
@@ -294,26 +351,37 @@ private struct OverviewCard: View {
         .onChange(of: running) { used = DiskSpace(machine.disk)?.used }
     }
 
-    @ViewBuilder private var action: some View {
-        if running {
-            Button("Shut down \(machine.name)", systemImage: "power") { library.shutDown(machine.id) }
-                .labelStyle(.iconOnly)
-                .help("Shut down")
+    /// One button whose symbol and name follow the state, so that one symbol turns into the next.
+    private var action: some View {
+        let (title, symbol, help): (String, String, LocalizedStringKey) = if running {
+            (String(localized: "Shut down \(machine.name)"), "power", "Shut down")
         } else if template {
-            Button("New machine from \(machine.name)", systemImage: "plus.square.on.square") {
-                Task { await library.duplicateAnnounced(machine) }
-            }
-            .labelStyle(.iconOnly)
-            .help("New Machine from Template")
-            .disabled(busy)
+            (String(localized: "New machine from \(machine.name)"), "plus.square.on.square", "New Machine from Template")
+        } else if suspended {
+            (String(localized: "Resume \(machine.name)"), "play.fill", "Resume")
         } else {
-            Button(suspended ? "Resume \(machine.name)" : "Start \(machine.name)", systemImage: "play.fill") {
+            (String(localized: "Start \(machine.name)"), "play.fill", "Start")
+        }
+        return Button {
+            if running {
+                library.shutDown(machine.id)
+            } else if template {
+                Task { await library.duplicateAnnounced(machine) }
+            } else {
                 library.start(machine)
             }
-            .labelStyle(.iconOnly)
-            .help(suspended ? "Resume" : "Start")
-            .disabled(busy)
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                // All in one size of box, so that the circles are equal whatever the symbol.
+                Image(systemName: symbol).frame(width: 16, height: 16)
+            }
         }
+        .labelStyle(.iconOnly)
+        .contentTransition(.symbolEffect(.replace))
+        .help(help)
+        .disabled(!running && busy)
     }
 
     /// What a machine is, and what state it is in when that is not plain from its buttons.

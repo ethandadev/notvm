@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"notvmsus";
 /// Raised whenever what is written changes.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
+/// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
+const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
 const OLDER: u32 = 2;
 /// The most a part other than memory can be: a damaged length must not make us allocate without end.
@@ -35,6 +37,8 @@ pub struct Shape {
     pub vulkan: bool,
     /// How much of the memory is in the low bank.
     pub low_mb: u64,
+    /// The second disk, which the memory of a system that has it open belongs to as well. Where it is may change.
+    pub second: Option<PathBuf>,
 }
 
 pub fn file_of(disk: &Path) -> PathBuf {
@@ -60,6 +64,14 @@ pub fn remove_unfinished(disk: &Path) {
 fn stamp(disk: &Path) -> io::Result<[u64; 3]> {
     let m = fs::metadata(disk)?;
     Ok([m.len(), m.mtime() as u64, m.mtime_nsec() as u64])
+}
+
+/// The same for the second disk, in whole seconds: it may be on a drive that keeps times no finer than two, and be
+/// plugged in again since. Another machine takes longer than that to start.
+const SECOND_SLACK: u64 = 2;
+
+fn second_stamp(shape: &Shape) -> io::Result<Option<[u64; 2]>> {
+    shape.second.as_deref().map(|disk| stamp(disk).map(|[length, seconds, _]| [length, seconds])).transpose()
 }
 
 fn part(out: &mut impl Write, data: &[u8]) -> io::Result<()> {
@@ -120,6 +132,10 @@ pub fn write_after(
     let partial = partial_of(disk);
     let written = (|| {
         stamp(disk)?.iter().for_each(|&v| header.u64(v));
+        let second = second_stamp(shape)?;
+        header.bool(second.is_some());
+        second.unwrap_or_default().iter().for_each(|&v| header.u64(v));
+        // Last, where `low_memory` looks for it.
         header.0.extend_from_slice(&low.0);
         let _ = fs::remove_file(&partial);
         let mut file = File::options().write(true).create_new(true).mode(0o600).open(&partial)?;
@@ -154,7 +170,10 @@ pub fn low_memory(disk: &Path) -> Option<u64> {
     }
     let header = read_part(&mut file).ok()?;
     let last = header.len().checked_sub(8)?;
-    (start[8..] == VERSION.to_le_bytes()).then(|| u64::from_le_bytes(header[last..].try_into().unwrap()))
+    [VERSION, WITHOUT_SECOND]
+        .iter()
+        .any(|v| start[8..] == v.to_le_bytes())
+        .then(|| u64::from_le_bytes(header[last..].try_into().unwrap()))
 }
 
 /// A saved machine, read up to its memory.
@@ -177,8 +196,8 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     let mut rest = BufReader::new(file);
     let mut start = [0; 12];
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
-    let older = start[8..] == OLDER.to_le_bytes();
-    if start[..8] != MAGIC[..] || (start[8..] != VERSION.to_le_bytes() && !older) {
+    let version = u32::from_le_bytes(start[8..].try_into().unwrap());
+    if start[..8] != MAGIC[..] || ![VERSION, WITHOUT_SECOND, OLDER].contains(&version) {
         return Err(refuse("another version of notvm wrote it"));
     }
     let mut next = || read_part(&mut rest).map_err(|_| refuse("it is damaged"));
@@ -195,16 +214,21 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
             accelerated: r.bool()?,
             vulkan: r.bool()?,
             low_mb: 0,
+            second: None,
         };
         let then = [r.u64()?, r.u64()?, r.u64()?];
-        if !older {
+        let second = match version {
+            VERSION => Some((r.bool()?, [r.u64()?, r.u64()?])),
+            _ => None,
+        };
+        if version != OLDER {
             shape.low_mb = r.u64()?;
         }
-        Ok::<_, String>((shape, then))
+        Ok::<_, String>((shape, then, second))
     })()
     .map_err(|e| refuse(&e))?;
-    let (was, then) = saved;
-    if was != *shape {
+    let (was, then, second) = saved;
+    if was != (Shape { second: None, ..shape.clone() }) {
         return Err(refuse(&format!(
             "the machine was suspended with {} processors and {} MiB, or another screen, firmware or 3D setting",
             was.cpus, was.memory_mb
@@ -212,6 +236,17 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     }
     if stamp(disk).map_err(|e| refuse(&e.to_string()))? != then {
         return Err(refuse("the disk has changed since"));
+    }
+    if let Some((had, [length, seconds])) = second {
+        let now = second_stamp(shape).map_err(|e| refuse(&format!("the second disk: {e}")))?;
+        match now {
+            None if had => return Err(refuse("the machine was suspended with a second disk")),
+            Some(_) if !had => return Err(refuse("the machine was suspended without a second disk")),
+            Some([l, s]) if l != length || s.abs_diff(seconds) > SECOND_SLACK => {
+                return Err(refuse("the second disk has changed since, or is another one"));
+            }
+            _ => {}
+        }
     }
     let processors = Processors::restore(&mut Reader::new(&cpus)).map_err(|e| refuse(&e))?;
     Ok(Some(Saved { processors, devices, rest }))
@@ -264,6 +299,7 @@ mod tests {
             accelerated: false,
             vulkan: false,
             low_mb: 256,
+            second: None,
         };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
         let memory = vec![7; 1 << 20];
@@ -289,10 +325,10 @@ mod tests {
         write(&disk, &older, &processors, &Bus::default(), &[&memory]).unwrap();
         let mut bytes = fs::read(file_of(&disk)).unwrap();
         bytes[8..12].copy_from_slice(&OLDER.to_le_bytes());
-        // Its header is the same, without the last number.
-        let length = u64::from_le_bytes(bytes[12..20].try_into().unwrap()) - 8;
+        // Its header is the same, without the second disk and the last number.
+        let length = u64::from_le_bytes(bytes[12..20].try_into().unwrap()) - 25;
         bytes[12..20].copy_from_slice(&length.to_le_bytes());
-        bytes.drain(20 + length as usize..28 + length as usize);
+        bytes.drain(20 + length as usize..45 + length as usize);
         fs::write(file_of(&disk), bytes).unwrap();
         assert_eq!(low_memory(&disk), Some(0));
         assert!(open(&disk, &older).unwrap().is_some());
@@ -300,6 +336,59 @@ mod tests {
         fs::write(&left, "half").unwrap();
         remove_unfinished(&disk);
         assert!(!left.exists() && file_of(&disk).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_disk_written_to_or_changed_for_another_is_not_resumed_on() {
+        let dir = std::env::temp_dir().join(format!("notvm-suspend-second-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (disk, second, other) = (dir.join("disk.img"), dir.join("data.img"), dir.join("other.img"));
+        for file in [&disk, &second, &other] {
+            fs::write(file, "a disk").unwrap();
+        }
+        let aged = |file: &Path, seconds: u64| {
+            let when = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+            File::options().write(true).open(file).unwrap().set_modified(when).unwrap();
+        };
+        aged(&second, 100);
+        let shape = Shape {
+            cpus: 1,
+            memory_mb: 1,
+            screen: (0, 0),
+            firmware: true,
+            tpm: false,
+            accelerated: false,
+            vulkan: false,
+            low_mb: 256,
+            second: Some(second.clone()),
+        };
+        let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
+        write(&disk, &shape, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+        assert_eq!(low_memory(&disk), Some(256));
+        assert!(open(&disk, &shape).unwrap().is_some());
+        // Moved, and on a drive that rounds its times.
+        let moved = Shape { second: Some(dir.join("moved.img")), ..shape.clone() };
+        fs::rename(&second, dir.join("moved.img")).unwrap();
+        aged(&dir.join("moved.img"), 101);
+        assert!(open(&disk, &moved).unwrap().is_some());
+        let refused = |shape: &Shape| open(&disk, shape).err().expect("refused");
+        assert!(refused(&shape).contains("the second disk: "), "gone");
+        assert!(refused(&Shape { second: Some(other), ..shape.clone() }).contains("another one"));
+        assert!(refused(&Shape { second: None, ..shape.clone() }).contains("with a second disk"));
+        fs::write(dir.join("moved.img"), "a dish").unwrap();
+        assert!(refused(&moved).contains("changed since"));
+        // The state itself stays for when the right disk is back.
+        assert!(file_of(&disk).exists());
+        // One written by 0.9.0 does not say what the second disk was, and still opens.
+        let mut bytes = fs::read(file_of(&disk)).unwrap();
+        bytes[8..12].copy_from_slice(&WITHOUT_SECOND.to_le_bytes());
+        let length = u64::from_le_bytes(bytes[12..20].try_into().unwrap()) as usize;
+        bytes.drain(20 + length - 25..20 + length - 8);
+        bytes[12..20].copy_from_slice(&(length as u64 - 17).to_le_bytes());
+        fs::write(file_of(&disk), bytes).unwrap();
+        assert_eq!(low_memory(&disk), Some(256));
+        assert!(open(&disk, &moved).unwrap().is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 }

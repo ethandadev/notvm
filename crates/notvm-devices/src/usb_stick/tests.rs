@@ -119,6 +119,22 @@ fn a_file_that_cannot_be_read_is_named() {
 }
 
 #[test]
+fn a_pipe_that_took_a_files_place_is_not_waited_for() {
+    let scratch = Scratch::new("pipe");
+    let file = scratch.file("was a file", b"x");
+    let contents = gather(std::slice::from_ref(&file), Limits::default()).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(Command::new("/usr/bin/mkfifo").arg(&file).status().unwrap().success());
+    // One found while gathering is left out.
+    assert_eq!(gather(std::slice::from_ref(&scratch.0), Limits::default()).unwrap().left_out.len(), 1);
+    let image = scratch.0.join("stick.img");
+    let (told, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || told.send(write(&contents, &image, Format::Fat32, "NOTVM", 0)));
+    let why = said.recv_timeout(std::time::Duration::from_secs(20)).expect("waited for the pipe").unwrap_err();
+    assert!(why.to_string().contains("no longer a file"), "{why}");
+}
+
+#[test]
 fn a_big_file_needs_exfat() {
     let scratch = Scratch::new("big");
     let big = scratch.0.join("big.bin");

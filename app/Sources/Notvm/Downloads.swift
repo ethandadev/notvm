@@ -533,7 +533,8 @@ final class Downloads {
     private final class Fetcher: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         var continuation: CheckedContinuation<URL, any Error>?
         private var result: Result<URL, any Error>?
-        private var told = Date.distantPast
+        /// By a clock that is never set back.
+        private var told: ContinuousClock.Instant?
         private let report: @Sendable (Int64, Int64?) -> Void
 
         init(_ report: @escaping @Sendable (Int64, Int64?) -> Void) { self.report = report }
@@ -541,8 +542,8 @@ final class Downloads {
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
                         totalBytesWritten written: Int64, totalBytesExpectedToWrite total: Int64) {
             // Often enough to watch, and no more.
-            let now = Date.now
-            guard now.timeIntervalSince(told) >= 0.25 || written == total else { return }
+            let now = ContinuousClock.now
+            if let told, now - told < .milliseconds(250), written != total { return }
             told = now
             report(written, total > 0 ? total : nil)
         }

@@ -13,6 +13,8 @@ final class DockPicture {
     private var last = Date.distantPast
     private var shown: UUID?
     private var asking = false
+    /// What the picture's file held, to tell a screen on which nothing moved.
+    private var file: Data?
     private let view = DockPictureView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
 
     /// How far the downloads have come, drawn as a bar on the icon; nil takes the bar away.
@@ -49,21 +51,26 @@ final class DockPicture {
         let disk = machine.disk
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-dock-\(id.uuidString).png")
         Task {
-            let ok = await Task.detached { Control.ask(disk, "screenshot 480 \(file.path)", within: 1500) == "ok" }.value
+            let taken = await Task.detached {
+                Control.ask(disk, "screenshot 480 \(file.path)", within: 1500) == "ok" ? try? Data(contentsOf: file) : nil
+            }.value
             asking = false
-            guard ok, let picture = NSImage(contentsOf: file), Self.enabled() else { return }
-            show(picture, of: id, on: tile)
+            guard let taken, Self.enabled(), take(taken, of: id) else { return }
+            draw(on: tile)
         }
     }
 
-    private func show(_ picture: NSImage, of id: UUID, on tile: NSDockTile) {
-        view.picture = picture
-        shown = id
-        draw(on: tile)
+    /// Keep a new picture. Says whether the icon has to be drawn again: not for a screen on which nothing moved.
+    func take(_ taken: Data, of id: UUID) -> Bool {
+        if shown == id, file == taken { return false }
+        guard let picture = NSImage(data: taken) else { return false }
+        (view.picture, shown, file) = (picture, id, taken)
+        return true
     }
 
     private func clear(_ tile: NSDockTile) {
         shown = nil
+        file = nil
         view.picture = nil
         draw(on: tile)
     }

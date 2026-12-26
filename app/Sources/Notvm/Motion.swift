@@ -61,12 +61,19 @@ struct PressStyle: ButtonStyle {
 /// Arrives from just below, each a moment after the one before.
 private struct Arrive: ViewModifier {
     let order: Int
+    /// Taken as the view is made, so that a later drawing cannot snap one that is halfway in.
+    @State private var comesIn: Bool
     @State private var here = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stillFrame) private var stillFrame
 
+    init(order: Int, enabled: Bool) {
+        self.order = order
+        _comesIn = State(initialValue: enabled)
+    }
+
     func body(content: Content) -> some View {
-        let still = reduceMotion || stillFrame
+        let still = reduceMotion || stillFrame || !comesIn
         content
             .opacity(here || still ? 1 : 0)
             .offset(y: here || still ? 0 : 18)
@@ -82,7 +89,10 @@ extension View {
         modifier(Tilt(degrees: degrees, lift: lift, corner: corner, casts: casts))
     }
 
-    func arrives(_ order: Int = 0) -> some View { modifier(Arrive(order: order)) }
+    /// With `enabled` off, the view is simply there.
+    func arrives(_ order: Int = 0, enabled: Bool = true) -> some View {
+        modifier(Arrive(order: order, enabled: enabled))
+    }
 }
 
 /// A row of choices with a pane of glass that slides to the one picked.
