@@ -125,6 +125,23 @@ pub struct Ipv4<'a> {
     pub dst: Ipv4Addr,
     pub proto: u8,
     pub payload: &'a [u8],
+    /// Which datagram this is a piece of, where its payload belongs in it, and whether more follows.
+    pub id: u16,
+    pub offset: usize,
+    pub more: bool,
+}
+
+impl<'a> Ipv4<'a> {
+    /// Whether this is only a piece of a datagram.
+    pub fn fragmented(&self) -> bool {
+        self.more || self.offset != 0
+    }
+
+    pub fn fragment(&self) -> Fragment<'a> {
+        let (src, dst) = (self.src.into(), self.dst.into());
+        let (id, offset, more) = (self.id.into(), self.offset, self.more);
+        Fragment { src, dst, id, proto: self.proto, offset, more, data: self.payload }
+    }
 }
 
 pub fn parse_ipv4(frame: &[u8]) -> Option<Ipv4<'_>> {
@@ -144,6 +161,9 @@ pub fn parse_ipv4(frame: &[u8]) -> Option<Ipv4<'_>> {
         dst: Ipv4Addr::new(ip[16], ip[17], ip[18], ip[19]),
         proto: ip[9],
         payload: &ip[ihl..end],
+        id: u16::from_be_bytes([ip[4], ip[5]]),
+        offset: usize::from(u16::from_be_bytes([ip[6], ip[7]]) & 0x1fff) * 8,
+        more: ip[6] & 0x20 != 0,
     })
 }
 

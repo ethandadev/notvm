@@ -108,6 +108,8 @@ struct Inner {
     guest_mac: Mutex<[u8; 6]>,
     tcp: Mutex<HashMap<TcpKey, Arc<Flow>>>,
     udp: Mutex<HashMap<UdpKey, Arc<UdpSocket>>>,
+    /// Datagrams from the guest still waiting for some of their fragments.
+    fragments: Mutex<Reassembly>,
     /// Where every frame in either direction is recorded, if anywhere.
     capture: Mutex<Option<Pcap>>,
     /// Speed limits towards the guest and from it.
@@ -430,6 +432,7 @@ impl Nat {
             guest_mac: Mutex::new([0xff; 6]),
             tcp: Mutex::new(HashMap::new()),
             udp: Mutex::new(HashMap::new()),
+            fragments: Default::default(),
             capture: Mutex::new(None),
             down: OnceLock::new(),
             up: OnceLock::new(),
@@ -793,14 +796,11 @@ impl Nat {
             ETH_IPV4 if self.expires(frame) => {}
             ETH_IPV4 => {
                 if let Some(ip) = parse_ipv4(frame) {
-                    let (src, dst) = (IpAddr::V4(ip.src), IpAddr::V4(ip.dst));
-                    match ip.proto {
-                        PROTO_UDP => {
-                            self.udp(src, dst, ip.payload);
-                        }
-                        PROTO_ICMP => self.icmp(&ip),
-                        PROTO_TCP => self.tcp(src, dst, ip.payload),
-                        _ => {}
+                    if !ip.fragmented() {
+                        return self.ipv4(&ip);
+                    }
+                    if let Some((proto, data)) = self.reassemble(&ip.fragment()) {
+                        self.ipv4(&Ipv4 { proto, payload: &data, offset: 0, more: false, ..ip });
                     }
                 }
             }
@@ -824,6 +824,22 @@ impl Nat {
             }
             _ => {}
         }
+    }
+
+    fn ipv4(&self, ip: &Ipv4<'_>) {
+        let (src, dst) = (IpAddr::V4(ip.src), IpAddr::V4(ip.dst));
+        match ip.proto {
+            PROTO_UDP => {
+                self.udp(src, dst, ip.payload);
+            }
+            PROTO_ICMP => self.icmp(ip),
+            PROTO_TCP => self.tcp(src, dst, ip.payload),
+            _ => {}
+        }
+    }
+
+    fn reassemble(&self, fragment: &Fragment<'_>) -> Option<(u8, Vec<u8>)> {
+        self.0.fragments.lock().unwrap().add(Instant::now(), fragment)
     }
 
     // ---- ARP ----
