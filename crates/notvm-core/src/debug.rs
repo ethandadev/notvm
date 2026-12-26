@@ -10,6 +10,7 @@
 use crate::emulate::Translation;
 use crate::mem::GuestRam;
 use notvm_hv::ffi::*;
+use notvm_hv::state::debug_counts;
 use notvm_hv::Vcpu;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -35,11 +36,6 @@ pub const SYSTEM: [(&str, u16); 13] = [
     ("tpidr_el1", HV_SYS_REG_TPIDR_EL1),
 ];
 
-/// The first breakpoint and watchpoint registers, by the hypervisor's numbers; those of register `n` are `8 * n` on.
-const DBGBVR0: u16 = 0x8004;
-const DBGBCR0: u16 = 0x8005;
-const DBGWVR0: u16 = 0x8006;
-const DBGWCR0: u16 = 0x8007;
 /// MDSCR_EL1.MDE: breakpoints and watchpoints raise exceptions.
 const MDE: u64 = 1 << 15;
 /// In both kinds of control register: enabled, at EL1 and EL0.
@@ -112,22 +108,16 @@ impl Own {
         if reg == HV_SYS_REG_MDSCR_EL1 {
             return Some(&mut self.mdscr);
         }
-        let at = usize::from(reg.checked_sub(DBGBVR0 & !7)?);
+        let at = usize::from(reg.checked_sub(HV_SYS_REG_DBGBVR0_EL1 & !7)?);
         let n = at / 8;
-        match DBGBVR0 & !7 | (at % 8) as u16 {
-            DBGBVR0 => self.breakpoints.get_mut(n).map(|p| &mut p.0),
-            DBGBCR0 => self.breakpoints.get_mut(n).map(|p| &mut p.1),
-            DBGWVR0 => self.watchpoints.get_mut(n).map(|p| &mut p.0),
-            DBGWCR0 => self.watchpoints.get_mut(n).map(|p| &mut p.1),
+        match HV_SYS_REG_DBGBVR0_EL1 & !7 | (at % 8) as u16 {
+            HV_SYS_REG_DBGBVR0_EL1 => self.breakpoints.get_mut(n).map(|p| &mut p.0),
+            HV_SYS_REG_DBGBCR0_EL1 => self.breakpoints.get_mut(n).map(|p| &mut p.1),
+            HV_SYS_REG_DBGWVR0_EL1 => self.watchpoints.get_mut(n).map(|p| &mut p.0),
+            HV_SYS_REG_DBGWCR0_EL1 => self.watchpoints.get_mut(n).map(|p| &mut p.1),
             _ => None,
         }
     }
-}
-
-/// How many pairs of breakpoint registers and of watchpoint registers ID_AA64DFR0_EL1 says there are.
-fn counts(dfr0: u64) -> (usize, usize) {
-    let field = |at: u64| ((dfr0 >> at) & 0xf) as usize + 1;
-    (field(12), field(20))
 }
 
 /// Read `count` pairs of registers from the pair `first` on.
@@ -652,7 +642,7 @@ impl Debugger {
         let (attached, halted, step) = (s.attached, s.halted, s.step);
         if !s.cpus[idx].online {
             if let Ok(dfr0) = vcpu.get_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1) {
-                s.registers = counts(dfr0);
+                s.registers = debug_counts(dfr0);
             }
         }
         let State { cpus, points, registers, .. } = &mut *s;
@@ -719,6 +709,9 @@ impl Debugger {
         cpu.online = false;
         cpu.parked = false;
         cpu.armed = None;
+        // It starts again with nothing in its debug registers (see `reset_debug`), and service() takes the guest's
+        // copy afresh.
+        cpu.own = None;
         if s.step == Some(idx) && s.stop.is_none() {
             // The step ended with it: stop on another one.
             let other = s.cpus.iter().position(|c| c.online).unwrap_or(idx);
@@ -810,7 +803,8 @@ impl Debugger {
 /// Put the debugger's points in a processor's registers, or what it had there back once there are none. They are
 /// written every time it is about to run, so that nothing that resets them meanwhile is left standing.
 fn program(vcpu: &Vcpu, cpu: &mut Cpu, points: &[Point], registers: (usize, usize)) -> Result<(), notvm_hv::HvError> {
-    let (breakpoints, watchpoints) = ((DBGBVR0, DBGBCR0), (DBGWVR0, DBGWCR0));
+    let (breakpoints, watchpoints) =
+        ((HV_SYS_REG_DBGBVR0_EL1, HV_SYS_REG_DBGBCR0_EL1), (HV_SYS_REG_DBGWVR0_EL1, HV_SYS_REG_DBGWCR0_EL1));
     if points.is_empty() {
         let Some(own) = cpu.own.take() else { return Ok(()) };
         set_pairs(vcpu, breakpoints, own.breakpoints.len(), &own.breakpoints)?;
@@ -1124,7 +1118,7 @@ mod tests {
         d.insert_hardware(Access::Read, 0x3000, 1).unwrap();
         d.remove_all();
         assert!(!d.remove_hardware(Access::Execute, 0x1000, 4));
-        assert_eq!(counts(5 << 12 | 3 << 20), (6, 4));
+        assert_eq!(debug_counts(5 << 12 | 3 << 20), (6, 4));
     }
 
     #[test]
@@ -1161,12 +1155,12 @@ mod tests {
     fn the_guests_own_debug_registers_are_kept_while_ours_are_in() {
         let mut own = Own { breakpoints: vec![(1, 2); 6], watchpoints: vec![(3, 4); 4], mdscr: 5 };
         assert_eq!(own.register(HV_SYS_REG_MDSCR_EL1).copied(), Some(5));
-        assert_eq!(own.register(DBGBVR0).copied(), Some(1));
-        assert_eq!(own.register(DBGBCR0 + 8 * 5).copied(), Some(2));
-        *own.register(DBGWCR0 + 8 * 3).unwrap() = 9;
+        assert_eq!(own.register(HV_SYS_REG_DBGBVR0_EL1).copied(), Some(1));
+        assert_eq!(own.register(HV_SYS_REG_DBGBCR0_EL1 + 8 * 5).copied(), Some(2));
+        *own.register(HV_SYS_REG_DBGWCR0_EL1 + 8 * 3).unwrap() = 9;
         assert_eq!(own.watchpoints[3], (3, 9));
         // More than the processor has, and registers that are not for debugging.
-        assert_eq!(own.register(DBGWVR0 + 8 * 4), None);
+        assert_eq!(own.register(HV_SYS_REG_DBGWVR0_EL1 + 8 * 4), None);
         assert_eq!(own.register(0x8010), None); // MDCCINT_EL1
         assert_eq!(own.register(HV_SYS_REG_SCTLR_EL1), None);
     }
@@ -1181,6 +1175,15 @@ mod tests {
         assert!(d.shut_out().is_err());
         d.set_attached(false);
         assert!(d.shut_out().is_ok());
+    }
+
+    #[test]
+    fn a_processor_switched_off_forgets_the_guests_debug_registers() {
+        let d = Debugger::new(1, ram(), false);
+        d.lock().cpus[0].own = Some(Own { mdscr: MDE, ..Own::default() });
+        assert_eq!(d.guest_register(0, HV_SYS_REG_MDSCR_EL1, None), Some(MDE));
+        d.offline(0);
+        assert_eq!(d.guest_register(0, HV_SYS_REG_MDSCR_EL1, None), None);
     }
 
     #[test]

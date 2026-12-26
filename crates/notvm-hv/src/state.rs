@@ -45,6 +45,35 @@ extern "C" {
     fn os_release(object: *mut c_void);
 }
 
+/// How many pairs of breakpoint registers and of watchpoint registers ID_AA64DFR0_EL1 says there are.
+pub fn debug_counts(dfr0: u64) -> (usize, usize) {
+    let field = |at: u64| ((dfr0 >> at) & 0xf) as usize + 1;
+    (field(12), field(20))
+}
+
+/// The value and control register of every breakpoint and watchpoint the processor has.
+fn debug_pairs(vcpu: &Vcpu) -> Result<impl Iterator<Item = (u16, u16)>, HvError> {
+    let (breakpoints, watchpoints) = debug_counts(vcpu.get_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1)?);
+    let of = |value: u16, control: u16, count: usize| (0..count as u16).map(move |n| (value + 8 * n, control + 8 * n));
+    Ok(of(HV_SYS_REG_DBGBVR0_EL1, HV_SYS_REG_DBGBCR0_EL1, breakpoints).chain(of(
+        HV_SYS_REG_DBGWVR0_EL1,
+        HV_SYS_REG_DBGWCR0_EL1,
+        watchpoints,
+    )))
+}
+
+/// Make the debug state that of a processor just switched on: nothing set, and the guest's accesses to the debug
+/// registers its own again. It must be the calling thread's, and not running.
+pub fn reset_debug(vcpu: &Vcpu) -> Result<(), HvError> {
+    vcpu.set_trap_debug_reg_accesses(false)?;
+    vcpu.set_sys_reg(HV_SYS_REG_MDSCR_EL1, 0)?;
+    for (value, control) in debug_pairs(vcpu)? {
+        vcpu.set_sys_reg(control, 0)?;
+        vcpu.set_sys_reg(value, 0)?;
+    }
+    Ok(())
+}
+
 /// A vector register, V0 to V31.
 pub fn vector(vcpu: &Vcpu, reg: u32) -> Result<[u8; 16], HvError> {
     let mut value = [0; 16];

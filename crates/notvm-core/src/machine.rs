@@ -405,6 +405,7 @@ impl Machine {
                 Start::On(pc, ctx) => {
                     vcpu.set_sys_reg(HV_SYS_REG_SCTLR_EL1, reset_sctlr).unwrap();
                     vcpu.set_sys_reg(HV_SYS_REG_CNTV_CTL_EL0, 0).unwrap();
+                    notvm_hv::state::reset_debug(&vcpu).expect("reset the debug registers");
                     vcpu.set_reg(HV_REG_PC, pc).unwrap();
                     vcpu.set_reg(HV_REG_X0, ctx).unwrap();
                     if let Some(reset) = reset_el2 {
