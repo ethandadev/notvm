@@ -412,7 +412,6 @@ impl<I: Input> ApplicationHandler for App<I> {
         // One window pixel per guest pixel, which on a Retina display is half the size in points.
         let attributes = Window::default_attributes()
             .with_title(&self.title)
-            .with_fullscreen(self.fullscreen.then_some(Fullscreen::Borderless(None)))
             .with_inner_size(PhysicalSize::new(self.fb.width, self.fb.height));
         let window = event_loop.create_window(attributes).expect("cannot open a window");
         let monitors: Vec<Monitor> = event_loop.available_monitors().map(|m| measured(&m)).collect();
@@ -423,6 +422,10 @@ impl<I: Input> ApplicationHandler for App<I> {
             let _ = window.request_inner_size(LogicalSize::new(place.width, place.height));
             window.set_outer_position(LogicalPosition::new(monitor.x + place.x, monitor.y + place.y));
             self.zoom = place.zoom;
+        }
+        // Only now: the size and place above are a window's, and full screen then opens on that monitor.
+        if self.fullscreen {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
         let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
         let (width, height) = self.fb.read_pixels(&mut self.shown);
