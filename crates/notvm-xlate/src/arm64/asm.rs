@@ -184,10 +184,12 @@ fn check(good: bool, error: Error) -> Result {
 }
 
 mod bits;
+mod constant;
 mod flags;
 mod int;
 
 pub use bits::*;
+pub use constant::*;
 pub use int::*;
 
 /// Instructions in the making.

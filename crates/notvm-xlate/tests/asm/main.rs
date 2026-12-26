@@ -9,6 +9,7 @@
 mod table;
 
 mod bits;
+mod constant;
 mod flags;
 mod int;
 
