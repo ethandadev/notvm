@@ -229,6 +229,32 @@ private final class TwoMacs {
         #expect(try macs.copy() != nil)
     }
 
+    /// Going on, the sender reads through what is there already and has no piece to send for a long time.
+    @Test func aLongSilentStretchOfAResumeIsNotTakenForALostMac() async throws {
+        let macs = try TwoMacs("quiet")
+        let whole = piece * 30
+        let bytes = Data((0..<whole).map { UInt8(truncatingIfNeeded: $0 / 251 + 1) })
+        try bytes.write(to: URL(fileURLWithPath: macs.machine.disk))
+        // All but the last pieces get there.
+        _ = try await macs.send(cutSender: 82 + 2 + 28)
+        let (one, two) = try await loopback()
+        let receiving = Task { @MainActor () -> Error? in
+            do {
+                try await macs.to.library.receiveMachine(
+                    over: two, code: "123456", progress: { _ in }, every: .milliseconds(5), quiet: 1)
+                return nil
+            } catch { return error }
+        }
+        try await macs.from.library.sendMachine(
+            macs.machine.id, over: one, code: "123456", piece: piece, keepAlive: .milliseconds(100),
+            shutDown: { _ in true },
+            // Stands for a slow drive: 2 s and more in all with no piece to send.
+            progress: { _ in Thread.sleep(forTimeInterval: 0.08) },
+            sent: { _ in one.close() })
+        _ = await receiving.value
+        #expect(macs.to.library.machines.count == 1)
+    }
+
     @Test func whatArrivedIsCheckedAgainstWhatIsSentNow() async throws {
         let macs = try TwoMacs("changed")
         _ = try await macs.send(cutSender: 87)
