@@ -2,7 +2,7 @@
 # notvm's helper for Linux. It shares the clipboard with your Mac (text: KDE as it comes, others with wl-clipboard,
 # xclip or xsel; pictures: wl-clipboard or xclip), puts files and folders dropped on the machine's window into
 # Downloads, sends the Mac what you put into the "To Mac" folder on the desktop, and shows its notifications on the
-# Mac. It needs curl.
+# Mac. While the Mac is in Low Power Mode it keeps the machine to the power-saver profile. It needs curl.
 #
 #   curl -s http://@ADDRESS@/linux.sh | sh              run it now, in this terminal; Ctrl-C stops it
 #   curl -s http://@ADDRESS@/linux.sh | sh -s install    keep it: it then starts with your desktop session
@@ -12,6 +12,7 @@
 #   ~/.local/share/notvm/helper.sh                       a copy of this script
 #   ~/.config/autostart/notvm-helper.desktop             starts it with the desktop session
 #   ~/.config/systemd/user/notvm-helper.service          the same, and starts it again if it stops
+# and, only while it has the machine in power-saver, ~/.local/share/notvm/power-before, the profile to go back to.
 # If the machine was started with printing on, `install` also adds a printer called Mac (a PDF saved on the Mac and
 # opened in Preview, or a printer of the Mac's, as the machine's printing was set up), with lpadmin; `uninstall` removes
 # it again. Add --dry-run to see what a mode would do without doing it, --no-start to leave out starting or stopping
@@ -53,6 +54,8 @@ marker=$data/printer
 gateway=${base#http://}
 gateway=${gateway%:*}
 lock=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/notvm-helper-$(id -u)
+# There while the helper has the machine in power-saver for the Mac: the profile to go back to.
+power_note=$data/power-before
 
 # Do what the arguments say, or with --dry-run only say it.
 act() {
@@ -234,7 +237,8 @@ keep_clock() {
             unseen=$((now_chip - last_chip - (now_up - last_up)))
             behind=$((now_chip - last_chip - (now - last)))
             [ "$unseen" -lt "$behind" ] && behind=$unseen
-            if [ "$behind" -gt 5 ]; then
+            # Whole seconds read at two moments can be one out, never two.
+            if [ "$behind" -gt 1 ]; then
                 if date -s "@$((now + behind))" >/dev/null; then
                     echo "notvm: the clock was $behind seconds behind, and is set"
                     now=$((now + behind))
@@ -248,6 +252,50 @@ keep_clock() {
         # Often, so that the clock is right within a second of waking.
         sleep 0.5
     done
+}
+
+# The machine's power profile, from power-profiles-daemon or tuned, which offer the same service.
+profile_get() {
+    if command -v powerprofilesctl >/dev/null; then
+        powerprofilesctl get 2>/dev/null
+    else
+        busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile \
+            2>/dev/null | cut -d '"' -f 2
+    fi
+}
+
+profile_set() {
+    if command -v powerprofilesctl >/dev/null; then
+        powerprofilesctl set "$1" >/dev/null 2>&1
+    else
+        busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile \
+            s "$1" >/dev/null 2>&1
+    fi
+}
+
+# Follow the Mac's Low Power Mode: $1 is `saver` or `normal`, and anything else (an older notvm) changes nothing. The
+# profile is changed only when the Mac's choice does, so one picked in the machine meanwhile stays, and a machine that
+# was saving power already is left so.
+power() {
+    case $1 in
+    saver)
+        [ -e "$power_note" ] && return 0
+        before=$(profile_get)
+        case $before in '' | power-saver) return 0 ;; esac
+        if profile_set power-saver; then
+            mkdir -p "$data" && echo "$before" >"$power_note"
+            echo "notvm: the Mac is in Low Power Mode: power-saver"
+        fi
+        ;;
+    normal)
+        [ -e "$power_note" ] || return 0
+        if [ "$(profile_get)" = power-saver ]; then
+            profile_set "$(cat "$power_note")" || return 0
+            echo "notvm: the Mac has left Low Power Mode: $(cat "$power_note")"
+        fi
+        rm -f "$power_note"
+        ;;
+    esac
 }
 
 # Stop a helper that is running, whoever started it.
@@ -353,9 +401,10 @@ uninstall)
             act systemctl --user disable --now notvm-helper.service
         fi
         stop_running
+        act power normal
     fi
     if [ -z "$noprinter" ]; then drop_printer; fi
-    for file in "$autostart" "$unit" "$installed"; do
+    for file in "$autostart" "$unit" "$installed" "$power_note"; do
         if [ -e "$file" ]; then act rm -f "$file"; fi
     done
     if [ -z "$nostart" ] && have_systemd; then act systemctl --user daemon-reload; fi
@@ -502,7 +551,7 @@ follow() {
 }
 follow &
 follower=$!
-trap 'kill "$follower" $monitor $reader 2>/dev/null; rm -rf "$scratch" "$lock"' EXIT
+trap 'kill "$follower" $monitor $reader 2>/dev/null; power normal; drop_empty "$data"; rm -rf "$scratch" "$lock"' EXIT
 trap 'exit 0' INT TERM HUP
 since=none
 # What separates the fields of the list of files.
@@ -526,6 +575,8 @@ while :; do
         answer="200 $(ask --data-binary @"$scratch/here.png" -o /dev/null -w '%header{x-change}' "$base/image")"
     fi
     [ -n "${answer#* }" ] && since=${answer#* }
+
+    power "$(ask "$base/power")"
 
     ask "$base/files" | while IFS="$tab" read -r id size name kind; do
         target=$(unused "$downloads" "$name")
