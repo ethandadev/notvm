@@ -3,10 +3,12 @@
 //! The control socket is the supervisor's. A request reaches it from outside the sandbox, so what files it names are
 //! the user's to give: the supervisor makes a token for each, and passes the request on with them. The sandbox cannot
 //! connect to the socket itself, nor make such tokens. In the other direction the machine's process can only ask for
-//! one thing, to have a printed document shown, which is checked here as anything from the guest would be.
+//! two things: to have a printed document shown, which is checked here as anything from the guest would be, and to
+//! have a line about its window's place kept beside the disk.
 
 use crate::control::{self, Request};
 use notvm_core::sandbox::{self, Extension};
+use notvm_display::place;
 use notvm_net::printing::{self, Saver};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -26,6 +28,9 @@ const TEMPORARY: &str = "notvm-vmm-";
 
 /// The most often a document is shown.
 const SHOW_EVERY: Duration = Duration::from_secs(1);
+
+/// What a line from the machine's process about its window starts with; the others are paths, which start with `/`.
+const WINDOW: &str = "window ";
 
 /// The name under which `path` is written before it is renamed into place by the process `pid`.
 pub fn temporary(path: &Path, pid: u32) -> PathBuf {
@@ -83,6 +88,8 @@ pub struct Broker {
     temporary: PathBuf,
     /// Where documents the guest prints are saved.
     prints: PathBuf,
+    /// Where the window's place is kept.
+    window: Option<PathBuf>,
 }
 
 impl Broker {
@@ -102,7 +109,8 @@ impl Broker {
                 Err(e) => eprintln!("notvm: no control socket: {e}"),
             }
         }
-        Ok(Broker { child, temporary, prints: Saver::folder_for(name) })
+        let window = disk.map(place::file_of);
+        Ok(Broker { child, temporary, prints: Saver::folder_for(name), window })
     }
 
     /// Give `command` what a sandboxed child is started with. The first of the two returned is its end of the
@@ -129,6 +137,7 @@ impl Broker {
         let Ok(asked) = ours.try_clone() else { return };
         *self.child.lock().unwrap() = Some(Child { channel: ours, pid });
         let prints = self.prints.clone();
+        let window = self.window.clone();
         std::thread::spawn(move || {
             let mut shown = None::<Instant>;
             let mut asked = BufReader::new(asked);
@@ -136,6 +145,12 @@ impl Broker {
             // No line is longer than a path, and none is kept that is.
             while let Ok(1..) = (&mut asked).take(4096).read_until(b'\n', &mut line) {
                 if line.pop() == Some(b'\n') {
+                    if let Some(file) = window.as_deref() {
+                        if keep_line(file, &line) {
+                            line.clear();
+                            continue;
+                        }
+                    }
                     let path = PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(
                         std::mem::take(&mut line),
                     ));
@@ -147,6 +162,22 @@ impl Broker {
                 line.clear();
             }
         });
+    }
+}
+
+/// Keep `line` in `file` if it is about the window: only what [`place::write`] can read is written.
+fn keep_line(file: &Path, line: &[u8]) -> bool {
+    let Some(rest) = line.strip_prefix(WINDOW.as_bytes()) else { return false };
+    if let Ok(rest) = std::str::from_utf8(rest) {
+        keep(file, rest);
+    }
+    true
+}
+
+/// Keep a line about the window, or say why not.
+fn keep(file: &Path, line: &str) {
+    if let Err(e) = place::write(file, line) {
+        eprintln!("notvm: cannot keep the window's place in {}: {e}", file.display());
     }
 }
 
@@ -242,8 +273,7 @@ pub fn inherited() -> Option<UnixStream> {
 }
 
 /// Have documents the guest prints shown by the supervisor, since the sandbox may not start Preview.
-fn show_through(channel: &UnixStream) -> io::Result<()> {
-    let channel = Mutex::new(channel.try_clone()?);
+fn show_through(channel: Arc<Mutex<UnixStream>>) {
     printing::open_documents_with(move |path| {
         let mut line = path.as_os_str().as_encoded_bytes().to_vec();
         if !line.contains(&b'\n') {
@@ -251,12 +281,16 @@ fn show_through(channel: &UnixStream) -> io::Result<()> {
             let _ = channel.lock().unwrap().write_all(&line);
         }
     });
-    Ok(())
 }
 
 /// Answer the requests the supervisor passes on about the machine running `disk`.
 pub fn serve(channel: UnixStream, disk: &Path, actions: control::Actions) -> io::Result<()> {
-    show_through(&channel)?;
+    // One writer at a time, so that two lines are never mixed.
+    let up = Arc::new(Mutex::new(channel.try_clone()?));
+    show_through(up.clone());
+    place::keep_in(place::file_of(disk), move |line| {
+        let _ = up.lock().unwrap().write_all(format!("{WINDOW}{line}\n").as_bytes());
+    });
     let (disk, actions) = (Arc::new(fs::canonicalize(disk)?), Arc::new(actions));
     std::thread::spawn(move || {
         while let Ok(request) = receive_descriptor(&channel) {
@@ -362,6 +396,18 @@ mod tests {
         assert_eq!(&read, b"through");
         drop(ours);
         assert!(receive_descriptor(&theirs).is_err());
+    }
+
+    #[test]
+    fn only_a_line_about_the_window_is_kept() {
+        let dir = std::env::temp_dir().join(format!("notvm-broker-window-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("disk.window");
+        assert!(!keep_line(&file, b"/a/print.pdf") && !file.exists());
+        assert!(keep_line(&file, b"window anything at all") && !file.exists());
+        assert!(keep_line(&file, b"window told"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "told\n");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

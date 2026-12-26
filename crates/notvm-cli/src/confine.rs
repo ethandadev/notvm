@@ -108,6 +108,8 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
         for ending in ["", ".nvram", ".tpm", ".identity"] {
             p.file(&beside(disk, ending), false);
         }
+        // Where the window was: read here, written by the supervisor.
+        p.file(&notvm_display::place::file_of(disk), false);
         // The fingerprint reader's templates (names), written when the guest enrols or deletes one.
         p.file(&beside(disk, ".fingerprint"), true);
         // What the setup screen keeps, written when the person saves it (and replaced by a rename).
