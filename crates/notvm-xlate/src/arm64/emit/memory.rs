@@ -1,6 +1,5 @@
 //! The guest's memory: addresses, loads and stores. Every access in the back end is made here, or is an
-//! atomic of `alu.rs` that calls [`Emit::may_fault`] itself.
-
+//! atomic that asks [`Emit::atomic_address`] where to go.
 //!
 //! With [`Through::Rows`] every access is preceded by a lookup, eight instructions of it on the way through
 //! (seven for a byte), and none of them touches NZCV:
@@ -291,7 +290,6 @@ impl Emit {
     }
 
     /// Load 4, 8 or 16 bytes into the low end of a vector register, clearing the rest of it.
-    // Whoever translates SSE2 uses these two.
     pub(super) fn load_vector(&mut self, d: VReg, at: &MemRef, bytes: u8) -> Result {
         let addr = self.vector_address(at, bytes, Access::Read)?;
         self.asm.ldr_v(vector_width(bytes)?, d, addr)

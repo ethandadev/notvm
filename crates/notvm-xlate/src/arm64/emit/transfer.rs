@@ -1,6 +1,6 @@
 //! Moves, extensions, exchanges, the accumulator's and flags' own instructions, and the stack.
 
-use notvm_x86::{Access, Insn, MemRef, Op, Operand};
+use notvm_x86::{Insn, MemRef, Op, Operand};
 
 use super::{mask, size, Emit};
 use crate::arm64::asm::*;
@@ -314,6 +314,8 @@ impl Emit {
             self.linear(&at, self.adsize, None)?;
             self.asm.and_imm(Size::X, T1, ADDR, 15)?;
             self.refuse_unless_zero(T1)?;
+            // Before FLAG is taken, which a lookup needs.
+            let address = self.atomic_address(16)?;
             // CASP's registers: T1 and T2 for what is compared, T3 and FLAG for what is stored.
             self.asm.mov(Size::X, T1, rax);
             self.asm.mov(Size::X, T2, rdx);
@@ -322,8 +324,8 @@ impl Emit {
             if fence {
                 self.full_barrier();
             }
-            self.may_fault(16, Access::ReadForWrite);
-            self.asm.casp(Size::X, crate::arm64::asm::Order::Al, T1, T3, ADDR)?;
+            self.atomic_may_fault(16);
+            self.asm.casp(Size::X, crate::arm64::asm::Order::Al, T1, T3, address)?;
             self.full_barrier();
             self.asm.logic(Logic::Eor, Size::X, T3, T1, rax, Shift::Lsl, 0)?;
             self.asm.logic(Logic::Eor, Size::X, FLAG, T2, rdx, Shift::Lsl, 0)?;
@@ -341,12 +343,13 @@ impl Emit {
         self.asm.field(Field::Bfi, Size::X, T4, rcx, 32, 32)?;
         if insn.lock {
             self.linear(&at, self.adsize, None)?;
+            let address = self.atomic_address(8)?;
             self.asm.mov(Size::X, T1, T2);
             if fence {
                 self.full_barrier();
             }
-            self.may_fault(8, Access::ReadForWrite);
-            self.asm.cas(Width::X, crate::arm64::asm::Order::Al, T1, T4, ADDR);
+            self.atomic_may_fault(8);
+            self.asm.cas(Width::X, crate::arm64::asm::Order::Al, T1, T4, address);
             self.full_barrier();
             self.asm.logic(Logic::Eor, Size::X, T3, T1, T2, Shift::Lsl, 0)?;
         } else {
