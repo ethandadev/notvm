@@ -285,6 +285,10 @@ extern "C" fn log(level: c_int, message: *const c_char, _: *mut c_void) {
     }
 }
 
+/// The most drawings whose end is waited for at once. More than a guest that asks for fences has commands in its queues,
+/// so only one that never asks, and would have a fence kept here for each command, gets this far.
+const MOST_PENDING: usize = 1024;
+
 /// The most bytes a pixel, or a block of a compressed format, takes.
 const WIDEST_PIXEL: usize = 16;
 
@@ -683,7 +687,22 @@ impl Virgl {
             LATEST.store(sync, Ordering::SeqCst);
             self.issued += 1;
             glFlush();
+            if self.pending.len() > MOST_PENDING {
+                self.forget_oldest();
+            }
             ok
+        }
+    }
+
+    /// Wait for the oldest drawing, two seconds at the most, and stop keeping its fence.
+    fn forget_oldest(&mut self) {
+        let Some(sync) = self.pending.pop_front() else { return };
+        self.passed += 1;
+        // SAFETY: a fence made and flushed by us.
+        unsafe {
+            glClientWaitSync(sync, 0, 2_000_000_000);
+            forget_latest(sync);
+            glDeleteSync(sync);
         }
     }
 
@@ -1069,6 +1088,17 @@ mod tests {
             assert_eq!(shown, wanted, "resource flags {flags}");
             gl.resource_unref(handle);
         }
+
+        // The fences of a guest that never asks whether its drawing is done do not pile up.
+        assert!(gl.context_create(5, b"unfenced"));
+        for _ in 0..MOST_PENDING + 200 {
+            assert!(gl.submit(5, &mut [0]));
+        }
+        assert_eq!(gl.pending.len(), MOST_PENDING);
+        let mark = gl.mark();
+        gl.finish();
+        assert!(gl.reached(mark));
+        gl.context_destroy(5);
 
         // What only our own build of the renderer refuses; another may crash.
         if std::env::var_os("NOTVM_VIRGL_LIBRARY").is_some() {
