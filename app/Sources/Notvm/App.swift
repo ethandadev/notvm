@@ -1011,6 +1011,7 @@ struct MachineMenu: View {
     var body: some View {
         let running = library.running.contains(machine.id)
         let busy = library.busy.contains(machine.id)
+        let suspending = library.suspending.contains(machine.id)
         if running {
             Button("Show Window") { library.showWindow(of: machine.id) }
                 .help("Bring the machine’s window to the front")
@@ -1019,9 +1020,11 @@ struct MachineMenu: View {
                     library.togglePause(machine.id)
                 }
                 .help("Freeze the machine where it is, or let it go on")
+                .disabled(suspending)
             }
             Button("Shut Down") { library.shutDown(machine.id) }
                 .help("Ask the machine to turn itself off")
+                .disabled(suspending)
             if library.offersRestart(machine) {
                 Button("Restart…") { library.restartAsked = Restart.Request(machine: machine.id) }
                     .help("Shut the machine down, then start it again")
@@ -1030,7 +1033,7 @@ struct MachineMenu: View {
             if machine.hasControls {
                 Button("Suspend") { library.suspend(machine.id) }
                     .help("Save the machine as it is and stop it, to go on from there next time")
-                    .disabled(machine.disposable == true)
+                    .disabled(machine.disposable == true || suspending)
             }
             Button("Force Stop…") { library.stopping = machine.id }
                 .help("Cut the machine’s power, which loses what it has not saved")

@@ -406,7 +406,7 @@ private struct OverviewCard: View {
         .labelStyle(.iconOnly)
         .contentTransition(.symbolEffect(.replace))
         .help(help)
-        .disabled(!running && busy)
+        .disabled(running ? suspending : busy)
     }
 
     /// What a machine is, and what state it is in when that is not plain from its buttons.
@@ -544,8 +544,9 @@ struct MenuBarMenu: View {
                 Button("Show Window") { library.showWindow(of: machine.id) }
                 if machine.hasControls {
                     Button("Enter Immersive Mode") { library.enterImmersive(machine.id) }.disabled(paused)
-                    Button(paused ? "Resume" : "Pause") { library.togglePause(machine.id) }
-                    Button("Suspend") { library.suspend(machine.id) }.disabled(machine.disposable == true)
+                    Button(paused ? "Resume" : "Pause") { library.togglePause(machine.id) }.disabled(suspending)
+                    Button("Suspend") { library.suspend(machine.id) }
+                        .disabled(machine.disposable == true || suspending)
                     Button("Save Screenshot…") { library.saveScreenshot(of: machine.id) }.disabled(paused)
                 }
                 if machine.sshCommand() != nil {
@@ -559,8 +560,8 @@ struct MenuBarMenu: View {
                     }
                     .disabled(!library.canRestart(machine))
                 }
-                Button("Shut Down") { library.shutDown(machine.id) }
-                ShutdownLaterMenu(library: library, machine: machine)
+                Button("Shut Down") { library.shutDown(machine.id) }.disabled(suspending)
+                ShutdownLaterMenu(library: library, machine: machine).disabled(suspending)
                 // The question is asked in the window of the app, as it is from the sidebar.
                 Button("Force Stop…") {
                     library.stopping = machine.id
