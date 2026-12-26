@@ -178,6 +178,11 @@ impl<G: Gpu> Device<G> {
         self.change().images.insert(Image { desc: *desc, texture: None })
     }
 
+    /// What an image was made as.
+    pub fn image_desc(&self, id: Id<Image<G>>) -> Result<ImageDesc> {
+        Ok(self.read().images.get(id)?.desc)
+    }
+
     pub fn image_requirements(&self, id: Id<Image<G>>) -> Result<Requirements> {
         let desc = self.read().images.get(id)?.desc;
         Ok(self.gpu.texture_requirements(&Self::texture(&desc)?)?)
