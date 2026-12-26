@@ -21,6 +21,7 @@
 #define LASTCS 0x800c
 #define LASTFRAME 0x8010
 #define RESUME 0x8014
+#define LASTCR2 0x8018
 #define STACK 0x80000
 #define RSP0 0xa0000
 #define USTACK 0xb0000
@@ -47,6 +48,20 @@
     .else
     cmpl $A(664b), LASTEIP
     .endif
+666: CHECK \name
+.endm
+
+.macro EXPECTPF name, err, addr, instr:vararg
+    movl $(-1), LASTVEC
+    movl $A(665f), RESUME
+664: \instr
+665: cmpl $14, LASTVEC
+    jne 666f
+    cmpl $\err, LASTERR
+    jne 666f
+    cmpl $A(664b), LASTEIP
+    jne 666f
+    cmpl \addr, LASTCR2
 666: CHECK \name
 .endm
 
@@ -198,6 +213,8 @@ Lstart:
     cmpl $0x11, LASTERR
     jne 2f
     cmpl %ebx, LASTEIP
+    jne 2f
+    cmpl %ebx, LASTCR2
 2:  CHECK pae-nx
     movl $0x100003, PAEPT + 0x109 * 8
     invlpg 0x109000
@@ -242,7 +259,7 @@ Luser:
     cmpl $(RSP0 - 28), LASTFRAME
     CHECK user-esp0
     EXPECT user-int, 13, 0x72, fault, int $14
-    EXPECT user-pf, 14, 4, fault, movl 0x600000, %eax
+    EXPECTPF user-pf, 4, $0x600000, movl 0x600000, %eax
     movl $A(Lkernel), RESUME
     int $0x80
 Lkernel:
@@ -318,6 +335,8 @@ Lexception:
     movl %eax, LASTEIP
     movl 20(%esp), %eax
     movl %eax, LASTCS
+    movl %cr2, %eax
+    movl %eax, LASTCR2
     movl RESUME, %eax
     movl %eax, 16(%esp)
     popl %ds

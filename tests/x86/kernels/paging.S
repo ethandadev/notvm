@@ -67,20 +67,20 @@ main:
     EXPECT not-present, 14, 0, fault, movl 0x102008, %eax
     cmpq $0x102008, LASTCR2
     CHECK not-present-cr2
-    EXPECT not-present-write, 14, 2, fault, movl %eax, 0x102000
+    EXPECTPF not-present-write, 2, $0x102000, movl %eax, 0x102000
     movq $0x102003, PTE(0x102000)
 
     // A reserved bit.
     movabsq $0x8000000102003, %rax
     movq %rax, PTE(0x102000)
     invlpg 0x102000
-    EXPECT reserved, 14, 9, fault, movl 0x102000, %eax
+    EXPECTPF reserved, 9, $0x102004, movl 0x102004, %eax
 
     // NX: a reserved bit until EFER.NXE, then a bit that forbids fetching.
     movabsq $0x8000000000102003, %rax
     movq %rax, PTE(0x102000)
     invlpg 0x102000
-    EXPECT nx-reserved, 14, 9, fault, movl 0x102000, %eax
+    EXPECTPF nx-reserved, 9, $0x102008, movl 0x102008, %eax
     movl $0xc0000080, %ecx
     rdmsr
     orl $0x800, %eax
@@ -97,6 +97,8 @@ main:
     cmpq $0x11, LASTERR
     jne 2f
     cmpq %rbx, LASTRIP
+    jne 2f
+    cmpq %rbx, LASTCR2
 2:  CHECK nx-fetch
     movq $0x102003, PTE(0x102000)
     invlpg 0x102000
@@ -115,7 +117,7 @@ main:
     movq %cr0, %rax
     orq $0x10000, %rax
     movq %rax, %cr0
-    EXPECT wp-fault, 14, 3, fault, movl $2, 0x103000
+    EXPECTPF wp-fault, 3, $0x103000, movl $2, 0x103000
     cmpl $1, 0x103000
     CHECK wp-unchanged
 
@@ -195,6 +197,8 @@ main:
     cmpq $0x11, LASTERR
     jne 2f
     cmpq %rbx, LASTRIP
+    jne 2f
+    cmpq %rbx, LASTCR2
 2:  CHECK smep
     movl 0x105000, %eax
     cmpb $0xc3, %al
@@ -202,8 +206,8 @@ main:
     movq %cr4, %rax
     orq $0x200000, %rax
     movq %rax, %cr4
-    EXPECT smap-read, 14, 1, fault, movl 0x105000, %eax
-    EXPECT smap-write, 14, 3, fault, movl %eax, 0x105004
+    EXPECTPF smap-read, 1, $0x105000, movl 0x105000, %eax
+    EXPECTPF smap-write, 3, $0x105004, movl %eax, 0x105004
     stac
     movq $-1, LASTVEC
     movl %eax, 0x105004
@@ -211,5 +215,5 @@ main:
     cmpq $-1, LASTVEC
     CHECK stac
     clac
-    EXPECT clac, 14, 1, fault, movl 0x105000, %eax
+    EXPECTPF clac, 1, $0x105000, movl 0x105000, %eax
     jmp Ldone

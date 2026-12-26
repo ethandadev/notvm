@@ -103,10 +103,10 @@ Luser:
     xorl %ecx, %ecx
     EXPECT user-de, 0, 0, fault, divl %ecx
     movabsq $0x200000000, %rbx
-    EXPECT user-pf, 14, 6, fault, movl %eax, (%rbx)
+    EXPECTPF user-pf, 6, %rbx, movl %eax, (%rbx)
     // Supervisor pages: the second GiB.
     andb $0xfb, PDPT + 8
-    EXPECT user-pf-supervisor, 14, 5, fault, movl 0x40000000, %eax
+    EXPECTPF user-pf-supervisor, 5, $0x40000000, movl 0x40000000, %eax
     movq $A(Lkernel), RESUME
     int $0x80
 Lkernel:

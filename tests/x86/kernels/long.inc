@@ -60,6 +60,21 @@
 666: CHECK \name
 .endm
 
+// The same for a page fault, which must leave `addr` (an immediate or a register) in CR2 too.
+.macro EXPECTPF name, err, addr, instr:vararg
+    movq $-1, LASTVEC
+    movq $A(665f), RESUME
+664: \instr
+665: cmpq $14, LASTVEC
+    jne 666f
+    cmpq $\err, LASTERR
+    jne 666f
+    cmpq $A(664b), LASTRIP
+    jne 666f
+    cmpq \addr, LASTCR2
+666: CHECK \name
+.endm
+
 .text
 .globl _start
 _start:
