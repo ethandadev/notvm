@@ -851,7 +851,7 @@ killed, that part file is left and cannot be played. Tried on a Debian 13 guest 
 changing its resolution and shutting down while it recorded; not with 3D. The sound was tried with a
 guest playing a quiet 440 Hz tone: 8 seconds of both tracks, with the tone in the sound track.
 
-## Game controllers
+## Light sensor and fan noise
 
 `--light-sensor` gives the machine a USB ambient light sensor that reports the Mac's (Linux: `monitor-sensor`, from
 iio-sensor-proxy). On a Mac whose sensor cannot be read notvm says so and the guest gets none. It is off unless asked
@@ -859,6 +859,8 @@ for, and `--stealth` refuses it.
 
 `--fan-noise` plays, on the Mac's sound output, the noise of the fan speed the guest is told, which follows how hard the
 guest works. At rest it is silent, and `notvm ctl <disk> mute on` silences it too. It is off unless asked for.
+
+## Game controllers
 
 `--gamepad` gives the machine a USB gamepad: fifteen buttons, a direction pad, two sticks and two triggers. It is off
 unless asked for.
