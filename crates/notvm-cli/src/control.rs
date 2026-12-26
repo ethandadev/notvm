@@ -468,6 +468,10 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
     if line == "address" {
         return writeln!(out, "{}", address_line(notvm_net::nat::reported()));
     }
+    let battery = notvm_devices::battery::can_pretend_unplugged();
+    if let Some(reply) = adapter(line, battery, notvm_devices::battery::pretending_unplugged()) {
+        return writeln!(out, "{reply}");
+    }
     if let Some(on) = unplugged(line) {
         notvm_devices::battery::pretend_unplugged(on);
         return writeln!(out, "ok");
@@ -529,6 +533,15 @@ fn address_line(lease: Option<Option<Lease>>) -> String {
     };
     let joined = joined.map(|seconds| format!(" joined={seconds}")).unwrap_or_default();
     format!("address {address} {reach}{joined}")
+}
+
+/// The answer to `unplugged` on its own, which asks how things are: the app has a button for a machine that says.
+fn adapter(line: &str, battery: bool, pretending: bool) -> Option<&'static str> {
+    (line == "unplugged").then_some(match (battery, pretending) {
+        (false, _) => "this machine has no battery",
+        (true, true) => "unplugged yes",
+        (true, false) => "unplugged no",
+    })
 }
 
 /// What `unplugged on|off` asks for, or None for any other request.
@@ -612,7 +625,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> address                              (the guest's IPv4 address, from DHCP; in `status` too)
        notvm ctl <disk> helper                               (whether the helper script in the guest is running)
        notvm ctl <disk> mute [on|off]                        (silence on the Mac; the guest is not told)
-       notvm ctl <disk> unplugged on|off                     (tell the guest its adapter is out)
+       notvm ctl <disk> unplugged [on|off]                   (tell the guest its adapter is out)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
        notvm ctl <disk> usb-stick [--writable] <file or folder>... | usb-stick eject
@@ -685,6 +698,7 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
     };
     let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper")
         || sound(&line, false).is_some()
+        || adapter(&line, false, false).is_some()
         || unplugged(&line).is_some();
     let known = known || parse(&line).is_some();
     (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
@@ -710,7 +724,9 @@ pub fn command(args: &[String]) -> ! {
         Ok(answer) => {
             println!("{answer}");
             let done = answer == "ok"
-                || ["running ", "paused ", "address ", "helper ", "muted "].iter().any(|a| answer.starts_with(a));
+                || ["running ", "paused ", "address ", "helper ", "muted ", "unplugged "]
+                    .iter()
+                    .any(|a| answer.starts_with(a));
             // A machine with no sound card or network, one whose guest has no address yet, or one started by an
             // earlier notvm, has no such line.
             if request == "status" && done {
@@ -787,7 +803,11 @@ mod tests {
     fn the_adapter_is_pulled_and_put_back() {
         let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
         assert_eq!(words(&["unplugged", "on"]).as_deref(), Some("unplugged on"));
-        assert_eq!(words(&["unplugged"]), None);
+        assert_eq!(words(&["unplugged"]).as_deref(), Some("unplugged"));
+        assert_eq!(adapter("unplugged", false, true), Some("this machine has no battery"));
+        assert_eq!(adapter("unplugged", true, true), Some("unplugged yes"));
+        assert_eq!(adapter("unplugged", true, false), Some("unplugged no"));
+        assert_eq!(adapter("unplugged on", true, false), None);
         assert_eq!((unplugged("unplugged off"), unplugged("unplugged maybe")), (Some(false), None));
     }
 

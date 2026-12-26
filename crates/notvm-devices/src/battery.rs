@@ -101,6 +101,13 @@ pub fn pretend_unplugged(on: bool) {
     UNPLUGGED.store(on, Ordering::Relaxed);
 }
 
+/// Whether pretending does anything: the guest is shown a battery, and the Mac has one to follow.
+static UNPLUGGABLE: AtomicBool = AtomicBool::new(false);
+
+pub fn can_pretend_unplugged() -> bool {
+    UNPLUGGABLE.load(Ordering::Relaxed)
+}
+
 pub fn pretending_unplugged() -> bool {
     UNPLUGGED.load(Ordering::Relaxed)
 }
@@ -279,6 +286,7 @@ impl Battery {
             None => profile.has_own_hardware().then_some((OWN_DESIGN, OWN_FULL)),
         };
         let Some((design, full)) = capacity else { return self };
+        UNPLUGGABLE.store(self.host.lock().unwrap().power.present, Ordering::Relaxed);
         self = self.with_full(full);
         match notvm_core::acpi::speeds(profile) {
             Some(speeds) => self.with_wear(design).with_performance(speeds.highest, speeds.nominal),
