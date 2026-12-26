@@ -284,6 +284,10 @@ impl<G: Gpu> Device<G> {
         for &layout in layouts {
             let result = (|| {
                 let layout = objects.set_layouts.get(layout)?.clone();
+                // Asked first: a set that the table refused would take its room in the pool with it.
+                if !objects.sets.has_room() {
+                    return Err(Error::OutOfMemory);
+                }
                 let set = objects.pools.get_mut(pool)?.allocate(&layout)?;
                 objects.sets.insert(set)
             })();
