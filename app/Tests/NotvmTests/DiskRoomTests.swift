@@ -67,6 +67,20 @@ private func stick(free gigabytes: Int64) -> DiskVolume {
     #expect(await keep.library.tryOut(try keep.file("x.iso")) != nil)
 }
 
+/// What does not fit is the disk and what goes with it, and a trial has no size to pick.
+@MainActor @Test func aRefusalForMoreThanTheDiskSaysHowMuchInAll() async throws {
+    let keep = try Keep("room-said")
+    onStick(keep, free: 34)
+    let image = try keep.file("x.img")
+    let file = try FileHandle(forWritingTo: image)
+    try file.truncate(atOffset: 4 << 30)
+    try file.close()
+    #expect(await keep.library.tryOut(image) == nil)
+    let said = try #require(keep.library.problem)
+    for part in ["16 GB", "36 GB", "34 GB", "Stick", "ExFAT"] { #expect(said.contains(part), "\(said)") }
+    #expect(!said.contains("smaller size") && !said.contains("32 GB disk"), "\(said)")
+}
+
 @MainActor @Test func aSizeThatCannotFitIsSaidBeforeAnythingIsMade() async throws {
     let keep = try Keep("room-none")
     onStick(keep, free: 40)

@@ -138,6 +138,14 @@ struct DiskVolume: Equatable, Sendable {
         }
         guard !sparse, let free, bytes ?? Int64(clamping: gigabytes) << 30 > free else { return nil }
         let has = max(0, free >> 30)
+        // With a copy of the disk or of an image: there may be no size to pick, and the disk alone may well fit.
+        if let bytes, bytes > Int64(clamping: gigabytes) << 30 {
+            let all = (bytes - 1) >> 30 + 1
+            return String(localized: """
+                A \(gigabytes) GB disk and the copy that goes with it need \(all) GB, and “\(name)” has \(has) GB free. \
+                This kind of drive (\(format)) sets aside the whole of both at once. Free up room.
+                """)
+        }
         return String(localized: """
             A \(gigabytes) GB disk does not fit on “\(name)”, which has \(has) GB free. This kind of drive (\(format)) \
             sets aside the whole disk at once. Pick a smaller size, or free up room.

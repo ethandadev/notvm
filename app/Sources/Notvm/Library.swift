@@ -1332,7 +1332,7 @@ final class Library {
         // The copy of an image that is not a CD is on the same drive as the disk, and takes its room first.
         let copied = image.pathExtension.lowercased() == "iso" ? 0
             : (try? image.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        if let why = volume.refusal(taken, needing: Int64(taken) << 30 + copied) {
+        if let why = volume.refusal(gigabytes, needing: Int64(taken) << 30 + copied) {
             problem = why
             return nil
         }
