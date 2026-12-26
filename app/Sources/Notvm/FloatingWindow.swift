@@ -174,12 +174,17 @@ struct FloatingView: View {
         guard running, posed == nil, !library.stillLife else { return }
         let file = Library.floatingFile(of: machine.id)
         defer { try? FileManager.default.removeItem(at: file) }
+        // A screen on which nothing moved is not decoded and drawn again.
+        var last: Data?
         while !Task.isCancelled {
             if FloatingPanel.isSeen,
                await library.control(machine.disk, "screenshot 480 \(file.path)", 1500) == "ok", !Task.isCancelled,
-               let data = try? Data(contentsOf: file), let picture = NSImage(data: data) {
-                live = LiveFrame(machine: machine.id, picture: picture)
-                if paused { return }
+               let data = await Task.detached(operation: { try? Data(contentsOf: file) }).value, !Task.isCancelled {
+                if data != last, let picture = NSImage(data: data) {
+                    last = data
+                    live = LiveFrame(machine: machine.id, picture: picture)
+                }
+                if paused, last != nil { return }
             }
             let pressed = CorePressure.isUnderPressure(thermal: ProcessInfo.processInfo.thermalState,
                                                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
