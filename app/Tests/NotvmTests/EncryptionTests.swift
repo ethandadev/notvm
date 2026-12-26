@@ -127,3 +127,12 @@ import Testing
     try Data().write(to: URL(fileURLWithPath: Library.savedState(of: machine.disk)))
     #expect(!fixture.library.canChangePassword(machine))
 }
+
+@Test func theSizeOfAnEncryptedDiskIsReadFromItsHeader() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("size-\(UUID().uuidString).nenc")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var header = Data(count: 64)
+    withUnsafeBytes(of: UInt64(64 << 30).littleEndian) { header.replaceSubrange(32..<40, with: $0) }
+    try header.write(to: file)
+    #expect(DiskSpace(file.path)?.size == 64 << 30)
+}
