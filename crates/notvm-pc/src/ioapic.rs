@@ -119,7 +119,8 @@ impl IoApic {
 
     /// A level-triggered line that asks sends once, until the processor ends it.
     fn level(&mut self, line: usize, lapic: &mut Lapic) {
-        if self.entries[line] & (LEVEL | MASKED | REMOTE_IRR) == LEVEL && self.asserted(line) && self.send(line, lapic) {
+        if self.entries[line] & (LEVEL | MASKED | REMOTE_IRR) == LEVEL && self.asserted(line) && self.send(line, lapic)
+        {
             self.entries[line] |= REMOTE_IRR;
         }
     }
@@ -127,9 +128,8 @@ impl IoApic {
     /// Whether the local APIC heard it.
     fn send(&self, line: usize, lapic: &mut Lapic) -> bool {
         let entry = self.entries[line];
-        let heard = entry >> 8 & 7 <= 1
-            && lapic.enabled()
-            && lapic.addressed((entry >> 56) as u8, entry & LOGICAL != 0);
+        let heard =
+            entry >> 8 & 7 <= 1 && lapic.enabled() && lapic.addressed((entry >> 56) as u8, entry & LOGICAL != 0);
         if heard {
             lapic.accept(entry as u8, entry & LEVEL != 0);
         }
