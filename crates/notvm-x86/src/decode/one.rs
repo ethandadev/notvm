@@ -346,6 +346,8 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
             d.number(1)?;
             d.out.op = Op::Other;
         }
+        // SALC, undocumented.
+        0xd6 if !long => d.out.op = Op::Other,
         0xd7 => d.out.op = Op::Xlat,
         0xd8..=0xdf => {
             d.modrm()?;

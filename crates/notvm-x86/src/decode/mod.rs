@@ -163,14 +163,7 @@ impl Decoder<'_> {
     }
 
     pub fn absolute(&self, offset: u64, size: u8) -> Operand {
-        let at = MemRef {
-            seg: self.segment(DS),
-            base: None,
-            index: None,
-            scale: 1,
-            disp: offset as i64,
-            rip: false,
-        };
+        let at = MemRef { seg: self.segment(DS), base: None, index: None, scale: 1, disp: offset as i64, rip: false };
         Operand::Mem { at, size }
     }
 

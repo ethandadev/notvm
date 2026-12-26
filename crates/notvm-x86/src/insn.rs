@@ -36,7 +36,7 @@ ops! {
     Int = "int", Int3 = "int3", Into = "into", Int1 = "int1", Iret = "iret",
     Syscall = "syscall", Sysret = "sysret", Sysenter = "sysenter", Sysexit = "sysexit",
     Hlt = "hlt", Nop = "nop", Pause = "pause", Fwait = "wait", Cpuid = "cpuid", Rdtsc = "rdtsc",
-    Ud2 = "ud2",
+    Ud1 = "ud1", Ud2 = "ud2",
     // Read for their length only; each has a task of its own in the plan.
     System = "(system)", X87 = "(x87)", Simd = "(simd)", Vex = "(vex)", Other = "(other)",
     // No instruction, or one this processor refuses: #UD.
@@ -62,17 +62,26 @@ pub enum Operand {
     #[default]
     None,
     /// A general register, read at the operand's width.
-    Reg { n: u8, size: u8 },
+    Reg {
+        n: u8,
+        size: u8,
+    },
     /// AH, CH, DH or BH, by the number of the register they are part of.
     High(u8),
-    Mem { at: MemRef, size: u8 },
+    Mem {
+        at: MemRef,
+        size: u8,
+    },
     /// An immediate, already sign-extended where the instruction does that.
     Imm(u64),
     /// A branch displacement from the next instruction.
     Rel(i64),
     /// A segment register.
     Seg(u8),
-    Far { selector: u16, offset: u32 },
+    Far {
+        selector: u16,
+        offset: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -133,9 +133,10 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
                 d.set(Op::Popcnt, a, b);
             }
         }
+        // UD1 and UD0.
         0xb9 | 0xff => {
             d.modrm()?;
-            d.out.op = Op::Ud2;
+            d.out.op = Op::Ud1;
         }
         0xba => {
             let m = d.modrm()?;
