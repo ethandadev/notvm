@@ -46,6 +46,7 @@ impl Step<'_> {
             // It faults as a read of the line would.
             V::Clflush => self.read_vector(0).map(drop),
             V::Emms => {
+                self.top_to_zero();
                 self.cpu.x87.empty = 0xff;
                 Ok(())
             }

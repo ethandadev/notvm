@@ -6,6 +6,8 @@
 //! as many more cases as asked.
 //!
 //! Where Rosetta 2 does not do what Intel's manual says, the manual is followed: see `expected`.
+//! One more is outside what a case holds: Rosetta 2's EMMS leaves TOP where it was, where the
+//! manual puts it at zero.
 
 use std::path::PathBuf;
 

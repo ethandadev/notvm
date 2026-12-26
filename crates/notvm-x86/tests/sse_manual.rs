@@ -214,9 +214,11 @@ fn mmx_takes_the_x87_registers() {
     ok(&mut cpu, &mut ram, &[0x0f, 0x6e, 0xc8]);
     assert_eq!(cpu.x87.registers[1], F80::new(0xffff, 0x1122_3344));
     assert_eq!((cpu.x87.status_word(), cpu.x87.empty), (0, 0));
-    // EMMS empties the registers and keeps what is in them.
+    // EMMS empties the registers, puts TOP at zero and keeps what is in them.
+    cpu.x87.set_status_word(5 << 11);
     ok(&mut cpu, &mut ram, &[0x0f, 0x77]);
-    assert_eq!((cpu.x87.empty, cpu.x87.registers[1].significand), (0xff, 0x1122_3344));
+    let kept = cpu.x87.registers[1].significand;
+    assert_eq!((cpu.x87.status_word(), cpu.x87.empty, kept), (0, 0xff, 0x1122_3344));
     // CVTPI2PD from memory touches no MMX register; CVTPI2PS does the change all the same.
     cpu.x87.set_status_word(5 << 11);
     ok(&mut cpu, &mut ram, &[0x66, 0x0f, 0x2a, 0x03]);
