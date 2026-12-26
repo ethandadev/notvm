@@ -71,6 +71,10 @@ pub(crate) struct Args {
     pub(crate) camera: bool,
     /// A USB gamepad, fed from the Mac's game controller and `notvm ctl`.
     pub(crate) gamepad: bool,
+    /// A USB ambient light sensor that reports the Mac's.
+    pub(crate) light_sensor: bool,
+    /// Play the noise of the fan the guest is told of.
+    pub(crate) fan_noise: bool,
     /// A folder of the Mac for the guest, and whether it may only be read.
     pub(crate) share: Option<(String, bool)>,
     /// The most the files of `--share` may add up to, in bytes: `--share-quota <MiB>`. No limit without it.
@@ -201,6 +205,8 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         battery_saver: false,
         camera: false,
         gamepad: false,
+        light_sensor: false,
+        fan_noise: false,
         share: None,
         share_quota: None,
         share_file_max: virtiofs::FILE_MAX,
@@ -308,6 +314,14 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
     if a.gamepad && !a.usb {
         eprintln!("notvm: --gamepad is a USB device, which --no-usb leaves no place for");
         usage();
+    }
+    if a.light_sensor && !a.usb {
+        eprintln!("notvm: --light-sensor is a USB device, which --no-usb leaves no place for");
+        usage();
+    }
+    if a.light_sensor && a.stealth.is_some() {
+        eprintln!("notvm: --stealth cannot go with --light-sensor, which a guest sees is virtual");
+        std::process::exit(2);
     }
     if a.touchpad && !a.usb {
         eprintln!("notvm: --pointer touchpad is a USB device, which --no-usb leaves no place for");

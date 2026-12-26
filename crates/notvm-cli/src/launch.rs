@@ -342,15 +342,18 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         clock = clock.starting_at(at as u32, args.clock_frozen == Some(true));
     }
     bus.add(boot::RTC_BASE, 0x1000, Arc::new(Mutex::new(clock)));
+    let battery = notvm_devices::battery::Battery::of_host(args.cpus as u32);
+    if args.fan_noise {
+        if let Err(e) = notvm_display::fan_noise::play(battery.fan()) {
+            eprintln!("notvm: the fan cannot be heard (Core Audio error {e})");
+        }
+    }
     bus.add(
         boot::BATTERY_BASE,
         0x1000,
-        Arc::new(Mutex::new({
-            let battery = notvm_devices::battery::Battery::of_host(args.cpus as u32);
-            match args.profile.laptop {
-                Some(laptop) => battery.with_full(laptop.battery.full_mwh),
-                None => battery,
-            }
+        Arc::new(Mutex::new(match args.profile.laptop {
+            Some(laptop) => battery.with_full(laptop.battery.full_mwh),
+            None => battery,
         })),
     );
 
@@ -536,6 +539,16 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if args.gamepad && !xhci.add_gamepad() {
             eprintln!("notvm: no USB port is free for the gamepad");
+        }
+        if args.light_sensor {
+            match notvm_devices::light::LightSensor::of_host() {
+                Some(sensor) => {
+                    if !xhci.attach(Arc::new(sensor)) {
+                        eprintln!("notvm: no USB port is free for the light sensor");
+                    }
+                }
+                None => eprintln!("notvm: this Mac's light sensor cannot be read, so the guest gets none"),
+            }
         }
         for path in &args.usb_images {
             let drive = notvm_devices::usb_disk::UsbDisk::open(path.as_ref()).map_err(|e| format!("{path}: {e}"))?;

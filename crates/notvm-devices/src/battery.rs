@@ -98,6 +98,12 @@ impl Battery {
         self
     }
 
+    /// How fast the fan the guest is told of turns, asked whenever wanted.
+    pub fn fan(&self) -> impl Fn() -> u32 + Send + 'static {
+        let state = self.0.clone();
+        move || state.lock().unwrap().1.fan_rpm
+    }
+
     /// A battery that follows the host's, looked at every ten seconds, and sensors that follow the load on a
     /// machine of `cpus` processors.
     pub fn of_host(cpus: u32) -> Battery {

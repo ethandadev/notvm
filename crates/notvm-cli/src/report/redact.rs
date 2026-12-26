@@ -185,6 +185,8 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--stealth"
         | "--password-stdin"
         | "--gamepad"
+        | "--light-sensor"
+        | "--fan-noise"
         | "--fingerprint"
         | "--fingerprint-ctl-only"
         | "--sandbox"
