@@ -80,12 +80,12 @@ pub struct Laptop {
 
 /// Qualcomm's PCI vendor ID, and what the devices of a machine of one of these laptops are (see
 /// [`HardwareProfile::is_arm_hardware`]). The host bridge's is the ID a Snapdragon X laptop's PCIe root ports report.
-/// Such a laptop's USB and audio are parts of the chip and not PCI devices, so theirs are IDs that no list of devices
-/// gives to anything: a driver takes them by their class.
+/// Such a laptop's USB is part of the chip and not a PCI device, so its ID is one that no list of devices gives to
+/// anything: a driver takes it by its class. The sound controller cannot say Qualcomm: Linux's driver takes HD Audio by
+/// class from Intel, AMD, ATI and NVIDIA only, and the machine would have no sound.
 pub const QUALCOMM: u16 = 0x17cb;
 pub const PCI_HOST_BRIDGE: u16 = 0x0111;
 pub const PCI_XHCI: u16 = 0x0115;
-pub const PCI_AUDIO: u16 = 0x0116;
 
 /// The OEM drive these laptops are given: Samsung's PM9B1, which a Surface Laptop 7 is sold with. The name, and the
 /// bytes of a 512 GB drive.
