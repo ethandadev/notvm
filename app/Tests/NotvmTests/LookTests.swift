@@ -42,3 +42,92 @@ private func machine(_ keep: Keep, _ name: String = "Debian") throws -> Machine 
     let host = try #require(window.contentView)
     #expect(host.fittingSize.height < 700)
 }
+
+/// What VoiceOver would find in a view: SwiftUI's own elements declare no protocol, and so are asked by name.
+@MainActor
+private struct Element {
+    let object: NSObject
+
+    private func value(_ key: String) -> Any? {
+        object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil
+    }
+
+    var role: String { value("accessibilityRole") as? String ?? "" }
+    var words: String { [value("accessibilityLabel"), value("accessibilityValue")].compactMap { $0 as? String }.joined(separator: " ") }
+    var help: String { value("accessibilityHelp") as? String ?? "" }
+    /// In the screen's coordinates.
+    var frame: CGRect { (value("accessibilityFrame") as? NSValue)?.rectValue ?? .zero }
+    var all: [Element] {
+        [self] + (value("accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject }
+            .flatMap { Element(object: $0).all }
+    }
+}
+
+/// SwiftUI describes its controls only once an assistive app asks; this asks as one would.
+@MainActor
+private func listen() {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                 with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+}
+
+@MainActor
+private func window(of view: some View, width: CGFloat, height: CGFloat, dark: Bool = false) async throws -> NSWindow {
+    listen()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.contentView = NSHostingView(rootView: view.frame(width: width, height: height, alignment: .top)
+        .background(Color(nsColor: .windowBackgroundColor)))
+    window.contentView?.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(900))
+    return window
+}
+
+/// The contrast between the colour most of `rect` is, and the colour in it that is farthest from that.
+@MainActor
+private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
+    let view = try #require(window.contentView)
+    let picture = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: picture)
+    let inWindow = window.convertFromScreen(rect)
+    let scale = CGFloat(picture.pixelsWide) / view.bounds.width
+    let columns = Int(inWindow.minX * scale)..<Int(inWindow.maxX * scale)
+    let rows = Int((view.bounds.height - inWindow.maxY) * scale)..<Int((view.bounds.height - inWindow.minY) * scale)
+    var found: [Double] = []
+    for y in rows {
+        for x in columns {
+            guard let colour = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            func linear(_ part: CGFloat) -> Double {
+                part <= 0.04045 ? Double(part) / 12.92 : pow((Double(part) + 0.055) / 1.055, 2.4)
+            }
+            found.append(0.2126 * linear(colour.redComponent) + 0.7152 * linear(colour.greenComponent)
+                         + 0.0722 * linear(colour.blueComponent))
+        }
+    }
+    try #require(!found.isEmpty)
+    found.sort()
+    let behind = found[found.count / 2]
+    let words = found[found.count - 1] - behind > behind - found[0] ? found[found.count - 1] : found[0]
+    return (max(behind, words) + 0.05) / (min(behind, words) + 0.05)
+}
+
+/// The words of the header are read over the glow of the machine's own screen, which may be all white.
+@MainActor
+@Test func theHeadersWordsAreReadOverAWhiteScreen() async throws {
+    let keep = try Keep("glow")
+    let machine = try machine(keep)
+    let white = NSImage(size: CGSize(width: 96, height: 60), flipped: false) { rect in
+        NSColor.white.setFill()
+        rect.fill()
+        return true
+    }
+    keep.library.pose(machine.id, .init(picture: white))
+    let window = try await window(of: MachineHeader(machine: machine).environment(keep.library),
+                                  width: 700, height: 232, dark: true)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    let stopped = try #require(found.first { $0.words == "Stopped" })
+    #expect(try contrast(in: stopped.frame, of: window) >= 4.5)
+}

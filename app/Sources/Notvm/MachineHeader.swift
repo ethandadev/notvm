@@ -159,7 +159,7 @@ struct MachineHeader: View {
         // The same height with a spinner or a button in it, so that the rows under it stay put.
         .frame(height: 20)
         // Stronger than secondary, to be read over the glow of the screen.
-        .foregroundStyle(.primary.opacity(0.75))
+        .foregroundStyle(.primary.opacity(0.85))
         .contentTransition(.opacity)
         .animation(still ? .fade : .flow, value: phase)
     }
@@ -347,7 +347,7 @@ private struct Graphs: View {
     private func graph(_ title: LocalizedStringKey, value: String?, points: [Double], colour: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.caption).foregroundStyle(.primary.opacity(0.75))
+                Text(title).font(.caption).foregroundStyle(.primary.opacity(0.85))
                 Spacer(minLength: 4)
                 Text(value ?? "–")
                     .font(.callout.weight(.semibold).monospacedDigit())
@@ -417,8 +417,9 @@ private struct Glow: View {
                         .resizable()
                         .interpolation(.high)
                         .brightness(dark ? 0 : 0.25)
-                        .saturation(dark ? 1 : 1.3)
-                        .opacity(live ? (dark ? 0.5 : 0.26) : (dark ? 0.24 : 0.14))
+                        .saturation(dark ? 2 : 1.3)
+                        // Faint in dark mode, where the words over it are light and a white screen would wash them out.
+                        .opacity(live ? (dark ? 0.16 : 0.26) : (dark ? 0.1 : 0.14))
                         .opacity(dark ? 1 : min(1, colours.lightness * 8))
                 } else {
                     LinearGradient(colors: [machine.tint.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
