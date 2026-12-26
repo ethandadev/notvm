@@ -323,10 +323,11 @@ pub(crate) fn clusters_for(size: u64, cluster: u64) -> u64 {
 /// gathered is refused; one that has grown is cut to the size it had.
 pub(crate) fn copy_in(image: &File, at: u64, source: &Path, size: u64) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
+    // A pipe that has taken the file's place is not waited for.
     // The error names the file: among many, "Permission denied" alone does not say which.
     let mut from = File::options()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(source)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", source.display())))?;
     if !from.metadata()?.is_file() {
