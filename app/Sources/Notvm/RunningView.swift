@@ -79,7 +79,7 @@ struct ScreenPreview: View {
             }
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
-        .clipShape(.rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: Corner.panel))
         // Only light and colour change here, but a spring is for what moves.
         .animation(reduceMotion ? .fade : .flow, value: paused)
         .animation(.settle, value: running)
@@ -219,7 +219,7 @@ struct OverviewView: View {
                             ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
                                 OverviewCard(machine: machine, state: state(of: machine),
                                              order: groups.flatMap { $0.machines.map(\.id) })
-                                    .tilts(by: 5, lift: 1.015, corner: 22, casts: false)
+                                    .tilts(by: 5, lift: 1.015, corner: Corner.card, casts: false)
                                     .arrives(order)
                             }
                         }
@@ -305,15 +305,15 @@ private struct OverviewCard: View {
         .focused($onButton)
         .padding(12)
         // Content, not something that floats over it: a fill and a hairline, not glass.
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 22))
-        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.separator).allowsHitTesting(false) }
-        .contrastEdge(.rect(cornerRadius: 22))
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: Corner.card))
+        .overlay { RoundedRectangle(cornerRadius: Corner.card).strokeBorder(.separator).allowsHitTesting(false) }
+        .contrastEdge(.rect(cornerRadius: Corner.card))
         // One card to move through, named for the machine and what it is doing, with its buttons inside.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(machine.name), \(state.title)")
         // Reached by the keyboard as one thing: Return opens its page, Space looks at its screen.
         .focusable()
-        .contentShape(.focusEffect, .rect(cornerRadius: 22))
+        .contentShape(.focusEffect, .rect(cornerRadius: Corner.card))
         // Left to a button inside that has the keyboard.
         .onKeyPress(.return) {
             guard !onButton else { return .ignored }
