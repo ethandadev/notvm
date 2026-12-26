@@ -19,7 +19,7 @@ import Testing
     }
 
     let always = ["Type Clipboard into Machine", "Send Control-Alt-Delete", "Float Small Window", "Save Screenshot…",
-                  "Record the Screen…", "Record the Screen with Sound…", "Shut Down Later"]
+                  "Record the Screen…", "Record the Screen with Sound…", "Shut Down Later", "Fork…"]
     #expect(titles() == always + ["Set Up SSH…"])
     machine.advanced.forward = "2222:22"
     #expect(titles() == always + ["Copy ssh Command", "Open ssh in Terminal"])

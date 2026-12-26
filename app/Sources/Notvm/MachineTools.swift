@@ -86,6 +86,8 @@ struct MachineToolsItems: View {
         }
         Divider()
         ShutdownLaterMenu(library: library, machine: machine)
+        Button("Fork…", systemImage: "arrow.triangle.branch") { library.forkWithAlert(machine.id) }
+            .disabled(library.busy.contains(machine.id))
         if machine.canForwardPorts {
             Divider()
             if machine.sshPort != nil {

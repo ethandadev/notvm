@@ -90,6 +90,7 @@ extension MachineView {
         } header: {
             Text("Storage and access")
         }
+        DrivesSection(machine: machine)
         Section {
             Toggle("Start when notvm opens", isOn: flag(\.startWithApp))
                 .disabled(machine.template == true)
