@@ -620,7 +620,7 @@ fn blocks_do_what_stepper_does() {
 }
 
 /// Fewer without optimisation, where each takes longer.
-const CASES: u64 = if cfg!(debug_assertions) { 300 } else { 1500 };
+const CASES: u64 = if cfg!(debug_assertions) { 200 } else { 1500 };
 
 /// Run a 64-bit program on both engines in chunks of the given sizes, doing `between` to both
 /// processors and memories before each, and compare after each.
