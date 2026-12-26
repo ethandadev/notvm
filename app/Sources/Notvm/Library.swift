@@ -1188,6 +1188,9 @@ final class Library {
         (try? Data(contentsOf: launched(id))).flatMap { try? JSONDecoder().decode(Machine.self, from: $0) }
     }
 
+    /// What the run now under way was started with, where that is known: for one resumed with other settings, those.
+    func runRecord(of id: UUID) -> Machine? { resumedWith[id] ?? launchRecord(of: id) }
+
     /// Put `picture` up as the last of the machine's screen.
     func keepPicture(_ picture: NSImage?, of id: UUID) { pictures[id] = picture }
 

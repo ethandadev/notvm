@@ -293,7 +293,7 @@ extension Library {
         _ = stateRevision
         guard running.contains(id), let record = driveRecord(of: id) else { return [] }
         var found: [Drive] = []
-        if let installer = launchRecord(of: id)?.installer, installer != record.ejected {
+        if let installer = runRecord(of: id)?.installer, installer != record.ejected {
             found.append(Drive(path: installer, installer: true, writable: Self.isWritableDrive(installer)))
         }
         found += record.attached.map { Drive(path: $0, installer: false, writable: record.writable.contains($0)) }
@@ -404,7 +404,12 @@ extension Library {
 
 extension Library {
     /// What a running machine was started with where that is known, as the copy of its memory fits nothing else.
-    private func asStarted(_ machine: Machine) -> Machine { asLaunched(machine) ?? machine }
+    private func asStarted(_ machine: Machine) -> Machine {
+        guard let started = runRecord(of: machine.id) else { return machine }
+        var kept = Self.keepingLaunchedHardware(started, now: machine)
+        (kept.disposable, kept.throwaway, kept.template) = (machine.disposable, machine.throwaway, machine.template)
+        return kept
+    }
 
     /// Why the running machine `id` cannot be forked, as far as the app can tell, or nil. The engine has the last word.
     func whyNotForked(_ id: UUID) -> String? {

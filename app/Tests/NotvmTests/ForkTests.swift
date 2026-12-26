@@ -90,6 +90,19 @@ private final class Forked {
         #expect(forked.keep.library.machines.first { $0.id == id }?.disposable == nil)
     }
 
+    @Test func aForkOfAMachineResumedWithOtherSettingsHasThose() async throws {
+        let forked = try Forked("resumed") { $0.memoryGB = 3 }
+        forked.keep.library.apply([:])
+        _ = try forked.keep.file("a.img.suspend")
+        var changed = forked.machine
+        changed.memoryGB = 5
+        forked.keep.library.update(changed)
+        forked.keep.library.noteLaunch(of: changed)
+        forked.keep.library.apply([changed.id: Control.Status("running 4243 \(changed.disk)")!])
+        let id = try #require(await forked.keep.library.fork(changed.id))
+        #expect(forked.keep.library.machines.first { $0.id == id }?.memoryGB == 5)
+    }
+
     @Test func whatRefusesAForkIsSaidWithoutAsking() async throws {
         let cases: [(String, (inout Machine) -> Void)] = [
             ("second", { $0.secondDisk = "/tmp/data.ndisk" }),
