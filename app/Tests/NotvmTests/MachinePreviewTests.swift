@@ -53,8 +53,10 @@ private let picture = Data(repeating: 9, count: 3000)
 
 @Test @MainActor func anExportCanBePreviewedAndShowsNoScreenOfAnEncryptedDisk() async throws {
     let keep = try Keep("preview")
-    for (file, shown) in [("plain.img", true), ("secret.nenc", false)] {
-        let machine = Machine(name: file, system: .linux, disk: try keep.file(file).path)
+    for (file, second, shown) in [("plain.img", nil, true), ("secret.nenc", nil, false),
+                                  ("system.img", "data.nenc", false)] {
+        var machine = Machine(name: file, system: .linux, disk: try keep.file(file).path)
+        if let second { machine.secondDisk = try keep.file(second).path }
         try keep.add(machine)
         try picture.write(to: keep.library.picture(of: machine.id))
         let export = keep.folder.appendingPathComponent(file + ".notvm")
