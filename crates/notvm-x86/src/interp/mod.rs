@@ -6,6 +6,7 @@ mod far;
 mod flow;
 mod int;
 mod segment;
+mod sse;
 mod string;
 mod system;
 mod x87;
@@ -142,6 +143,9 @@ impl Step<'_> {
             return done;
         }
         if let Some(done) = self.bcd() {
+            return done;
+        }
+        if let Some(done) = self.vector() {
             return done;
         }
         Err(Stop::Unsupported(self.insn.op))

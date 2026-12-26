@@ -122,9 +122,10 @@ fn invalid_and_too_long_instructions() {
 
 #[test]
 fn what_is_not_done_yet_says_so_and_changes_nothing() {
-    let (mut cpu, mut ram) = machine(Cpu::prot32(), &[0x0f, 0x58, 0xc1]);
+    // RSM.
+    let (mut cpu, mut ram) = machine(Cpu::prot32(), &[0x0f, 0xaa]);
     let before = cpu.clone();
-    assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Unsupported(Op::Simd)));
+    assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Unsupported(Op::System)));
     assert_eq!(cpu, before);
 }
 
