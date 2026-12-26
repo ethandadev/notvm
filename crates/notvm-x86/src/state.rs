@@ -77,6 +77,9 @@ pub struct Cpu {
     pub cr2: u64,
     pub cr3: u64,
     pub cr4: u64,
+    pub xmm: [u128; 16],
+    /// SSE's control and status register.
+    pub mxcsr: u32,
     pub x87: X87,
     pub efer: u64,
     pub sys: System,
@@ -102,9 +105,24 @@ impl Cpu {
         Cpu::flat(seg, 0, 0)
     }
 
+    /// The rest as after a reset: every exception of SSE masked.
     fn flat(seg: [Segment; 6], cr0: u64, efer: u64) -> Cpu {
         let (x87, sys) = (X87::default(), System::default());
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0, cr2: 0, cr3: 0, cr4: 0, x87, efer, sys }
+        Cpu {
+            gpr: [0; 16],
+            rip: 0,
+            flags: 2,
+            seg,
+            cr0,
+            cr2: 0,
+            cr3: 0,
+            cr4: 0,
+            xmm: [0; 16],
+            mxcsr: 0x1f80,
+            x87,
+            efer,
+            sys,
+        }
     }
 
     /// The mode, from CS and the control registers. Virtual 8086 mode is not modelled.
