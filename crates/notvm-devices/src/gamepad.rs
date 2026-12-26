@@ -4,7 +4,7 @@
 //! The framework hears of controllers on the main thread's run loop, which a machine with a window has and one without
 //! does not, and it gives input only while this program is the one in front.
 use crate::xhci::usb::{pad, PadState};
-use objc2::rc::{autoreleasepool, Retained};
+use objc2::rc::{autoreleasepool, Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -75,7 +75,7 @@ pub fn xinput_rumble(message: &[u8]) -> Option<(u8, u8)> {
 /// What the guest last asked the motors to do, the large one in the high byte.
 static RUMBLE: AtomicU16 = AtomicU16::new(0);
 
-/// The guest asks its pad to rumble, or with two noughts to stop.
+/// The guest asks its pad to rumble, or with two noughts to stop. [`watch`] passes it on to the Mac's controller.
 pub fn rumble(large: u8, small: u8) {
     RUMBLE.store(u16::from_be_bytes([large, small]), Ordering::Relaxed);
 }
@@ -83,6 +83,12 @@ pub fn rumble(large: u8, small: u8) {
 #[cfg(test)]
 pub(crate) fn rumbling() -> u16 {
     RUMBLE.load(Ordering::Relaxed)
+}
+
+/// The one strength a controller is driven with: the stronger of the two motors, from 0 to 1.
+fn intensity(motors: u16) -> f32 {
+    let [large, small] = motors.to_be_bytes();
+    f32::from(large.max(small)) / 255.0
 }
 
 /// What a controller's elements say: sticks -1 to 1 with *up* positive, as the framework has it, triggers 0 to 1.
@@ -137,20 +143,104 @@ fn value(input: Option<Retained<AnyObject>>) -> f32 {
     input.map_or(0.0, |i| unsafe { msg_send![&*i, value] })
 }
 
-/// What the first controller with two sticks holds, if one is connected.
-fn read() -> Option<Raw> {
+#[link(name = "CoreHaptics", kind = "framework")]
+extern "C" {
+    static CHHapticEventTypeHapticContinuous: &'static AnyObject;
+    static CHHapticEventParameterIDHapticIntensity: &'static AnyObject;
+}
+
+#[link(name = "GameController", kind = "framework")]
+extern "C" {
+    static GCHapticsLocalityDefault: &'static AnyObject;
+}
+
+/// How long one request to rumble lasts, in seconds, if the guest never says to stop.
+const LONGEST: f64 = 30.0;
+
+/// The motors of a controller, running. Stopped when dropped.
+struct Motors {
+    engine: Retained<AnyObject>,
+    player: Retained<AnyObject>,
+}
+
+impl Motors {
+    /// Start the controller's motors at this strength; nothing if it has none or the framework refuses.
+    fn start(controller: &AnyObject, strength: f32) -> Option<Motors> {
+        let none = std::ptr::null_mut::<*mut AnyObject>();
+        autoreleasepool(|_| {
+            // SAFETY: GameController's and CoreHaptics' classes and methods, with the types they declare. The objects
+            // made with `alloc` and `init` are owned by the `Retained` that takes them.
+            unsafe {
+                let haptics = get!(controller, haptics)?;
+                let engine: Option<Retained<AnyObject>> =
+                    msg_send![&*haptics, createEngineWithLocality: GCHapticsLocalityDefault];
+                let engine = engine?;
+                let started: Bool = msg_send![&*engine, startAndReturnError: none];
+                if !started.as_bool() {
+                    return None;
+                }
+                let parameter: Allocated<AnyObject> = msg_send![class!(CHHapticEventParameter), alloc];
+                let parameter: Option<Retained<AnyObject>> = msg_send![
+                    parameter,
+                    initWithParameterID: CHHapticEventParameterIDHapticIntensity,
+                    value: strength
+                ];
+                let parameters: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObject: &*parameter?];
+                let event: Allocated<AnyObject> = msg_send![class!(CHHapticEvent), alloc];
+                let event: Option<Retained<AnyObject>> = msg_send![
+                    event,
+                    initWithEventType: CHHapticEventTypeHapticContinuous,
+                    parameters: &*parameters,
+                    relativeTime: 0.0f64,
+                    duration: LONGEST
+                ];
+                let events: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObject: &*event?];
+                let empty: Retained<AnyObject> = msg_send![class!(NSArray), array];
+                let pattern: Allocated<AnyObject> = msg_send![class!(CHHapticPattern), alloc];
+                let pattern: Option<Retained<AnyObject>> =
+                    msg_send![pattern, initWithEvents: &*events, parameters: &*empty, error: none];
+                let player: Option<Retained<AnyObject>> =
+                    msg_send![&*engine, createPlayerWithPattern: &*pattern?, error: none];
+                let player = player?;
+                let playing: Bool = msg_send![&*player, startAtTime: 0.0f64, error: none];
+                playing.as_bool().then_some(Motors { engine, player })
+            }
+        })
+    }
+}
+
+impl Drop for Motors {
+    fn drop(&mut self) {
+        let none = std::ptr::null_mut::<*mut AnyObject>();
+        // SAFETY: a CHHapticPatternPlayer and its CHHapticEngine.
+        unsafe {
+            let _: Bool = msg_send![&*self.player, stopAtTime: 0.0f64, error: none];
+            let _: () =
+                msg_send![&*self.engine, stopWithCompletionHandler: std::ptr::null::<block2::Block<dyn Fn()>>()];
+        }
+    }
+}
+
+/// The first controller with two sticks, and its `GCExtendedGamepad`.
+fn first() -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
     autoreleasepool(|_| {
         // SAFETY: the class and properties are GameController's, asked for as declared there.
         unsafe {
             let all: Retained<AnyObject> = msg_send![class!(GCController), controllers];
             let count: usize = msg_send![&*all, count];
-            let gamepad = (0..count).find_map(|i| {
+            (0..count).find_map(|i| {
                 let controller: Retained<AnyObject> = msg_send![&*all, objectAtIndex: i];
-                get!(controller, extendedGamepad)
-            })?;
-            Some(elements(&gamepad))
+                let gamepad = get!(controller, extendedGamepad)?;
+                Some((controller, gamepad))
+            })
         }
     })
+}
+
+/// What the first controller holds, if one is connected.
+fn read(found: Option<&(Retained<AnyObject>, Retained<AnyObject>)>) -> Option<Raw> {
+    // SAFETY: `first` gives a GCExtendedGamepad.
+    autoreleasepool(|_| found.map(|(_, gamepad)| unsafe { elements(gamepad) }))
 }
 
 /// What a `GCExtendedGamepad` says is held.
@@ -200,12 +290,26 @@ unsafe fn elements(gamepad: &AnyObject) -> Raw {
 
 /// Give `send` what the Mac's controller holds, whenever that changes, until the process ends. While `focused` is off,
 /// or with no controller, nothing is held. Only changes are sent, so that what `notvm ctl` puts there stays until the
-/// controller is touched.
+/// controller is touched. The controller rumbles as the guest last asked, under the same condition.
 pub fn watch(focused: Arc<AtomicBool>, send: impl Fn(PadState) + Send + 'static) {
     std::thread::spawn(move || {
         let mut last = PadState::default();
+        let (mut motors, mut running) = (None, 0);
         loop {
-            let found = read();
+            let controller = first();
+            let found = read(controller.as_ref());
+            let wanted = match &controller {
+                Some(_) if focused.load(Ordering::Relaxed) => RUMBLE.load(Ordering::Relaxed),
+                _ => 0,
+            };
+            if wanted != running {
+                // One player for one strength: the old one is stopped before the next starts.
+                drop(motors.take());
+                if let (Some((controller, _)), true) = (&controller, wanted != 0) {
+                    motors = Motors::start(controller, intensity(wanted));
+                }
+                running = wanted;
+            }
             let now = match found {
                 Some(raw) if focused.load(Ordering::Relaxed) => state(raw),
                 _ => PadState::default(),
@@ -244,10 +348,12 @@ mod tests {
                 assert_eq!(held.buttons, pad::A | pad::RB | pad::LT);
                 assert_eq!(held.dpad, pad::UP);
                 assert_eq!((held.left, held.triggers), ((32767, 0), (255, 0)));
+                // One made in software has no motors, which is no fault.
+                assert!(Motors::start(&made, 1.0).is_none());
             }
         });
         // Whatever is plugged in, or nothing.
-        let _ = read();
+        let _ = read(first().as_ref());
     }
 
     #[test]
@@ -314,5 +420,8 @@ mod tests {
         assert_eq!(xinput_rumble(&[0, 8, 0, 0xc0, 0x40, 0, 0, 0]), Some((0xc0, 0x40)));
         assert_eq!(xinput_rumble(&[1, 3, 2]), None);
         assert_eq!(xinput_rumble(&[0, 8]), None);
+        assert_eq!(intensity(0), 0.0);
+        assert_eq!(intensity(0x00ff), 1.0);
+        assert_eq!(intensity(0x8033), f32::from(0x80u8) / 255.0);
     }
 }
