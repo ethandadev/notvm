@@ -78,6 +78,7 @@ pub(crate) struct Types {
     pub source: String,
     named: HashSet<u32>,
     helpers: HashMap<(Shape, Space, bool), String>,
+    conversions: HashMap<(u32, u32), String>,
 }
 
 fn missing(what: &'static str) -> Error {
@@ -125,6 +126,39 @@ impl Types {
             Type::Pointer { .. } => return Err(Error::Unsupported("VariablePointers".into())),
             Type::Function => return Err(missing("a function type as a value")),
         })
+    }
+
+    /// `value`, of type `from`, as the type `to` that is made the same way: `OpCopyLogical`.
+    pub fn convert(&mut self, module: &Module<'_>, to: u32, from: u32, value: &str) -> Result<String, Error> {
+        if to == from {
+            return Ok(value.into());
+        }
+        if let Some(name) = self.conversions.get(&(to, from)) {
+            return Ok(format!("{name}({value})"));
+        }
+        let (to_name, from_name) = (self.name(module, to)?, self.name(module, from)?);
+        let body = match (module.ty(to)?, module.ty(from)?) {
+            (Type::Struct { members: a }, Type::Struct { members: b }) if a.len() == b.len() => {
+                let mut body = String::new();
+                for (i, (&a, &b)) in a.iter().zip(b).enumerate() {
+                    let part = self.convert(module, a, b, &format!("v.m{i}"))?;
+                    let _ = writeln!(body, "    r.m{i} = {part};");
+                }
+                body
+            }
+            (&Type::Array { elem: a, len }, &Type::Array { elem: b, len: other }) if len == other => {
+                let part = self.convert(module, a, b, "v[i]")?;
+                format!("    for (uint i = 0; i < {len}u; i++) {{ r[i] = {part}; }}\n")
+            }
+            _ => return Err(missing("a logical copy between unlike types")),
+        };
+        let name = format!("cv{}", self.conversions.len());
+        let _ = writeln!(
+            self.source,
+            "static {to_name} {name}({from_name} v) {{\n    {to_name} r = {{}};\n{body}    return r;\n}}"
+        );
+        self.conversions.insert((to, from), name.clone());
+        Ok(format!("{name}({value})"))
     }
 
     /// The parts of a value in a block.
