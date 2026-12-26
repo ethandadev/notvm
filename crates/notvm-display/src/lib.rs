@@ -8,6 +8,7 @@ pub mod fan_noise;
 mod immersive;
 mod input;
 mod layer;
+pub mod lid;
 mod mackeys;
 mod pace;
 pub mod place;
