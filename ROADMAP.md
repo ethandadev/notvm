@@ -78,7 +78,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; not yet
   watched in a window)
 - [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, with the guest's sound if `--sound`, headless
-  too; tried with a running guest, picture and sound; also from a machine's header in the app, which has not been tried by hand)
+  too; tried with a running guest, picture and sound, which stay together; what was filmed survives the machine being
+  killed; also from a machine's header in the app, which has not been tried by hand)
 
 ## Input
 
@@ -87,7 +88,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
 - [x] Seamless mouse with an absolute pointer
 - [ ] Game controllers (partly: `--gamepad` adds a USB HID gamepad fed by the Mac's controller and by
-  `notvm ctl … gamepad`; read by a Debian guest, not yet tried with a real controller; no XInput, no rumble, not in the app)
+  `notvm ctl … gamepad`; read by a Debian guest, in the app under Input; not yet tried with a real controller; no XInput, no rumble)
 
 ## Audio, camera, USB
 
@@ -106,8 +107,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Copy-on-write images: many VMs share one base disk (`notvm img create --backing`)
 - [x] Disk resize (`notvm img grow`, or the machine settings; raw and `.ndisk`)
 - [x] Multiple disks (`--second-disk`, a second NVMe drive; and USB drives with `--usb-image`)
-- [ ] Hot-plug disks (partly: `notvm ctl <disk> attach` and `detach` plug images in as USB drives; tried in a
-  Debian guest; in the app only as a stick of files, not for an image of your own)
+- [x] Hot-plug disks: Drives on a running machine's page, or `notvm ctl <disk> attach` and `detach`, plug images in as
+  USB drives and CDs (tried in a Debian guest)
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
 - [ ] Import `qcow2`, `vmdk` and raw images (partly: `notvm img import` and the app copy them into notvm's disks,
   with zstd-compressed `qcow2` clusters and with backing files and VMDK snapshot parents, which are read through and
@@ -126,25 +127,26 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   puts the guest on the Mac's LAN through vmnet's bridged mode; vmnet needs root or the Apple-granted entitlement
   `com.apple.vm.networking`, which notvm is not signed with, so it has to run under `sudo`. Names, refusals and frames
   through a stand-in backend are unit-tested, and vmnet's refusal without root was seen for real; what vmnet and a router do with it, Wi-Fi's one MAC address included, is
-  not seen. Not in the app)
-- [x] Host-only network (`--host-only`: nothing beyond the Mac over IPv4, IPv6 or DNS; no switch in the app yet; tried
-  with a guest)
+  not seen. The app only copies the command, under Network)
+- [x] Host-only network (`--host-only`: nothing beyond the Mac over IPv4, IPv6 or DNS; in the app under Network;
+  tried with a guest)
 - [x] VM-to-VM network (`--vm-network <directory>`: a private network in place of the usual one, static or link-local
-  addresses; not in the app; tried between two guests)
+  addresses; in the app under Network, one network for all its machines; tried between two guests)
 - [x] IPv6 in the NAT (a private `fd00:a::/64` prefix; out through the Mac only if the Mac has IPv6, and programs still
   prefer IPv4 for addresses on the internet; the Mac itself is out of reach over IPv6)
 - [x] Port forwarding editor while running (new ports open at once; removed ones at the next start)
-- [ ] Keep working when the Mac's VPN toggles (partly: `notvm ctl <disk> replug` makes the guest ask again; untried with a VPN)
+- [ ] Keep working when the Mac's VPN toggles (partly: the guest is made to ask for its
+  address and name servers again when the Mac's routes change, or by `notvm ctl <disk> replug`; untried with a VPN)
 - [x] Network throttling (`--net-down`, `--net-up`)
 - [x] Packet capture to `pcap` (`--pcap`)
 
 ## State and lifecycle
 
 - [x] Suspend and resume (not for throwaway machines)
-- [x] Snapshots and a snapshot tree (of a machine that is off, from the command line; the app lists them without the
-  tree; a second disk is not included)
-- [ ] Instant fork of a running VM (partly: `notvm snapshot <disk> fork` for a suspended one and `notvm ctl <disk> fork`
-  for a running one; tried with a Debian guest; not in the app)
+- [x] Snapshots and a snapshot tree (of a machine that is off, in the app and from the command line; a
+  second disk is not included)
+- [x] Instant fork of a running VM (Fork… in the app, `notvm ctl <disk> fork`, and `notvm snapshot <disk> fork` for a
+  suspended one; tried with a Debian guest, not with 3D or Windows; not with a second, encrypted or writable USB disk)
 - [x] Disposable mode
 - [x] Autostart at login ("Open notvm when you log in", with a machine's "Start when notvm opens")
 - [x] Headless mode (the command line without `--window`, driven by `notvm ctl`)
@@ -156,8 +158,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Two-way clipboard for text and images (with the optional script; pictures on Linux only, with wl-clipboard or xclip)
 - [x] Drag and drop (files and folders onto a running machine's page in the app, or onto its window; through the helper script, or on a USB stick without it)
 - [ ] Optional guest tools installer (partly: `--helper` and a script run in the guest, `install` and `uninstall`, off by default; written for Linux and Windows, tried only on Linux)
-- [ ] Time sync after the Mac sleeps or a resume (partly: Linux, by a time server or the helper script's `clock` mode;
-  not tried with a real sleep; not Windows)
+- [ ] Time sync after the Mac sleeps or a resume (partly: Linux, by a time server or the helper script's `clock` mode,
+  which sets the clock within about a second of waking; not tried with a real sleep; not Windows)
 - [x] Guest notifications on macOS (Linux, through the helper script; not Windows)
 
 ## Performance
@@ -187,7 +189,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] One-command start (`notvm run arch`: a machine file, or a machine of the app by name)
 - [x] Control API socket
 - [x] Menu bar item
-- [x] Restart from the app, "Changes are waiting" with Restart Now, and Shut Down, Snapshot and Start Again on the
+- [x] Restart from the app, "Changes are waiting" with Restart…, and Shut Down, Snapshot and Start Again on the
   Snapshots tab; none of them cuts the power (checked by tests; not yet tried with a real guest)
 - [x] Ports added and removed on a machine's page, with Open in Browser for the usual web ports (not yet tried with a
   real guest)
@@ -229,9 +231,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   with 3D and a window's profile, written, window path not run in a window; machines with `--camera`, `--microphone`,
   `--bridge` and Vulkan are left out until tried with it on; see [docs/sandbox.md](docs/sandbox.md))
 - [x] Crash reports: a local text file in `~/Library/Logs/notvm` (tried with a forced panic), offered by the app (the alert's button not tried on screen); nothing is sent
-- [x] GDB stub (`--gdb <port>`: registers, memory, software breakpoints, stepping and Ctrl-C, tried with LLDB;
-  no hardware breakpoints or watchpoints yet)
-- [ ] CI boot tests
+- [x] GDB stub (`--gdb <port>`: registers, memory, software and hardware breakpoints, watchpoints, stepping and Ctrl-C,
+  tried with LLDB, not with GDB itself)
+- [ ] CI boot tests (partly: `tests/gate.sh` boots, suspends, snapshots and updates machines on a Mac; CI does not run it)
 - [ ] Benchmarks page against UTM and Fusion
 - [x] Signed releases and Homebrew install
 
@@ -241,12 +243,12 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [x] Auto-suspend a machine after N minutes idle (processor time) or with its window out of sight, set per machine and off by default ([docs/app-extras.md](docs/app-extras.md)). Tried only in unit tests: a real window's sight (the window may belong to a helper process, which the app then never finds and so never suspends), a real suspend from it
 - [x] Auto-suspend on input as well as load (no keyboard or mouse for N minutes), and when the Mac's battery is low, set per machine and off by default ([docs/app-extras.md](docs/app-extras.md)). Tried only in unit tests, not on an unplugged Mac
 - [x] A live picture of the machine's screen as the Dock icon (the only running machine, or the selected one; every four seconds; off with a `defaults` key, see [docs/app-extras.md](docs/app-extras.md)). The drawing is tested; the real Dock is not
-- [ ] Quick Look for `.notvm` files (last screenshot, system, disk size, snapshot count)
-- [ ] Shortcuts and App Intents: start, snapshot and suspend machines from Spotlight and Siri (partly: the actions, the machine list and the phrases are written, and `scripts/build-app.sh` now makes `Metadata.appintents` with `appintentsmetadataprocessor`; the metadata was made by hand on a scratch build, but the script was not run and Shortcuts has not been seen to list the actions; [docs/app-extras.md](docs/app-extras.md))
+- [ ] Quick Look for `.notvm` files (partly: the last screenshot, name, system, processors and memory; no disk size or snapshot count, and not yet seen in the Finder)
+- [ ] Shortcuts and App Intents: start, snapshot and suspend machines from Spotlight and Siri (partly: the actions, the machine list and the phrases are written, and `scripts/build-app.sh` now makes `Metadata.appintents` with `appintentsmetadataprocessor`; the script was run and the released 1.0.0 has the actions, but Shortcuts has not been seen to list them; [docs/app-extras.md](docs/app-extras.md))
 - [x] A small picture kept with each snapshot and shown beside it in the app (the machine's last picture of its screen, copied when the snapshot is made; see [docs/app-extras.md](docs/app-extras.md)). Tried only in unit tests, not in the running app
-- [ ] The snapshot tree shown as pictures
+- [x] The snapshot tree shown as pictures (Tree on a machine's Snapshots tab)
 - [x] `notvm ssh <machine>` by name or disk (with `notvm ctl <disk> ports`), and a Ports row in the app's machine page with a copy-able ssh command; see [docs/command-line.md](docs/command-line.md#ssh-into-a-machine)
-- [ ] Remember each machine's window size and position, per monitor
+- [x] Remember each machine's window size and position, per monitor (tried only in unit tests, not on real monitors; two of the same model share one place)
 - [ ] The Mac's trackpad presented to the guest as a Precision Touchpad and a Linux multitouch device (three-finger swipes, pinch): written (`--pointer touchpad`, app: Trackpad as a touchpad), and the guest side tried in the Debian lab guest, where `libinput` sees a 160x100 mm touchpad and `ctl touch` gives two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks. Not tried: a real Mac trackpad (the AppKit part is tested only against stand-in objects; checklist in [docs/touchpad.md](docs/touchpad.md)) and Windows
 - [ ] Touch ID as the guest laptop's fingerprint reader (partly): a Goodix match-on-chip reader (USB 27c6:63ac, the
   protocol libfprint's `goodixmoc` driver speaks), `--fingerprint` and `notvm ctl … finger match|nomatch`. Tried in the
@@ -254,14 +256,14 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
   `ctl finger`. Not tried: the real Touch ID prompt (it needs a finger; written and its glue unit-tested; checklist in
   [docs/fingerprint.md](docs/fingerprint.md)), PAM logins, suspend, `--stealth`. Limits: the reader cannot tell
   whose finger it is (one user, one finger works; several do not); Windows Hello will almost certainly not take it
-  (needs the vendor's driver; untried); `--fingerprint` runs the machine unsandboxed like `--camera`; no switch in the app
+  (needs the vendor's driver; untried); `--fingerprint` runs the machine unsandboxed like `--camera`. In the app it is under Input
 - [x] Your own setup screen on F2 or Delete (boot order, boot once, Secure Boot, TPM, CPU count, memory, network and USB display adapters) and a "No bootable device" screen with a POST beep: drawn by notvm into the framebuffer before the guest starts, settings kept in `<disk>.setup`, applied by restarting the machine (`--setup-screen`, `--no-setup-screen`; app: Setup screen at start). Tried headless in the Debian lab guest (`ctl key F2`): CPU count, Secure Boot on and off, TPM off and the boot order in the firmware's variables were seen by the guest after the restart. Not tried: the real window (checklist in [docs/setup-screen.md](docs/setup-screen.md)), hearing the beep, USB or network entries in the boot order (the firmware here does not keep entries for them), Windows. It is not the firmware's own menu, which Esc in the guest still reaches.
 - [ ] Touch ID as a USB fingerprint reader for `fprintd` and Windows Hello; the guest learns only that the user is present
 - [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys as ACPI hotkey events
-- [ ] Battery wear (cycle count, capacity) and a "pretend unplugged" switch
-- [ ] The guest's power-saver profile follows the Mac's Low Power Mode (today `ctl pressure` only eases the cores)
-- [ ] The Mac's ambient light sensor for the guest's auto-brightness
-- [ ] Fan noise that follows the guest's load (optional)
+- [x] Battery wear (cycle count, capacity), on machines made with 1.1, and a "pretend unplugged" switch, `notvm ctl <disk> unplugged on`, not in the app. Tried in a Debian guest, not in Windows
+- [x] The guest's power-saver profile follows the Mac's Low Power Mode (Linux, through the helper script; tried against a stand-in for the power service)
+- [ ] The Mac's ambient light sensor for the guest's auto-brightness (partly: `--light-sensor`; a Debian guest read the right value; not in the app)
+- [ ] Fan noise that follows the guest's load, optional (partly: `--fan-noise`; nobody has heard it yet; not in the app)
 - [ ] A lid animation on suspend and resume (not with Reduce Motion)
 - [ ] Send a machine to another Mac: suspend, copy over the network, resume
 - [x] Boot a machine at a chosen date and time: `--clock <RFC 3339 date>` (`--clock-run running|frozen`) sets the hardware clock, which the firmware reads too, moves the SMBIOS firmware date before it and lasts through a suspend; `--block-ntp` drops what the guest sends time servers, and notvm warns without it (web servers' `Date` can still tell it). Not yet tried in a guest
@@ -293,18 +295,18 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 
 ## Small things, after 1.0.0
 Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothing is installed in the guest unless the user turns it on.
-- [ ] The guest's IP address in a running machine's header, with a Copy button (the Ports row shows only the Mac's side of each forward)
-- [ ] Disk use on each card as used against full size, "12 GB of 64 GB" (the card says only what the disk takes now)
+- [x] The guest's IP address on a running machine's page, with a Copy button
+- [x] Disk use on each card as used against full size, "12 GB of 64 GB"
 - [x] A "Take Snapshot" button beside the "last snapshot is N days old" hint, and "Make Bigger…" beside "disk almost
   full"; both wait while the machine runs
-- [ ] The low-space warning also before a snapshot, a copy or an install, naming the space needed (the warning now shows only on the machine's page)
+- [x] The low-space warning also before a snapshot, a copy, an export or an install, naming the space needed
 - [x] Dropping an `.iso` on the Dock icon opens New Machine with it filled in (checked by tests; not yet tried on a real Dock)
 - [x] Copy Screenshot in the Machine menu, with a shortcut (Shift-Command-C)
-- [ ] Rename a snapshot, or give it a short note
-- [ ] A mute button in a running machine's header for its sound (the Sound switch is in settings and applies at the next start)
-- [ ] Shut down later: in a set time, or when the machine finishes working
-- [ ] Copy machine details as text for bug reports: the system, cores, memory, notvm version and Mac model (Help's Copy Version Information has the version and the Mac, not the machine)
-- [ ] Search in the Console tab
-- [ ] A one-time hint of which keys release the mouse, the first time a window captures it
-- [ ] A display scale choice: Fit, 100% and 200% (Screen Size sets the guest's resolution, not how it is scaled to the window)
-- [ ] A small dot on the menu bar icon while a machine is working hard
+- [x] Rename a snapshot, or give it a short note
+- [x] Mute for a running machine's sound, in its More menu (not yet tried with a running machine)
+- [x] Shut down later: in a set time, or when the machine finishes working (not yet tried with a running machine)
+- [x] Copy machine details as text for bug reports: the system, cores, memory, notvm version and Mac model (in Help)
+- [x] Search in the Console tab
+- [x] A one-time hint of which keys release the mouse, the first time a window captures it (not yet seen in a window)
+- [x] A display scale choice: Fit, 100% and 200%, with ⌃⌘0, 1 and 2 (not yet seen in a window)
+- [x] A small dot on the menu bar icon while a machine is working hard
