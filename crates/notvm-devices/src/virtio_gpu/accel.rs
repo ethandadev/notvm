@@ -1,7 +1,7 @@
 //! The command set when virglrenderer is available: resources live on the host GPU, and the guest's OpenGL command
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
 use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_SET_SCANOUT_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
-use super::journal::Context;
+use super::journal::{self, Context};
 use super::*;
 use crate::virgl::{Box3, ResourceArgs, Transfer, Virgl, CAPSET_VENUS};
 use notvm_core::surface::Surface;
@@ -310,7 +310,8 @@ impl Engine {
                     ok(gl.vulkan_context_create(context, name), ERR_CONTEXT)
                 } else {
                     ok(gl.context_create(context, name), ERR_CONTEXT)?;
-                    self.contexts.insert(context, Context::new(name));
+                    // The renderer takes making a context there is already, and keeps what that one holds.
+                    self.contexts.entry(context).or_insert_with(|| Context::new(name));
                     Ok(())
                 }
             }
@@ -323,8 +324,10 @@ impl Engine {
             }
             CMD_CTX_ATTACH => {
                 gl.context_attach(context, id);
-                if let Some(c) = self.contexts.get_mut(&context) {
-                    c.attached.insert(id);
+                // Only what there is can be made again, and only that is bounded in number.
+                let room = self.room(context);
+                if let Some(c) = self.contexts.get_mut(&context).filter(|_| self.hosted.contains_key(&id)) {
+                    c.attach(id, room);
                 }
                 Ok(())
             }
@@ -340,8 +343,9 @@ impl Engine {
                 let bytes = req.get(32..32 + size).ok_or(ERR_PARAMETER)?;
                 let mut words: Vec<u32> = bytes.chunks(4).map(|c| le32(c, 0)).collect();
                 ok(gl.submit(context, &mut words), ERR_UNSPEC)?;
+                let room = self.room(context);
                 if let Some(c) = self.contexts.get_mut(&context) {
-                    c.record(&words);
+                    c.record(&words, room);
                 }
                 Ok(())
             }
@@ -358,6 +362,12 @@ impl Engine {
             CMD_SET_SCANOUT_BLOB => self.set_scanout_blob(req),
             _ => Err(ERR_UNSPEC),
         }
+    }
+
+    /// How much journal `context` may keep, given what the others do.
+    fn room(&self, context: u32) -> usize {
+        let others = self.contexts.iter().filter(|(&id, _)| id != context).map(|(_, c)| c.held());
+        journal::MOST_WORDS.saturating_sub(others.sum())
     }
 
     /// The renderer's view of pieces of guest memory, if they are all inside it.

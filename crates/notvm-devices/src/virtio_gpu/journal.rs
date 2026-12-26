@@ -36,8 +36,15 @@ const SURFACE: u32 = 8;
 const STREAMOUT_TARGET: u32 = 10;
 const MSAA_SURFACE: u32 = 11;
 
-/// The most a journal may hold, in words, so that a guest cannot use up the Mac's memory through it.
-const MOST_WORDS: usize = 64 << 20;
+/// The most all the journals together may hold, in words, so that a guest cannot use up the Mac's memory through them.
+pub(super) const MOST_WORDS: usize = 64 << 20;
+
+/// What keeping a command costs besides its own words, in words: the entry it is in and the memory's own notes. A
+/// guest's shortest command is two words, and each would else take many times that of the Mac's memory.
+const ENTRY_WORDS: usize = 32;
+
+/// What keeping the number of an attached resource costs, in words.
+const ATTACHED_WORDS: usize = 8;
 
 /// The most sub-contexts a journal may hold. The renderer lets a guest have far fewer, but takes a change to one that
 /// does not exist without a word, and an entry costs many times the words of the command that makes it.
@@ -139,13 +146,36 @@ impl Context {
         Context { name: name.to_vec(), ..Context::default() }
     }
 
+    /// What this context keeps, in words. `room` below is the most it may, given what the others keep.
+    pub fn held(&self) -> usize {
+        self.words + self.attached.len() * ATTACHED_WORDS
+    }
+
+    /// Note that `resource` is attached to this context.
+    pub fn attach(&mut self, resource: u32, room: usize) {
+        if !self.lost && self.attached.insert(resource) && self.held() > room {
+            self.lose();
+        }
+    }
+
+    /// Stop keeping this context: it cannot be made again.
+    fn lose(&mut self) {
+        self.lost = true;
+        self.subs.clear();
+        self.attached.clear();
+        self.words = 0;
+    }
+
     /// Take note of what a command stream the guest submitted leaves behind.
-    pub fn record(&mut self, stream: &[u32]) {
+    pub fn record(&mut self, stream: &[u32], room: usize) {
         let mut at = 0;
         while at < stream.len() && !self.lost {
             let length = 1 + (stream[at] >> 16) as usize;
             let Some(command) = stream.get(at..at + length) else { break };
             self.note(command);
+            if self.held() > room || self.subs.len() > MOST_SUBS {
+                self.lose();
+            }
             at += length;
         }
     }
@@ -167,14 +197,14 @@ impl Context {
                 let continues = kind == SHADER && command.get(3).is_some_and(|&offset| offset & 1 << 31 != 0);
                 let object = self.subs.entry(self.current).or_default().objects.entry(arg).or_default();
                 if !continues {
-                    self.words -= object.commands.iter().map(Vec::len).sum::<usize>();
+                    self.words -= cost_of(&object.commands);
                     let was_dead = object.dead;
                     *object = Object { seq: self.seq, ..Object::default() };
                     self.subs.entry(self.current).or_default().dead -= was_dead as usize;
                 }
                 let object = self.subs.entry(self.current).or_default().objects.entry(arg).or_default();
                 object.commands.push(command.to_vec());
-                self.words += command.len();
+                self.words += cost(command);
             }
             DESTROY_OBJECT => {
                 let sub = self.subs.entry(self.current).or_default();
@@ -184,21 +214,21 @@ impl Context {
                         sub.dead += !object.dead as usize;
                         object.dead = true;
                     } else {
-                        self.words -= object.commands.iter().map(Vec::len).sum::<usize>();
+                        self.words -= cost_of(&object.commands);
                         sub.objects.remove(&arg);
                     }
                 }
             }
             END_QUERY => {
                 let sub = self.subs.entry(self.current).or_default();
-                self.words -= sub.state.remove(&(BEGIN_QUERY, arg, 0)).map_or(0, |(_, c)| c.len());
+                self.words -= sub.state.remove(&(BEGIN_QUERY, arg, 0)).map_or(0, |(_, c)| cost(&c));
             }
             _ => {
                 let Some(key) = key(command) else { return };
                 let sub = self.subs.entry(self.current).or_default();
                 let old = sub.state.insert(key, (self.seq, command.to_vec()));
-                self.words += command.len();
-                self.words -= old.map_or(0, |(_, c)| c.len());
+                self.words += cost(command);
+                self.words -= old.map_or(0, |(_, c)| cost(&c));
                 // What was destroyed while set can go once nothing uses it any more.
                 if sub.dead > 0 {
                     let used: BTreeSet<u32> =
@@ -206,16 +236,11 @@ impl Context {
                     sub.objects.retain(|handle, o| {
                         let keep = !o.dead || used.contains(handle);
                         sub.dead -= !keep as usize;
-                        self.words -= if keep { 0 } else { o.commands.iter().map(Vec::len).sum() };
+                        self.words -= if keep { 0 } else { cost_of(&o.commands) };
                         keep
                     });
                 }
             }
-        }
-        if self.words > MOST_WORDS || self.subs.len() > MOST_SUBS {
-            self.lost = true;
-            self.subs.clear();
-            self.words = 0;
         }
     }
 
@@ -226,7 +251,7 @@ impl Context {
             sub.objects.retain(|_, o| {
                 let keep = resource_of(o) != Some(resource);
                 sub.dead -= (!keep && o.dead) as usize;
-                self.words -= if keep { 0 } else { o.commands.iter().map(Vec::len).sum() };
+                self.words -= if keep { 0 } else { cost_of(&o.commands) };
                 keep
             });
             for (_, command) in sub.state.values_mut() {
@@ -350,10 +375,19 @@ impl Context {
     }
 }
 
-/// The words a sub-context's entry holds.
+/// What keeping a command costs, in words.
+fn cost(command: &[u32]) -> usize {
+    command.len() + ENTRY_WORDS
+}
+
+fn cost_of(commands: &[Vec<u32>]) -> usize {
+    commands.iter().map(|c| cost(c)).sum()
+}
+
+/// What a sub-context's entry costs, in words.
 fn size(sub: &Sub) -> usize {
-    let objects: usize = sub.objects.values().flat_map(|o| &o.commands).map(Vec::len).sum();
-    objects + sub.state.values().map(|(_, c)| c.len()).sum::<usize>()
+    let objects: usize = sub.objects.values().map(|o| cost_of(&o.commands)).sum();
+    objects + sub.state.values().map(|(_, c)| cost(c)).sum::<usize>()
 }
 
 #[cfg(test)]
@@ -386,7 +420,7 @@ mod tests {
             command(DESTROY_OBJECT, SURFACE, &[11]),
         ]
         .concat();
-        context.record(&stream);
+        context.record(&stream, MOST_WORDS);
         assert_eq!(
             made(&context, |r| r == 5),
             [
@@ -405,7 +439,7 @@ mod tests {
         context.forget(5);
         assert!(!made(&context, |_| true).iter().any(|(_, args)| args.first() == Some(&11)));
         // Once nothing shows into it, it is forgotten.
-        context.record(&command(SET_FRAMEBUFFER, 0, &[0, 0]));
+        context.record(&command(SET_FRAMEBUFFER, 0, &[0, 0]), MOST_WORDS);
         assert!(!made(&context, |_| true).iter().any(|(_, args)| args.first() == Some(&11)));
     }
 
@@ -421,6 +455,7 @@ mod tests {
                 command(SET_VERTEX_BUFFERS, 0, &[16, 0, 8, 16, 0, 9]),
             ]
             .concat(),
+            MOST_WORDS,
         );
         let replayed = made(&context, |r| r == 8);
         assert_eq!(replayed.iter().filter(|(c, _)| *c == CREATE_OBJECT).count(), 2);
@@ -436,11 +471,29 @@ mod tests {
     fn sub_contexts_without_end_are_not_kept() {
         let mut context = Context::new(b"x");
         for id in 0..MOST_SUBS as u32 {
-            context.record(&[command(SET_SUB_CTX, 0, &[id]), command(SET_TWEAKS, 0, &[0, 1])].concat());
+            context.record(&[command(SET_SUB_CTX, 0, &[id]), command(SET_TWEAKS, 0, &[0, 1])].concat(), MOST_WORDS);
         }
         assert!(!context.lost);
-        context.record(&command(CREATE_SUB_CTX, 0, &[u32::MAX]));
+        context.record(&command(CREATE_SUB_CTX, 0, &[u32::MAX]), MOST_WORDS);
         assert!(context.lost && context.subs.is_empty());
+    }
+
+    #[test]
+    fn a_context_is_held_to_the_room_the_others_leave_it() {
+        let mut context = Context::new(b"x");
+        let object = |handle| command(CREATE_OBJECT, 1, &[handle]);
+        let room = 10 * (ENTRY_WORDS + 2);
+        (0..10).for_each(|handle| context.record(&object(handle), room));
+        assert!(!context.lost);
+        assert_eq!(context.held(), room);
+        context.record(&object(10), room);
+        assert!(context.lost && context.held() == 0);
+
+        let mut context = Context::new(b"x");
+        (0..10).for_each(|resource| context.attach(resource, 10 * ATTACHED_WORDS));
+        assert!(!context.lost);
+        context.attach(10, 10 * ATTACHED_WORDS);
+        assert!(context.lost && context.attached.is_empty());
     }
 
     #[test]
@@ -459,7 +512,7 @@ mod tests {
                 }
                 stream.extend(c);
             }
-            context.record(&stream);
+            context.record(&stream, MOST_WORDS);
             context.replay(|r| r % 2 == 0);
         }
     }
