@@ -1,0 +1,276 @@
+# x86-64 machines: the plan
+
+How notvm will run operating systems made for ordinary PCs, with a translator of our own. Written 25 December 2026.
+Nothing here is built. The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
+26.6.2, with other work running on the Mac: best of several runs, good to about 10%, less for the largest memory tests.
+Those marked *estimate* are judgement.
+
+This is about whole PCs. One x86 Linux program in an arm64 machine is [x86-programs.md](x86-programs.md).
+
+## The decision
+
+1. **Translated code runs inside a small arm64 virtual machine of our own**, not in the notvm process. The PC's page
+   tables become arm64 stage 1 tables, so a guest load is one arm64 load.
+2. **Memory order comes from Apple's TSO mode**, `ACTLR_EL1.EnTSO`, which Hypervisor.framework offers since macOS 15.
+3. **An interpreter comes first and stays.** It is the reference the translator is compared with, and it runs what is
+   rare.
+4. **x86-64 first, with room for others.** The decoder is apart from a small shared intermediate form and the arm64
+   back end, and knows 16-bit and 32-bit code from the start, since a PC starts through both.
+
+**What to promise: hot integer code at 65 to 75% of native, everyday programs at 35 to 55%, work that lives in the
+kernel at 15 to 35%** (the last two are estimates). Good for a server, tools and a light desktop; not for games or a heavy browser.
+
+## Where translated code runs
+
+| Cost, measured | (a) In the process, software TLB | (b) In our own VM |
+|---|---|---|
+| Load or store, page known | 7 extra instructions | none; 1.54 ns in cache, same as the Mac; about 10% slower at 4 MiB and 30% at 32 MiB, as 4 KiB pages miss the TLB more |
+| Seven kernels against native (below) | 1.80 times the time, not ordered; 1.95 ordered | 1.32, ordered |
+| Page not known yet (walk the x86 tables, fill) | **6 ns** | 250 to 300 ns (fault to EL1 and back) |
+| Device access | **10 ns** | 1,020 ns for an empty exit, 1,170 ns with a device behind it |
+| Write to a page that holds translated code | 5.6 us by `mprotect` and a signal; far less if the software TLB marks the page | 0.9 to 1.0 us for the fault, opening and closing the page |
+| Making 256 changed bytes of code runnable | 150 ns with the `MAP_JIT` switch | 140 to 180 ns |
+| Into the runtime and back | a call | 32 ns; 50 ns with a change of address space |
+| x86's 4 KiB pages | in software only: the Mac's own are 16 KiB | real 4 KiB pages |
+| Memory order | no public switch found in the SDK | TSO mode |
+| A bug in the translator | is in notvm's process | is held in the VM |
+
+(b) wins because memory accesses are far more common than faults. The two meet at about **1.7 million page fills a
+second**: 0.63 s saved for every 1.32 s of running, at 0.28 us each. Above that, (a) would be faster. The design keeps fills down:
+
+- The shadow tables are used as x86 uses its TLB. They are filled on a fault and dropped on `INVLPG` or a CR3 write, so
+  the guest's tables need no watching.
+- CPUID offers PCID and global pages, so Linux keeps its entries across a context switch. Each PCID gets its own ASID.
+- A fill also brings in neighbours that the x86 tables already allow and mark as accessed.
+
+(b) is slower at devices, so the busy ones never leave the VM: the local APIC, the clock (`RDTSC` reads the arm64
+counter) and interrupts between processors live in the runtime. NVMe and network doorbells cost one exit each, as now.
+
+The same shape was published as Captive (Spink, Wagstaff and Franke, "A Retargetable System-Level DBT Hypervisor",
+USENIX ATC 2019), which reports 2.21 times QEMU's speed on SPEC integer programs, for arm64 on x86. We use the idea and none of its code.
+
+### The address space
+
+arm64 gives 48 bits below and 48 above; x86-64 uses 47 of each. Both x86 halves go in unchanged, and the runtime,
+its tables and the code cache live in the gap that no valid x86 address reaches. An invalid address must raise #GP: in the
+gap, data is closed to EL0 and code is execute-only, so it faults and the runtime sorts it out (to be proved early in X2).
+
+- Translated code of ring 0 **and** ring 3 runs at EL0, our runtime at EL1. The rings differ in their table root.
+- Stage 2 is an ordinary `hv_vm_map` of guest RAM. 4 KiB or 16 KiB there made no difference we could measure.
+- Accessed and dirty bits are software's work: a page is mapped read-only until its first write.
+- Each virtual CPU has its own shadow tables. An x86 guest sends its own shootdowns, so sharing would gain nothing.
+
+### Where the translator itself runs
+
+In the notvm process at first, writing into memory the VM shares. A missing block costs one exit, about 1 us, small
+beside translating it, and the translator stays ordinary Rust that tests and debuggers can reach. It is `no_std`, so it can
+move inside the VM if X2 shows those exits matter.
+
+## Memory order
+
+Two virtual CPUs, 5 million rounds each. "Message passing" is what x86 forbids; "store buffering" is what it allows.
+
+| Measured | High priority | Background priority (by its speed, the efficiency cores) |
+|---|---|---|
+| Message passing broken, TSO off | 199,093 and 294,991 | 13,340 |
+| Message passing broken, **TSO on** | **0** and **0** | **0** |
+| Message passing broken, `STLR`/`LDAPR` | 0 and 0 | 0 |
+| Store buffering seen, TSO on | 545,644 and 628,483 | 33,818 |
+
+So the bit does what the header says: x86 order and no stricter. Its cost on the kernels was below what we could measure.
+Ordered instructions cost 6% on the same kernels and have a worse fault: **they trap when an access crosses a
+16-byte line**, which plain ones do not. One kernel died of exactly that, so using them needs a repair path.
+
+- `MFENCE` and `LOCK` need full barriers in TSO mode too. By Arm's manual a locked access across 16 bytes traps
+  as `STLR` does (not tried): the runtime stops the other processors and does it by hand.
+- notvm's devices run outside the VM, weakly ordered. PC drivers use plain stores where arm64 drivers use barriers, so
+  devices must read a ring's index with acquire. That review is part of X3.
+- The header allows no other bit of `ACTLR_EL1`, and setting them all is refused. Rosetta's other helpers are not ours to use.
+
+## Speed
+
+Seven small C kernels (sieve, heap sort, CRC-32, SHA-256, a small compressor, recursive Fibonacci, quicksort) were
+compiled for x86-64 by clang. A script turned them into arm64 one block at a time, as a simple translator would,
+with checked returns and an interrupt poll at every backward jump. All gave the native result. Time against the same C compiled for arm64:
+
+| | sieve | heap | crc | sha | lz | fib | qsort | mean | speed |
+|---|---|---|---|---|---|---|---|---|---|
+| **In the VM, TSO on, lazy flags** | 1.16 | 1.98 | 1.08 | 1.41 | 1.24 | 1.43 | 1.12 | **1.32** | **76%** |
+| In the process, plain, lazy flags | 1.13 | 1.99 | 1.08 | 1.32 | 1.23 | 1.39 | 1.13 | 1.30 | 77% |
+| The same, every flag kept | 1.56 | 2.22 | 1.36 | 1.80 | 2.01 | 1.45 | 1.14 | 1.61 | 62% |
+| `STLR`/`LDAPR`, lazy flags | 1.20 | 2.11 | 1.23 | 1.45 | trap | 1.40 | 1.11 | 1.38 | 72% |
+| Software TLB, lazy flags | 1.67 | 3.33 | 1.26 | 1.90 | 1.74 | 1.97 | 1.33 | 1.80 | 56% |
+| Software TLB, ordered, lazy flags | 1.83 | 3.35 | 1.39 | 2.09 | trap | 2.18 | 1.42 | 1.95 | 51% |
+| Rosetta 2, for scale | 1.02 | 1.84 | 1.08 | 1.42 | 1.18 | 0.91 | 1.05 | 1.18 | 84% |
+
+**These flatter us.** The kernels are small, hot, integer only and take no faults, and the script saw a whole function
+at once when it dropped flags. Real programs add cold code, indirect jumps, page faults and system calls. Hence:
+
+| Work | Fraction of native | Why |
+|---|---|---|
+| Hot integer loops | 65 to 75% | measured, less a little |
+| Compilers, databases, scripts | 35 to 55% (estimate) | cold code, indirect jumps, faults |
+| Scalar and 128-bit SSE | 40 to 70% (estimate) | mostly one instruction for one |
+| Kernel-heavy work, many small processes | 15 to 35% (estimate) | page fills, ring changes, new code |
+| x87 80-bit | under 15% | an add and a multiply: 19.6 ns in software against 2.7 ns for 64-bit (measured) |
+| Starting a system | several times longer than an arm64 machine (estimate) | nearly all code is new |
+
+## Flags and floating point
+
+- **Flags.** Keeping all six after every instruction costs 24% (1.61 against 1.30). So the translator drops what the next
+  instructions overwrite, looks ahead into both successors of a branch, and leaves the rest in arm64's NZCV. x86's carry after a
+  subtraction is arm64's inverted: the block records which kind it holds (`CFINV` where they must meet). PF and
+  AF, which arm64 lacks, are computed from the last result and operands only when read. At a fault, a side table for the
+  host address says how to rebuild RIP and the flags.
+- **SSE.** Rounding modes map one to one. With `FPCR.AH` and `FPCR.NEP` set (FEAT_AFP, present on this M3) a virtual
+  CPU gave x86's answers for the sign of 0/0 and for `MINSD` with a NaN in either place, with nothing added.
+  Older chips may lack it: check at start and take a slower path. `CVTTSD2SI` out of range needs three more
+  instructions, too little to measure (0.40 against 0.38 ns).
+- **`RCPPS` and `RSQRTPS`** give approximations that differ between makers. We choose one table and test against it.
+- **x87** is done in integer software, 80 bits, exactly. Rosetta took 47.5 ns for the pair that our sketch does in
+  19.6, but the sketch leaves out NaNs, denormals and exception bits. The option of 64-bit arithmetic for speed is not offered: it gives wrong answers.
+- **AVX is not offered at first.** CPUID says SSE4.2 and POPCNT (x86-64-v2). Systems that insist on v3 wait: AVX2 needs
+  two arm64 registers for each of its sixteen, which is all 32.
+
+## Correctness
+
+The interpreter is written for clarity, straight from the Intel and AMD manuals. Every instruction is tested twice:
+interpreter against a reference, then translator against interpreter, on random and edge inputs.
+
+| Reference | Covers | Limits |
+|---|---|---|
+| **Rosetta 2** (installed, checked) | 64-bit user code. It set flags, ran and read flags in 10.5 ns, so 100 million cases take a second | It is a translator, not silicon. No 16- or 32-bit segments (`i386_set_ldt` is refused), no ring 0 |
+| **A real x86 processor in CI** (to be tried in X0) | the same test programs on a hosted x86-64 Linux runner; ring 0 too if it has `/dev/kvm` | not tried; which processor it is varies |
+| SingleStepTests 80286 (MIT) | 16-bit real mode, recorded from the chip | an older processor |
+| Berkeley TestFloat | x87 and SSE arithmetic | arithmetic only |
+| LLVM's disassembler (in Xcode, checked) | instruction lengths and names in 16, 32 and 64-bit | not behaviour |
+| The systems themselves | everything together | finds that something is wrong, not what |
+
+Rosetta was right on what we probed: AF and PF, `INC` keeping CF, a shift by zero keeping all flags, x87's 53-bit and
+24-bit precision, `MXCSR` rounding, #DE. AVX2 has to be asked for (`ROSETTA_ADVERTISE_AVX=1`). Apple
+[keeps Rosetta whole only through macOS 27](https://support.apple.com/en-ae/102527), so **results are recorded to files in X0**, and later tests need only the files.
+Flags the manuals call undefined are masked, and listed where a real system turns out to rely on them.
+
+Later, a **lockstep mode** runs a machine on both engines and stops at the first block whose registers or written memory differ.
+
+## The PC around it
+
+| Part | Today | For the PC |
+|---|---|---|
+| PCIe ECAM, NVMe, xHCI, HD Audio, e1000, virtio-gpu, shares | work with arm64 guests | reused. Message interrupts already leave through a closure |
+| Line interrupts | NVMe, e1000 and PL011 call the GIC by name | pass the line in, as `with_irq` does for xHCI and virtio-gpu |
+| RAM | two banks (`GuestRam::with_low`) | the same, at 0 and at 4 GiB |
+| `Bus` | memory only | a second one for I/O ports; PCI ports `CF8`/`CFC` |
+| Writes by devices | into RAM directly | must also drop code translated from that page; users of `host_ptr` are to be audited |
+| ACPI, SMBIOS | our tables; arm64 MADT, GTDT and DSDT | new MADT, FADT and DSDT; the rest reused |
+| Screen | framebuffer, GOP driver, virtio-gpu 2D and 3D | reused; the 3D protocol does not depend on the guest's processor |
+| Firmware | our EDK2 platform, AARCH64 | a second platform for X64, sharing our drivers |
+| Suspend, snapshots | saves arm64 processor state | saves x86 state; translations are thrown away |
+| **Missing** | | local APIC and x2APIC, I/O APIC, 16550 serial port, CMOS clock, ACPI timer and power port, CPUID and MSRs. For Windows and old systems: HPET, PIT, PIC, PS/2 |
+
+**The first guest** is a small x86-64 Linux, kernel and initramfs loaded straight at its 64-bit entry, one processor,
+serial console. It needs the processor, a local APIC and timer, an I/O APIC, the 16550, CPUID and ACPI tables; no firmware, disk or 16-bit code.
+
+## Pieces
+
+```
+crates/notvm-x86      no_std. state.rs, insn.rs, decode/, flags.rs, mmu.rs, interp/, f80.rs, cpuid.rs
+crates/notvm-xlate    no_std. ir.rs, x86/ (instructions to IR), arm64/ (assembler, registers, back end), cache.rs
+crates/notvm-xrt      the runtime at EL1: vectors, shadow tables, faults, local APIC. Built apart for bare arm64
+crates/notvm-pc       I/O APIC, 16550, CMOS, ACPI ports, port bus, tables, Linux loader, the machine's run loop
+tests/x86/            reference programs, recorded results, small test kernels
+firmware/NotvmPc.dsc  the X64 platform (X3)
+```
+
+- Registers: the 16 x86 registers in x0 to x15, XMM in v0 to v15, the rest for temporaries, flags and pointers.
+- Blocks are found by physical address, mode and privilege, and jump straight to each other. Returns use arm64's own
+  prediction with the target checked, as in the measured kernels.
+- The host raises an interrupt by setting a bit in shared memory. Running code sees it at its next backward jump; a
+  processor in `HLT` waits in the host. The poll is in the numbers above.
+- notvm-xrt needs Rust's `aarch64-unknown-none` target, which is not installed here: one `rustup target add`, for the owner to allow.
+
+**The shared form, and whether it costs speed.** It should not cost running speed (not measured: the kernels were translated without one)
+if four things stay visible in it: guest registers pinned to arm64 registers, flags as separate optional results, a
+memory order on every access, and an escape for operations only one processor has. It does cost translating time. If X2
+finds it slower than direct translation by more than 5%, x86 goes around it.
+
+## Milestones
+
+These are the release plan's X0 to X4 under the same names, with three changes: speed gates, firmware moved
+into X3 (an ordinary installer cannot start without it), and SSE and x87 done in X0.
+
+| Step | Works when | Measured by |
+|---|---|---|
+| **X0** Instructions | the interpreter passes every recorded result, in all three modes | cases passed for each instruction; none skipped silently |
+| **X1** A login, interpreted | a small x86-64 Linux reaches a login on the serial port, one processor | time to login; test kernels for paging, faults and interrupts pass |
+| **X2** The same, translated. **The gate** | that start in the VM of our own; lockstep over the whole start finds no difference | the seven kernels in the guest at **50% of native or better**; login at least 10 times sooner than X1 |
+| **X3** A real PC | UEFI firmware, NVMe, network, 2 to 8 processors; a Debian amd64 installer finishes and the system restarts | a compile in the guest against an arm64 machine; a day of stress with no wrong result; ordering tests inside the guest |
+| **X4** Experimental in the app | consoles, and a light Linux desktop on virtio-gpu if speed allows; suspend; Windows 10 or 11 x64 is tried, not promised | seconds to the desktop; everything that does not work is listed |
+
+For the release plan: X0 to X4 keep their places. **1.9-C (firmware for x86) has to come before the end of X3**; what is left of it in 1.9
+is Secure Boot and the TPM. If X3 is too large for its two releases, split it: X3a processors, disk and network from a
+prepared disk; X3b firmware and the installer.
+
+## X0, cut for several engineers
+
+**T0 goes first, alone** (about a day): the crate, an empty `notvm-xlate`, `state.rs`, `insn.rs` and `lib.rs`, with every other file as a stub so
+that nobody edits `lib.rs` again. After it T1 to T8 run side by side; each owns only its files. The contract:
+
+```rust
+pub struct Cpu { pub gpr: [u64; 16], pub rip: u64, pub flags: u64, pub seg: [Segment; 6], pub cr: Control,
+                 pub xmm: [u128; 16], pub mxcsr: u32, pub x87: X87, pub msr: Msrs }
+pub enum Mode { Real16, Prot16, Prot32, Long64 }                 // from CS and the control registers
+pub enum Fault { De, Db, Bp, Of, Br, Ud, Nm, Df, Ts(u32), Np(u32), Ss(u32), Gp(u32), Pf { addr: u64, code: u32 }, Mf, Ac, Xm }
+pub trait Memory {                                               // linear addresses; `size` 1, 2, 4, 8; T6 implements it
+    fn read(&mut self, cpu: &mut Cpu, at: u64, size: u8, why: Access) -> Result<u64, Fault>;
+    fn write(&mut self, cpu: &mut Cpu, at: u64, size: u8, value: u64, why: Access) -> Result<(), Fault>;
+}
+pub trait Ports { fn input(&mut self, port: u16, size: u8) -> u32; fn output(&mut self, port: u16, size: u8, value: u32); }
+pub fn decode(bytes: &[u8], mode: Mode) -> Result<Insn, Short>;  // Insn: op, operands, sizes, prefixes, length
+pub fn step(cpu: &mut Cpu, mem: &mut dyn Memory, ports: &mut dyn Ports) -> Result<(), Fault>;
+```
+
+A faulting instruction leaves the processor as it was, except what the manual says (`REP` keeps its progress).
+
+| Task | Owns | Do | Done when |
+|---|---|---|---|
+| **T1** Decoder | `decode/` | all of 16, 32 and 64-bit: prefixes, REX, ModRM, SIB, the 0F, 0F38 and 0F3A maps, x87; VEX read and refused | 10 million random strings agree with LLVM's disassembler on length and name in each mode, differences listed; a fuzz target never panics |
+| **T2** Integer | `interp/int.rs`, `flags.rs` | arithmetic, logic, shifts, multiply, divide, bits, `CMOV`, `SETcc`, `XCHG`, `CMPXCHG` 8 and 16 bytes, `LOCK` | a million recorded cases per operation and size, every defined flag |
+| **T3** Flow and system | `interp/flow.rs`, `interp/system.rs`, `cpuid.rs` | jumps, calls, stack, string and `REP`; segments, mode changes, IDT delivery, TSS, `SYSCALL`, `IRET`, MSRs, control registers, CPUID as x86-64-v2 | user instructions against recorded results; a hand-made program goes real mode, protected, long, ring 3 and back; each fault arrives with the right code and stack |
+| **T4** x87 | `f80.rs`, `interp/x87.rs` | 80-bit add, subtract, multiply, divide, root, compare, convert, with precision and rounding control; the stack, tags, exceptions; sines and logs | TestFloat's 80-bit cases with no difference; sines and logs within one unit of Rosetta's, listed |
+| **T5** SSE | `interp/sse.rs` | SSE to SSE4.2, `MXCSR`, `FXSAVE`, AES and carry-less multiply | recorded cases, NaNs, denormals and all rounding modes included |
+| **T6** Paging | `mmu.rs` | 2-level, PAE and 4-level walks, large pages, accessed and dirty bits, NX, WP, SMEP, SMAP, PCID; segment limits; a simple TLB | a table test of every permission against ring and access, written from the manual; accesses over two pages fault before they change anything |
+| **T7** References | `tests/x86/`, `scripts/x86-record.sh`, one CI job | C and assembly programs that run an instruction on given registers, flags and memory and write a result file; run by Rosetta and on a CI x86-64 machine; import of the 80286 set | files for T2, T4 and T5 at a fixed seed, under 50 MB in the repository; Rosetta and the CI processor compared, differences listed; whether CI has `/dev/kvm` is answered |
+| **T8** arm64 assembler | `notvm-xlate/src/arm64/asm.rs` | an encoder for the instructions the back end needs: integer, NZCV, loads and stores, `LSE`, barriers, NEON, FP. For X2, but it waits on nothing | every form and edge immediate assembles to the same bytes as clang's |
+
+T7 gives T2, T4 and T5 a first file of ten operations on its first day, so that they need not wait. X0 ends with
+all of it joined, and `step` running a static 64-bit "hello" with stand-in system calls.
+
+## Risks, and when to change course
+
+| Risk | What we would see | Then |
+|---|---|---|
+| **Page fills swamp the gain** in real systems (the biggest risk: 40 to 50 times dearer than in software) | counted in X2: over 1.7 million fills a second in a compile, after PCID and neighbours | larger pages for the kernel, then a software TLB for the pages that miss most; both share the back end |
+| Speed is not worth having | the X2 kernels under 50% of native in the guest, or a compile under 25% | six more weeks at most; then keep consoles only, or drop the lane, and tell the owner |
+| A wrong result that nobody sees | lockstep and recorded cases differ, or a guest's own checksums do | no new instructions until it is explained. A slow answer is a limit; a wrong one is a bug |
+| Apple changes TSO mode or its cost | the ordering test, run at every start of a PC | `LDAPR`/`STLR` with a repair path (6% on the kernels) |
+| Code that rewrites itself (Windows, browsers) at about 1 us a write | faults on code pages counted | after a few, check the block's bytes on entry in place of closing the page |
+| Rosetta goes away | macOS 28 | results are in files; the CI processor makes new ones |
+| Several processors at once: locked operations, shootdowns, code changed by another | ordering tests inside the guest | one processor at a time as a fallback setting, slow and right |
+| Older Macs lack FEAT_AFP; macOS 14 lacks TSO mode | checked at start | slower SSE path; PCs need macOS 15 |
+
+Not measured, so still open: real kernels under translation, indirect jumps in large programs, TSO with many busy
+processors, any other Apple chip, and any speed under Windows.
+
+## After 2.0.0: other machines
+
+None of this is part of 2.0.0. The design leaves room for it: another processor is a new decoder, an interpreter and a machine; the form, the back end and the runtime stay.
+
+- **Classic PCs (DOS, Windows 95 to 7).** The decoder and interpreter already know the code. New: running 16-bit and segmented code
+  fast, virtual 8086 mode, a BIOS, VGA, PIC, PIT, PS/2, IDE, floppy, Sound Blaster. Medium for the processor, large for the devices.
+- **RISC-V.** The cleanest: no flags, a small regular set, weaker memory order, and Linux on virtio with little else. The best
+  test of the shared form. Medium.
+- **PowerPC (Mac OS 9, early Mac OS X).** Big-endian, and this Mac's cores have no big-endian data mode (checked), so each access
+  adds a byte swap. Hashed page tables, AltiVec and a Power Mac's own chips. Large.
+- **68k (older Mac OS).** Big-endian too, with 80-bit floating point that x87's work covers. So slow a processor that interpreting may do.
+  The work is the Mac around it, and the owner's own ROM. Medium.
