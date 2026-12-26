@@ -16,7 +16,7 @@ if [ -f "$out/vmlinuz" ] && [ -f "$out/initramfs" ]; then
 fi
 
 exec python3 -I - "$out" <<'PYTHON'
-import base64, gzip, hashlib, io, os, re, subprocess, sys, tarfile, tempfile, urllib.request, zlib
+import base64, gzip, hashlib, http.client, io, os, re, subprocess, sys, tarfile, tempfile, urllib.request, zlib
 
 MIRROR = "https://dl-cdn.alpinelinux.org/alpine/latest-stable"
 LIMIT = 100 * 1000 * 1000
@@ -37,8 +37,11 @@ def fetch(path, keep=True):
         with open(store, "rb") as f:
             return f.read()
     print("fetching", name, flush=True)
-    with urllib.request.urlopen(MIRROR + "/" + path, timeout=60) as answer:
-        data = answer.read(LIMIT + 1 - fetched)
+    try:
+        with urllib.request.urlopen(MIRROR + "/" + path, timeout=60) as answer:
+            data = answer.read(LIMIT + 1 - fetched)
+    except (OSError, http.client.HTTPException) as error:
+        stop(f"{name} could not be fetched: {error}")
     fetched += len(data)
     if fetched > LIMIT:
         stop("more than 100 MB would be fetched; something is wrong")
