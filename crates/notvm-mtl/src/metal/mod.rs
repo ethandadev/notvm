@@ -16,14 +16,17 @@ use std::sync::{Arc, Mutex};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::ProtocolObject;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSRange, NSString};
 use objc2_metal::{
-    MTL4CommandBuffer, MTL4CommandQueue, MTL4CommitFeedback, MTL4CommitOptions, MTL4Compiler, MTL4CompilerDescriptor,
-    MTL4LibraryFunctionDescriptor, MTL4RenderPipelineDescriptor, MTLAllocation, MTLBuffer, MTLColorWriteMask,
-    MTLCreateSystemDefaultDevice, MTLDevice, MTLEvent, MTLGPUFamily, MTLHazardTrackingMode, MTLHeap, MTLHeapDescriptor,
-    MTLHeapType, MTLLibrary, MTLPrimitiveTopologyClass, MTLRenderPipelineState, MTLResidencySet,
-    MTLResidencySetDescriptor, MTLResourceID, MTLResourceOptions, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
-    MTLTextureType, MTLTextureUsage, MTLVertexDescriptor, MTLVertexStepFunction,
+    MTL4BlendState, MTL4CommandBuffer, MTL4CommandQueue, MTL4CommitFeedback, MTL4CommitOptions, MTL4Compiler,
+    MTL4CompilerDescriptor, MTL4LibraryFunctionDescriptor, MTL4RenderPipelineDescriptor, MTLAllocation, MTLBlendFactor,
+    MTLBlendOperation, MTLBuffer, MTLColorWriteMask, MTLCompareFunction, MTLCreateSystemDefaultDevice,
+    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLEvent, MTLGPUFamily, MTLHazardTrackingMode, MTLHeap,
+    MTLHeapDescriptor, MTLHeapType, MTLLibrary, MTLPrimitiveTopologyClass, MTLRenderPipelineState, MTLResidencySet,
+    MTLResidencySetDescriptor, MTLResourceID, MTLResourceOptions, MTLSamplerAddressMode, MTLSamplerBorderColor,
+    MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState, MTLStorageMode, MTLTexture,
+    MTLTextureDescriptor, MTLTextureSwizzle, MTLTextureSwizzleChannels, MTLTextureType, MTLTextureUsage,
+    MTLVertexDescriptor, MTLVertexStepFunction,
 };
 
 use crate::api::*;
@@ -34,6 +37,8 @@ use shared::{lock, Loss, QueueShared};
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {}
 
+/// The most layers of a texture.
+const MAX_LAYERS: u32 = 2048;
 /// Vertex buffers and the root: Metal's buffer indices 0 to 30.
 const BUFFER_INDICES: u32 = 31;
 const MAX_SIDE: u32 = 16384;
@@ -130,9 +135,14 @@ fn inside(offset: u64, len: u64, size: u64) -> Result<()> {
     }
 }
 
+type Raw = Retained<ProtocolObject<dyn MTLTexture>>;
+
 pub struct Texture {
     raw: Retained<ProtocolObject<dyn MTLTexture>>,
     desc: TextureDesc,
+    /// Views of all of it in another format, which copies between formats read through. They are
+    /// kept here because nothing else lives as long as the work that uses them.
+    casts: Mutex<Vec<(PixelFormat, Raw)>>,
     /// Where an attachment is named. Its heap makes it resident already, but Metal's validation
     /// looks for the texture itself.
     named: Option<Arc<Residency>>,
@@ -166,13 +176,25 @@ unsafe impl Send for Pipeline {}
 // SAFETY: as above.
 unsafe impl Sync for Pipeline {}
 
-/// Not made yet.
 pub struct Sampler {
+    /// What the number in descriptors stands for.
+    _raw: Retained<ProtocolObject<dyn MTLSamplerState>>,
     id: u64,
 }
 
-/// Not made yet.
-pub struct DepthState(());
+// SAFETY: Apple documents sampler states as immutable and safe to use from several threads.
+unsafe impl Send for Sampler {}
+// SAFETY: as above.
+unsafe impl Sync for Sampler {}
+
+pub struct DepthState {
+    raw: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+}
+
+// SAFETY: depth and stencil states are immutable.
+unsafe impl Send for DepthState {}
+// SAFETY: as above.
+unsafe impl Sync for DepthState {}
 
 pub struct Queue {
     raw: Retained<ProtocolObject<dyn MTL4CommandQueue>>,
@@ -199,7 +221,8 @@ fn pixel_format(format: PixelFormat) -> Result<objc2_metal::MTLPixelFormat> {
         PixelFormat::RGBA16Float => P::RGBA16Float,
         PixelFormat::R32Float => P::R32Float,
         PixelFormat::RGBA32Float => P::RGBA32Float,
-        PixelFormat::Depth16Unorm | PixelFormat::Depth32Float => return Err(Error::Unsupported("depth textures")),
+        PixelFormat::Depth16Unorm => P::Depth16Unorm,
+        PixelFormat::Depth32Float => P::Depth32Float,
     })
 }
 
@@ -235,20 +258,27 @@ fn write_mask(mask: u8) -> MTLColorWriteMask {
 
 fn texture_descriptor(desc: &TextureDesc) -> Result<Retained<MTLTextureDescriptor>> {
     // Metal ends the process over a size it cannot have.
-    if !(1..=MAX_SIDE).contains(&desc.width) || !(1..=MAX_SIDE).contains(&desc.height) {
+    let sides = 1..=MAX_SIDE;
+    if !sides.contains(&desc.width) || !sides.contains(&desc.height) {
         return Err(Error::Invalid("texture size"));
     }
-    if desc.levels != 1 || desc.layers != 1 || desc.bytes_per_row.is_some() {
-        return Err(Error::Unsupported("levels, layers and linear textures"));
+    let most = TextureDesc::most_levels(desc.width, desc.height);
+    if !(1..=most).contains(&desc.levels) || !(1..=MAX_LAYERS).contains(&desc.layers) {
+        return Err(Error::Invalid("levels or layers of a texture"));
+    }
+    if desc.bytes_per_row.is_some() && (desc.levels != 1 || desc.layers != 1 || desc.format.is_depth()) {
+        return Err(Error::Invalid("linear texture"));
     }
     let format = pixel_format(desc.format)?;
     let descriptor = MTLTextureDescriptor::new();
-    descriptor.setTextureType(MTLTextureType::Type2D);
+    descriptor.setTextureType(if desc.layers > 1 { MTLTextureType::Type2DArray } else { MTLTextureType::Type2D });
     descriptor.setPixelFormat(format);
-    // SAFETY: both sides were just checked to be within Metal's limits.
+    // SAFETY: the sides, levels and layers were just checked to be within Metal's limits.
     unsafe {
         descriptor.setWidth(desc.width as usize);
         descriptor.setHeight(desc.height as usize);
+        descriptor.setMipmapLevelCount(desc.levels as usize);
+        descriptor.setArrayLength(desc.layers as usize);
     }
     descriptor.setStorageMode(MTLStorageMode::Shared);
     descriptor.setResourceOptions(buffer_options());
@@ -259,8 +289,157 @@ fn texture_descriptor(desc: &TextureDesc) -> Result<Retained<MTLTextureDescripto
     if desc.sampled {
         usage |= MTLTextureUsage::ShaderRead;
     }
+    if desc.views && !desc.format.is_depth() {
+        usage |= MTLTextureUsage::PixelFormatView;
+    }
     descriptor.setUsage(usage);
     Ok(descriptor)
+}
+
+/// The bytes of a texture's pixels, without what Metal adds.
+fn pixel_bytes(desc: &TextureDesc) -> u64 {
+    let side = |side: u32, level: u32| u64::from((side >> level).max(1));
+    let levels = (0..desc.levels).map(|level| side(desc.width, level) * side(desc.height, level));
+    levels.sum::<u64>().saturating_mul(u64::from(desc.format.size())).saturating_mul(u64::from(desc.layers))
+}
+
+fn swizzle(channels: [Swizzle; 4]) -> MTLTextureSwizzleChannels {
+    let [red, green, blue, alpha] = channels.map(|channel| match channel {
+        Swizzle::Zero => MTLTextureSwizzle::Zero,
+        Swizzle::One => MTLTextureSwizzle::One,
+        Swizzle::Red => MTLTextureSwizzle::Red,
+        Swizzle::Green => MTLTextureSwizzle::Green,
+        Swizzle::Blue => MTLTextureSwizzle::Blue,
+        Swizzle::Alpha => MTLTextureSwizzle::Alpha,
+    });
+    MTLTextureSwizzleChannels { red, green, blue, alpha }
+}
+
+fn address_mode(mode: Address) -> MTLSamplerAddressMode {
+    match mode {
+        Address::Repeat => MTLSamplerAddressMode::Repeat,
+        Address::MirrorRepeat => MTLSamplerAddressMode::MirrorRepeat,
+        Address::ClampToEdge => MTLSamplerAddressMode::ClampToEdge,
+        Address::MirrorClampToEdge => MTLSamplerAddressMode::MirrorClampToEdge,
+        Address::ClampToBorder => MTLSamplerAddressMode::ClampToBorderColor,
+    }
+}
+
+fn filter(filter: Filter) -> MTLSamplerMinMagFilter {
+    match filter {
+        Filter::Nearest => MTLSamplerMinMagFilter::Nearest,
+        Filter::Linear => MTLSamplerMinMagFilter::Linear,
+    }
+}
+
+fn compare(compare: Compare) -> MTLCompareFunction {
+    match compare {
+        Compare::Never => MTLCompareFunction::Never,
+        Compare::Less => MTLCompareFunction::Less,
+        Compare::Equal => MTLCompareFunction::Equal,
+        Compare::LessEqual => MTLCompareFunction::LessEqual,
+        Compare::Greater => MTLCompareFunction::Greater,
+        Compare::NotEqual => MTLCompareFunction::NotEqual,
+        Compare::GreaterEqual => MTLCompareFunction::GreaterEqual,
+        Compare::Always => MTLCompareFunction::Always,
+    }
+}
+
+fn sampler_descriptor(desc: &SamplerDesc) -> Result<Retained<MTLSamplerDescriptor>> {
+    // Metal ends the process over some of these.
+    let lods = desc.min_lod.is_finite() && desc.max_lod.is_finite() && desc.min_lod <= desc.max_lod;
+    if !lods || !(1..=16).contains(&desc.anisotropy) {
+        return Err(Error::Invalid("sampler"));
+    }
+    let clamps = |mode| matches!(mode, Address::ClampToEdge | Address::ClampToBorder);
+    let counts_pixels = desc.min == desc.mag
+        && desc.mip.is_none()
+        && clamps(desc.address[0])
+        && clamps(desc.address[1])
+        && desc.anisotropy == 1
+        && desc.compare.is_none();
+    if !desc.normalized && !counts_pixels {
+        return Err(Error::Invalid("sampler of pixel coordinates"));
+    }
+    let descriptor = MTLSamplerDescriptor::new();
+    descriptor.setMinFilter(filter(desc.min));
+    descriptor.setMagFilter(filter(desc.mag));
+    descriptor.setMipFilter(match desc.mip {
+        None => MTLSamplerMipFilter::NotMipmapped,
+        Some(Filter::Nearest) => MTLSamplerMipFilter::Nearest,
+        Some(Filter::Linear) => MTLSamplerMipFilter::Linear,
+    });
+    descriptor.setSAddressMode(address_mode(desc.address[0]));
+    descriptor.setTAddressMode(address_mode(desc.address[1]));
+    // Metal wants the third to clamp too where coordinates count pixels. Vulkan does not, and such a
+    // sampler reads flat images only, so the third says nothing.
+    let third = if desc.normalized { desc.address[2] } else { Address::ClampToEdge };
+    descriptor.setRAddressMode(address_mode(third));
+    descriptor.setBorderColor(match desc.border {
+        Border::TransparentBlack => MTLSamplerBorderColor::TransparentBlack,
+        Border::OpaqueBlack => MTLSamplerBorderColor::OpaqueBlack,
+        Border::OpaqueWhite => MTLSamplerBorderColor::OpaqueWhite,
+    });
+    // No level lies below 0, and none above any texture's last.
+    descriptor.setLodMinClamp(desc.min_lod.clamp(0.0, 1000.0));
+    descriptor.setLodMaxClamp(desc.max_lod.clamp(0.0, 1000.0));
+    // SAFETY: from 1 to 16, checked above.
+    descriptor.setMaxAnisotropy(usize::from(desc.anisotropy));
+    if let Some(function) = desc.compare {
+        descriptor.setCompareFunction(compare(function));
+    }
+    descriptor.setNormalizedCoordinates(desc.normalized);
+    descriptor.setSupportArgumentBuffers(true);
+    Ok(descriptor)
+}
+
+fn blend_factor(factor: Factor) -> MTLBlendFactor {
+    match factor {
+        Factor::Zero => MTLBlendFactor::Zero,
+        Factor::One => MTLBlendFactor::One,
+        Factor::SourceColor => MTLBlendFactor::SourceColor,
+        Factor::OneMinusSourceColor => MTLBlendFactor::OneMinusSourceColor,
+        Factor::DestinationColor => MTLBlendFactor::DestinationColor,
+        Factor::OneMinusDestinationColor => MTLBlendFactor::OneMinusDestinationColor,
+        Factor::SourceAlpha => MTLBlendFactor::SourceAlpha,
+        Factor::OneMinusSourceAlpha => MTLBlendFactor::OneMinusSourceAlpha,
+        Factor::DestinationAlpha => MTLBlendFactor::DestinationAlpha,
+        Factor::OneMinusDestinationAlpha => MTLBlendFactor::OneMinusDestinationAlpha,
+        Factor::BlendColor => MTLBlendFactor::BlendColor,
+        Factor::OneMinusBlendColor => MTLBlendFactor::OneMinusBlendColor,
+        Factor::BlendAlpha => MTLBlendFactor::BlendAlpha,
+        Factor::OneMinusBlendAlpha => MTLBlendFactor::OneMinusBlendAlpha,
+        Factor::SourceAlphaSaturated => MTLBlendFactor::SourceAlphaSaturated,
+    }
+}
+
+fn blend_operation(op: BlendOp) -> MTLBlendOperation {
+    match op {
+        BlendOp::Add => MTLBlendOperation::Add,
+        BlendOp::Subtract => MTLBlendOperation::Subtract,
+        BlendOp::ReverseSubtract => MTLBlendOperation::ReverseSubtract,
+        BlendOp::Min => MTLBlendOperation::Min,
+        BlendOp::Max => MTLBlendOperation::Max,
+    }
+}
+
+impl Metal {
+    /// Takes a texture that was just made: a target is named in the residency set.
+    fn texture(&self, raw: Retained<ProtocolObject<dyn MTLTexture>>, desc: TextureDesc) -> Texture {
+        let named = desc.target.then(|| {
+            let residency = lock(&self.residency.0);
+            residency.addAllocation(ProtocolObject::from_ref(&*raw));
+            residency.commit();
+            self.residency.clone()
+        });
+        Texture { raw, desc, casts: Mutex::default(), named }
+    }
+
+    /// The offset and the row of a linear texture of this format are multiples of this.
+    fn linear_align(&self, format: PixelFormat) -> Result<u64> {
+        let format = pixel_format(format)?;
+        Ok((self.device.minimumLinearTextureAlignmentForPixelFormat(format) as u64).max(1))
+    }
 }
 
 impl Gpu for Metal {
@@ -350,8 +529,20 @@ impl Gpu for Metal {
 
     fn texture_requirements(&self, desc: &TextureDesc) -> Result<Requirements> {
         autoreleasepool(|_| {
-            let needs = self.device.heapTextureSizeAndAlignWithDescriptor(&*texture_descriptor(desc)?);
-            Ok(Requirements { size: needs.size as u64, align: needs.align as u64 })
+            let descriptor = texture_descriptor(desc)?;
+            if pixel_bytes(desc) > self.info.memory {
+                return Err(Error::OutOfMemory);
+            }
+            let Some(row) = desc.bytes_per_row else {
+                let needs = self.device.heapTextureSizeAndAlignWithDescriptor(&descriptor);
+                return Ok(Requirements { size: needs.size as u64, align: needs.align as u64 });
+            };
+            let align = self.linear_align(desc.format)?;
+            let least = u64::from(desc.width) * u64::from(desc.format.size());
+            if u64::from(row) < least || !u64::from(row).is_multiple_of(align) {
+                return Err(Error::Invalid("row of a linear texture"));
+            }
+            Ok(Requirements { size: u64::from(row) * u64::from(desc.height), align })
         })
     }
 
@@ -363,16 +554,16 @@ impl Gpu for Metal {
         inside(offset, needs.size, heap.size)?;
         autoreleasepool(|_| {
             let descriptor = texture_descriptor(desc)?;
-            // SAFETY: the offset is aligned and the texture ends inside the heap, checked above.
-            let raw = unsafe { heap.raw.newTextureWithDescriptor_offset(&descriptor, offset as usize) }
-                .ok_or(Error::OutOfMemory)?;
-            let named = desc.target.then(|| {
-                let residency = lock(&self.residency.0);
-                residency.addAllocation(ProtocolObject::from_ref(&*raw));
-                residency.commit();
-                self.residency.clone()
-            });
-            Ok(Texture { raw, desc: *desc, named })
+            let raw = match desc.bytes_per_row {
+                // The offset and the row are aligned and the rows end inside the buffer, checked
+                // above; the descriptor has the buffer's storage and hazard modes.
+                Some(row) => {
+                    heap.buffer.newTextureWithDescriptor_offset_bytesPerRow(&descriptor, offset as usize, row as usize)
+                }
+                // SAFETY: the offset is aligned and the texture ends inside the heap, checked above.
+                None => unsafe { heap.raw.newTextureWithDescriptor_offset(&descriptor, offset as usize) },
+            };
+            Ok(self.texture(raw.ok_or(Error::OutOfMemory)?, *desc))
         })
     }
 
@@ -383,20 +574,79 @@ impl Gpu for Metal {
         unsafe { std::mem::transmute::<MTLResourceID, u64>(id) }
     }
 
-    fn new_view(&self, _texture: &Texture, _desc: &ViewDesc) -> Result<Texture> {
-        Err(Error::Unsupported("texture views"))
+    fn new_view(&self, texture: &Texture, desc: &ViewDesc) -> Result<Texture> {
+        let of = texture.desc;
+        let inside =
+            |first: u32, count: u32, all: u32| count > 0 && first.checked_add(count).is_some_and(|end| end <= all);
+        if !inside(desc.first_level, desc.levels, of.levels) || !inside(desc.first_layer, desc.layers, of.layers) {
+            return Err(Error::Invalid("part of a texture"));
+        }
+        let side = |side: u32| (side >> desc.first_level).max(1);
+        let (width, height) = (side(of.width), side(of.height));
+        let cube = desc.layers.is_multiple_of(6) && width == height;
+        let (shaped, kind) = match desc.shape {
+            Shape::Flat => (desc.layers == 1, MTLTextureType::Type2D),
+            Shape::FlatArray => (true, MTLTextureType::Type2DArray),
+            Shape::Cube => (cube && desc.layers == 6, MTLTextureType::TypeCube),
+            Shape::CubeArray => (cube, MTLTextureType::TypeCubeArray),
+        };
+        // Metal ends the process over a view it cannot make.
+        if !shaped || !of.may_be_read_as(desc.format) {
+            return Err(Error::Invalid("view of a texture"));
+        }
+        let format = pixel_format(desc.format)?;
+        autoreleasepool(|_| {
+            let levels = NSRange::new(desc.first_level as usize, desc.levels as usize);
+            let layers = NSRange::new(desc.first_layer as usize, desc.layers as usize);
+            // SAFETY: the levels and layers lie inside the texture, the shape suits them, and the
+            // format is one the texture may be read as; all checked above.
+            let raw = unsafe {
+                texture.raw.newTextureViewWithPixelFormat_textureType_levels_slices_swizzle(
+                    format,
+                    kind,
+                    levels,
+                    layers,
+                    swizzle(desc.swizzle),
+                )
+            };
+            let shown = TextureDesc {
+                format: desc.format,
+                width,
+                height,
+                levels: desc.levels,
+                layers: desc.layers,
+                // A swizzled view is no target.
+                target: of.target && desc.swizzle == Swizzle::IDENTITY,
+                bytes_per_row: None,
+                ..of
+            };
+            Ok(self.texture(raw.ok_or(Error::OutOfMemory)?, shown))
+        })
     }
 
-    fn new_sampler(&self, _desc: &SamplerDesc) -> Result<Sampler> {
-        Err(Error::Unsupported("samplers"))
+    fn new_sampler(&self, desc: &SamplerDesc) -> Result<Sampler> {
+        autoreleasepool(|_| {
+            let descriptor = sampler_descriptor(desc)?;
+            // Metal gives none when it has no room for more.
+            let raw = self.device.newSamplerStateWithDescriptor(&descriptor).ok_or(Error::OutOfMemory)?;
+            // SAFETY: as in `texture_id`.
+            let id = unsafe { std::mem::transmute::<MTLResourceID, u64>(raw.gpuResourceID()) };
+            Ok(Sampler { _raw: raw, id })
+        })
     }
 
     fn sampler_id(&self, sampler: &Sampler) -> u64 {
         sampler.id
     }
 
-    fn new_depth_state(&self, _desc: &DepthDesc) -> Result<DepthState> {
-        Err(Error::Unsupported("depth"))
+    fn new_depth_state(&self, desc: &DepthDesc) -> Result<DepthState> {
+        autoreleasepool(|_| {
+            let descriptor = MTLDepthStencilDescriptor::new();
+            descriptor.setDepthCompareFunction(compare(desc.compare));
+            descriptor.setDepthWriteEnabled(desc.write);
+            let raw = self.device.newDepthStencilStateWithDescriptor(&descriptor).ok_or(Error::OutOfMemory)?;
+            Ok(DepthState { raw })
+        })
     }
 
     fn new_library(&self, source: &str) -> Result<Library> {
@@ -438,8 +688,8 @@ impl Gpu for Metal {
             if desc.colors.len() > 8 {
                 return Err(Error::Invalid("number of colour targets"));
             }
-            if desc.colors.iter().any(|color| color.blend.is_some()) {
-                return Err(Error::Unsupported("blending"));
+            if desc.colors.iter().any(|color| color.format.is_depth()) {
+                return Err(Error::Invalid("depth as a colour target"));
             }
             for (i, color) in desc.colors.iter().enumerate() {
                 // SAFETY: Metal has eight attachments, and `i` is below that.
@@ -449,6 +699,15 @@ impl Gpu for Metal {
                     Some(_) => write_mask(color.write_mask),
                     None => MTLColorWriteMask::None,
                 });
+                if let Some(blend) = color.blend {
+                    attachment.setBlendingState(MTL4BlendState::Enabled);
+                    attachment.setRgbBlendOperation(blend_operation(blend.color.op));
+                    attachment.setSourceRGBBlendFactor(blend_factor(blend.color.source));
+                    attachment.setDestinationRGBBlendFactor(blend_factor(blend.color.destination));
+                    attachment.setAlphaBlendOperation(blend_operation(blend.alpha.op));
+                    attachment.setSourceAlphaBlendFactor(blend_factor(blend.alpha.source));
+                    attachment.setDestinationAlphaBlendFactor(blend_factor(blend.alpha.destination));
+                }
             }
             // One at a time in the process: Apple's compiler crashed or hung (M3 Max, macOS 26)
             // when two threads made pipelines at once.

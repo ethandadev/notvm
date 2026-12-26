@@ -191,7 +191,12 @@ fn what_cannot_be_done_is_refused_and_nothing_dies() {
     let desc = TextureDesc { target: true, ..TextureDesc::new(PixelFormat::RGBA8Unorm, 0, 1) };
     assert!(gpu.texture_requirements(&desc).is_err());
     let depth = TextureDesc { format: PixelFormat::Depth32Float, width: 4, ..desc };
-    assert!(gpu.texture_requirements(&depth).is_err());
+    assert!(gpu.texture_requirements(&TextureDesc { bytes_per_row: Some(256), ..depth }).is_err());
+    let many = TextureDesc { width: 4, height: 4, levels: 4, ..desc };
+    assert!(gpu.texture_requirements(&many).is_err());
+    assert!(gpu.texture_requirements(&TextureDesc { levels: 3, layers: 2049, ..many }).is_err());
+    let huge = TextureDesc { width: 16384, height: 16384, layers: 2048, levels: 1, ..many };
+    assert_eq!(gpu.texture_requirements(&huge).err(), Some(Error::OutOfMemory));
     assert!(matches!(gpu.new_library("not Metal"), Err(Error::Compile(_))));
     let library = gpu.new_library(COLOR).unwrap();
     let missing = gpu.new_pipeline(&PipelineDesc {
@@ -241,5 +246,75 @@ fn a_new_heap_is_zeroed_after_another_was_written_and_dropped() {
         gpu.read(&heap, 0, &mut bytes).unwrap();
         assert!(bytes.iter().all(|&byte| byte == 0));
         gpu.write(&heap, 0, &vec![0xaa; bytes.len()]).unwrap();
+    }
+}
+
+/// Metal ends the process over a bad view or sampler, so each is refused before it is asked.
+#[test]
+fn views_and_samplers_that_metal_would_die_of_are_refused() {
+    let Some(gpu) = metal() else { return };
+    let heap = gpu.new_heap(16 * PAGE).unwrap();
+    gpu.set_resident(&[&heap], &[]).unwrap();
+    let desc = TextureDesc { sampled: true, levels: 3, layers: 6, ..TextureDesc::new(PixelFormat::RGBA8Unorm, 16, 16) };
+    let texture = gpu.new_texture(&heap, 0, &desc).unwrap();
+    let whole = ViewDesc {
+        format: PixelFormat::RGBA8Unorm,
+        shape: Shape::FlatArray,
+        first_level: 0,
+        levels: 3,
+        first_layer: 0,
+        layers: 6,
+        swizzle: Swizzle::IDENTITY,
+    };
+    let good = [
+        whole,
+        ViewDesc { shape: Shape::Cube, ..whole },
+        ViewDesc { shape: Shape::CubeArray, ..whole },
+        ViewDesc { shape: Shape::Flat, first_level: 2, levels: 1, first_layer: 5, layers: 1, ..whole },
+        ViewDesc { format: PixelFormat::RGBA8UnormSrgb, swizzle: [Swizzle::One; 4], ..whole },
+    ];
+    for view in good {
+        let shown = gpu.new_view(&texture, &view).unwrap();
+        assert_ne!(gpu.texture_id(&shown), gpu.texture_id(&texture), "{view:?}");
+    }
+    for view in [
+        ViewDesc { levels: 4, ..whole },
+        ViewDesc { levels: 0, ..whole },
+        ViewDesc { first_level: 3, levels: 1, ..whole },
+        ViewDesc { first_layer: u32::MAX, ..whole },
+        ViewDesc { shape: Shape::Flat, ..whole },
+        ViewDesc { shape: Shape::Cube, layers: 5, ..whole },
+        ViewDesc { format: PixelFormat::R32Float, ..whole },
+        ViewDesc { format: PixelFormat::RG8Unorm, ..whole },
+        ViewDesc { format: PixelFormat::Depth32Float, ..whole },
+    ] {
+        assert!(gpu.new_view(&texture, &view).is_err(), "{view:?}");
+    }
+    let mutable = gpu.new_texture(&heap, 8 * PAGE, &TextureDesc { views: true, ..desc }).unwrap();
+    for format in [PixelFormat::R32Float, PixelFormat::BGRA8Unorm, PixelFormat::RGB10A2Unorm] {
+        gpu.new_view(&mutable, &ViewDesc { format, ..whole }).unwrap();
+    }
+    let sampler = SamplerDesc {
+        min: Filter::Linear,
+        mag: Filter::Linear,
+        mip: Some(Filter::Linear),
+        address: [Address::Repeat, Address::MirrorClampToEdge, Address::ClampToBorder],
+        border: Border::OpaqueWhite,
+        min_lod: -1.0,
+        max_lod: 1000.0,
+        anisotropy: 16,
+        compare: Some(Compare::LessEqual),
+        normalized: true,
+    };
+    let id = gpu.sampler_id(&gpu.new_sampler(&sampler).unwrap());
+    assert_ne!(id, 0);
+    for bad in [
+        SamplerDesc { anisotropy: 0, ..sampler },
+        SamplerDesc { anisotropy: 17, ..sampler },
+        SamplerDesc { min_lod: f32::NAN, ..sampler },
+        SamplerDesc { min_lod: 2.0, max_lod: 1.0, ..sampler },
+        SamplerDesc { normalized: false, ..sampler },
+    ] {
+        assert!(gpu.new_sampler(&bad).is_err(), "{bad:?}");
     }
 }

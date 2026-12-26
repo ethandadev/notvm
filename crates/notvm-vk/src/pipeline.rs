@@ -101,6 +101,8 @@ struct Cache<G: Gpu> {
 
 /// The pipelines of a device. Two threads that ask for the same one get one, and compile once.
 pub struct Pipelines<G: Gpu> {
+    /// There are few kinds: eight comparisons, writing or not.
+    depth_states: Mutex<HashMap<api::DepthDesc, Arc<G::DepthState>>>,
     gpu: Arc<G>,
     cache: Mutex<Cache<G>>,
     by_hand: OnceLock<Translator>,
@@ -109,7 +111,7 @@ pub struct Pipelines<G: Gpu> {
 impl<G: Gpu> Pipelines<G> {
     pub fn new(gpu: Arc<G>) -> Self {
         let cache = Cache { slots: HashMap::new(), words: 0, clock: 0 };
-        Self { gpu, cache: Mutex::new(cache), by_hand: OnceLock::new() }
+        Self { depth_states: Mutex::default(), gpu, cache: Mutex::new(cache), by_hand: OnceLock::new() }
     }
 
     /// Takes the translator's place, once: for tests with shaders written by hand.
@@ -131,9 +133,11 @@ impl<G: Gpu> Pipelines<G> {
         let (buffers, vertex_buffers) = vertex_buffers(desc)?;
         let attributes = attributes(desc, vertex_buffers)?;
         let colors = colors(desc)?;
-        if desc.depth.is_some() {
-            return Err(Error::Unsupported("depth"));
-        }
+        let depth = desc.depth.map(|depth| {
+            let format = depth.format.pixel().filter(|_| depth.format.is_depth());
+            Ok::<_, Error>((format.ok_or(Error::Unsupported("depth attachment format"))?, depth.test))
+        });
+        let depth = depth.transpose()?;
         if let Some(viewport) = desc.viewport {
             check_viewport(viewport)?;
         }
@@ -156,12 +160,16 @@ impl<G: Gpu> Pipelines<G> {
             viewport: desc.viewport,
             scissor: desc.scissor,
             vertex_buffers,
+            depth,
+            blend_color: desc.blend_color,
         })
     }
 
     /// Translates and compiles, which takes long. The caller holds no lock.
     pub fn build(&self, prepared: Prepared) -> Result<Pipeline<G>> {
-        let Prepared { key, cull, front_counter_clockwise, viewport, scissor, vertex_buffers } = prepared;
+        let Prepared { key, cull, front_counter_clockwise, viewport, scissor, vertex_buffers, depth, blend_color } =
+            prepared;
+        let depth_state = depth.map(|(_, test)| self.depth_state(test)).transpose()?;
         let slot = self.slot(&key);
         let made = slot.get_or_init(|| self.compile(&key));
         let metal = match made {
@@ -181,12 +189,22 @@ impl<G: Gpu> Pipelines<G> {
             viewport,
             scissor,
             colors: key.colors.iter().map(|color| color.format).collect(),
-            depth: None,
-            depth_state: None,
-            blend_color: None,
+            depth: depth.map(|(format, _)| format),
+            depth_state,
+            blend_color,
             vertex_buffers,
         };
         Ok(Pipeline { state: Arc::new(state) })
+    }
+
+    fn depth_state(&self, test: api::DepthDesc) -> Result<Arc<G::DepthState>> {
+        let mut states = lock(&self.depth_states);
+        if let Some(state) = states.get(&test) {
+            return Ok(state.clone());
+        }
+        let state = Arc::new(self.gpu.new_depth_state(&test)?);
+        states.insert(test, state.clone());
+        Ok(state)
     }
 
     fn slot(&self, key: &Arc<Key>) -> Slot<G> {
@@ -303,9 +321,6 @@ fn colors<G: Gpu>(desc: &PipelineDesc<G>) -> Result<Vec<api::ColorTarget>> {
         if color.write_mask > 15 {
             return Err(Error::Invalid("colour write mask"));
         }
-        if color.blend.is_some() {
-            return Err(Error::Unsupported("blending"));
-        }
         Ok(api::ColorTarget { format, write_mask: color.write_mask, blend: color.blend })
     };
     desc.colors.iter().map(target).collect()
@@ -340,4 +355,6 @@ pub struct Prepared {
     viewport: Option<Viewport>,
     scissor: Option<Rect>,
     vertex_buffers: u32,
+    depth: Option<(PixelFormat, api::DepthDesc)>,
+    blend_color: Option<[f32; 4]>,
 }

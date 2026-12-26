@@ -10,8 +10,11 @@
 //!   So it is not submitted once one of them was written or freed ([`Contents::unchanged`]).
 //! - A set that a submit uses is neither written nor freed until the GPU is done.
 //!
-//! Images and samplers in descriptors are a later milestone: they are refused here.
+//! - A descriptor of an image or a sampler that was not written names a texture of one black
+//!   pixel and a sampler of the device's own ([`Nothing`]), never a number that could be somebody's.
+//!   Storage images are a later milestone.
 
+use std::any::Any;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -21,7 +24,7 @@ use notvm_msl::SetLayout;
 use notvm_mtl::Gpu;
 
 use crate::memory::{Memory, Slice};
-use crate::objects::Objects;
+use crate::objects::{Objects, Placed, View};
 use crate::{caps, lock, DescriptorKind, Error, PoolDesc, Result, Value, Write};
 
 /// Tells the pools of all devices apart, for [`Pool::owns`].
@@ -68,7 +71,7 @@ impl<G: Gpu> Pool<G> {
         self.sets_left = sets_left;
         let held = Held {
             slack: vec![0; layout.dynamic_count() as usize].into(),
-            buffers: (0..size / u64::from(DESCRIPTOR_SIZE)).map(|_| None).collect(),
+            named: (0..size / u64::from(DESCRIPTOR_SIZE)).map(|_| None).collect(),
             contents: None,
         };
         Ok(Set {
@@ -109,6 +112,23 @@ impl<G: Gpu> Pool<G> {
     }
 }
 
+/// What the descriptors of images and samplers name until they are written.
+pub(crate) struct Nothing<G: Gpu> {
+    pub image: Arc<Placed<G>>,
+    pub sampler: Arc<G::Sampler>,
+}
+
+/// What a descriptor names, to be kept alive as long as it does.
+enum Named<G: Gpu> {
+    Buffer(Arc<Slice<G>>),
+    Image(Arc<Placed<G>>),
+    Sampler(Arc<G::Sampler>),
+    Both(Arc<Placed<G>>, Arc<G::Sampler>),
+}
+
+/// Something kept alive.
+type Alive = Arc<dyn Any + Send + Sync>;
+
 /// `VkDescriptorSet`.
 pub struct Set<G: Gpu> {
     layout: Arc<SetLayout>,
@@ -146,8 +166,8 @@ pub(crate) struct Held<G: Gpu> {
     /// For each dynamic descriptor, the largest dynamic offset that keeps its range inside its
     /// buffer. 0 while it names nothing.
     slack: Box<[u64]>,
-    /// For each descriptor, the memory it names.
-    buffers: Box<[Option<Arc<Slice<G>>>]>,
+    /// For each descriptor, what it names.
+    named: Box<[Option<Named<G>>]>,
     /// Made when a list first asks after a write.
     contents: Option<Arc<Contents<G>>>,
 }
@@ -163,8 +183,9 @@ impl<G: Gpu> Held<G> {
 pub(crate) struct Contents<G: Gpu> {
     stamp: Arc<Stamp>,
     changes: u64,
-    /// The pool's memory and the buffers', each once. Only kept alive.
-    _memory: Vec<Arc<Slice<G>>>,
+    /// The pool's memory and what the descriptors name, each once. Only kept alive.
+    _alive: Vec<Alive>,
+    _memory: Arc<Slice<G>>,
 }
 
 impl<G: Gpu> Contents<G> {
@@ -198,23 +219,82 @@ impl<G: Gpu> Set<G> {
 
     /// What a list keeps of it, with `held` its own.
     pub(crate) fn contents(&self, held: &mut Held<G>) -> Arc<Contents<G>> {
-        let Held { buffers, contents, .. } = held;
+        let Held { named, contents, .. } = held;
         let contents = contents.get_or_insert_with(|| {
             let mut seen = HashSet::new();
-            let memory = std::iter::once(&self.memory).chain(buffers.iter().flatten());
-            let memory = memory.filter(|slice| seen.insert(Arc::as_ptr(slice))).cloned().collect();
+            let mut alive = Vec::new();
+            let mut keep = |thing: Alive| {
+                if seen.insert(Arc::as_ptr(&thing) as *const u8 as usize) {
+                    alive.push(thing);
+                }
+            };
+            for named in named.iter().flatten() {
+                match named {
+                    Named::Buffer(slice) => keep(slice.clone()),
+                    Named::Image(image) => keep(image.clone()),
+                    Named::Sampler(sampler) => keep(sampler.clone()),
+                    Named::Both(image, sampler) => {
+                        keep(image.clone());
+                        keep(sampler.clone());
+                    }
+                }
+            }
             let changes = self.stamp.changes.load(Ordering::Relaxed);
-            Arc::new(Contents { stamp: self.stamp.clone(), changes, _memory: memory })
+            Arc::new(Contents { stamp: self.stamp.clone(), changes, _alive: alive, _memory: self.memory.clone() })
         });
         contents.clone()
     }
+
+    /// Whether the set has descriptors of images or samplers.
+    pub(crate) fn shows_pictures(layout: &SetLayout) -> bool {
+        layout.bindings().iter().any(|binding| binding.count > 0 && !binding.kind.is_buffer())
+    }
+
+    /// Points every descriptor of an image or a sampler of a new set at `nothing`.
+    pub(crate) fn name_nothing(&self, gpu: &G, nothing: &Nothing<G>) -> Result<()> {
+        let mut held = self.held();
+        let (texture, sampler) = (gpu.texture_id(&nothing.image.texture), gpu.sampler_id(&nothing.sampler));
+        let mut index = 0;
+        for binding in self.layout.bindings() {
+            use DescriptorKind::{CombinedImageSampler, SampledImage, Sampler, StorageImage};
+            let kind = binding.kind;
+            if !matches!(kind, SampledImage | StorageImage | Sampler | CombinedImageSampler) {
+                index += u64::from(binding.count);
+                continue;
+            }
+            for _ in 0..binding.count {
+                let image = || nothing.image.clone();
+                let (bytes, named) = match kind {
+                    Sampler => (descriptor(0, sampler), Named::Sampler(nothing.sampler.clone())),
+                    CombinedImageSampler => {
+                        (descriptor(texture, sampler), Named::Both(image(), nothing.sampler.clone()))
+                    }
+                    _ => (descriptor(texture, 0), Named::Image(image())),
+                };
+                self.memory.write(self.offset + index * u64::from(DESCRIPTOR_SIZE), &bytes)?;
+                if let Some(place) = held.named.get_mut(index as usize) {
+                    *place = Some(named);
+                }
+                index += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The bytes of a descriptor: two words, as [`notvm_msl::layout`] says.
+fn descriptor(first: u64, second: u64) -> [u8; DESCRIPTOR_SIZE as usize] {
+    let mut bytes = [0; DESCRIPTOR_SIZE as usize];
+    bytes[..8].copy_from_slice(&first.to_le_bytes());
+    bytes[8..].copy_from_slice(&second.to_le_bytes());
+    bytes
 }
 
 struct Checked<'a, G: Gpu> {
     set: &'a Set<G>,
     at: u32,
     bytes: [u8; DESCRIPTOR_SIZE as usize],
-    buffer: Arc<Slice<G>>,
+    named: Named<G>,
     /// The index of a dynamic descriptor and its new slack.
     dynamic: Option<(u32, u64)>,
 }
@@ -230,11 +310,11 @@ pub(crate) fn write<G: Gpu>(objects: &Objects<G>, writes: &[Write<'_, G>], compl
     if checked.iter().any(|write| write.set.stamp.in_use(completed)) {
         return Err(Error::Invalid("write of a set in use"));
     }
-    for Checked { set, at, bytes, buffer, dynamic } in checked {
+    for Checked { set, at, bytes, named, dynamic } in checked {
         let mut held = set.held();
         set.memory.write(set.offset + u64::from(at), &bytes)?;
-        if let Some(place) = held.buffers.get_mut((at / DESCRIPTOR_SIZE) as usize) {
-            *place = Some(buffer);
+        if let Some(place) = held.named.get_mut((at / DESCRIPTOR_SIZE) as usize) {
+            *place = Some(named);
         }
         if let Some((index, slack)) = dynamic {
             if let Some(place) = held.slack.get_mut(index as usize) {
@@ -256,7 +336,8 @@ fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Ve
     let align = match kind {
         DescriptorKind::UniformBuffer | DescriptorKind::UniformBufferDynamic => caps::UNIFORM_ALIGN,
         DescriptorKind::StorageBuffer | DescriptorKind::StorageBufferDynamic => caps::STORAGE_ALIGN,
-        _ => return Err(Error::Unsupported("images and samplers in descriptors")),
+        DescriptorKind::StorageImage => return Err(Error::Unsupported("storage images in descriptors")),
+        DescriptorKind::SampledImage | DescriptorKind::Sampler | DescriptorKind::CombinedImageSampler => 1,
     };
     if write.values.is_empty() {
         return Err(Error::Invalid("descriptor write of nothing"));
@@ -283,26 +364,54 @@ fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Ve
         if binding.kind != kind {
             return Err(Error::Invalid("descriptor write across kinds"));
         }
-        let Value::Buffer { buffer, range } = *value else {
-            return Err(Error::Invalid("image for a buffer descriptor"));
-        };
-        let buffer = objects.buffers.get(buffer)?;
-        if !range.offset.is_multiple_of(align) {
-            return Err(Error::Invalid("descriptor offset"));
-        }
-        let (address, size) = buffer.address(range)?;
-        let (memory, _) = buffer.memory.as_ref().ok_or(Error::Invalid("buffer without memory"))?;
-        if size == 0 {
-            return Err(Error::Invalid("descriptor of no bytes"));
-        }
-        let mut bytes = [0; DESCRIPTOR_SIZE as usize];
-        bytes[..8].copy_from_slice(&address.to_le_bytes());
-        bytes[8..].copy_from_slice(&size.to_le_bytes());
         let place = (before + element) * DESCRIPTOR_SIZE;
-        let slack = buffer.size - range.offset - size;
-        let dynamic = binding.kind.is_dynamic().then_some((dynamic_before + element, slack));
-        out.push(Checked { set, at: place, bytes, buffer: memory.clone(), dynamic });
+        let (bytes, named, dynamic) = match (binding.kind, *value) {
+            (kind, Value::Buffer { buffer, range }) if kind.is_buffer() => {
+                let buffer = objects.buffers.get(buffer)?;
+                if !range.offset.is_multiple_of(align) {
+                    return Err(Error::Invalid("descriptor offset"));
+                }
+                let (address, size) = buffer.address(range)?;
+                let (memory, _) = buffer.memory.as_ref().ok_or(Error::Invalid("buffer without memory"))?;
+                if size == 0 {
+                    return Err(Error::Invalid("descriptor of no bytes"));
+                }
+                let slack = buffer.size - range.offset - size;
+                let dynamic = kind.is_dynamic().then_some((dynamic_before + element, slack));
+                (descriptor(address, size), Named::Buffer(memory.clone()), dynamic)
+            }
+            (DescriptorKind::SampledImage, Value::Image { view }) => {
+                let (id, image) = picture(objects, view)?;
+                (descriptor(id, 0), Named::Image(image), None)
+            }
+            (DescriptorKind::Sampler, Value::Sampler { sampler }) => {
+                let sampler = objects.samplers.get(sampler)?.metal.clone();
+                let id = gpu(objects)?.sampler_id(&sampler);
+                (descriptor(0, id), Named::Sampler(sampler), None)
+            }
+            (DescriptorKind::CombinedImageSampler, Value::ImageAndSampler { view, sampler }) => {
+                let (id, image) = picture(objects, view)?;
+                let sampler = objects.samplers.get(sampler)?.metal.clone();
+                let second = gpu(objects)?.sampler_id(&sampler);
+                (descriptor(id, second), Named::Both(image, sampler), None)
+            }
+            _ => return Err(Error::Invalid("value of another kind than its descriptor")),
+        };
+        out.push(Checked { set, at: place, bytes, named, dynamic });
         element += 1;
     }
     Ok(())
+}
+
+fn gpu<G: Gpu>(objects: &Objects<G>) -> Result<&G> {
+    objects.gpu.as_deref().ok_or(Error::Invalid("objects of no device"))
+}
+
+/// The number and the texture of a view that shaders read.
+fn picture<G: Gpu>(objects: &Objects<G>, view: crate::Id<View<G>>) -> Result<(u64, Arc<Placed<G>>)> {
+    let image = &objects.views.get(view)?.image;
+    if !image.desc.sampled {
+        return Err(Error::Invalid("descriptor of an image that is not sampled"));
+    }
+    Ok((gpu(objects)?.texture_id(&image.texture), image.clone()))
 }

@@ -98,7 +98,6 @@ pub(crate) enum Op {
         image: u32,
         part: Part,
     },
-    #[expect(dead_code, reason = "the seam of copies between images, which are refused until then")]
     CopyImage {
         from: u32,
         from_part: Part,

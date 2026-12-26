@@ -286,7 +286,7 @@ fn descriptor_writes_are_checked_before_any_is_made() {
     assert!(write(0, 0, &[value(8, 16)]).is_err());
     assert_eq!(write(0, 0, &[value(65536, 16)]), Err(Error::Range));
     assert!(write(0, 0, &[value(65536, 0)]).is_err());
-    assert_eq!(write(9, 0, &[value(0, 16)]), Err(Error::Unsupported("images and samplers in descriptors")));
+    assert_eq!(write(9, 0, &[value(0, 16)]), Err(Error::Invalid("value of another kind than its descriptor")));
     let image = Value::Image { view: scene.view };
     assert!(write(0, 0, &[image]).is_err());
     let nothing = Value::Buffer { buffer: Id::<Buffer<Fake>>::from_bits(1), range: Range::from(0) };
@@ -380,4 +380,159 @@ fn a_full_table_of_sets_takes_no_room_from_a_pool() {
     assert_eq!(device.allocate_sets(small, &[layout]), Err(Error::OutOfMemory));
     device.free_sets(large, &sets[..1]).unwrap();
     assert_eq!(device.allocate_sets(small, &[layout]).map(|sets| sets.len()), Ok(1));
+}
+
+#[test]
+fn images_views_and_samplers_outside_their_limits_are_refused() {
+    let device = Device::new(Fake::new()).unwrap();
+    let plain = ImageDesc { sampled: true, ..ImageDesc::new(Format::R8G8B8A8Unorm, 16, 8) };
+    for desc in [
+        ImageDesc { width: 0, ..plain },
+        ImageDesc { height: caps::MAX_IMAGE_SIDE + 1, ..plain },
+        ImageDesc { format: Format::R32Uint, ..plain },
+        ImageDesc { levels: 0, ..plain },
+        ImageDesc { levels: 6, ..plain },
+        ImageDesc { layers: 0, ..plain },
+        ImageDesc { layers: caps::MAX_IMAGE_LAYERS + 1, ..plain },
+        ImageDesc { width: 16384, height: 16384, layers: 2048, ..plain },
+        ImageDesc { linear: true, levels: 2, ..plain },
+        ImageDesc { linear: true, layers: 2, ..plain },
+        ImageDesc { format: Format::D16Unorm, ..plain },
+        ImageDesc { format: Format::D32Sfloat, sampled: false, linear: true, ..plain },
+    ] {
+        assert!(device.create_image(&desc).is_err(), "{desc:?}");
+    }
+    let bound = |desc: ImageDesc| {
+        let image = device.create_image(&desc).unwrap();
+        let memory = device.allocate(device.image_requirements(image).unwrap().size).unwrap();
+        device.bind_image(image, memory, 0).unwrap();
+        image
+    };
+    let image = bound(ImageDesc { levels: 5, layers: 6, ..plain });
+    assert!(device.linear_rows(image).is_err());
+    let whole = ViewDesc { shape: Shape::FlatArray, ..ViewDesc::whole(plain.format) };
+    device.create_view(image, &whole).unwrap();
+    for view in [
+        ViewDesc { first_level: 5, ..whole },
+        ViewDesc { first_level: u32::MAX, ..whole },
+        ViewDesc { levels: Some(0), ..whole },
+        ViewDesc { levels: Some(6), ..whole },
+        ViewDesc { first_layer: 6, ..whole },
+        ViewDesc { first_layer: 1, layers: Some(u32::MAX), ..whole },
+        ViewDesc { shape: Shape::Flat, ..whole },
+        // A cube's faces are square.
+        ViewDesc { shape: Shape::Cube, ..whole },
+        ViewDesc { format: Format::R8G8Unorm, ..whole },
+        ViewDesc { format: Format::D32Sfloat, ..whole },
+        ViewDesc { format: Format::R32Sfloat, ..whole },
+        ViewDesc { format: Format::R32Uint, ..whole },
+    ] {
+        assert!(device.create_view(image, &view).is_err(), "{view:?}");
+    }
+    device.create_view(image, &ViewDesc { format: Format::R8G8B8A8Srgb, ..whole }).unwrap();
+    let mutable = bound(ImageDesc { mutable: true, ..plain });
+    device.create_view(mutable, &ViewDesc { format: Format::R32Sfloat, ..whole }).unwrap();
+
+    let sampler = SamplerDesc {
+        min: Filter::Linear,
+        mag: Filter::Linear,
+        mip: None,
+        address: [Address::Repeat; 3],
+        border: Border::OpaqueBlack,
+        min_lod: 0.0,
+        max_lod: 1000.0,
+        anisotropy: 1,
+        compare: None,
+        normalized: true,
+    };
+    device.create_sampler(&sampler).unwrap();
+    for desc in [
+        SamplerDesc { min_lod: f32::NAN, ..sampler },
+        SamplerDesc { max_lod: f32::INFINITY, ..sampler },
+        SamplerDesc { min_lod: 2.0, max_lod: 1.0, ..sampler },
+        SamplerDesc { anisotropy: 0, ..sampler },
+        SamplerDesc { anisotropy: 17, ..sampler },
+        SamplerDesc { normalized: false, ..sampler },
+    ] {
+        assert!(device.create_sampler(&desc).is_err(), "{desc:?}");
+    }
+}
+
+#[test]
+fn copies_clears_and_attachments_stay_inside_their_images() {
+    let device = Device::new(Fake::new()).unwrap();
+    let bound = |desc: ImageDesc| {
+        let image = device.create_image(&desc).unwrap();
+        let memory = device.allocate(device.image_requirements(image).unwrap().size).unwrap();
+        device.bind_image(image, memory, 0).unwrap();
+        image
+    };
+    let color = ImageDesc { target: true, levels: 3, layers: 2, ..ImageDesc::new(Format::R8G8B8A8Unorm, 16, 16) };
+    let image = bound(color);
+    let other = bound(ImageDesc::new(Format::R32Sfloat, 16, 16));
+    let narrow = bound(ImageDesc::new(Format::R8Unorm, 16, 16));
+    let deep = bound(ImageDesc { format: Format::D32Sfloat, levels: 1, layers: 1, ..color });
+    let record = |command| {
+        let mut buffer = CommandBuffer::default();
+        device.begin(&mut buffer, false).unwrap();
+        device.push(&mut buffer, command);
+        device.end(&mut buffer)
+    };
+    let part = |level, layer, x, side| Part { level, layer, area: Rect { x, y: 0, width: side, height: side } };
+    let copy = |from, from_part, to, to_part| record(Cmd::CopyImage { from, from_part, to, to_part });
+    assert_eq!(copy(image, part(0, 0, 0, 4), image, part(0, 1, 0, 4)), Ok(()));
+    assert_eq!(copy(image, part(0, 0, 0, 4), image, part(0, 0, 4, 4)), Ok(()));
+    assert!(copy(image, part(0, 0, 0, 4), image, part(0, 0, 3, 4)).is_err(), "onto itself");
+    assert!(copy(image, part(3, 0, 0, 1), image, part(0, 0, 8, 1)).is_err(), "no such level");
+    assert!(copy(image, part(0, 2, 0, 1), image, part(0, 0, 8, 1)).is_err(), "no such layer");
+    assert!(copy(image, part(2, 0, 0, 5), image, part(0, 0, 8, 5)).is_err(), "past the level");
+    assert!(copy(image, part(0, 0, u32::MAX, 4), image, part(0, 0, 8, 4)).is_err());
+    assert!(copy(image, part(0, 0, 0, 4), image, part(0, 0, 8, 5)).is_err(), "two sizes");
+    assert!(copy(image, part(0, 0, 0, 4), other, part(0, 0, 0, 4)).is_err(), "neither is mutable");
+    assert!(copy(image, part(0, 0, 0, 4), narrow, part(0, 0, 0, 4)).is_err());
+    assert!(copy(image, part(0, 0, 0, 4), deep, part(0, 0, 0, 4)).is_err());
+    assert_eq!(record(Cmd::ClearImage { image, color: [0.0; 4] }), Ok(()));
+    assert!(record(Cmd::ClearImage { image: deep, color: [0.0; 4] }).is_err());
+
+    let (buffer, memory) = (device.create_buffer(&BufferDesc { size: 1 << 20 }).unwrap(), device.allocate(1 << 20));
+    device.bind_buffer(buffer, memory.unwrap(), 0).unwrap();
+    for row_length in [3, caps::MAX_ROW_LENGTH + 1, u32::MAX] {
+        let copy = Rows { offset: 0, row_length };
+        assert!(record(Cmd::CopyImageToBuffer { image, part: part(0, 0, 0, 4), buffer, copy }).is_err());
+    }
+
+    // Attachments.
+    let one = |image, first_level, swizzle| {
+        let desc = ViewDesc { first_level, levels: Some(1), layers: Some(1), swizzle, ..ViewDesc::whole(color.format) };
+        device.create_view(image, &desc).unwrap()
+    };
+    let (view, second) = (one(image, 0, Swizzle::IDENTITY), one(image, 1, Swizzle::IDENTITY));
+    let turned = one(image, 0, [Swizzle::One; 4]);
+    let all = device.create_view(image, &ViewDesc { shape: Shape::FlatArray, ..ViewDesc::whole(color.format) });
+    let depth = device.create_view(deep, &ViewDesc::whole(Format::D32Sfloat)).unwrap();
+    let begin = |views: &[_], deep: Option<(_, f32)>, side| {
+        let attach = |&view| Attachment { view, load: Load::Load, store: true };
+        let colors: Vec<_> = views.iter().map(attach).collect();
+        let depth = deep.map(|(view, value)| DepthAttachment { view, load: DepthLoad::Clear(value), store: true });
+        let area = Rect { x: 0, y: 0, width: side, height: side };
+        let mut buffer = CommandBuffer::default();
+        device.begin(&mut buffer, false).unwrap();
+        device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth });
+        device.push(&mut buffer, Cmd::EndRendering);
+        device.end(&mut buffer)
+    };
+    assert_eq!(begin(&[view], Some((depth, 1.0)), 16), Ok(()));
+    assert_eq!(begin(&[], Some((depth, 0.0)), 16), Ok(()));
+    // Two levels of one image are two places.
+    assert_eq!(begin(&[view, second], None, 8), Ok(()));
+    assert!(begin(&[], None, 16).is_err());
+    assert!(begin(&[view, view], None, 16).is_err(), "twice");
+    assert!(begin(&[turned], None, 16).is_err(), "swizzled");
+    assert!(begin(&[all.unwrap()], None, 16).is_err(), "many levels");
+    assert!(begin(&[second], None, 16).is_err(), "larger than its level");
+    assert!(begin(&[depth], None, 16).is_err(), "depth as colour");
+    assert!(begin(&[], Some((view, 1.0)), 16).is_err(), "colour as depth");
+    for value in [f32::NAN, 1.5, -0.5] {
+        assert!(begin(&[], Some((depth, value)), 16).is_err(), "{value}");
+    }
 }

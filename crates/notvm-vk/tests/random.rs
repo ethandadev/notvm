@@ -1,8 +1,11 @@
 //! Ten thousand command buffers of random commands, with ids and offsets that are mostly right and
 //! sometimes not, while objects come and go. Nothing panics, and every address the GPU is given
-//! lies in memory that still is.
+//! lies in memory that still is. The second test does the same with images, views, samplers,
+//! depth and copies between images: every texture and sampler named still is.
 
 mod common;
+#[path = "random/pictures.rs"]
+mod pictures;
 
 use common::spy::Spy;
 use common::{Scene, HEIGHT, WIDTH};

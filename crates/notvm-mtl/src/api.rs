@@ -87,6 +87,18 @@ impl PixelFormat {
     pub fn is_depth(self) -> bool {
         matches!(self, Self::Depth16Unorm | Self::Depth32Float)
     }
+
+    /// Whether the two differ in nothing but how the numbers are read: sRGB or not.
+    pub fn differs_in_srgb_only(self, other: Self) -> bool {
+        use PixelFormat::{BGRA8Unorm, BGRA8UnormSrgb, RGBA8Unorm, RGBA8UnormSrgb};
+        matches!(
+            (self, other),
+            (RGBA8Unorm, RGBA8UnormSrgb)
+                | (RGBA8UnormSrgb, RGBA8Unorm)
+                | (BGRA8Unorm, BGRA8UnormSrgb)
+                | (BGRA8UnormSrgb, BGRA8Unorm)
+        )
+    }
 }
 
 /// The formats of vertex attributes, by Metal's names.
@@ -118,12 +130,28 @@ pub struct TextureDesc {
     /// so that others can read them there. It has one level and one layer. `None` leaves the order
     /// of the pixels to Metal.
     pub bytes_per_row: Option<u32>,
+    /// Whether a view or a copy may read it as another format of the same pixel size. Metal
+    /// then does without some of its compression. sRGB and not are read as each other without it.
+    pub views: bool,
 }
 
 impl TextureDesc {
     /// One level, one layer, in Metal's own order, for copies only.
     pub fn new(format: PixelFormat, width: u32, height: u32) -> Self {
-        Self { format, width, height, target: false, sampled: false, levels: 1, layers: 1, bytes_per_row: None }
+        let (levels, layers, bytes_per_row) = (1, 1, None);
+        Self { format, width, height, target: false, sampled: false, levels, layers, bytes_per_row, views: false }
+    }
+
+    /// The most levels a texture of this size can have: down to one of one pixel.
+    pub fn most_levels(width: u32, height: u32) -> u32 {
+        32 - width.max(height).leading_zeros()
+    }
+
+    /// Whether its pixels may be read as `format`: its own, or one of the same size that
+    /// [`views`](Self::views) or sRGB allow. Depth is only ever itself.
+    pub fn may_be_read_as(&self, format: PixelFormat) -> bool {
+        let colour = !self.format.is_depth() && !format.is_depth() && self.format.size() == format.size();
+        format == self.format || colour && (self.views || self.format.differs_in_srgb_only(format))
     }
 }
 
