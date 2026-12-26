@@ -303,6 +303,8 @@ impl Battery {
         let state = Arc::new(Mutex::new(Host {
             power,
             cooling: Cooling::default(),
+            // Read only here: a battery ages over weeks, and a guest keeps the full capacity it read when it started,
+            // so one that changed under it could leave more in the battery than a full one holds.
             wear: host_wear(),
             load: 0.0,
             tell: None,
@@ -326,12 +328,6 @@ impl Battery {
                 if turn % 5 == 0 {
                     if let Some(p) = host_power() {
                         shared.lock().unwrap().power = p;
-                    }
-                }
-                // A battery ages over weeks: once in ten minutes is often.
-                if turn % 300 == 0 {
-                    if let Some(w) = host_wear() {
-                        shared.lock().unwrap().wear = Some(w);
                     }
                 }
             }
