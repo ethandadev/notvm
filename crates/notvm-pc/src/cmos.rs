@@ -181,7 +181,7 @@ impl Time {
 }
 
 fn bcd(value: i64) -> u8 {
-    (value / 10 << 4 | value % 10) as u8
+    (((value / 10) << 4) | (value % 10)) as u8
 }
 
 fn binary(value: u8) -> i64 {
