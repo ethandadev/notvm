@@ -341,7 +341,8 @@ impl<D: Driver, R: Resources> Context<D, R> {
         let (buffer, device) = self.recording(c.command_buffer)?;
         let layout = self.handle_of(c.layout, Kind::PipelineLayout, device)?;
         let end = c.offset.checked_add(c.size).ok_or(Error::Limit("push"))?;
-        if c.size == 0 || end > MAX_PUSH || !(c.offset | c.size).is_multiple_of(4) || c.values.len() != c.size as usize {
+        if c.size == 0 || end > MAX_PUSH || !(c.offset | c.size).is_multiple_of(4) || c.values.len() != c.size as usize
+        {
             return Err(Error::Invalid("push constant range"));
         }
         let push = Cmd::PushConstants { layout, stages: c.stage_flags, offset: c.offset, data: c.values };
