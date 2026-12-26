@@ -1,0 +1,122 @@
+//! The bench's frame (`tools/vkbench`), made through the core on any GPU.
+
+use notvm_mtl::Gpu;
+use notvm_vk::descriptor::Set;
+use notvm_vk::objects::{Buffer, Image, PipelineLayout, View};
+use notvm_vk::pipeline::Pipeline;
+use notvm_vk::*;
+
+pub const WIDTH: u32 = 1280;
+pub const HEIGHT: u32 = 720;
+
+/// The words of one of `tools/vkbench/shaders`.
+pub fn words(bytes: &[u8]) -> Vec<u32> {
+    bytes.chunks_exact(4).map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]])).collect()
+}
+
+pub struct Scene<G: Gpu> {
+    pub device: Device<G>,
+    pub image: Id<Image<G>>,
+    pub view: Id<View<G>>,
+    pub layout: Id<PipelineLayout<G>>,
+    /// The second halves the colour and leaves alpha alone.
+    pub pipelines: [Id<Pipeline<G>>; 2],
+    /// 64 triangles of three four-part vectors.
+    pub vertices: Id<Buffer<G>>,
+    pub set: Id<Set<G>>,
+    /// Where a picture of the image fits, and where the processor sees it.
+    pub picture: Id<Buffer<G>>,
+    pub picture_memory: Id<objects::Allocation<G>>,
+}
+
+fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
+    values.into_iter().flat_map(f32::to_le_bytes).collect()
+}
+
+/// `fill` puts bytes at the start of an allocation; a real front end does it through a pointer.
+pub fn scene<G: Gpu>(gpu: G, fill: impl Fn(usize, &[u8])) -> Result<Scene<G>> {
+    let device = Device::new(gpu)?;
+    let buffer = |size: u64| -> Result<_> {
+        let buffer = device.create_buffer(&BufferDesc { size })?;
+        let memory = device.allocate(device.buffer_requirements(buffer)?.size)?;
+        device.bind_buffer(buffer, memory, 0)?;
+        Ok((buffer, memory))
+    };
+    let desc = ImageDesc { format: Format::B8G8R8A8Unorm, width: WIDTH, height: HEIGHT, target: true, sampled: false };
+    let image = device.create_image(&desc)?;
+    let memory = device.allocate(device.image_requirements(image)?.size)?;
+    device.bind_image(image, memory, 0)?;
+    let view = device.create_view(image, desc.format)?;
+
+    let binding = Binding { number: 0, kind: DescriptorKind::UniformBufferDynamic, count: 1 };
+    let set_layout = device.create_set_layout(vec![binding])?;
+    let layout = device.create_pipeline_layout(&[set_layout], 64)?;
+    let vertex = device.create_shader(&words(include_bytes!("../../../../tools/vkbench/shaders/bench.vert.spv")))?;
+    let full = device.create_shader(&words(include_bytes!("../../../../tools/vkbench/shaders/bench.frag.spv")))?;
+    let half = device.create_shader(&words(include_bytes!("../../../../tools/vkbench/shaders/half.frag.spv")))?;
+    let stage = |shader| StageDesc { shader, entry: "main".into(), specialization: Vec::new() };
+    let pipeline = |fragment, write_mask| {
+        device.create_pipeline(&PipelineDesc {
+            layout,
+            vertex: stage(vertex),
+            fragment: Some(stage(fragment)),
+            bindings: vec![VertexBinding { binding: 0, stride: 16, per_instance: false }],
+            attributes: vec![VertexAttribute {
+                location: 0,
+                binding: 0,
+                format: Format::R32G32B32A32Sfloat,
+                offset: 0,
+            }],
+            topology: Topology::Triangles,
+            cull: Cull::None,
+            front_counter_clockwise: true,
+            colors: vec![ColorTarget { format: desc.format, write_mask }],
+            viewport: Some(Viewport { width: WIDTH as f32, height: HEIGHT as f32, far: 1.0, ..Viewport::default() }),
+            scissor: Some(Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT }),
+        })
+    };
+    let pipelines = [pipeline(full, 15)?, pipeline(half, 7)?];
+
+    let (vertices, memory) = buffer(65536)?;
+    let triangle = [-0.1, -0.1, 0.0, 1.0, 0.1, -0.1, 0.0, 1.0, 0.0, 0.1, 0.0, 1.0];
+    fill(device.map(memory)?.0, &floats([triangle; 64].concat()));
+    let (uniforms, memory) = buffer(131072)?;
+    fill(device.map(memory)?.0, &floats([0.5; 1024]));
+    let pool = device.create_pool(&PoolDesc { max_sets: 1, descriptors: 1 })?;
+    let set = device.allocate_sets(pool, &[set_layout])?[0];
+    let values = [Value::Buffer { buffer: uniforms, range: Range::new(0, 16) }];
+    device.write_sets(&[Write { set, binding: 0, element: 0, values: &values }])?;
+    let (picture, picture_memory) = buffer(u64::from(WIDTH * HEIGHT * 4))?;
+    Ok(Scene { device, image, view, layout, pipelines, vertices, set, picture, picture_memory })
+}
+
+impl<G: Gpu> Scene<G> {
+    /// The bench's heavy frame: at every draw another vertex buffer offset, dynamic offset and
+    /// matrix, and every ten draws another pipeline. Then a copy of the picture.
+    pub fn record(&self, draws: u32) -> Result<CommandBuffer<G>> {
+        let mut buffer = CommandBuffer::default();
+        self.device.begin(&mut buffer, false)?;
+        let mut push = |command: Cmd<'_, G>| self.device.push(&mut buffer, command);
+        let area = Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT };
+        let colors = [Attachment { view: self.view, load: Load::Clear([0.0; 4]), store: true }];
+        push(Cmd::BeginRendering { area, colors: &colors });
+        for i in 0..draws {
+            if i % 10 == 0 {
+                push(Cmd::BindPipeline(self.pipelines[((i / 10) & 1) as usize]));
+            }
+            push(Cmd::BindVertex { first: 0, buffers: &[(Some(self.vertices), u64::from(i & 15) * 48)] });
+            let dynamic_offsets = &[(i & 255) * 16];
+            push(Cmd::BindSets { layout: self.layout, first: 0, sets: &[self.set], dynamic_offsets });
+            let x = i as f32 * 1e-4;
+            let matrix = [0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 0.0, 0.0, 1.0];
+            push(Cmd::Push { layout: self.layout, offset: 0, data: &floats(matrix) });
+            push(Cmd::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 });
+        }
+        push(Cmd::EndRendering);
+        push(Cmd::Barrier);
+        let copy = Rows { offset: 0, row_length: 0 };
+        push(Cmd::CopyImageToBuffer { image: self.image, area, buffer: self.picture, copy });
+        self.device.end(&mut buffer)?;
+        Ok(buffer)
+    }
+}
