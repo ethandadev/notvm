@@ -87,6 +87,14 @@ impl Flush {
     }
 }
 
+/// Room in an `.ndisk` for whole clusters that are about to be written. The table does not point at it yet: the disk
+/// reads as before, and a crash leaves it free, until [`Image::settle`] says that the data is there.
+pub struct Room {
+    first: usize,
+    /// Where in the file each cluster goes.
+    places: Vec<u64>,
+}
+
 /// What an image says about itself.
 pub struct Info {
     pub size: u64,
@@ -121,7 +129,7 @@ pub(crate) fn places_len(places: &Places) -> usize {
 }
 
 /// `len` bytes of `places`, from byte `from` on.
-fn cut(places: &Places, mut from: usize, mut len: usize) -> Vec<libc::iovec> {
+pub(crate) fn cut(places: &Places, mut from: usize, mut len: usize) -> Vec<libc::iovec> {
     let mut out = Vec::with_capacity(places.len());
     for place in places {
         if from >= place.iov_len {
@@ -134,6 +142,23 @@ fn cut(places: &Places, mut from: usize, mut len: usize) -> Vec<libc::iovec> {
         }
         out.push(libc::iovec { iov_base: place.iov_base.wrapping_byte_add(from), iov_len: n });
         (from, len) = (0, len - n);
+    }
+    out
+}
+
+/// A copy of what is in `places`.
+///
+/// # Safety
+/// Every place is memory of this process that stays mapped.
+pub(crate) unsafe fn gather(places: &Places) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(places_len(places));
+    for place in places {
+        let at = out.len();
+        // SAFETY: the caller's promise, and there is room for all of them.
+        unsafe {
+            std::ptr::copy_nonoverlapping(place.iov_base.cast::<u8>(), out.as_mut_ptr().add(at), place.iov_len);
+            out.set_len(at + place.iov_len);
+        }
     }
     out
 }
@@ -853,6 +878,55 @@ impl Image {
         }
     }
 
+    /// Set room aside for `len` bytes at `off`, which are whole clusters, for [`Image::fill`] to write while others use
+    /// the disk. `None` for what is not an `.ndisk`, or not whole clusters.
+    pub fn set_aside(&mut self, off: u64, len: usize) -> Option<Room> {
+        match self {
+            Image::Cow(cow) => cow.set_aside(off, len),
+            _ => None,
+        }
+    }
+
+    /// Write `places` where room was set aside for them.
+    ///
+    /// # Safety
+    /// Every place is memory of this process that stays mapped.
+    pub(crate) unsafe fn fill(&self, room: &Room, places: &Places) -> io::Result<()> {
+        match self {
+            // SAFETY: the caller's promise, passed on.
+            Image::Cow(cow) => unsafe { cow.fill(room, places) },
+            _ => Err(ErrorKind::Unsupported.into()),
+        }
+    }
+
+    /// The room set aside is what the disk now holds there, if it was `written`; else it is free again.
+    pub fn settle(&mut self, room: Room, written: bool) {
+        if let Image::Cow(cow) = self {
+            cow.settle(room, written);
+        }
+    }
+
+    /// The whole clusters inside `[off, off+len)`, if new room for them is what a write of `places` there needs: not
+    /// if they have room already, or if any of the data begins with zeros, which may be there without being written.
+    ///
+    /// # Safety
+    /// Every place is memory of this process that stays mapped.
+    pub(crate) unsafe fn new_clusters(&self, places: &Places, off: u64) -> Option<(u64, usize)> {
+        let Image::Cow(cow) = self else { return None };
+        let len = places_len(places);
+        cow.check(off, len).ok()?;
+        let start = off.next_multiple_of(CLUSTER);
+        let end = (off + len as u64) / CLUSTER * CLUSTER;
+        let n = end.checked_sub(start).filter(|&n| n > 0)? as usize;
+        let mut whole = pieces(start, n);
+        let new = whole.all(|(cluster, _, from, n)| {
+            // SAFETY: the caller's promise, passed on.
+            matches!(cow.table[cluster], ABSENT | ZEROS)
+                && !unsafe { needs_a_look(&cut(places, (start - off) as usize + from, n), 0) }
+        });
+        new.then_some((start, n))
+    }
+
     /// The guest no longer needs `len` bytes at `off`: free what can be freed. It does not rely on what they read as.
     pub fn discard(&mut self, off: u64, len: u64) {
         match self {
@@ -1043,14 +1117,56 @@ impl Cow {
                 self.read_under(&mut whole, cluster as u64 * CLUSTER)?;
             }
             whole[within as usize..within as usize + n].copy_from_slice(data);
-            let at = self.free.pop().unwrap_or_else(|| {
-                self.end += CLUSTER;
-                self.end - CLUSTER
-            });
+            let at = self.place();
             self.file.write_all_at(&whole, at)?;
             self.set(cluster, at);
         }
         Ok(())
+    }
+
+    /// Room in the file for one more cluster.
+    fn place(&mut self) -> u64 {
+        self.free.pop().unwrap_or_else(|| {
+            self.end += CLUSTER;
+            self.end - CLUSTER
+        })
+    }
+
+    fn set_aside(&mut self, off: u64, len: usize) -> Option<Room> {
+        let whole = off.is_multiple_of(CLUSTER) && (len as u64).is_multiple_of(CLUSTER);
+        if !whole || self.check(off, len).is_err() {
+            return None;
+        }
+        let places = (0..len as u64 / CLUSTER).map(|_| self.place()).collect();
+        Some(Room { first: (off / CLUSTER) as usize, places })
+    }
+
+    /// # Safety
+    /// As [`Image::fill`].
+    unsafe fn fill(&self, room: &Room, places: &Places) -> io::Result<()> {
+        let mut done = 0;
+        for run in room.places.chunk_by(|a, b| a + CLUSTER == *b) {
+            let n = run.len() * CLUSTER as usize;
+            // SAFETY: the caller's promise; `cut` stays inside the places.
+            unsafe { write_places(&self.file, &cut(places, done, n), run[0])? };
+            done += n;
+        }
+        Ok(())
+    }
+
+    fn settle(&mut self, room: Room, written: bool) {
+        if !written {
+            self.free.extend(room.places);
+            return;
+        }
+        for (cluster, at) in (room.first..).zip(room.places) {
+            // Another write may have given it room meanwhile. The two were under way together: this one is the later.
+            let before = self.table[cluster];
+            if before != ABSENT && before != ZEROS {
+                self.freed.push(before);
+            }
+            self.set(cluster, at);
+        }
     }
 
     /// Whether `len` bytes at `off`, within a cluster that has nothing of its own, read as zeros already.
@@ -1892,6 +2008,40 @@ mod tests {
         std::fs::copy(&path, dir.join("later.ndisk")).unwrap();
         assert_eq!(after(&dir.join("later.ndisk")), [0, 0, 3]);
         assert_eq!(bytes(&open(&dir.join("later.ndisk")).unwrap(), 3 * CLUSTER, 1), [4]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn room_set_aside_is_part_of_the_disk_only_once_it_is_settled() {
+        let dir = directory("room");
+        let path = dir.join("d.ndisk");
+        create(&path, 1 << 20, None).unwrap();
+        let mut disk = open(&path).unwrap();
+        let mut data = vec![7u8; 2 * CLUSTER as usize];
+        let len = data.len();
+        let places = [libc::iovec { iov_base: data.as_mut_ptr().cast(), iov_len: len }];
+        assert!(disk.set_aside(4096, len).is_none(), "not whole clusters");
+        assert!(disk.set_aside(15 * CLUSTER, len).is_none(), "past the end");
+        let room = disk.set_aside(CLUSTER, len).unwrap();
+        // SAFETY: the places are `data`, which nothing else touches.
+        unsafe { disk.fill(&room, &places).unwrap() };
+        assert_eq!(bytes(&disk, CLUSTER, 1), [0], "not yet");
+        // Another write to the first of them comes in between.
+        disk.write(&[9; 512], CLUSTER).unwrap();
+        disk.settle(room, true);
+        assert_eq!(bytes(&disk, CLUSTER, len), data);
+        // One that fails leaves the disk as it was, and its room to the next.
+        let room = disk.set_aside(CLUSTER, len).unwrap();
+        let places = room.places.clone();
+        disk.settle(room, false);
+        assert_eq!(bytes(&disk, CLUSTER, len), data);
+        let again = disk.set_aside(4 * CLUSTER, len).unwrap();
+        assert_eq!(BTreeSet::from_iter(places), BTreeSet::from_iter(again.places.clone()));
+        disk.settle(again, false);
+        disk.flush().unwrap();
+        drop(disk);
+        let disk = open(&path).expect("no cluster is there twice");
+        assert_eq!(bytes(&disk, CLUSTER, len), data);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

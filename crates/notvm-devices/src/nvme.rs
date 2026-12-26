@@ -371,6 +371,33 @@ impl Shared {
         }
     }
 
+    /// Write new clusters of an `.ndisk`, all that lie whole in what is written, with the disk held for the table alone
+    /// and not for the data. What is before and after them goes the ordinary way. `None`, with nothing done, if it is
+    /// not such a write.
+    fn write_new(&self, places: &image::Places, off: u64) -> Option<std::io::Result<()>> {
+        if self.raw.is_some() {
+            return None;
+        }
+        // SAFETY: the places are guest memory, as in `read_places`.
+        let (start, n) = unsafe { self.disk.read().unwrap().new_clusters(places, off)? };
+        let room = self.disk.write().unwrap().set_aside(start, n)?;
+        let before = (start - off) as usize;
+        // SAFETY: as above.
+        let written = unsafe { self.disk.read().unwrap().fill(&room, &image::cut(places, before, n)) };
+        self.disk.write().unwrap().settle(room, written.is_ok());
+        Some(written.and_then(|()| {
+            let after = before + n;
+            for (from, len) in [(0, before), (after, image::places_len(places) - after)] {
+                if len > 0 {
+                    // SAFETY: as above.
+                    let buf = unsafe { image::gather(&image::cut(places, from, len)) };
+                    self.write_disk(&buf, off + from as u64)?;
+                }
+            }
+            Ok(())
+        }))
+    }
+
     fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
         match &self.raw {
             Some(file) => image::write_at(file, buf, off),
@@ -496,7 +523,8 @@ impl Shared {
                         return (0, 0x04, 0); // data transfer error
                     }
                 } else {
-                    let written = self.write_places(&places, slba * LBA).unwrap_or_else(|| {
+                    let short = self.write_places(&places, slba * LBA).or_else(|| self.write_new(&places, slba * LBA));
+                    let written = short.unwrap_or_else(|| {
                         let data =
                             copy_from_guest(&self.ram, prp1, prp2, len).ok_or(std::io::ErrorKind::InvalidInput)?;
                         self.write_disk(&data, slba * LBA)
@@ -1753,6 +1781,75 @@ mod tests {
                 rig.ram.read(DATA + 0x2_0000 + i * 512, &mut block);
                 assert_eq!(block, [(round * 100 + i) as u8; 512], "round {round}, block {i}");
             }
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Writes of 72 KiB that begin a page before a cluster, so that each has a whole one and parts of two others, with
+    /// flushes among them: over nothing, over themselves, and over what was let go.
+    #[test]
+    fn large_writes_into_new_clusters_are_whole_whatever_goes_on_beside_them() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-new-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 4 << 20, None).unwrap();
+        let open = || {
+            let file = File::options().read(true).write(true).open(&path).unwrap();
+            Image::open(file, &path).unwrap()
+        };
+        let mut rig = Rig::on(open());
+        const LEN: u64 = 72 << 10;
+        // Seven places of 72 KiB to write from, seven to read into, and the lists of their pages.
+        let (lists, from, into) = (DATA, DATA + 0x1_0000, DATA + 0x1_0000 + 7 * LEN);
+        let lba = |i: u64| ((i + 1) * 0x2_0000 - 4096) / LBA;
+        let content = |round: u64, i: u64| -> Vec<u8> {
+            (0..LEN).map(|at| (at / 512 + at % 251 + round * 31 + i * 7) as u8 | 1).collect()
+        };
+        for (n, base) in [from, into].into_iter().enumerate() {
+            for i in 0..7u64 {
+                for page in 1..LEN / PAGE {
+                    let at = lists + (n as u64 * 7 + i) * 256 + (page - 1) * 8;
+                    rig.ram.write(at, &(base + i * LEN + page * PAGE).to_le_bytes());
+                }
+            }
+        }
+        let send = |rig: &mut Rig, q: usize, op: u8, i: u64| {
+            let (n, base) = if op == 0x01 { (0, from) } else { (1, into) };
+            let place = IO_SQ[q] + rig.tails[q] as u64 * 64;
+            rig.put(q, op, i as u16, lba(i), (LEN / LBA) as u32, 0, base + i * LEN);
+            rig.ram.write(place + 32, &(lists + (n * 7 + i) * 256).to_le_bytes());
+        };
+        for round in 0..12u64 {
+            for i in 0..7 {
+                rig.ram.write(from + i * LEN, &content(round, i));
+                send(&mut rig, 1 + (i % 2) as usize, 0x01, i);
+                rig.put(2 - (i % 2) as usize, 0x00, 100 + i as u16, 0, 1, 0, 0);
+            }
+            rig.ring(1);
+            rig.ring(2);
+            rig.n.shared.drain();
+            for i in 0..7 {
+                send(&mut rig, 1 + (i % 2) as usize, 0x02, i);
+            }
+            rig.ring(1);
+            rig.ring(2);
+            for q in 1..=2 {
+                assert!(rig.answered(q).iter().all(|&(_, status)| status == 0), "round {round}");
+            }
+            for i in 0..7 {
+                let mut read = vec![0u8; LEN as usize];
+                rig.ram.read(into + i * LEN, &mut read);
+                assert!(read == content(round, i), "round {round}, write {i}");
+            }
+            if round % 3 == 2 && round < 11 {
+                rig.n.shared.discard_disk(0, 4 << 20);
+            }
+        }
+        rig.n.power_down();
+        let disk = open();
+        for i in 0..7 {
+            let mut read = vec![0u8; LEN as usize];
+            disk.read(&mut read, lba(i) * LBA).unwrap();
+            assert!(read == content(11, i), "write {i}, once opened again");
         }
         std::fs::remove_file(&path).unwrap();
     }
