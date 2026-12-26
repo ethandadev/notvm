@@ -10,6 +10,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// The smallest a window opens, in points.
+const LEAST: (f64, f64) = (320.0, 200.0);
 /// The most monitors kept.
 const MOST: usize = 8;
 /// The most of the file that is read.
@@ -118,8 +120,9 @@ impl Kept {
 
 /// `place`, made small enough for `monitor` and moved so that none of it is off it.
 fn within(mut place: Place, monitor: &Monitor, bar: f64) -> Place {
-    place.width = place.width.min(monitor.width);
-    place.height = place.height.min(monitor.height - bar).max(1.0);
+    // Not so small either that it cannot be seen or taken hold of.
+    place.width = place.width.max(LEAST.0).min(monitor.width);
+    place.height = place.height.max(LEAST.1).min(monitor.height - bar).max(1.0);
     place.x = place.x.min(monitor.width - place.width).max(0.0);
     place.y = place.y.min(monitor.height - place.height - bar).max(0.0);
     place
@@ -222,6 +225,16 @@ mod tests {
         for (corner, size) in [((1400.0, 900.0), (800.0, 600.0)), ((-500.0, -500.0), (4000.0, 3000.0))] {
             let (on, p) = kept(&desk[0], corner, size).open(&desk, 28.0).unwrap();
             assert!(p.x >= 0.0 && p.y >= 0.0, "{p:?}");
+            assert!(p.x + p.width <= on.width && p.y + p.height + 28.0 <= on.height, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_does_not_open_too_small_to_use() {
+        let desk = desk();
+        for (corner, size) in [((0.0, 0.0), (1.0, 1.0)), ((1500.0, 970.0), (5.0, 5.0))] {
+            let (on, p) = kept(&desk[0], corner, size).open(&desk, 28.0).unwrap();
+            assert_eq!((p.width, p.height), LEAST);
             assert!(p.x + p.width <= on.width && p.y + p.height + 28.0 <= on.height, "{p:?}");
         }
     }
