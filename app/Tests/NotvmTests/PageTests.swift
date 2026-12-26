@@ -32,6 +32,13 @@ import Testing
     #expect(ConsoleText.lineCount("a\nb\n\nc") == 3)
 }
 
+@Test func aTabComesInFromTheSideItLiesOn() {
+    #expect(MachineTab.snapshots.isAfter(.general))
+    #expect(!MachineTab.general.isAfter(.snapshots))
+    // In a macOS machine's shorter row too, which keeps the same order.
+    #expect(MachineTab.console.isAfter(.display))
+}
+
 @Test func theChecklistTicksFromWhatTheAppCanSee() {
     var machine = Machine(name: "Dev", system: .linux, disk: "d.img")
     var list = Checklist(machine: machine, diskUsed: 100 << 20, snapshotCount: 0)
