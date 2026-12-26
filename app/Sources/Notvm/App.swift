@@ -959,17 +959,18 @@ struct NoMachines: View {
         } description: {
             Text("Make a new machine, or drop a disk image or an installer here.")
         } actions: {
-            // Two rows, as the four do not fit on one in the smallest window.
+            // Two rows, as the four do not fit on one in the smallest window. One of them is blue: setup to go on with,
+            // or else a new machine.
+            let next = OnboardingView.continuing(system: library.preferredSystem, installerID: library.preferredInstaller)
             VStack(spacing: 12) {
-                if let next = OnboardingView.continuing(system: library.preferredSystem,
-                                                        installerID: library.preferredInstaller) {
+                if let next {
                     Button(next) { library.creating = true }
                         .actionButton(.prominent)
                 }
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
                         Button("New Machine…") { library.creating = true }
-                            .actionButton(.glass)
+                            .actionButton(next == nil ? .prominent : .glass)
                         Button("Use an Existing Disk…") { library.adding = true }
                             .actionButton(.glass)
                         // No ellipsis: it only goes to the page.
