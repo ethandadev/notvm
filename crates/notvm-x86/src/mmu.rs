@@ -11,6 +11,8 @@ use crate::state::{Access, Cpu, Fault, Memory, Mode, CS, SS};
 pub const PHYSICAL_BITS: u32 = 40;
 
 const CR0_WP: u64 = 1 << 16;
+const CR0_NW: u64 = 1 << 29;
+const CR0_CD: u64 = 1 << 30;
 const CR0_PG: u64 = 1 << 31;
 const CR4_PSE: u64 = 1 << 4;
 const CR4_PAE: u64 = 1 << 5;
@@ -131,6 +133,96 @@ pub fn check_segment(cpu: &Cpu, mode: Mode, seg: u8, offset: u64, size: u8) -> R
         false if n == SS => Err(Fault::Ss(0)),
         false => Err(Fault::Gp(0)),
     }
+}
+
+/// MOV to CR3. #GP(0) above privilege level 0, for a reserved bit, or for bad PAE pointers.
+pub fn write_cr3(cpu: &mut Cpu, mem: &mut dyn Memory, value: u64) -> Result<(), Fault> {
+    if privilege(cpu) != 0 {
+        return Err(Fault::Gp(0));
+    }
+    let mut new = value;
+    let mut keep = false;
+    if cpu.efer & EFER_LMA != 0 {
+        if cpu.cr4 & CR4_PCIDE != 0 {
+            // Bit 63 asks to keep the translations; it is not stored.
+            keep = new >> 63 != 0;
+            new &= !(1 << 63);
+        }
+        if new >> PHYSICAL_BITS != 0 {
+            return Err(Fault::Gp(0));
+        }
+    } else {
+        new &= u64::from(u32::MAX);
+    }
+    let old = cpu.cr3;
+    cpu.cr3 = new;
+    if let Err(fault) = mem.reload(cpu) {
+        cpu.cr3 = old;
+        return Err(fault);
+    }
+    if !keep {
+        mem.invalidate(Invalidate::Context { pcid: pcid(cpu) });
+    }
+    Ok(())
+}
+
+/// What paging does after a write to CR0, CR4 or EFER, which `cpu` already holds. On a fault the
+/// three are put back to `old`, given in that order.
+///
+/// Only PCID's rules and the PAE pointers are checked here; the rest is the writing instruction's.
+pub fn control_written(cpu: &mut Cpu, mem: &mut dyn Memory, old: (u64, u64, u64)) -> Result<(), Fault> {
+    let (cr0, cr4, efer) = old;
+    let result = control_changed(cpu, mem, cr0, cr4, efer);
+    if result.is_err() {
+        (cpu.cr0, cpu.cr4, cpu.efer) = old;
+    }
+    result
+}
+
+fn control_changed(cpu: &Cpu, mem: &mut dyn Memory, cr0: u64, cr4: u64, efer: u64) -> Result<(), Fault> {
+    let pcide = cpu.cr4 & CR4_PCIDE != 0;
+    let enabled = pcide && cr4 & CR4_PCIDE == 0;
+    if enabled && (cpu.efer & EFER_LMA == 0 || cpu.cr3 & 0xfff != 0) || pcide && cpu.cr0 & CR0_PG == 0 {
+        return Err(Fault::Gp(0));
+    }
+    let changed0 = cpu.cr0 ^ cr0;
+    let changed4 = cpu.cr4 ^ cr4;
+    if changed0 & (CR0_PG | CR0_CD | CR0_NW) != 0 || changed4 & (CR4_PAE | CR4_PGE | CR4_PSE | CR4_SMEP) != 0 {
+        mem.reload(cpu)?;
+    }
+    // Forgetting more than asked is always allowed.
+    if changed0 & (CR0_PG | CR0_WP) != 0 || changed4 != 0 || cpu.efer != efer {
+        mem.invalidate(Invalidate::All);
+    }
+    Ok(())
+}
+
+/// INVLPG of the page holding `linear`. A non-canonical address does nothing.
+pub fn invlpg(cpu: &Cpu, mem: &mut dyn Memory, linear: u64) -> Result<(), Fault> {
+    if privilege(cpu) != 0 {
+        return Err(Fault::Gp(0));
+    }
+    mem.invalidate(Invalidate::Page { linear, pcid: pcid(cpu) });
+    Ok(())
+}
+
+/// INVPCID, with the type from the register and the 16 bytes of the descriptor from memory.
+pub fn invpcid(cpu: &Cpu, mem: &mut dyn Memory, kind: u64, descriptor: [u64; 2]) -> Result<(), Fault> {
+    let [first, linear] = descriptor;
+    if privilege(cpu) != 0 || kind > 3 || first >> 12 != 0 {
+        return Err(Fault::Gp(0));
+    }
+    let id = first as u16;
+    if kind <= 1 && id != 0 && cpu.cr4 & CR4_PCIDE == 0 || kind == 0 && !canonical(linear) {
+        return Err(Fault::Gp(0));
+    }
+    mem.invalidate(match kind {
+        0 => Invalidate::Address { linear, pcid: id },
+        1 => Invalidate::Context { pcid: id },
+        2 => Invalidate::All,
+        _ => Invalidate::AllButGlobal,
+    });
+    Ok(())
 }
 
 /// What an access asks of a page.

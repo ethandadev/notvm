@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use notvm_x86::flags::AC;
-use notvm_x86::mmu::{check_segment, PHYSICAL_BITS};
+use notvm_x86::mmu::{check_segment, control_written, invlpg, invpcid, write_cr3, PHYSICAL_BITS};
 use notvm_x86::state::{CS, DS, RCX, RDI, RSP, SS};
 use notvm_x86::{step, Access, Cpu, Fault, Memory, Mmu, Mode, Physical, Ports, Segment, Stop};
 
@@ -11,8 +11,11 @@ const PG: u64 = 1 << 31;
 const WP: u64 = 1 << 16;
 const PSE: u64 = 1 << 4;
 const PAE: u64 = 1 << 5;
+const PGE: u64 = 1 << 7;
+const PCIDE: u64 = 1 << 17;
 const SMEP: u64 = 1 << 20;
 const SMAP: u64 = 1 << 21;
+const LMA: u64 = 1 << 10;
 const NXE: u64 = 1 << 11;
 
 const P: u64 = 1;
@@ -21,6 +24,7 @@ const U: u64 = 4;
 const A: u64 = 1 << 5;
 const D: u64 = 1 << 6;
 const PS: u64 = 1 << 7;
+const G: u64 = 1 << 8;
 const XD: u64 = 1 << 63;
 
 /// Sparse physical memory, zero where nothing was written.
@@ -446,6 +450,183 @@ fn accessed_and_dirty() {
     // The cached translation is clean, so the write walks again.
     m.write(LINEAR, 4, 1).unwrap();
     assert_eq!(m.peek(at) & (A | D), A | D);
+}
+
+#[test]
+fn the_tlb_keeps_what_it_has_until_told() {
+    let mut m = Machine::new(Format::Long);
+    m.mmu.physical.write(0x20_0000, 1, 1);
+    m.mmu.physical.write(0x30_0000, 1, 2);
+    let at = m.map(LINEAR, 0x20_0000, P);
+    assert_eq!(m.read(LINEAR, 1, Access::Read), Ok(1));
+    m.poke(at, 0x30_0000 | P);
+    assert_eq!(m.read(LINEAR, 1, Access::Read), Ok(1));
+    invlpg(&m.cpu, &mut m.mmu, LINEAR).unwrap();
+    assert_eq!(m.read(LINEAR, 1, Access::Read), Ok(2));
+    // What it refuses is looked up again, so more rights need no INVLPG.
+    m.cpu.cr0 |= WP;
+    m.poke(at, 0x30_0000 | P | W);
+    assert_eq!(m.write(LINEAR, 1, 3), Ok(()));
+    // A page fault forgets the address.
+    m.level(3);
+    assert!(m.read(LINEAR, 1, Access::Read).is_err());
+    m.level(0);
+    m.poke(at, 0x20_0000 | P);
+    assert_eq!(m.read(LINEAR, 1, Access::Read), Ok(1));
+}
+
+#[test]
+fn invlpg_drops_every_piece_of_a_large_page() {
+    let mut m = Machine::new(Format::Long);
+    let linear = 0x4000_0000;
+    let at = m.map_large(linear, 21, 0x20_0000 | P | PS);
+    assert_eq!(m.read(linear, 1, Access::Read), Ok(0));
+    assert_eq!(m.read(linear + 0x5000, 1, Access::Read), Ok(0));
+    m.poke(at, 0x40_0000 | P | PS);
+    m.mmu.physical.write(0x40_5000, 1, 9);
+    invlpg(&m.cpu, &mut m.mmu, linear + 0x1f_0000).unwrap();
+    assert_eq!(m.read(linear + 0x5000, 1, Access::Read), Ok(9));
+}
+
+/// A page whose frame tells whether the TLB still has the first translation.
+fn moved(m: &mut Machine, bits: u64) {
+    m.mmu.physical.write(0x20_0000, 1, 1);
+    m.mmu.physical.write(0x30_0000, 1, 2);
+    let at = m.map(LINEAR, 0x20_0000, P | bits);
+    assert_eq!(m.read(LINEAR, 1, Access::Read), Ok(1));
+    m.poke(at, 0x30_0000 | P | bits);
+}
+
+fn cached(m: &mut Machine) -> bool {
+    m.read(LINEAR, 1, Access::Read) == Ok(1)
+}
+
+#[test]
+fn cr3_keeps_global_pages() {
+    for format in FORMATS {
+        for (pge, bits, stays) in [(false, G, false), (true, 0, false), (true, G, true)] {
+            let mut m = Machine::new(format);
+            m.cpu.cr4 |= if pge { PGE } else { 0 };
+            moved(&mut m, bits);
+            let cr3 = m.cpu.cr3;
+            write_cr3(&mut m.cpu, &mut m.mmu, cr3).unwrap();
+            assert_eq!(cached(&mut m), stays, "{format:?} {pge} {bits}");
+        }
+    }
+    // Turning PGE off takes the global ones too.
+    let mut m = Machine::new(Format::Long);
+    m.cpu.cr4 |= PGE;
+    moved(&mut m, G);
+    let old = (m.cpu.cr0, m.cpu.cr4, m.cpu.efer);
+    m.cpu.cr4 &= !PGE;
+    control_written(&mut m.cpu, &mut m.mmu, old).unwrap();
+    assert!(!cached(&mut m));
+}
+
+#[test]
+fn pcids() {
+    let pcid = || {
+        let mut m = Machine::new(Format::Long);
+        m.cpu.cr4 |= PCIDE | PGE;
+        m.cpu.cr3 = 0x1000 | 5;
+        moved(&mut m, 0);
+        m
+    };
+    let mut m = pcid();
+    // Another PCID does not see it, though the tables are the same.
+    write_cr3(&mut m.cpu, &mut m.mmu, 0x1000 | 6 | 1 << 63).unwrap();
+    assert_eq!(m.cpu.cr3, 0x1006);
+    assert!(!cached(&mut m));
+    // Back, keeping.
+    let mut m = pcid();
+    write_cr3(&mut m.cpu, &mut m.mmu, 0x1000 | 6 | 1 << 63).unwrap();
+    write_cr3(&mut m.cpu, &mut m.mmu, 0x1000 | 5 | 1 << 63).unwrap();
+    assert!(cached(&mut m));
+    write_cr3(&mut m.cpu, &mut m.mmu, 0x1000 | 5).unwrap();
+    assert!(!cached(&mut m));
+
+    // INVPCID: the type, the PCID, and whether it goes.
+    for (kind, id, gone) in
+        [(0, 5, true), (0, 6, false), (1, 5, true), (1, 6, false), (2, 0, true), (3, 0, true), (2, 9, true)]
+    {
+        let mut m = pcid();
+        invpcid(&m.cpu, &mut m.mmu, kind, [id, LINEAR]).unwrap();
+        assert_eq!(!cached(&mut m), gone, "{kind} {id}");
+    }
+    // Global pages go only with type 2.
+    for (kind, gone) in [(0, false), (1, false), (2, true), (3, false)] {
+        let mut m = Machine::new(Format::Long);
+        m.cpu.cr4 |= PCIDE | PGE;
+        m.cpu.cr3 = 0x1005;
+        moved(&mut m, G);
+        invpcid(&m.cpu, &mut m.mmu, kind, [5, LINEAR]).unwrap();
+        assert_eq!(!cached(&mut m), gone, "{kind}");
+    }
+}
+
+#[test]
+fn what_paging_instructions_refuse() {
+    let mut m = Machine::new(Format::Long);
+    let gp = Err(Fault::Gp(0));
+    assert_eq!(write_cr3(&mut m.cpu, &mut m.mmu, 1 << PHYSICAL_BITS), gp);
+    // Bit 63 is reserved without PCIDs.
+    assert_eq!(write_cr3(&mut m.cpu, &mut m.mmu, 1 << 63), gp);
+    assert_eq!(m.cpu.cr3, 0x1000);
+    assert_eq!(invpcid(&m.cpu, &mut m.mmu, 4, [0, 0]), gp);
+    assert_eq!(invpcid(&m.cpu, &mut m.mmu, 2, [0x1000, 0]), gp);
+    assert_eq!(invpcid(&m.cpu, &mut m.mmu, 1, [1, 0]), gp);
+    assert_eq!(invpcid(&m.cpu, &mut m.mmu, 0, [0, 1 << 47]), gp);
+    assert_eq!(invpcid(&m.cpu, &mut m.mmu, 1, [0, 1 << 47]), Ok(()));
+    assert_eq!(invlpg(&m.cpu, &mut m.mmu, 1 << 47), Ok(()));
+    m.level(3);
+    assert_eq!(write_cr3(&mut m.cpu, &mut m.mmu, 0), gp);
+    assert_eq!(invlpg(&m.cpu, &mut m.mmu, 0), gp);
+    assert_eq!(invpcid(&m.cpu, &mut m.mmu, 2, [0, 0]), gp);
+    m.level(0);
+
+    // PCIDs need long mode, a zero PCID to begin with, and paging for as long as they are on.
+    for (cr3, cr4, efer, expected) in
+        [(0x1000, PAE | PCIDE, LMA, Ok(())), (0x1001, PAE | PCIDE, LMA, gp), (0x1000, PAE | PCIDE, 0, gp)]
+    {
+        let mut m = Machine::new(Format::Long);
+        let old = (m.cpu.cr0, m.cpu.cr4, efer);
+        (m.cpu.cr3, m.cpu.cr4, m.cpu.efer) = (cr3, cr4, efer);
+        assert_eq!(control_written(&mut m.cpu, &mut m.mmu, old), expected);
+        assert_eq!(m.cpu.cr4 == cr4, expected.is_ok());
+    }
+    let mut m = Machine::new(Format::Long);
+    m.cpu.cr4 |= PCIDE;
+    let old = (m.cpu.cr0, m.cpu.cr4, m.cpu.efer);
+    m.cpu.cr0 &= !PG;
+    assert_eq!(control_written(&mut m.cpu, &mut m.mmu, old), gp);
+    assert_eq!(m.cpu.cr0, old.0);
+}
+
+#[test]
+fn pae_pointers_are_loaded_with_cr3() {
+    let mut m = Machine::new(Format::Pae);
+    m.map(LINEAR, FRAME, P);
+    let pointer = 0x1000 + 8 * (LINEAR >> 30);
+    let good = m.peek(pointer);
+    // Cached: the table in memory is not read again.
+    m.poke(pointer, 0);
+    assert_eq!(m.access(LINEAR + 0x1000, Access::Read), Err(Fault::Pf { addr: LINEAR + 0x1000, code: 0 }));
+    assert_eq!(m.access(LINEAR, Access::Read), Ok(()));
+    write_cr3(&mut m.cpu, &mut m.mmu, 0x1000).unwrap();
+    assert_eq!(m.access(LINEAR, Access::Read), Err(Fault::Pf { addr: LINEAR, code: 0 }));
+    // A present pointer with a reserved bit is refused and nothing changes.
+    for bit in [W, U, A, 1 << 8, 1 << PHYSICAL_BITS, XD] {
+        m.poke(pointer, good);
+        write_cr3(&mut m.cpu, &mut m.mmu, 0x1000).unwrap();
+        m.poke(0x5000 + 8, good | bit);
+        assert_eq!(write_cr3(&mut m.cpu, &mut m.mmu, 0x5000), Err(Fault::Gp(0)), "{bit:#x}");
+        assert_eq!(m.cpu.cr3, 0x1000);
+        assert_eq!(m.access(LINEAR, Access::Read), Ok(()));
+    }
+    // CR3 is 32 bytes aligned here.
+    m.poke(0x5020 + 8 * (LINEAR >> 30), good);
+    write_cr3(&mut m.cpu, &mut m.mmu, 0x5020).unwrap();
+    assert_eq!(m.access(LINEAR, Access::Read), Ok(()));
 }
 
 #[test]
