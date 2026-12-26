@@ -196,6 +196,7 @@ struct OverviewView: View {
                         Toggle("Group by state", isOn: $grouped)
                     }
                     .help("Change the order of the machines here")
+                    .accessibilityHidden(true, isEnabled: library.showingPalette || library.previewing != nil)
                 }
             }
         }

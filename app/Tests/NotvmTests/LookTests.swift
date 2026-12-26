@@ -6,7 +6,7 @@ import Testing
 
 /// The main window's content with a machine's page up, in a window that is never ordered in.
 @MainActor
-private func mainWindow(_ library: Library, width: CGFloat, height: CGFloat) -> NSWindow {
+private func mainWindow(_ library: Library, width: CGFloat, height: CGFloat, toolbar: Bool = false) -> NSWindow {
     let view = ContentView()
         .environment(library)
         .environment(WiFi())
@@ -16,8 +16,10 @@ private func mainWindow(_ library: Library, width: CGFloat, height: CGFloat) -> 
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    window.contentView = NSHostingView(rootView: view)
-    window.contentView?.layoutSubtreeIfNeeded()
+    let host = NSHostingView(rootView: view)
+    if toolbar { host.sceneBridgingOptions = [.toolbars] }
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
     return window
 }
 
@@ -201,4 +203,28 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     let under = try #require(found.first { $0.words == "under" })
     // The banner's own 12 and the 8 after it.
     #expect(dismiss.frame.minY - under.frame.maxY >= 19)
+}
+
+/// With the palette or the large preview up, the menu that orders the cards is not to be reached behind it.
+@MainActor
+@Test func theSortMenuIsOutOfReachUnderWhatFloats() async throws {
+    listen()
+    let keep = try Keep("covered")
+    let machine = try machine(keep)
+    keep.library.page = .overview
+    let window = mainWindow(keep.library, width: 900, height: 700, toolbar: true)
+    defer { window.contentView = NSView() }
+    /// Whether the toolbar's menu can be found in the item that holds it.
+    func sort() async throws -> Bool {
+        try await Task.sleep(for: .milliseconds(900))
+        let item = try #require(window.toolbar?.items.first { $0.label == "Sort and group" })
+        let held = Element(object: try #require(item.view)).all
+        return held.contains { $0.role == "AXMenuButton" }
+    }
+    #expect(try await sort())
+    keep.library.showingPalette = true
+    #expect(try await !sort())
+    keep.library.showingPalette = false
+    keep.library.preview(machine.id)
+    #expect(try await !sort())
 }
