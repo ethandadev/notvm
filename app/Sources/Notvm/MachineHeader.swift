@@ -406,6 +406,8 @@ private struct Glow: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    /// The picture in a handful of pixels, made away from the main thread as each new one comes.
+    @State private var shrunk: NSImage?
 
     var body: some View {
         // Nothing behind the words where the Mac is asked to make them stand out.
@@ -414,17 +416,20 @@ private struct Glow: View {
             ZStack {
                 if let picture {
                     // A handful of pixels stretched over the header is already as soft as any blur, and costs nothing.
-                    let colours = picture.shrunk(to: CGSize(width: 8, height: 5))
-                    // On white, a dark screen would turn the header a flat grey: it is lifted and kept faint, and one
-                    // that is all but black, which gives no light, is hardly drawn at all.
-                    Image(nsImage: colours)
-                        .resizable()
-                        .interpolation(.high)
-                        .brightness(dark ? 0 : 0.25)
-                        .saturation(dark ? 2 : 1.3)
-                        // Faint in dark mode, where the words over it are light and a white screen would wash them out.
-                        .opacity(live ? (dark ? 0.16 : 0.26) : (dark ? 0.1 : 0.14))
-                        .opacity(dark ? 1 : min(1, colours.lightness * 8))
+                    // A picture of the app does not wait for the task below.
+                    if let colours = shrunk ?? (library.stillLife ? picture.shrunk(to: Self.few) : nil) {
+                        // On white, a dark screen would turn the header a flat grey: it is lifted and kept faint, and
+                        // one that is all but black, which gives no light, is hardly drawn at all.
+                        Image(nsImage: colours)
+                            .resizable()
+                            .interpolation(.high)
+                            .brightness(dark ? 0 : 0.25)
+                            .saturation(dark ? 2 : 1.3)
+                            // Faint in dark mode, where the words over it are light and a white screen would wash them
+                            // out.
+                            .opacity(live ? (dark ? 0.16 : 0.26) : (dark ? 0.1 : 0.14))
+                            .opacity(dark ? 1 : min(1, colours.lightness * 8))
+                    }
                 } else {
                     LinearGradient(colors: [machine.tint.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
@@ -435,8 +440,18 @@ private struct Glow: View {
             .animation(.moves(.settle, still: still), value: live)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            .task(id: picture.map(ObjectIdentifier.init)) {
+                guard let picture else {
+                    shrunk = nil
+                    return
+                }
+                let small = await Task.detached { picture.shrunk(to: Self.few) }.value
+                if !Task.isCancelled { shrunk = small }
+            }
         }
     }
+
+    nonisolated private static var few: CGSize { CGSize(width: 8, height: 5) }
 }
 
 extension NSImage {
