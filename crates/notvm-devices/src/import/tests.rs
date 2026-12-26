@@ -1,4 +1,5 @@
-//! Images built by hand here, good and bad. None was made by the programs whose formats these are.
+//! Images good and bad. Most are built by hand here, from the published formats. Those in `made/` (VDI, VHD and VMDK)
+//! were made by VirtualBox; no qcow2, VHDX or COWD here was made by the programs whose formats these are.
 use super::*;
 use crate::fuzz::Rng;
 use std::path::PathBuf;
@@ -669,6 +670,8 @@ const MADE: &[(&str, &[u8])] = &[
     ("fixed.vdi", include_bytes!("made/fixed.vdi.deflate")),
     ("dyn.vhd", include_bytes!("made/dyn.vhd.deflate")),
     ("fixed.vhd", include_bytes!("made/fixed.vhd.deflate")),
+    ("sparse.vmdk", include_bytes!("made/sparse.vmdk.deflate")),
+    ("stream.vmdk", include_bytes!("made/stream.vmdk.deflate")),
 ];
 
 #[test]
