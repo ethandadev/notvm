@@ -136,3 +136,14 @@ import Testing
     try header.write(to: file)
     #expect(DiskSpace(file.path)?.size == 64 << 30)
 }
+
+@Test @MainActor func anEncryptedDiskIsNotASecondDisk() async throws {
+    let fixture = try Fixture()
+    var machine = try #require(await fixture.make())
+    fixture.library.secondDisk(URL(fileURLWithPath: "/x/b.nenc"), for: &machine)
+    #expect(machine.secondDisk == nil && fixture.library.problem != nil)
+    fixture.library.problem = nil
+    machine.secondDisk = "/x/b.nenc"
+    #expect(!fixture.library.start(machine))
+    #expect(fixture.library.problem?.contains("b.nenc") == true)
+}

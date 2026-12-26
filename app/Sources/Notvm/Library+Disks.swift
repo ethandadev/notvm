@@ -12,7 +12,16 @@ extension Library {
                 """)
             return
         }
+        guard !DiskPassword.isNeeded(file.path) else {
+            problem = Self.noEncryptedSecondDisk(file.path)
+            return
+        }
         machine.secondDisk = file.path
+    }
+
+    static func noEncryptedSecondDisk(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return String(localized: "\(name) is encrypted, and the app cannot use an encrypted disk as a second disk.")
     }
 
     /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VHD or VHDX.

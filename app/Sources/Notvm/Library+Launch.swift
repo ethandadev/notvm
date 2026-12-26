@@ -134,6 +134,12 @@ extension Library {
                   : String(localized: "Part of notvm is missing. Download notvm again."))
             return false
         }
+        // The app has one password to give; notvm would wait for a second, and take what is typed as it.
+        if machine.system != .macos, machine.disposable != true, let second = machine.secondDisk,
+           DiskPassword.isNeeded(second) {
+            alert(cannot, Self.noEncryptedSecondDisk(second))
+            return false
+        }
         guard mayStartSent(machine, unattended: unattended) else { return false }
         let machine = forgettingOutgrownSize(machine)
         var password: String?
