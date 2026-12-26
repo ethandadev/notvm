@@ -623,6 +623,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "notvm-x86"
+version = "1.0.0"
+
+[[package]]
 name = "num_enum"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

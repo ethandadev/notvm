@@ -1,0 +1,127 @@
+//! The processor's state and what it reaches outside itself.
+
+pub const RAX: usize = 0;
+pub const RCX: usize = 1;
+pub const RDX: usize = 2;
+pub const RBX: usize = 3;
+pub const RSP: usize = 4;
+pub const RBP: usize = 5;
+pub const RSI: usize = 6;
+pub const RDI: usize = 7;
+
+pub const ES: usize = 0;
+pub const CS: usize = 1;
+pub const SS: usize = 2;
+pub const DS: usize = 3;
+pub const FS: usize = 4;
+pub const GS: usize = 5;
+
+/// A segment register with what was loaded from its descriptor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Segment {
+    pub selector: u16,
+    pub base: u64,
+    pub limit: u32,
+    /// The descriptor's D/B bit: 32-bit code, or a 32-bit stack pointer.
+    pub big: bool,
+    /// The L bit of a code segment.
+    pub long: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Real16,
+    Prot16,
+    Prot32,
+    Long64,
+}
+
+/// An exception the guest is to be given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    De,
+    Db,
+    Bp,
+    Of,
+    Br,
+    Ud,
+    Nm,
+    Df,
+    Ts(u32),
+    Np(u32),
+    Ss(u32),
+    Gp(u32),
+    Pf { addr: u64, code: u32 },
+    Mf,
+    Ac,
+    Xm,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cpu {
+    pub gpr: [u64; 16],
+    pub rip: u64,
+    pub flags: u64,
+    pub seg: [Segment; 6],
+    /// CR0; only PE (bit 0) is read so far.
+    pub cr0: u64,
+    /// EFER; only LMA (bit 10) is read so far.
+    pub efer: u64,
+}
+
+impl Cpu {
+    /// A processor in 64-bit mode with flat segments, as user code finds it.
+    pub fn long64() -> Cpu {
+        let mut seg = [Segment { limit: u32::MAX, ..Segment::default() }; 6];
+        seg[CS].long = true;
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 1 << 10 }
+    }
+
+    /// A processor in 32-bit protected mode with flat segments.
+    pub fn prot32() -> Cpu {
+        let seg = [Segment { limit: u32::MAX, big: true, ..Segment::default() }; 6];
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 0 }
+    }
+
+    /// A processor in real mode with every segment at zero.
+    pub fn real16() -> Cpu {
+        let seg = [Segment { limit: 0xffff, ..Segment::default() }; 6];
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 0, efer: 0 }
+    }
+
+    /// The mode, from CS and the control registers. Virtual 8086 mode is not modelled.
+    pub fn mode(&self) -> Mode {
+        if self.cr0 & 1 == 0 {
+            Mode::Real16
+        } else if self.efer & (1 << 10) != 0 && self.seg[CS].long {
+            Mode::Long64
+        } else if self.seg[CS].big {
+            Mode::Prot32
+        } else {
+            Mode::Prot16
+        }
+    }
+}
+
+/// What a memory access is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Fetch,
+    Read,
+    /// A read whose value will be written back: it must fault here if the write would.
+    ReadForWrite,
+    Write,
+}
+
+/// Memory by linear address; `size` is 1, 2, 4 or 8 and the value is little-endian. An access that
+/// faults changes nothing.
+pub trait Memory {
+    fn read(&mut self, cpu: &mut Cpu, at: u64, size: u8, why: Access) -> Result<u64, Fault>;
+    fn write(&mut self, cpu: &mut Cpu, at: u64, size: u8, value: u64, why: Access) -> Result<(), Fault>;
+}
+
+/// The I/O port space.
+pub trait Ports {
+    fn input(&mut self, port: u16, size: u8) -> u32;
+    fn output(&mut self, port: u16, size: u8, value: u32);
+}

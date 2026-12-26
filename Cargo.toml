@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/notvm-hv", "crates/notvm-core", "crates/notvm-devices", "crates/notvm-net", "crates/notvm-display", "crates/notvm-cli"]
+members = ["crates/notvm-hv", "crates/notvm-core", "crates/notvm-devices", "crates/notvm-net", "crates/notvm-display", "crates/notvm-cli", "crates/notvm-x86"]
 # The fuzz targets need a nightly compiler (`cargo fuzz`), so they are a workspace of their own.
 exclude = ["fuzz"]
 
