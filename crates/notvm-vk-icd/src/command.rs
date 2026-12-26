@@ -549,6 +549,40 @@ pub unsafe extern "system" fn cmd_copy_image2(handle: vk::CommandBuffer, info: *
     }
 }
 
+/// The core clears all of an image: a part of one is refused.
+pub unsafe extern "system" fn cmd_clear_color_image(
+    handle: vk::CommandBuffer,
+    image: vk::Image,
+    _layout: vk::ImageLayout,
+    color: *const vk::ClearColorValue,
+    count: u32,
+    ranges: *const vk::ImageSubresourceRange,
+) {
+    // SAFETY: the caller's promise. No image of whole numbers is made, so the colour is of floats.
+    unsafe {
+        record(handle, |commands, device| {
+            let color = color.as_ref()?.float32;
+            let desc = device.core.image_desc(id(image)).ok()?;
+            for range in array(ranges, count)? {
+                if !whole(range, desc.levels, desc.layers) {
+                    return None;
+                }
+                device.core.push(&mut commands.core, Cmd::ClearImage { image: id(image), color });
+            }
+            Some(())
+        });
+    }
+}
+
+/// Whether a range is all of a colour image with so many levels and layers.
+fn whole(range: &vk::ImageSubresourceRange, levels: u32, layers: u32) -> bool {
+    let all = |count: u32, of: u32| count == of || count == vk::REMAINING_MIP_LEVELS;
+    range.aspect_mask == vk::ImageAspectFlags::COLOR
+        && (range.base_mip_level, range.base_array_layer) == (0, 0)
+        && all(range.level_count, levels)
+        && all(range.layer_count, layers)
+}
+
 pub unsafe extern "system" fn cmd_copy_image_to_buffer(
     handle: vk::CommandBuffer,
     image: vk::Image,
@@ -675,6 +709,22 @@ mod tests {
         assert_eq!((to.area.x, to.area.width, to.area.height), (0, 2, 3));
         assert!(parts((color, at), (layers(vk::ImageAspectFlags::DEPTH, 1), at), extent).is_none());
         assert!(part(color, vk::Offset3D { x: -1, ..at }, extent).is_none());
+    }
+
+    #[test]
+    fn only_a_whole_image_is_cleared() {
+        let range = |level_count, layer_count| vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            level_count,
+            layer_count,
+            ..Default::default()
+        };
+        assert!(whole(&range(3, 2), 3, 2));
+        assert!(whole(&range(vk::REMAINING_MIP_LEVELS, vk::REMAINING_ARRAY_LAYERS), 3, 2));
+        // One level of three is not the image.
+        assert!(!whole(&range(1, 2), 3, 2));
+        assert!(!whole(&range(3, 1), 3, 2));
+        assert!(!whole(&vk::ImageSubresourceRange { base_mip_level: 1, ..range(3, 2) }, 3, 2));
     }
 
     #[test]

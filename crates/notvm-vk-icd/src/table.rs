@@ -168,7 +168,7 @@ commands! {
     Device PFN_vkCmdCopyImageToBuffer "vkCmdCopyImageToBuffer" command::cmd_copy_image_to_buffer,
     Device PFN_vkCmdUpdateBuffer "vkCmdUpdateBuffer" refused::cmd_update_buffer,
     Device PFN_vkCmdFillBuffer "vkCmdFillBuffer" command::cmd_fill_buffer,
-    Device PFN_vkCmdClearColorImage "vkCmdClearColorImage" refused::cmd_clear_color_image,
+    Device PFN_vkCmdClearColorImage "vkCmdClearColorImage" command::cmd_clear_color_image,
     Device PFN_vkCmdClearDepthStencilImage "vkCmdClearDepthStencilImage" refused::cmd_clear_depth_stencil_image,
     Device PFN_vkCmdClearAttachments "vkCmdClearAttachments" refused::cmd_clear_attachments,
     Device PFN_vkCmdResolveImage "vkCmdResolveImage" refused::cmd_resolve_image,

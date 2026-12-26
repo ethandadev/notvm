@@ -180,18 +180,6 @@ pub unsafe extern "system" fn cmd_update_buffer(
     unsafe { refuse(commands) };
 }
 
-pub unsafe extern "system" fn cmd_clear_color_image(
-    commands: vk::CommandBuffer,
-    _: vk::Image,
-    _: vk::ImageLayout,
-    _: *const vk::ClearColorValue,
-    _: u32,
-    _: *const vk::ImageSubresourceRange,
-) {
-    // SAFETY: the caller's promise.
-    unsafe { refuse(commands) };
-}
-
 pub unsafe extern "system" fn cmd_clear_depth_stencil_image(
     commands: vk::CommandBuffer,
     _: vk::Image,
