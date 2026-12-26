@@ -966,6 +966,11 @@ fresh-install
   before-restore
 ```
 
+**Names and notes.** `snapshot <disk> rename <old> <new>` renames one, with everything kept of it; a rename that is
+stopped part way is finished by the next snapshot command. `snapshot <disk> note <name> <text>` writes a line on one,
+which `list` shows after the name and a tab; an empty text removes it. Only one command at a time changes a disk's
+snapshots.
+
 ### Copies and forks
 
 `notvm snapshot <disk> duplicate <new disk>` makes a second machine like a shut-down one, just as quickly.
