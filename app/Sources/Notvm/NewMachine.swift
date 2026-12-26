@@ -40,6 +40,8 @@ struct NewMachineView: View {
     @State private var memoryOverride: Int?
     @State private var system = Machine.System.linux
     @State private var gigabytes = Settings.newDisk
+    /// Whether the library's drive takes a disk's room only as it is filled, which ExFAT and HFS+ do not.
+    @State private var sparse = true
     @State private var installer: URL?
     @State private var choosing = false
     /// The system to fetch, rather than an image of the user's own.
@@ -76,8 +78,14 @@ struct NewMachineView: View {
                 ValueStepper(title: "Disk size", shown: "\(gigabytes) GB",
                              value: Binding { DiskChoice(gigabytes: gigabytes) } set: { gigabytes = $0.gigabytes },
                              range: DiskChoice.all)
-                Text("The disk takes up space on the Mac only as the machine fills it.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Group {
+                    if sparse {
+                        Text("The disk takes up space on the Mac only as the machine fills it.")
+                    } else {
+                        Text("This kind of drive sets aside the whole disk at once.")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
                 if let fetched {
                     download(fetched)
                 } else {
@@ -126,6 +134,8 @@ struct NewMachineView: View {
         // Another image opened while the form is up.
         .onChange(of: library.openedImage) { takeOpenedImage() }
         .onAppear {
+            // The size that fits the library's drive, before an installer is picked, which may ask for at least 64 GB.
+            (gigabytes, sparse) = (library.newDiskGigabytes, library.diskVolume.sparse)
             system = library.preferredSystem
             // As if picked here: the name, the size of the download and the button all follow.
             if let id = library.takePreferredInstaller() { chosen.wrappedValue = id }

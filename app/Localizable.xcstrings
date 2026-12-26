@@ -3633,6 +3633,9 @@
     "This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet." : {
 
     },
+    "This kind of drive sets aside the whole disk at once." : {
+
+    },
     "This looks like an Intel image. This Mac needs one built for ARM64." : {
 
     },

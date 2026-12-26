@@ -334,3 +334,16 @@ private final class Number { var value = 4 }
     #expect(name.words == "Debian")
     #expect(name.help == "")
 }
+
+/// Where a disk takes its whole size at once, the sheet starts at a size that fits and says so.
+@MainActor
+@Test func newMachineStartsAtASizeItsDriveCanHold() async throws {
+    let keep = try Keep("new-stick")
+    keep.library.stillLife = true
+    keep.library.volumeHolding = { _ in DiskVolume(name: "Stick", format: "ExFAT", sparse: false, free: 40 << 30) }
+    let window = try await window(of: NewMachineView { _ in }.environment(keep.library), width: 460, height: 640)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    #expect(found.contains { $0.words.contains("sets aside the whole disk") })
+    #expect(found.contains { $0.role == "AXIncrementor" && $0.words.contains("\(keep.library.newDiskGigabytes) GB") })
+}
