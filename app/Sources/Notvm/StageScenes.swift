@@ -26,8 +26,7 @@ struct MockMenuBar: View {
             }
             Spacer()
             if showsItem {
-                Image(systemName: "notequal")
-                    .font(.system(size: 12, weight: .bold))
+                Image(nsImage: LaptopMark.image)
                     .foregroundStyle(Ink.primary(scheme))
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
             }
