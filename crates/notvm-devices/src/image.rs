@@ -1228,6 +1228,49 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Run by hand with `NOTVM_TEST_VOLUME` naming a folder on a small volume of its own (a disk image of at most
+    /// 200 MB, of APFS, HFS+ or ExFAT), which this fills.
+    #[test]
+    #[ignore = "needs a small volume of its own"]
+    fn zeros_on_the_volume_under_test_and_with_it_full() {
+        const M: u64 = 1 << 20;
+        let volume = PathBuf::from(std::env::var_os("NOTVM_TEST_VOLUME").expect("NOTVM_TEST_VOLUME"));
+        let path = volume.join("a.img");
+        let _ = std::fs::remove_file(&path);
+        let file = File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+        file.set_len(32 * M).unwrap();
+        let mut image = Image::Raw(file);
+        image.write(&vec![0xab; 16 << 20], 0).unwrap();
+        image.flush().unwrap();
+        let check = |image: &Image, what: &str| {
+            println!("{what}: holes are told: {}", tells_holes(image.raw_file().unwrap()));
+            assert_eq!(bytes(image, 0, 512), [0xab; 512], "{what}");
+            assert_eq!(bytes(image, 512, 8 << 20), vec![0; 8 << 20], "{what}");
+            assert_eq!(bytes(image, 8 * M + 512, 512), [0xab; 512], "{what}");
+        };
+        image.write_zeroes(512, 4 * M, true).unwrap();
+        image.write_zeroes(512 + 4 * M, 2 * M, false).unwrap();
+        image.write(&vec![0; 2 << 20], 512 + 6 * M).unwrap();
+        image.write(&[0; 512], 20 * M).unwrap();
+        check(&image, "with room");
+        // Fill the volume, then ask again.
+        let mut fill = File::create(volume.join("fill")).unwrap();
+        for size in [1 << 20, 4096] {
+            while io::Write::write_all(&mut fill, &vec![1; size]).is_ok() {}
+        }
+        let _ = fill.sync_all();
+        for deallocate in [true, false] {
+            println!("full, deallocate {deallocate}: {:?}", image.write_zeroes(512, 8 * M, deallocate));
+            check(&image, "full");
+        }
+        println!("full, zeros over a hole: {:?}", image.write(&vec![0; 1 << 20], 24 * M));
+        println!("full, data into a hole: {:?}", image.write(&vec![5; 8 << 20], 24 * M));
+        println!("full, flush: {:?}", image.flush());
+        check(&image, "after");
+        std::fs::remove_file(volume.join("fill")).unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn leaves_the_image_underneath_alone() {
         let dir = directory("under");
