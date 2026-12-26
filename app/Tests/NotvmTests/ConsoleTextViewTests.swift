@@ -30,3 +30,32 @@ import Testing
     view.show(text + "more\nyet more\n", follows: true)
     #expect(!end() && view.textView.string.hasSuffix("yet more\n"))
 }
+
+@MainActor @Test func whatIsReadFurtherUpStaysThereWhileTheLogGrowsAndLosesItsStart() throws {
+    let view = ConsoleScrollView()
+    view.frame = NSRect(x: 0, y: 0, width: 500, height: 200)
+    view.tile()
+    var lines = (1...500).map { "line \($0)\n" }
+    view.show(lines.joined(), follows: true)
+    view.contentView.scroll(to: NSPoint(x: 0, y: 3000))
+    view.reflectScrolledClipView(view.contentView)
+    let top = {
+        let layout = try #require(view.textView.layoutManager), container = try #require(view.textView.textContainer)
+        let glyph = layout.glyphIndex(for: NSPoint(x: 1, y: view.contentView.bounds.minY + 1), in: container)
+        let text = view.textView.string as NSString
+        return text.substring(with: text.lineRange(for: NSRange(location: layout.characterIndexForGlyph(at: glyph), length: 0)))
+    }
+    let first = try top()
+    for round in 0..<8 {
+        lines += (1...10).map { "new \(round).\($0)\n" }
+        view.show(lines.joined(), follows: true)
+        #expect(view.contentView.bounds.minY == 3000 && !view.atEnd)
+    }
+    #expect(try top() == first)
+    for round in 8..<16 {
+        lines += (1...10).map { "new \(round).\($0)\n" }
+        lines.removeFirst(10)
+        view.show(lines.joined(), follows: true)
+        #expect(try top() == first && !view.atEnd)
+    }
+}

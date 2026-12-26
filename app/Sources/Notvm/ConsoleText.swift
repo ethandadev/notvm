@@ -27,10 +27,12 @@ final class ConsoleScrollView: NSScrollView {
     private(set) var atEnd = true
 
     init() {
-        // TextKit 1, which lays out only what is looked at.
+        // TextKit 1, laying out all of the text. Lazy layout only guesses the height, and the view jumps as the guess is
+        // put right, under somebody reading further up. All of it is quick for the 20,000 bytes `readConsole` keeps, but
+        // takes tens of seconds for a million lines: look here before raising that limit.
         textView = ConsoleNSTextView(usingTextLayoutManager: false)
         super.init(frame: .zero)
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        textView.layoutManager?.allowsNonContiguousLayout = false
         textView.isEditable = false
         textView.isRichText = false
         textView.usesFindBar = true
@@ -75,10 +77,21 @@ final class ConsoleScrollView: NSScrollView {
         guard let storage = textView.textStorage else { return }
         if textView.string != text {
             let change = Self.change(from: textView.string, to: text)
+            // The height of the lines about to go from the start, so that what is read stays where it is.
+            var gone: CGFloat = 0
+            if !stay, change.dropped > 0, change.dropped < storage.length, let layout = textView.layoutManager {
+                let glyph = layout.glyphIndexForCharacter(at: change.dropped)
+                gone = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY
+            }
             storage.beginEditing()
             storage.deleteCharacters(in: NSRange(location: 0, length: change.dropped))
             storage.append(NSAttributedString(string: change.added, attributes: textView.typingAttributes))
             storage.endEditing()
+            if gone > 0 {
+                let at = contentView.bounds.origin
+                contentView.scroll(to: NSPoint(x: at.x, y: max(0, at.y - gone)))
+                reflectScrolledClipView(contentView)
+            }
         } else if !turnedOn {
             return
         }
