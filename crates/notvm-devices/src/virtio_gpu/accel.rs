@@ -100,7 +100,8 @@ fn speaks_vulkan(context_init: u32) -> Result<bool, u32> {
 /// of bytes "wide", and the window's picture would be made as large.
 fn shown(area: Rect, a: &ResourceArgs) -> Result<Rect, u32> {
     let view = area.clip(a.width, a.height);
-    if view.w > MAX_SIDE || view.h > MAX_SIDE {
+    // Nothing can be made of a picture of no size, a screenshot least of all.
+    if view.w == 0 || view.h == 0 || view.w > MAX_SIDE || view.h > MAX_SIDE {
         return Err(ERR_PARAMETER);
     }
     Ok(view)
@@ -538,6 +539,9 @@ mod tests {
         assert_eq!(may_host(&HashMap::new(), &buffer), Ok(()));
         assert!(matches!(shown(all, &buffer), Err(ERR_PARAMETER)));
         assert!(shown(Rect { x: 9, y: 0, w: 64, h: 1 }, &buffer).is_ok());
+        for nothing in [Rect { x: 0, y: 0, w: 0, h: 1 }, Rect { x: MAX_SIDE, y: 0, w: 1, h: 1 }] {
+            assert!(matches!(shown(nothing, &texture(MAX_SIDE, 1080, 1)), Err(ERR_PARAMETER)));
+        }
     }
 
     #[test]
