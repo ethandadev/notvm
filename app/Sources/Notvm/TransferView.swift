@@ -30,6 +30,8 @@ final class TransferWindow {
     private var link: TransferLink?
     private var answer: CheckedContinuation<Bool, Never>?
     private var wrong = 0
+    /// Codes that this Mac has begun to prove, which are not to be typed again. Kept for as long as the app runs.
+    private static var burnt: Set<String> = []
 
     nonisolated static func name(of result: NWBrowser.Result) -> String {
         if case .service(let name, _, _, _) = result.endpoint { return name }
@@ -135,11 +137,16 @@ final class TransferWindow {
     /// Send `machine` to the Mac found, with the code that it shows.
     func send(_ machine: UUID, to result: NWBrowser.Result, typed: String, library: Library) {
         guard !busy, let code = TransferPairing.code(from: typed) else { return }
+        guard !Self.burnt.contains(code) else {
+            status = Self.usedCode
+            return
+        }
         busy = true
         status = String(localized: "Connecting…")
         let link = TransferLink(NWConnection(to: result.endpoint, using: .tcp))
         self.link = link
         work = Task {
+            var used = false
             do {
                 try await link.start()
                 try await library.sendMachine(
@@ -155,18 +162,36 @@ final class TransferWindow {
                             “\(name)” has it. The one here stays until it has been started there; this window hears of it \
                             while both stay open.
                             """)
+                    },
+                    used: {
+                        used = true
+                        Self.burnt.insert(code)
                     })
                 if !Task.isCancelled, library.sentMark(of: machine)?.started == true {
                     status = String(localized: "It has been started on the other Mac.")
                 }
             } catch let error as TransferError {
-                if !Task.isCancelled { status = error.words }
+                // A receiver that went away may have been a false one, and the real one still shows the code.
+                if !Task.isCancelled {
+                    status = used && (error == .lost || error == .nonsense) ? "\(error.words) \(Self.usedCode)" : error.words
+                }
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
             }
             guard !Task.isCancelled else { return }
             (busy, progress) = (false, nil)
         }
+    }
+
+    private static var usedCode: String {
+        String(localized: "A code is used once: choose New Code on the other Mac and type that one.")
+    }
+
+    /// Another code, for when this one has been used on a Mac that never reached this one.
+    func newCode() {
+        guard !busy else { return }
+        code = TransferPairing.newCode()
+        status = ""
     }
 
     private func show(_ done: Double, _ words: String) {
@@ -261,6 +286,8 @@ struct TransferView: View {
                     .font(.largeTitle.monospacedDigit())
                     .accessibilityLabel(transfer.code.map(String.init).joined(separator: " "))
                     .textSelection(.enabled)
+                Button("New Code") { transfer.newCode() }
+                    .disabled(transfer.busy)
             }
         } footer: {
             Text("Type this on the Mac that sends. Whoever types it can send a machine to this Mac.")

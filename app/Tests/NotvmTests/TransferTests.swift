@@ -300,6 +300,31 @@ private final class TwoMacs {
         #expect(macs.originalIsWhole && macs.from.library.sentMark(of: macs.machine.id) == nil)
     }
 
+    /// A false receiver learns the first bit even when its own guess is wrong, and then hangs up. The code is used
+    /// from then on: typed again it would give away one more bit each time.
+    @Test func aCodeIsUsedOnceTheFirstBitIsOpened() async throws {
+        let macs = try TwoMacs("burnt")
+        let (one, two) = try await loopback()
+        let fake = Task {
+            let hello = try await two.receive(most: 64)
+            var mine = hello.dropLast(32)
+            mine.append(Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation)
+            try await two.send(Data(mine))
+            _ = try await two.receive(most: 32)
+            try await two.send(Data(count: 32))
+            _ = try await two.receive(most: 16)
+            two.close()
+        }
+        var used = 0
+        await #expect(throws: TransferError.lost) {
+            try await macs.from.library.sendMachine(
+                macs.machine.id, over: one, code: "123456", piece: piece, shutDown: { _ in true }, progress: { _ in },
+                used: { used += 1 })
+        }
+        _ = await fake.result
+        #expect(used == 1)
+    }
+
     /// Somebody between the two with keys of his own, who passes everything else on, is found out at once.
     @Test func somebodyInTheMiddleIsFoundOut() async throws {
         let macs = try TwoMacs("middle")

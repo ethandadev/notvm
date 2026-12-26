@@ -184,7 +184,7 @@ extension Library {
         _ id: UUID, over link: TransferLink, code: String, host: TransferHost = .thisMac,
         piece: Int = TransferFiles.piece,
         shutDown: @MainActor (String) async -> Bool, progress: @escaping @MainActor (Double) -> Void,
-        sent: @MainActor (String) -> Void = { _ in }
+        sent: @MainActor (String) -> Void = { _ in }, used: @MainActor () -> Void = {}
     ) async throws {
         defer { link.close() }
         guard let machine = machines.first(where: { $0.id == id }) else { return }
@@ -200,7 +200,7 @@ extension Library {
         var busy = true
         defer { if busy { activity[id] = nil } }
 
-        try await TransferPairing.initiate(link, code: code)
+        try await TransferPairing.initiate(link, code: code, opening: { await used() })
         let welcome = try JSONDecoder().decode(TransferHost.self, from: try await link.receive(most: 4096))
         let other = Self.theirWords(welcome.name)
         var state = false
