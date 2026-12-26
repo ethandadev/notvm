@@ -1,7 +1,7 @@
 //! Random cases: an instruction of each kind, on registers, flags and memory that are often at an
 //! edge. Nothing here may fault, since the processor that records them is not caught doing so.
 
-use notvm_x86::flags::{CF, DF, OF, PF, SF, ZF, AF};
+use notvm_x86::flags::{AF, CF, DF, OF, PF, SF, ZF};
 
 use super::{decode, Case, Mode, Op, Operand, DATA, WINDOW};
 
@@ -99,7 +99,18 @@ fn instruction(r: &mut Random, c: &mut Case) -> Vec<u8> {
         3 => {
             let n = r.below(8) as u8;
             let short = size != 1 && r.below(2) == 0;
-            let mut e = modrm(r, size, &[if size == 1 { 0x80 } else if short { 0x83 } else { 0x81 }], n);
+            let mut e = modrm(
+                r,
+                size,
+                &[if size == 1 {
+                    0x80
+                } else if short {
+                    0x83
+                } else {
+                    0x81
+                }],
+                n,
+            );
             immediate(r, if short { 1 } else { size }, &mut e);
             e.code
         }
@@ -278,9 +289,7 @@ fn instruction(r: &mut Random, c: &mut Case) -> Vec<u8> {
             c.gpr[3] = DATA + at as u64;
             if r.below(2) == 0 {
                 let half = if wide { 8 } else { 4 };
-                let read = |from: usize| {
-                    (0..half).fold(0u64, |v, i| v | u64::from(c.mem[from + i]) << (8 * i))
-                };
+                let read = |from: usize| (0..half).fold(0u64, |v, i| v | u64::from(c.mem[from + i]) << (8 * i));
                 c.gpr[0] = read(at);
                 c.gpr[2] = read(at + half);
             }

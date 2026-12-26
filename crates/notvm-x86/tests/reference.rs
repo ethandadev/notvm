@@ -130,8 +130,7 @@ fn interpret(case: &Case) -> Result<(Outcome, u64), String> {
             let outcome = Outcome { gpr: cpu.gpr, flags: cpu.flags, mem: mem.data };
             return Ok((outcome, undefined));
         }
-        let insn = decode(&case.code[(cpu.rip - CODE) as usize..], Mode::Long64)
-            .map_err(|_| "cut off".to_string())?;
+        let insn = decode(&case.code[(cpu.rip - CODE) as usize..], Mode::Long64).map_err(|_| "cut off".to_string())?;
         let (left, defined) = flags_left(&insn, &cpu);
         undefined = undefined & !defined | left;
         step(&mut cpu, &mut mem, &mut NoPorts).map_err(|e| format!("{e:?} at {:x}", cpu.rip))?;
@@ -145,8 +144,8 @@ fn check(case: &Case, wanted: &Outcome) -> Result<(), String> {
     let mut wrong = String::new();
     // After a 32-bit CMPXCHG that found its value, Rosetta 2 clears the top of RAX; by the manual
     // the accumulator is not written at all.
-    let found = decode(&case.code, Mode::Long64)
-        .is_ok_and(|i| i.op == Op::Cmpxchg && i.opsize == 4 && wanted.flags & ZF != 0);
+    let found =
+        decode(&case.code, Mode::Long64).is_ok_and(|i| i.op == Op::Cmpxchg && i.opsize == 4 && wanted.flags & ZF != 0);
     for n in 0..16 {
         let part = if found && n == 0 { u64::from(u32::MAX) } else { u64::MAX };
         if got.gpr[n] & part != wanted.gpr[n] & part {

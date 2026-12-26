@@ -28,11 +28,8 @@ pub fn read_full(r: &[u8]) -> (Case, Outcome) {
         flags: word(START + 128) & 0xcd5,
         mem: mem(START + 136),
     };
-    let outcome = Outcome {
-        gpr: std::array::from_fn(|n| word(OUT + 8 * n)),
-        flags: word(OUT + 128),
-        mem: mem(OUT + 136),
-    };
+    let outcome =
+        Outcome { gpr: std::array::from_fn(|n| word(OUT + 8 * n)), flags: word(OUT + 128), mem: mem(OUT + 136) };
     (case, outcome)
 }
 
