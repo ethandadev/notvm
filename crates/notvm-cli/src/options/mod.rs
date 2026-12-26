@@ -4,6 +4,7 @@ mod devices;
 mod display;
 mod machine;
 mod network;
+mod run;
 mod sharing;
 mod storage;
 #[cfg(test)]
@@ -268,30 +269,15 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
-        if machine::take(&mut a, &k, &mut val)
+        let taken = machine::take(&mut a, &k, &mut val)
             || storage::take(&mut a, &k, &mut val)
             || network::take(&mut a, &k, &mut val)
             || sharing::take(&mut a, &k, &mut val)
             || devices::take(&mut a, &k, &mut val)
             || display::take(&mut a, &k, &mut val)
-        {
-            continue;
-        }
-        match k.as_str() {
-            "--timings" => a.timings = true,
-            "--verbose" => a.verbose = true,
-            "--serial-socket" => a.serial_socket = Some(val()),
-            "--serial-device" => a.serial_device = Some(val()),
-            "--serial-baud" => {
-                a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
-            }
-            "--gdb" => a.gdb = Some(gdb::At::parse(&val()).unwrap_or_else(|| refuse(&k))),
-            "--gdb-wait" => a.gdb_wait = true,
-            "--sandbox" => a.sandbox = Some(true),
-            "--no-sandbox" => a.sandbox = Some(false),
-            "--setup-screen" => a.setup_screen = Some(true),
-            "--no-setup-screen" => a.setup_screen = Some(false),
-            _ => refuse(&k),
+            || run::take(&mut a, &k, &mut val);
+        if !taken {
+            refuse(&k);
         }
     }
     laptop_defaults(&mut a);
