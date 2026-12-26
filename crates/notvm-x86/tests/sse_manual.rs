@@ -2,7 +2,7 @@
 //! x87 side of MMX, FXSAVE, and 32-bit code. Written from Intel's manual (volumes 1 and 2).
 
 use notvm_x86::f80::F80;
-use notvm_x86::state::{RAX, RBX, RDI};
+use notvm_x86::state::{DS, RAX, RBP, RBX, RDI};
 use notvm_x86::{step, Access, Cpu, Fault, Memory, Ports, Stop};
 
 /// 64 KiB from address 0. Code goes at 0x1000, data at 0x2000.
@@ -280,6 +280,32 @@ fn hints_touch_nothing_and_clflush_reads() {
         ok(&mut cpu, &mut ram, code);
     }
     faults(&mut cpu, &mut ram, &[0x0f, 0xae, 0x3b], Fault::Pf { addr: END + 64, code: 0 });
+}
+
+#[test]
+fn a_segment_is_asked_about_every_byte() {
+    let (mut cpu, mut ram) = machine(Cpu::prot32(), &[]);
+    cpu.seg[DS].limit = DATA as u32 + 511 - 8;
+    // MOVUPS to the last bytes inside the limit, then one past it.
+    cpu.gpr[RBX] = DATA + 512 - 8 - 16;
+    ok(&mut cpu, &mut ram, &[0x0f, 0x11, 0x03]);
+    cpu.gpr[RBX] += 1;
+    faults(&mut cpu, &mut ram, &[0x0f, 0x11, 0x03], Fault::Gp(0));
+    faults(&mut cpu, &mut ram, &[0x0f, 0x10, 0x03], Fault::Gp(0));
+    // FXSAVE uses 288 bytes in 32-bit code.
+    cpu.gpr[RBX] = DATA + 512 - 288;
+    faults(&mut cpu, &mut ram, &[0x0f, 0xae, 0x03], Fault::Gp(0));
+    // MASKMOVQ mm0, mm0 with its second byte past the limit.
+    cpu.x87.registers[0] = F80::new(0, 0x8080);
+    cpu.gpr[RDI] = u64::from(cpu.seg[DS].limit);
+    faults(&mut cpu, &mut ram, &[0x0f, 0xf7, 0xc0], Fault::Gp(0));
+
+    let (mut cpu, mut ram) = machine(Cpu::long64(), &[]);
+    cpu.gpr[RBX] = 0x7fff_ffff_fff0 + 8;
+    faults(&mut cpu, &mut ram, &[0x0f, 0x10, 0x03], Fault::Gp(0));
+    // MOVUPS xmm0, [rbp] goes through the stack segment.
+    cpu.gpr[RBP] = 1 << 63;
+    faults(&mut cpu, &mut ram, &[0x0f, 0x10, 0x45, 0x00], Fault::Ss(0));
 }
 
 /// Any SIMD bytes on any registers: `step` answers and never panics.
