@@ -163,6 +163,7 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(machine.name == "Mine")
     #expect(machine.installer == library.installers.appendingPathComponent("test-1.10.iso").path)
     #expect(DiskSpace(machine.disk)?.size == 16 << 30)
+    #expect(machine.diskBytes == 16 << 30)
     #expect(started.map(\.id) == [machine.id])
 }
 
