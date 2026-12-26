@@ -198,3 +198,20 @@ func twoCopiesOfOneNameAtOnceKeepTheirSecondDisks(names: [String]) async throws 
     #expect(keep.listed(machine)?.cpus == 3)
     #expect(keep.listed(machine)?.disposable != true)
 }
+
+/// HFS+ and ExFAT have no empty parts of a file that take no room: a trial's new disk takes all of its own there.
+@MainActor @Test(arguments: [false, true]) func aTrialIsThrownAwayWhereAnEmptyDiskTakesRoom(writtenSince: Bool) async throws {
+    let keep = try Keep("full")
+    keep.library.launch = { _, _ in true }
+    let id = try #require(await keep.library.tryOut(try keep.file("x.iso")))
+    let disk = try #require(keep.library.machines.first).disk
+    let made = try #require(try FileManager.default.attributesOfItem(atPath: disk)[.modificationDate] as? Date)
+    let file = try FileHandle(forWritingTo: URL(fileURLWithPath: disk))
+    try file.write(contentsOf: Data(count: 4096))
+    try file.close()
+    try FileManager.default.setAttributes(
+        [.modificationDate: writtenSince ? made + 60 : made], ofItemAtPath: disk)
+    keep.library.ended(id, status: 0)
+    #expect(keep.library.machines.isEmpty != writtenSince)
+    #expect(FileManager.default.fileExists(atPath: disk) == writtenSince)
+}

@@ -1106,9 +1106,15 @@ final class Library {
     /// What is kept beside a disk.
     private static let besideDisk = [".nvram", ".tpm", ".identity", ".setup", ".suspend", ".snapshots"] + macFiles
 
+    /// When the file was last written to, in seconds since 1970.
+    private nonisolated static func written(_ path: String) -> Int? {
+        var found = stat()
+        return lstat(path, &found) == 0 ? found.st_mtimespec.tv_sec : nil
+    }
+
     /// Whether a throwaway machine is still nothing but a trial of an image, with nothing in it to lose. It runs on a
-    /// copy of its disk, so the disk itself is as empty as it was made: one that takes any room has been used as an
-    /// ordinary machine's. Any sign that the person has made it theirs counts against it, as does what cannot be told.
+    /// copy of its disk, so the disk itself is as empty as it was made: one that takes room, and has been written to
+    /// since, has been used as an ordinary machine's. Any sign that the person has made it theirs counts against it, as does what cannot be told.
     func isUntouchedTrial(_ machine: Machine) -> Bool {
         guard machine.isThrowaway, machine.template != true, machine.startWithApp != true, machine.pinned != true,
               machine.secondDisk == nil, machine.notes?.isEmpty ?? true, machine.tags?.isEmpty ?? true else { return false }
@@ -1117,7 +1123,8 @@ final class Library {
            started.name != machine.name || Self.hardwareDiffers(started, now: machine) { return false }
         for kept in [".suspend", ".snapshots"] where Self.exists(URL(fileURLWithPath: machine.disk + kept)) { return false }
         var found = stat()
-        return lstat(machine.disk, &found) == 0 && found.st_mode & S_IFMT == S_IFREG && found.st_blocks == 0
+        return lstat(machine.disk, &found) == 0 && found.st_mode & S_IFMT == S_IFREG
+            && (found.st_blocks == 0 || machine.trialDiskMade == found.st_mtimespec.tv_sec)
     }
 
     /// Delete a throwaway machine with its disk: the app made every file of it. One that may be more than a trial by now
@@ -1289,6 +1296,7 @@ final class Library {
             return nil
         }
         (machines[index].disposable, machines[index].throwaway) = (true, true)
+        machines[index].trialDiskMade = Self.written(machines[index].disk)
         save()
         page = .machine(id)
         // One that does not start has nothing to show, and the problem says why.
