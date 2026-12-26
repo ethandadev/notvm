@@ -5,7 +5,7 @@ use notvm_core::state::{Reader, Writer};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Capacity the guest is told a full battery holds. Matches `_BIF` in the DSDT, which a laptop profile has its own of
 /// (`Battery::with_full`).
@@ -13,6 +13,52 @@ const FULL: u32 = 47820;
 
 /// What the registers say of a cycle count that is not known, as ACPI does.
 const UNKNOWN: u32 = 0xffff_ffff;
+
+/// Where the processors' performance registers are in the window (`acpi::cpc` names the same): the two counters all
+/// share, and from `DESIRED` on each processor's word of the level its guest asks for.
+const REFERENCE: u64 = 0x40;
+const DELIVERED: u64 = 0x48;
+const DESIRED: u64 = 0x100;
+const WINDOW: u64 = 0x1000;
+
+/// The counters a guest divides to learn how fast its processors went (ACPI's CPPC): one counts at the nominal
+/// speed, the other at the speed delivered. The Mac decides how fast its cores go, and nothing the guest asks for
+/// changes it, so the speed delivered follows the load, as the fan does, and is never under the nominal one: a guest
+/// that corrects its scheduler's figures for a slow processor has nothing to correct.
+struct Counters {
+    /// Highest and nominal performance, in the guest's units.
+    highest: u32,
+    nominal: u32,
+    reference: u64,
+    delivered: u64,
+}
+
+impl Counters {
+    /// Start at the time of day in nanoseconds, so that a machine resumed does not see its counters go back. The
+    /// delivered one starts as far on as it could have come.
+    fn new(highest: u32, nominal: u32, now: u64) -> Counters {
+        let nominal = nominal.max(1);
+        let highest = highest.max(nominal);
+        Counters { highest, nominal, reference: now, delivered: scaled(now, highest, nominal) }
+    }
+
+    /// Count on to `now` at a load between none and all.
+    fn count(&mut self, now: u64, load: f64) {
+        let spare = f64::from(self.highest - self.nominal);
+        let speed = self.nominal + (spare * load.clamp(0.0, 1.0)) as u32;
+        let passed = now.saturating_sub(self.reference);
+        self.reference += passed;
+        self.delivered += scaled(passed, speed, self.nominal);
+    }
+}
+
+fn scaled(n: u64, by: u32, over: u32) -> u64 {
+    (u128::from(n) * u128::from(by) / u128::from(over)) as u64
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64)
+}
 
 /// ACPI `_BST` state bits.
 const DISCHARGING: u32 = 1;
@@ -148,6 +194,7 @@ struct Host {
     power: Power,
     cooling: Cooling,
     wear: Option<Wear>,
+    load: f64,
 }
 
 pub struct Battery {
@@ -155,6 +202,8 @@ pub struct Battery {
     full: u32,
     /// The design capacity of a machine that is shown its battery's wear; without it the battery never ages.
     design: Option<u32>,
+    counters: Counters,
+    desired: Vec<u32>,
 }
 
 impl Battery {
@@ -176,11 +225,17 @@ impl Battery {
         move || state.lock().unwrap().cooling.fan_rpm
     }
 
+    /// The same with processors of this highest and nominal performance, for `_CPC`.
+    pub fn with_performance(mut self, highest: u32, nominal: u32) -> Battery {
+        self.counters = Counters::new(highest, nominal, now());
+        self
+    }
+
     /// A battery that follows the host's, looked at every ten seconds, and sensors that follow the load on a
     /// machine of `cpus` processors.
     pub fn of_host(cpus: u32) -> Battery {
         let power = host_power().unwrap_or_default();
-        let state = Arc::new(Mutex::new(Host { power, cooling: Cooling::default(), wear: host_wear() }));
+        let state = Arc::new(Mutex::new(Host { power, cooling: Cooling::default(), wear: host_wear(), load: 0.0 }));
         let shared = state.clone();
         std::thread::spawn(move || {
             let (mut before, mut at) = (used(), Instant::now());
@@ -190,7 +245,11 @@ impl Battery {
                 let load = (now - before).as_secs_f64() / (then - at).as_secs_f64() / f64::from(cpus.max(1));
                 (before, at) = (now, then);
                 let chance = then.elapsed().subsec_nanos() ^ now.subsec_micros().wrapping_mul(0x9e37_79b9);
-                shared.lock().unwrap().cooling.step(load, chance);
+                {
+                    let mut host = shared.lock().unwrap();
+                    host.load = load;
+                    host.cooling.step(load, chance);
+                }
                 if turn % 5 == 0 {
                     if let Some(p) = host_power() {
                         shared.lock().unwrap().power = p;
@@ -204,7 +263,12 @@ impl Battery {
                 }
             }
         });
-        Battery { host: state, full: FULL, design: None }
+        Battery::new(state)
+    }
+
+    fn new(host: Arc<Mutex<Host>>) -> Battery {
+        let desired = vec![0; ((WINDOW - DESIRED) / 4) as usize];
+        Battery { host, full: FULL, design: None, counters: Counters::new(1, 1, now()), desired }
     }
 
     /// What a full battery holds now.
@@ -232,11 +296,25 @@ fn register(p: Power, index: u64, full: u32) -> u32 {
 }
 
 impl Device for Battery {
-    fn read(&mut self, off: u64, _size: usize) -> u64 {
-        let (power, cooling, wear) = {
+    fn read(&mut self, off: u64, size: usize) -> u64 {
+        let (power, cooling, wear, load) = {
             let host = self.host.lock().unwrap();
-            (host.power, host.cooling, host.wear)
+            (host.power, host.cooling, host.wear, host.load)
         };
+        if let REFERENCE..DESIRED = off {
+            self.counters.count(now(), load);
+            let value = match off & !7 {
+                REFERENCE => self.counters.reference,
+                DELIVERED => self.counters.delivered,
+                _ => 0,
+            };
+            // Eight bytes at once, or a half of them.
+            let value = value >> (8 * (off & 4));
+            return if size == 8 { value } else { value & 0xffff_ffff };
+        }
+        if let Some(word) = off.checked_sub(DESIRED) {
+            return self.desired.get(word as usize / 4).map_or(0, |&v| v.into());
+        }
         let power = if pretending_unplugged() { power.unplugged() } else { power };
         let full = self.last_full(wear);
         match off / 4 {
@@ -248,7 +326,14 @@ impl Device for Battery {
         }
     }
 
-    fn write(&mut self, _off: u64, _size: usize, _val: u64) {}
+    // Only the performance a processor asks for is written, and it is kept to be read back.
+    fn write(&mut self, off: u64, _size: usize, val: u64) {
+        if let Some(word) = off.checked_sub(DESIRED) {
+            if let Some(kept) = self.desired.get_mut(word as usize / 4) {
+                *kept = val as u32;
+            }
+        }
+    }
 
     // It is the Mac's battery, read again after a resume.
     fn save(&mut self, _w: &mut Writer) -> Result<(), String> {
@@ -302,10 +387,35 @@ mod tests {
         assert_eq!(parse_wear("no battery"), None);
     }
 
+    fn battery() -> Battery {
+        let host = Host { power: Power::default(), cooling: Cooling::default(), wear: None, load: 0.0 };
+        Battery::new(Arc::new(Mutex::new(host)))
+    }
+
+    #[test]
+    fn the_counters_divide_to_a_speed_between_nominal_and_highest() {
+        let mut c = Counters::new(3400, 2200, 1_000_000);
+        for (load, speed) in [(0.0, 2200), (0.5, 2800), (1.0, 3400)] {
+            let before = (c.reference, c.delivered);
+            c.count(c.reference + 2_200_000, load);
+            assert_eq!((c.delivered - before.1) * 2200 / (c.reference - before.0), speed);
+        }
+        // A machine resumed later starts past where it stopped.
+        assert!(Counters::new(3400, 2200, c.reference + c.reference).delivered > c.delivered);
+    }
+
+    #[test]
+    fn each_processor_keeps_the_level_it_asked_for() {
+        let mut b = battery();
+        b.write(DESIRED + 4, 4, 1200);
+        assert_eq!([0, 4].map(|o| b.read(DESIRED + o, 4)), [0, 1200]);
+        let whole = b.read(REFERENCE, 8);
+        assert!(whole > u64::from(u32::MAX) && b.read(REFERENCE + 4, 4) >= whole >> 32);
+    }
+
     #[test]
     fn a_worn_battery_holds_its_share_of_the_design() {
-        let host = Host { power: Power::default(), cooling: Cooling::default(), wear: None };
-        let plain = Battery { host: Arc::new(Mutex::new(host)), full: 55290, design: None };
+        let plain = battery().with_full(55290);
         let wear = Some(Wear { cycles: 3, health: 800 });
         assert_eq!(plain.last_full(wear), 55290);
         let mut worn = plain.with_wear(57000);
