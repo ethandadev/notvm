@@ -199,8 +199,8 @@ struct SnapshotThumbnail: View {
                 Image(nsImage: image)
                     .resizable().scaledToFit()
                     .frame(width: size.width, height: size.height)
-                    .clipShape(.rect(cornerRadius: 4))
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.separator))
+                    .clipShape(.rect(cornerRadius: Corner.inner))
+                    .overlay(RoundedRectangle(cornerRadius: Corner.inner).strokeBorder(.separator))
             }
             .buttonStyle(.plain)
             .help("Show the screen larger")
@@ -209,7 +209,7 @@ struct SnapshotThumbnail: View {
             .popover(isPresented: $enlarged) {
                 VStack(spacing: 8) {
                     Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 560, maxHeight: 400)
-                        .clipShape(.rect(cornerRadius: 6))
+                        .clipShape(.rect(cornerRadius: Corner.inner))
                     if !title.isEmpty { Text(title).font(.callout).foregroundStyle(.secondary) }
                 }
                 .padding(12)

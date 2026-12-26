@@ -146,8 +146,8 @@ struct ReleaseNotesView: View {
                 .font(.system(.callout, design: .monospaced))
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 6))
-                .contrastEdge(.rect(cornerRadius: 6))
+                .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.inner))
+                .contrastEdge(.rect(cornerRadius: Corner.inner))
         case .quote:
             Text(block.text)
                 .foregroundStyle(.secondary)

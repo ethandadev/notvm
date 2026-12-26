@@ -68,8 +68,8 @@ struct NoticeRow: View {
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(maxWidth: 64, maxHeight: 40)
-            .clipShape(.rect(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+            .clipShape(.rect(cornerRadius: Corner.inner))
+            .overlay { RoundedRectangle(cornerRadius: Corner.inner).strokeBorder(.separator) }
             .onDrag { notice.file.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider() }
             .help("Drag the picture to where you want it")
             .accessibilityLabel("Picture of the screen")
