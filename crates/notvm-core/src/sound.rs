@@ -12,6 +12,7 @@ static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
 static LISTENING: AtomicBool = AtomicBool::new(false);
 static CARD: AtomicBool = AtomicBool::new(false);
 static MUTED: AtomicBool = AtomicBool::new(false);
+static FAN: AtomicBool = AtomicBool::new(false);
 
 /// Silence the Mac, or let it be heard again. The guest is not told, and a listener keeps the sound. One machine to a
 /// process, so one flag.
@@ -30,6 +31,16 @@ pub fn card_present() {
 
 pub fn has_card() -> bool {
     CARD.load(Ordering::SeqCst)
+}
+
+/// The machine plays its fan's noise on the Mac, sound card or not.
+pub fn fan_present() {
+    FAN.store(true, Ordering::SeqCst);
+}
+
+/// Something of the machine's is heard on the Mac, for [`set_muted`] to silence.
+pub fn can_mute() -> bool {
+    has_card() || FAN.load(Ordering::SeqCst)
 }
 
 /// Hear what the guest plays from now on. False if something listens already.
