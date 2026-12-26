@@ -150,6 +150,12 @@ mod tests {
         }
     }
 
+    /// Either answer will do: in a debug build the call also checks that the message's types are AppKit's.
+    #[test]
+    fn the_mac_is_asked_about_reduce_motion() {
+        let _ = reduce_motion();
+    }
+
     #[test]
     fn opening_is_closing_backwards() {
         let shutting = Lid::at(Move::Close, ms(70), false).unwrap();
