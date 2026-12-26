@@ -17,8 +17,32 @@ const KEPT: usize = 64;
 pub struct Queue<G: Gpu> {
     gpu: Arc<G>,
     memory: Arc<Memory<G>>,
-    queue: G::Queue,
+    counter: Arc<Counter<G>>,
     state: Mutex<State<G>>,
+}
+
+/// How far the GPU is, for whoever must ask without the queue itself: a semaphore that a submit
+/// has still to signal. It keeps the GPU's queue alive as long as one does.
+pub(crate) trait Progress: Send + Sync {
+    /// The number of the last submit that is done.
+    fn completed(&self) -> Result<u64>;
+    /// Waits for a submit; false when the time is up first.
+    fn wait(&self, number: u64, nanoseconds: u64) -> Result<bool>;
+}
+
+struct Counter<G: Gpu> {
+    gpu: Arc<G>,
+    queue: G::Queue,
+}
+
+impl<G: Gpu> Progress for Counter<G> {
+    fn completed(&self) -> Result<u64> {
+        Ok(self.gpu.completed(&self.queue)?)
+    }
+
+    fn wait(&self, number: u64, nanoseconds: u64) -> Result<bool> {
+        Ok(self.gpu.wait(&self.queue, number, nanoseconds)?)
+    }
 }
 
 struct State<G: Gpu> {
@@ -82,12 +106,13 @@ impl<G: Gpu> Queue<G> {
         let queue = gpu.new_queue()?;
         let state =
             State { last: 0, flight: VecDeque::new(), frames: Vec::new(), retired: VecDeque::new(), order: false };
-        Ok(Self { gpu, memory, queue, state: Mutex::new(state) })
+        let counter = Arc::new(Counter { gpu: gpu.clone(), queue });
+        Ok(Self { gpu, memory, counter, state: Mutex::new(state) })
     }
 
     /// Collects what is done. After a loss everything counts as done, and the error is returned.
     fn collect(&self, state: &mut State<G>, garbage: &mut Garbage<G>) -> Result<u64> {
-        match self.gpu.completed(&self.queue) {
+        match self.gpu.completed(&self.counter.queue) {
             Ok(done) => {
                 state.collect(done, true, garbage);
                 Ok(done)
@@ -135,7 +160,7 @@ impl<G: Gpu> Queue<G> {
             rest.push((uploads, keep));
         }
         let number = state.last + 1;
-        self.gpu.commit(&self.queue, &frames.iter().collect::<Vec<_>>(), number)?;
+        self.gpu.commit(&self.counter.queue, &frames.iter().collect::<Vec<_>>(), number)?;
         state.last = number;
         state.order = false;
         state.flight.push_back(Flight { number, frames, rest });
@@ -150,12 +175,17 @@ impl<G: Gpu> Queue<G> {
 
     /// The number of the last submit that is done.
     pub fn completed(&self) -> Result<u64> {
-        Ok(self.gpu.completed(&self.queue)?)
+        self.counter.completed()
+    }
+
+    /// The same counter every time, so that two can be told to be of one queue.
+    pub(crate) fn progress(&self) -> Arc<dyn Progress> {
+        self.counter.clone()
     }
 
     /// Waits for a submit; false when the time is up first.
     pub fn wait(&self, number: u64, nanoseconds: u64) -> Result<bool> {
-        let done = self.gpu.wait(&self.queue, number, nanoseconds);
+        let done = self.gpu.wait(&self.counter.queue, number, nanoseconds);
         if !matches!(done, Ok(false)) {
             let mut garbage = Garbage::default();
             let mut state = lock(&self.state);
