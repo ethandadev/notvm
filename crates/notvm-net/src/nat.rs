@@ -346,6 +346,17 @@ fn initial_seq() -> u32 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()
 }
 
+/// Whether `data` is as its sender summed it. Over IPv4, UDP may go without a checksum.
+fn intact(src: IpAddr, dst: IpAddr, proto: u8, data: &[u8]) -> bool {
+    let sum = match proto {
+        PROTO_UDP if src.is_ipv4() && data.get(6..8) == Some(&[0, 0]) => return true,
+        PROTO_UDP | PROTO_TCP | PROTO_ICMPV6 => pseudo_sum(src, dst, proto, data.len()),
+        PROTO_ICMP => 0,
+        _ => return true,
+    };
+    checksum(data, sum) == 0
+}
+
 /// How many routers away `ip` is made to seem.
 fn hops(ip: Ipv4Addr) -> u8 {
     if ip.is_private() || ip.is_loopback() {
@@ -875,7 +886,11 @@ impl Nat {
     }
 
     fn reassemble(&self, fragment: &Fragment<'_>) -> Option<(u8, Vec<u8>)> {
-        self.0.fragments.lock().unwrap().add(Instant::now(), fragment)
+        let (proto, data) = self.0.fragments.lock().unwrap().add(Instant::now(), fragment)?;
+        // Ids come round again and fragments get lost, so what was joined may be of two datagrams. Only the guest's
+        // checksum can tell, as what goes on from here gets a new one.
+        let joined = fragment.offset != 0 || fragment.more;
+        (!joined || intact(fragment.src, fragment.dst, proto, &data)).then_some((proto, data))
     }
 
     // ---- ARP ----
@@ -3316,6 +3331,8 @@ mod tests {
         let (nat, rx) = setup();
         let mut echo = vec![8, 0, 0, 0, 0, 1, 0, 1];
         echo.extend(pattern(4000));
+        let sum = checksum(&echo, 0);
+        echo[2..4].copy_from_slice(&sum.to_be_bytes());
         for f in fragments4(GW_IP, PROTO_ICMP, 8, &echo, 1480) {
             nat.handle(&f);
         }
@@ -3349,6 +3366,23 @@ mod tests {
             nat.handle(f);
         }
         assert_eq!(next_whole4(&rx).1.len(), udp.len());
+    }
+
+    #[test]
+    fn pieces_of_two_datagrams_with_one_id_are_not_sent_on() {
+        let (nat, rx) = setup();
+        let port = echo_server("127.0.0.1:0");
+        let parts = |byte: u8| {
+            let udp = udp_datagram(GUEST_IP, GW_IP, 40000, port, &vec![byte; 2000]);
+            fragments4(GW_IP, PROTO_UDP, 7, &udp, 1480)
+        };
+        // The first one's start is lost, so its end is still waiting when the next with that id comes.
+        nat.handle(&parts(0xaa)[1]);
+        for f in &parts(0xbb) {
+            nat.handle(f);
+        }
+        assert!(nat.0.udp.lock().unwrap().is_empty(), "a datagram was made of them");
+        assert!(rx.try_recv().is_err());
     }
 
     /// `l4` as the guest sends it over IPv6, in fragments of at most `size` bytes.
