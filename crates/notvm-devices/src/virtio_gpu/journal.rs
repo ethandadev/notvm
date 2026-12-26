@@ -39,6 +39,10 @@ const MSAA_SURFACE: u32 = 11;
 /// The most a journal may hold, in words, so that a guest cannot use up the Mac's memory through it.
 const MOST_WORDS: usize = 64 << 20;
 
+/// The most sub-contexts a journal may hold. The renderer lets a guest have far fewer, but takes a change to one that
+/// does not exist without a word, and an entry costs many times the words of the command that makes it.
+const MOST_SUBS: usize = 1024;
+
 /// Which setting a command replaces: the command, and what else tells settings of its kind apart.
 type Key = (u32, u32, u32);
 
@@ -208,7 +212,7 @@ impl Context {
                 }
             }
         }
-        if self.words > MOST_WORDS {
+        if self.words > MOST_WORDS || self.subs.len() > MOST_SUBS {
             self.lost = true;
             self.subs.clear();
             self.words = 0;
@@ -425,6 +429,18 @@ mod tests {
         context.save(&mut w);
         let back = Context::restore(&mut Reader::new(&w.0)).unwrap();
         assert_eq!(back, context);
+    }
+
+    /// The renderer takes a change to a sub-context there is none of, so the guest can name any number of them.
+    #[test]
+    fn sub_contexts_without_end_are_not_kept() {
+        let mut context = Context::new(b"x");
+        for id in 0..MOST_SUBS as u32 {
+            context.record(&[command(SET_SUB_CTX, 0, &[id]), command(SET_TWEAKS, 0, &[0, 1])].concat());
+        }
+        assert!(!context.lost);
+        context.record(&command(CREATE_SUB_CTX, 0, &[u32::MAX]));
+        assert!(context.lost && context.subs.is_empty());
     }
 
     #[test]
