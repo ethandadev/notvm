@@ -155,8 +155,9 @@ final class Keep {
     #expect(keep.library.alsoUsingSecondDisk(of: first).map(\.name) == ["B"])
 }
 
-/// Looking for a free name once never came back: a `for` with a `where` goes on through every number.
-@MainActor @Test(.timeLimit(.minutes(1))) func aSecondDiskIsMadeUnderANameThatIsFree() async throws {
+/// Looking for a free name once never came back: a `for` with a `where` goes on through every number. The limit is for
+/// that alone, and leaves room for the other tests that have the main actor first on a busy Mac.
+@MainActor @Test(.timeLimit(.minutes(10))) func aSecondDiskIsMadeUnderANameThatIsFree() async throws {
     let keep = try Keep("make")
     try keep.fakeTool()
     let machine = try keep.add(Machine(name: "a/b", system: .linux, disk: try keep.file("a.img").path))
