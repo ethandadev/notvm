@@ -859,6 +859,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             Some("the second disk would be shared by both machines")
         } else if args.nvram.is_some() {
             Some("the UEFI variables are not beside the disk (--nvram)")
+        } else if args.nested {
+            Some("it was started with --nested")
         } else {
             None
         },
