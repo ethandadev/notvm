@@ -288,6 +288,10 @@ Linux with `--gpu` is offered a new resolution as its window is resized (or on `
 The desktop has to take it: KDE Plasma does, a plain Openbox session stayed as it was although `ctl resize` answered `ok`.
 Elsewhere the picture is scaled to the window.
 
+A machine's window opens where it was left, with a size and a place for each monitor and the choice of fitted, 100% or
+200%, kept in `<disk>.window`. Another `--screen` puts the window back to that size. Two monitors of the same model
+share one place. Not yet tried on real monitors.
+
 ## Network
 
 The run scripts forward port 2222 on your Mac to SSH in the guest, so `ssh -p 2222 alarm@127.0.0.1`, `scp -P 2222` and
@@ -938,7 +942,8 @@ A plain (raw) image becomes a USB stick, an `.iso` a CD drive, as with `--usb-im
 and VHD files, a file attached already or in use by another machine, this machine's own disks, the disk of a suspended
 machine, and more drives than there are free USB ports (a few). Eject the drive in the guest before detaching it, as
 with a real one. A drive attached this way is gone after the guest restarts, and is not attached again after a suspend
-unless the next start gives it with `--usb-image`. Needs a machine with USB. Tried with a Debian 13 guest (a stick it
+unless the next start gives it with `--usb-image`. Needs a machine with USB. In the app: **Drives**, on a running
+machine's General tab. Tried with a Debian 13 guest (a stick it
 formatted and wrote, and a CD); not with Windows.
 
 ### A USB stick made of files
@@ -1006,7 +1011,7 @@ fresh-install
 **Names and notes.** `snapshot <disk> rename <old> <new>` renames one, with everything kept of it; a rename that is
 stopped part way is finished by the next snapshot command. `snapshot <disk> note <name> <text>` writes a line on one,
 which `list` shows after the name and a tab; an empty text removes it. Only one command at a time changes a disk's
-snapshots.
+snapshots. The app's Snapshots tab does both, and shows the tree with its pictures.
 
 ### Copies and forks
 
@@ -1027,10 +1032,12 @@ Start the copy with the same options as the original (processors, memory, screen
 - `--new-identity` leaves the memory behind and gives a machine that has an identity of its own (made now, or with
   `--stealth`) new serial numbers and a new network. The
   disk of a suspended or running machine is then as a power cut would have left it.
+- In the app, **Fork…** in a running machine's More menu does it and lists the new machine. Forwarded ports stay with the
+  first one.
 - The TPM is copied, keys and all.
 - A second disk is not copied, and a saved memory does not say whether there was one. Do not give the copy of a
   suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
-- A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
+- A running machine with a second disk, an encrypted disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
   memory is written, as for a suspend. A shared folder is the same folder for both.
 - Forking a running machine has been tried with Debian 13 guests, without a screen and with one (no window), and with
   a read-only drive attached, which the fork does not have: both carried on. Not with a window, 3D, a shared folder or
