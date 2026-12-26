@@ -594,11 +594,11 @@ final class Library {
         }
         var found = file("\(plain) data")
         var n = 2
-        while Self.exists(found) || promised.contains(found.path) {
+        while Self.exists(found) || promised.contains(found.path.lowercased()) {
             found = file("\(plain) data \(n)")
             n += 1
         }
-        promised.insert(found.path)
+        promised.insert(found.path.lowercased())
         return found
     }
 

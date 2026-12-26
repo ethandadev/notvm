@@ -155,7 +155,9 @@ import Testing
 }
 
 /// Two machines of one name, copied at once: the copy that fails must take away only what it made itself.
-@MainActor @Test func twoCopiesOfOneNameAtOnceKeepTheirSecondDisks() async throws {
+/// The Mac's usual volume takes names that differ only in case for one file.
+@MainActor @Test(arguments: [["Same", "Same"], ["Work", "work"]])
+func twoCopiesOfOneNameAtOnceKeepTheirSecondDisks(names: [String]) async throws {
     let keep = try Keep("race")
     let script = try keep.file("notvm", """
         #!/bin/sh
@@ -166,8 +168,8 @@ import Testing
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
     keep.library.binaryOverride = script
     var pair: [Machine] = []
-    for name in ["a", "b"] {
-        var machine = Machine(name: "Same", system: .linux, disk: try keep.file("\(name).img").path)
+    for (name, called) in zip(["a", "b"], names) {
+        var machine = Machine(name: called, system: .linux, disk: try keep.file("\(name).img").path)
         machine.secondDisk = try keep.file("\(name) data.ndisk", in: keep.disks).path
         pair.append(try keep.add(machine))
     }
