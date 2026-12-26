@@ -371,7 +371,10 @@ fn sampler_descriptor(desc: &SamplerDesc) -> Result<Retained<MTLSamplerDescripto
     });
     descriptor.setSAddressMode(address_mode(desc.address[0]));
     descriptor.setTAddressMode(address_mode(desc.address[1]));
-    descriptor.setRAddressMode(address_mode(desc.address[2]));
+    // Metal wants the third to clamp too where coordinates count pixels. Vulkan does not, and such a
+    // sampler reads flat images only, so the third says nothing.
+    let third = if desc.normalized { desc.address[2] } else { Address::ClampToEdge };
+    descriptor.setRAddressMode(address_mode(third));
     descriptor.setBorderColor(match desc.border {
         Border::TransparentBlack => MTLSamplerBorderColor::TransparentBlack,
         Border::OpaqueBlack => MTLSamplerBorderColor::OpaqueBlack,

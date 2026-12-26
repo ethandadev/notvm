@@ -522,6 +522,23 @@ fn base() -> SamplerDesc {
 fn everything_the_core_accepts_metal_takes() {
     let Some(gpu) = gpu() else { return };
     let device = &gpu.device;
+    // Samplers that count pixels: Vulkan says nothing of the third address mode, Metal does.
+    use Address::{ClampToBorder, ClampToEdge, MirrorClampToEdge, MirrorRepeat, Repeat};
+    for filter in [Filter::Nearest, Filter::Linear] {
+        for two in [[ClampToEdge, ClampToEdge], [ClampToBorder, ClampToBorder], [ClampToEdge, ClampToBorder]] {
+            for third in [Repeat, MirrorRepeat, ClampToEdge, MirrorClampToEdge, ClampToBorder] {
+                let desc = SamplerDesc {
+                    min: filter,
+                    mag: filter,
+                    address: [two[0], two[1], third],
+                    max_lod: 1000.0,
+                    normalized: false,
+                    ..base()
+                };
+                device.create_sampler(&desc).unwrap_or_else(|error| panic!("{desc:?}: {error}"));
+            }
+        }
+    }
     let formats: Vec<Format> = Format::ALL.into_iter().filter(|format| format.pixel().is_some()).collect();
     let (buffer, _) = gpu.buffer(&[], 1 << 20);
     for &format in &formats {
