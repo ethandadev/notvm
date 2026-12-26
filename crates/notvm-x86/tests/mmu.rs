@@ -442,6 +442,17 @@ fn an_access_over_two_pages() {
 }
 
 #[test]
+fn compatibility_mode_wraps_at_4_gib() {
+    let mut m = Machine::new(Format::Long);
+    m.map(0xffff_f000, 0x20_0000, P | W);
+    m.map(0, 0x30_0000, P | W);
+    m.cpu.seg[CS] = Cpu::prot32().seg[CS];
+    m.write(0xffff_fffe, 4, 0x4433_2211).unwrap();
+    assert_eq!(m.mmu.physical.read(0x20_0ffe, 2), 0x2211);
+    assert_eq!(m.mmu.physical.read(0x30_0000, 2), 0x4433);
+}
+
+#[test]
 fn accessed_and_dirty() {
     let mut m = Machine::new(Format::Long);
     let at = m.map(LINEAR, FRAME, P | W);

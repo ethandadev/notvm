@@ -468,7 +468,9 @@ impl<P: Physical> Mmu<P> {
     /// the access crosses into another page. Both pages are checked before either is touched.
     fn translate(&mut self, cpu: &Cpu, linear: u64, size: u8, why: Access) -> Result<[(u64, u8); 2], Fault> {
         let request = Request::new(cpu, why);
-        let mask = if cpu.efer & EFER_LMA != 0 { u64::MAX } else { u32::MAX.into() };
+        // Compatibility mode's own addresses are 32 bits wide; the processor's there are not.
+        let long = cpu.efer & EFER_LMA != 0 && (request.implicit || cpu.mode() == Mode::Long64);
+        let mask = if long { u64::MAX } else { u32::MAX.into() };
         let linear = linear & mask;
         let first = (0x1000 - (linear & 0xfff)).min(size.into()) as u8;
         let low = self.find(cpu, linear, request)?;
