@@ -64,20 +64,22 @@ impl Spy {
 
     /// Whether `length` bytes from `address` lie in a heap that still is.
     pub fn alive(&self, address: u64, length: u64) -> bool {
+        self.find(address).is_some_and(|(start, size, heap)| {
+            address.checked_add(length).is_some_and(|end| end <= start + size) && heap.strong_count() > 0
+        })
+    }
+
+    /// The heap that has an address. They are in the order of their addresses.
+    fn find(&self, address: u64) -> Option<(u64, u64, Weak<fake::Heap>)> {
         let seen = self.seen.lock().unwrap();
-        seen.heaps
-            .iter()
-            .any(|(start, size, heap)| address >= *start && address + length <= start + size && heap.strong_count() > 0)
+        let after = seen.heaps.partition_point(|heap| heap.0 <= address);
+        let heap = &seen.heaps[after.checked_sub(1)?];
+        (address < heap.0 + heap.1).then(|| heap.clone())
     }
 
     /// The bytes at a GPU address.
     pub fn bytes(&self, address: u64, length: usize) -> Vec<u8> {
-        let seen = self.seen.lock().unwrap();
-        let (start, _, heap) = seen
-            .heaps
-            .iter()
-            .find(|(start, size, _)| (*start..start + size).contains(&address))
-            .expect("no heap there");
+        let (start, _, heap) = self.find(address).expect("no heap there");
         let heap = heap.upgrade().expect("a heap that is gone");
         let mut bytes = vec![0; length];
         self.fake.read(&heap, address - start, &mut bytes).unwrap();
