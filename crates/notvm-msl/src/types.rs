@@ -227,6 +227,10 @@ impl Types {
     /// An expression that reads the value at `at`, a pointer to bytes.
     pub fn load(&mut self, module: &Module<'_>, shape: Shape, space: Space, at: &str) -> Result<String, Error> {
         let word = space.word();
+        // The parts of a structure are only needed to write its function, once.
+        if let Type::Struct { .. } = module.ty(shape.ty)? {
+            return Ok(format!("{}({at})", self.helper(module, shape, space, false)?));
+        }
         Ok(match Self::parts(module, shape)? {
             Parts::Scalar => {
                 if matches!(module.ty(shape.ty)?, Type::Bool) {
@@ -270,6 +274,9 @@ impl Types {
     ) -> Result<String, Error> {
         if space != Space::Device {
             return Err(missing("a store into constant memory"));
+        }
+        if let Type::Struct { .. } = module.ty(shape.ty)? {
+            return Ok(format!("{}({at}, {value});", self.helper(module, shape, space, true)?));
         }
         Ok(match Self::parts(module, shape)? {
             Parts::Scalar => {
