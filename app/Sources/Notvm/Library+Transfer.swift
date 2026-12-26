@@ -182,7 +182,7 @@ extension Library {
     /// this waits until the machine has been started there or the connection ends.
     func sendMachine(
         _ id: UUID, over link: TransferLink, code: String, host: TransferHost = .thisMac,
-        piece: Int = TransferFiles.piece,
+        piece: Int = TransferFiles.piece, keepAlive: Duration = .seconds(5),
         shutDown: @MainActor (String) async -> Bool, progress: @escaping @MainActor (Double) -> Void,
         sent: @MainActor (String) -> Void = { _ in }, used: @MainActor () -> Void = {}
     ) async throws {
@@ -226,7 +226,8 @@ extension Library {
         if let refusal = reply.refusal { throw TransferError.refused(Self.theirWords(refusal)) }
 
         if reply.have != true {
-            try await Self.upload(parts, offer, partial: reply.partial ?? [:], over: link, progress: progress)
+            try await Self.upload(
+                parts, offer, partial: reply.partial ?? [:], over: link, keepAlive: keepAlive, progress: progress)
             let done = try JSONDecoder().decode(
                 TransferDone.self, from: try await link.receive(most: 4096, timeout: 3600))
             if let problem = done.problem { throw TransferError.refused(Self.theirWords(problem)) }
@@ -252,8 +253,9 @@ extension Library {
     /// The pieces the other side has not got, and the checksum of each whole file.
     private nonisolated static func upload(
         _ parts: [(role: String, file: URL)], _ offer: TransferOffer, partial: [String: [Data]],
-        over link: TransferLink, progress: @escaping @MainActor (Double) -> Void
+        over link: TransferLink, keepAlive: Duration, progress: @escaping @MainActor (Double) -> Void
     ) async throws {
+        var said = ContinuousClock.now
         let total = max(1, offer.files.reduce(Int64(0)) { $0 + $1.size })
         var passed: Int64 = 0
         var shown = 0
@@ -275,6 +277,11 @@ extension Library {
                     frame.append(Data(bytes: &big, count: 8))
                     if let bytes = read.bytes { frame.append(bytes) }
                     try await link.send(frame)
+                    said = .now
+                } else if ContinuousClock.now - said >= keepAlive {
+                    // What they have already takes a while to read through, and silence is taken for a lost Mac.
+                    try await link.send(Data([254]))
+                    said = .now
                 }
                 passed += min(Int64(offer.piece), source.size - offset)
                 let now = Int(passed * 1000 / total)
@@ -320,7 +327,7 @@ extension Library {
     func receiveMachine(
         over link: TransferLink, code: String, host: TransferHost = .thisMac,
         progress: @escaping @MainActor (Double) -> Void, arrived: @MainActor (UUID) -> Void = { _ in },
-        every: Duration = .seconds(3)
+        every: Duration = .seconds(3), quiet: Double = 30
     ) async throws {
         defer { link.close() }
         try await TransferPairing.respond(link, code: code)
@@ -339,7 +346,7 @@ extension Library {
             arrived(id)
             if hasStarted(id) { return }
         } else {
-            id = try await take(offer, settings, over: link, progress: progress)
+            id = try await take(offer, settings, over: link, quiet: quiet, progress: progress)
             arrived(id)
         }
         // While the window stays open: say now and then that this side is there, and when the machine has started.
@@ -357,7 +364,7 @@ extension Library {
 
     /// The part of receiving in which the files come and the machine is made of them.
     private func take(
-        _ offer: TransferOffer, _ settings: Machine, over link: TransferLink,
+        _ offer: TransferOffer, _ settings: Machine, over link: TransferLink, quiet: Double,
         progress: @escaping @MainActor (Double) -> Void
     ) async throws -> UUID {
         let folder = staging(offer.id)
@@ -390,7 +397,7 @@ extension Library {
         let partial = try await Self.present(offer, in: folder)
         try await link.send(JSONEncoder().encode(TransferReply(partial: partial)))
         do {
-            try await Self.download(offer, to: folder, over: link, progress: progress)
+            try await Self.download(offer, to: folder, over: link, quiet: quiet, progress: progress)
         } catch TransferError.refused(let why) {
             // Told, where the connection still stands.
             try? await link.send(JSONEncoder().encode(TransferDone(problem: why)))
@@ -431,7 +438,7 @@ extension Library {
 
     /// The pieces, then each file's checksum against what is on the drive.
     private nonisolated static func download(
-        _ offer: TransferOffer, to folder: URL, over link: TransferLink,
+        _ offer: TransferOffer, to folder: URL, over link: TransferLink, quiet: Double,
         progress: @escaping @MainActor (Double) -> Void
     ) async throws {
         let sinks = try offer.files.map { try TransferFiles.Sink(folder.appendingPathComponent($0.role)) }
@@ -443,8 +450,10 @@ extension Library {
         var frames = 0
         var shown = 0
         while true {
-            let frame = try await link.receive(most: max(offer.piece + 10, 1 << 16))
+            let frame = try await link.receive(most: max(offer.piece + 10, 1 << 16), timeout: quiet)
             guard let kind = frame.first else { throw TransferError.nonsense }
+            // Only to say that the sender is still there.
+            if kind == 254 && frame.count == 1 { continue }
             if kind == 255 {
                 let end = try JSONDecoder().decode(TransferEnd.self, from: Data(frame.dropFirst()))
                 for (index, file) in offer.files.enumerated() {
