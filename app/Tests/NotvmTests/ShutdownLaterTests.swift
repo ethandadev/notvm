@@ -91,3 +91,10 @@ private func run(_ plan: inout ShutdownPlan, load: Double = 0, paused: Bool = fa
     watch.tick(library, now: now + 1)
     #expect(watch.plans.isEmpty && watch.busy.isEmpty)
 }
+
+@Test func theWarningsNotificationCanKeepTheMachineRunning() {
+    let id = UUID()
+    let content = NotificationRoute.content(title: "m", body: "b", id: id.uuidString + ".shutdown")
+    #expect(content.categoryIdentifier == "shutdown")
+    #expect(NotificationRoute.Category.shutdown.actions == [.keepRunning])
+}

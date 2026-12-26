@@ -17,7 +17,8 @@ import UserNotifications
     let actions = Dictionary(uniqueKeysWithValues: NotificationRoute.categories.map {
         ($0.identifier, $0.actions.map(\.title))
     })
-    #expect(actions == ["stopped": ["Start"], "suspended": ["Resume"], "quiet": ["Suspend", "Show Window"]])
+    #expect(actions == ["stopped": ["Start"], "suspended": ["Resume"], "quiet": ["Suspend", "Show Window"],
+                       "shutdown": ["Cancel"]])
 }
 
 @MainActor @Test func anAnswerToANotificationIsCheckedAgainstTheMachineAsItIsNow() throws {
