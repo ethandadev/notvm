@@ -109,8 +109,10 @@ snapshots. Nothing is asked of the machine. It goes away once done, or when hidd
 
 ## Snapshots
 
-Snapshots show when they were made, as a list or as a timeline (the choice is remembered). A suggested name is the day
-and a calm word, the first not already taken. A running machine cannot be snapshotted: shut it down or suspend it first.
+Snapshots show when they were made, as a list, a timeline or a tree of pictures (the choice is remembered). Any can be
+renamed or given a note; one the app took by itself is no longer deleted by itself once it has a note. A suggested
+name is the day and a calm word, the first not already taken. A running machine cannot be snapshotted: shut it down or
+suspend it first.
 
 ## Restart, and changes that wait
 
@@ -126,6 +128,42 @@ and a calm word, the first not already taken. A running machine cannot be snapsh
   which asks first. The power is never cut by itself.
 
 These are checked by tests. They have not been tried with a real guest in the built app.
+
+## Fork, drives and shutting down later
+
+On a running Linux or Windows machine:
+
+- **Fork…** (More menu) writes its memory and copies its disk, and lists a second machine that carries on from that
+  moment when it is started. It keeps the first one's names and network address; forwarded ports stay with the first.
+  Not for a machine with a second or encrypted disk, a drive it can write to, or one that throws its changes away.
+- **Drives** (General tab) attaches a disk image as a USB stick or an `.iso` as a CD, and ejects it. A drive is gone after
+  a restart or a suspend. Ejecting one the machine can write to asks first.
+- **Shut Down Later** waits 30 minutes, an hour, two hours, or until the machine has finished working. It warns a minute
+  before, with Cancel, and never cuts the power. It is forgotten when notvm quits.
+- **Mute** (More menu) silences it on the Mac. The machine is not told, and a recording keeps the sound.
+- **Address** (its page) is the machine's own address on its network, with Copy and what it is good for. A machine with
+  a fixed address shows none.
+
+Fork, drives and the address were tried with Debian guests, without a window; the rest only in tests.
+
+## Input and Network
+
+The Input tab has the keyboard layout inside the machine, the trackpad as a touchpad, a game controller and a
+[fingerprint reader](fingerprint.md) answered by Touch ID, with which the machine runs outside the sandbox. The Network
+tab says what the machine reaches: everything this Mac does, only this Mac, or only the other machines set so. On that
+last network nothing gives out addresses, so they are set by hand inside. It can also be offline or slowed down.
+**Advanced** there copies the command that puts the machine on your own network, which needs an administrator; the app
+does not run it.
+
+## Storage
+
+**Storage**, in the Window menu, lists what notvm takes on the Mac: machines, disks no machine uses, installers and
+imports that did not finish. Only what nothing uses can be moved to the Trash there. A snapshot, copy or export that
+would not fit is said before it begins, with the room it needs.
+
+## The console
+
+The Console tab has a find bar (⌘F), and stays where you are reading while new lines come in.
 
 ## A look at the screen
 
@@ -153,9 +191,12 @@ runs there until you press Return.
 
 ## Downloads
 
-An installer's download shows beside **Get an Installer**, as a card in All Machines and as a bar on the Dock icon, with how
-much has come and about how long is left. One that would not fit on the Mac is not begun. The Mac stays awake until it
-ends. An image that is built for Intel, going by its name, is warned of but not refused: notvm runs ARM systems only.
+An installer's download shows beside **Get an Installer**, as a card in All Machines and as a bar on the Dock icon,
+with how much has come and about how long is left. One that would not fit on the Mac is not begun. The Mac stays awake
+until it ends. The lists of checksums of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0 are checked against their
+makers' signatures, with keys built into the app; if one is wrong, nothing is downloaded. Alpine and FreeBSD are
+checked by checksum only. This was not tried from the running app. An image that is built for Intel, going by its
+name, is warned of but not refused: notvm runs ARM systems only.
 
 After an install, when the machine has been shut down, its page asks once whether you want to eject the installer or take
 a snapshot. Nothing is deleted.
@@ -170,14 +211,22 @@ a snapshot. Nothing is deleted.
 
 ## The menu bar and the Dock
 
-Both list your machines, pinned ones first, with the things you do most: start, resume, pause, suspend, shut down, show
-the window, and New Machine. The menu bar item also shows how many are running. **Start in the menu bar**, under Open
-at Login in Settings, opens no window when notvm starts at login.
+Both list your machines, pinned ones first, with the things you do most: start, resume, pause, suspend, shut down,
+show the window, and New Machine. The menu bar item also shows how many are running, and a dot while one is working
+hard. **Start in the menu bar**, under Open at Login in Settings, opens no window when notvm starts at login.
+
+## Quick Look for exported machines
+
+Space on a `.notvm` file in the Finder shows its last screen, name, system, processors and memory. A file exported by an
+earlier version, or of an encrypted machine, has no picture. It has not been tried in the Finder yet.
 
 ## Settings
 
 Settings groups its options and ends with **Reset All Settings…**, which asks first and puts back the choices made in
 Settings. It does not forget where the app last was, that the welcome was seen, or what the updates remember.
+
+**Copy Machine Details**, in Help, copies a machine's system, cores, memory, notvm's version and the Mac's model, for
+a bug report.
 
 ## Keyboard shortcuts
 
@@ -205,7 +254,7 @@ In the app:
 | ⇧⌘R | Show the machine's disk in Finder |
 | ⇧⌘W | Show the machine's window |
 | ⇧⌘V | Type the clipboard into the machine |
-| ⌘1 to ⌘6 | The parts of a machine's page |
+| ⌘1 to ⌘8 | The parts of a machine's page |
 | ⌘? | Documentation |
 
 The full list, including the keys inside a machine's window and in immersive mode, is in Help, Keyboard Shortcuts.
