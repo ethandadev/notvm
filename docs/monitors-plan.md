@@ -1,6 +1,9 @@
 # Multiple monitors: what it needs
 
-Not done. This is what the code does today and what has to change, for Linux guests with `--gpu`: each virtio-gpu
+Steps 1 to 3 of the order at the end are done: the adapter, `--monitors`, `ctl screenshot --monitor` and suspend. Step 4,
+the second window and the pointer, is not. The sections below were written before and say what the code did then.
+
+This is what the code did and what has to change, for Linux guests with `--gpu`: each virtio-gpu
 scanout in a window of its own, asked for on the command line (say `--monitors 2`, off unless given).
 
 ## The adapter (`crates/notvm-devices/src/virtio_gpu`)
