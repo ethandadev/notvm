@@ -36,6 +36,15 @@ enum SnapshotTree {
         return places
     }
 
+    /// Where along the tree it is to open, from 0 at its left end to 1 at its right: with `current` in sight. At this
+    /// part of the way along, a card that stands at the same part of the tree is inside any view as wide as a card.
+    /// The newest end where no snapshot is the current one.
+    static func opening(_ places: [Place], current: String?) -> Double {
+        guard let place = places.first(where: { $0.name == current }) else { return 1 }
+        let last = places.map(\.column).max() ?? 0
+        return last == 0 ? 0 : Double(place.column) / Double(last)
+    }
+
     /// What `notvm snapshot` keeps of one snapshot, or of the folder, as a line of text.
     nonisolated static func line(disk: String, _ path: String) -> String? {
         let file = URL(fileURLWithPath: disk + ".snapshots").appendingPathComponent(path)
@@ -117,6 +126,9 @@ struct SnapshotTreeView<Actions: View>: View {
             .padding(.vertical, 6)
         }
         .scrollIndicators(.automatic)
+        .defaultScrollAnchor(UnitPoint(x: SnapshotTree.opening(places, current: current), y: 0), for: .initialOffset)
+        // Which one is current is read after the tree is first shown, which is when it has to open in its place again.
+        .id(current)
     }
 
     private func card(_ name: String) -> some View {
