@@ -28,6 +28,18 @@ fn it_stops_on_time() {
 }
 
 #[test]
+#[ignore = "notvm-x86 decodes BOUND as Op::Other, which nothing runs"]
+fn bound_raises_br_outside_its_limits() {
+    // mov eax, 5; bound eax, [0x2000]; mov al, 11; bound eax, [0x2000]; hlt. With no IDT, #BR ends it.
+    let mut m = machine(b"\xb8\x05\0\0\0\x62\x05\x00\x20\0\0\xb0\x0b\x62\x05\x00\x20\0\0\xf4");
+    let sys = m.cpu.sys.clone();
+    m.cpu = Cpu { rip: 0x1000, sys, ..Cpu::prot32() };
+    m.ram_mut()[0x2000..0x2008].copy_from_slice(&[0, 0, 0, 0, 10, 0, 0, 0]);
+    assert_eq!(m.run(1000), Stopped::Shutdown);
+    assert_eq!(m.cpu.rip, 0x100d);
+}
+
+#[test]
 fn a_write_to_a_watched_page_is_told_once() {
     let mut m = machine(b"");
     let memory = &mut m.memory.physical;
