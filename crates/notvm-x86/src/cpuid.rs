@@ -39,9 +39,9 @@ pub(crate) fn cpuid(cpu: &Cpu, leaf: u32, sub: u32) -> [u32; 4] {
         2..=7 => [0; 4],
         0x8000_0000 => [EXTENDED, 0, 0, 0],
         0x8000_0001 => {
-            // LAHF in 64-bit code; SYSCALL shows only there; NX, RDTSCP, long mode.
+            // LAHF in 64-bit code; SYSCALL shows only there; NX, 1 GiB pages, RDTSCP, long mode.
             let syscall = if cpu.mode() == Mode::Long64 { 1 << 11 } else { 0 };
-            [0, 0, 1, syscall | bits(&[20, 27, 29])]
+            [0, 0, 1, syscall | bits(&[20, 26, 27, 29])]
         }
         0x8000_0002..=0x8000_0004 => {
             let s = brand[(leaf - 0x8000_0002) as usize];

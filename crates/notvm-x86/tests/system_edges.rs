@@ -253,7 +253,7 @@ fn cpuid_says_x86_64_v2_and_no_more() {
     assert!(![12, 26, 27, 28].iter().any(|&b| has(c, b)), "{c:x}");
     assert!(!has(d, 9));
     let [_, _, c, d] = ask(0x8000_0001);
-    assert!(has(c, 0) && has(d, 11) && has(d, 20) && has(d, 29), "{c:x} {d:x}");
+    assert!(has(c, 0) && [11, 20, 26, 29].iter().all(|&b| has(d, b)), "{c:x} {d:x}");
     // A leaf past the last answers as the last basic one.
     assert_eq!(ask(0x1234), ask(7));
 }
