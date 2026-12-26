@@ -74,7 +74,23 @@ pub struct Laptop {
     /// The DSDT compiled with this battery (`scripts/build-dsdt.sh`).
     pub dsdt: &'static [u8],
     pub serials: Serials,
+    /// The maker's PCI vendor ID, which its machines' devices carry as their subsystem vendor.
+    pub pci_vendor: u16,
 }
+
+/// Qualcomm's PCI vendor ID, and what the devices of a machine of one of these laptops are (see
+/// [`HardwareProfile::is_arm_hardware`]). The host bridge's is the ID a Snapdragon X laptop's PCIe root ports report.
+/// Such a laptop's USB and audio are parts of the chip and not PCI devices, so theirs are IDs that no list of devices
+/// gives to anything: a driver takes them by their class.
+pub const QUALCOMM: u16 = 0x17cb;
+pub const PCI_HOST_BRIDGE: u16 = 0x0111;
+pub const PCI_XHCI: u16 = 0x0115;
+pub const PCI_AUDIO: u16 = 0x0116;
+
+/// The OEM drive these laptops are given: Samsung's PM9B1, which a Surface Laptop 7 is sold with. The name, and the
+/// bytes of a 512 GB drive.
+const DRIVE_512: &str = "SAMSUNG MZVL4512HBLU-00B07";
+const DRIVE_512_BYTES: u64 = 512_110_190_592;
 
 pub static ALL: [Laptop; 3] = [
     Laptop {
@@ -109,6 +125,7 @@ pub static ALL: [Laptop; 3] = [
         },
         dsdt: include_bytes!("../acpi/dsdt-surface-laptop-7.aml"),
         serials: Serials::Surface,
+        pci_vendor: 0x1414,
     },
     Laptop {
         id: "thinkpad-t14s-gen-6",
@@ -142,6 +159,7 @@ pub static ALL: [Laptop; 3] = [
         },
         dsdt: include_bytes!("../acpi/dsdt-thinkpad-t14s-gen-6.aml"),
         serials: Serials::Lenovo,
+        pci_vendor: 0x17aa,
     },
     Laptop {
         id: "dell-xps-13-9345",
@@ -175,6 +193,7 @@ pub static ALL: [Laptop; 3] = [
         },
         dsdt: include_bytes!("../acpi/dsdt-xps-13-9345.aml"),
         serials: Serials::Dell,
+        pci_vendor: 0x1028,
     },
 ];
 
@@ -250,6 +269,33 @@ impl HardwareProfile {
         if l.serials != Serials::Lenovo {
             self.board_serial = serial;
         }
+        if self.is_arm_hardware() {
+            let mut draw = crate::smbios::Draw(self.seed.unwrap_or(0) ^ 0x0064_7269_7665);
+            self.disk_serial = format!("S65DNE0R{}", draw.of(b"0123456789", 6));
+            self.disk_bytes = DRIVE_512_BYTES;
+            self.use_oem_drive();
+        }
+    }
+
+    /// Whether the machine is one of an Arm laptop whose devices are that laptop's too, as far as they can be: the
+    /// drive, the PCI IDs, and the network on USB. Only with [`crate::hardware::V1_2`].
+    pub fn is_arm_hardware(&self) -> bool {
+        self.laptop.is_some() && self.has_own_hardware() && self.hardware >= crate::hardware::V1_2
+    }
+
+    /// In place of the retail drive every other machine has, by the name notvm or the app gave it for its size, the OEM
+    /// drive of that size. A name of any other kind stays.
+    pub(crate) fn use_oem_drive(&mut self) {
+        if !self.is_arm_hardware() {
+            return;
+        }
+        let oem = match self.disk_model.strip_prefix("Samsung SSD 970 EVO Plus ") {
+            Some("250GB") => "SAMSUNG MZVL4256HBJD-00B07",
+            Some("500GB") => DRIVE_512,
+            Some("1TB") => "SAMSUNG MZVL41T0HBLB-00B07",
+            _ => return,
+        };
+        self.disk_model = oem.into();
     }
 }
 
@@ -499,6 +545,46 @@ mod tests {
             let sizes = format!("cpus: {}, memoryGB: {}", l.default_cpus, l.default_mem_mib >> 10);
             assert!(swift.contains(&sizes), "{}: {sizes}", l.id);
         }
+    }
+
+    #[test]
+    fn a_new_machine_of_a_laptop_has_that_laptops_devices_and_an_older_one_keeps_its_own() {
+        use crate::hardware::{V0_9, V1_1, V1_2};
+        let made = |l: &'static Laptop, revision, lines: &str| {
+            let mut p = HardwareProfile::default();
+            p.personalize(7);
+            p.set_hardware(revision);
+            p.apply_overrides(&format!("preset = \"{}\"\n{lines}", l.id)).unwrap();
+            p
+        };
+        let usual = HardwareProfile::default();
+        for l in &ALL {
+            for old in [V0_9, V1_1] {
+                let p = made(l, old, "");
+                assert!(!p.is_arm_hardware(), "{}", l.id);
+                assert_eq!((p.disk_model.as_str(), p.disk_bytes), (usual.disk_model.as_str(), usual.disk_bytes));
+                let app = made(l, old, "disk_model = \"Samsung SSD 970 EVO Plus 1TB\"");
+                assert_eq!(app.disk_model, "Samsung SSD 970 EVO Plus 1TB");
+            }
+            let p = made(l, V1_2, "");
+            assert!(p.is_arm_hardware(), "{}", l.id);
+            assert_eq!((p.disk_model.as_str(), p.disk_bytes), (DRIVE_512, DRIVE_512_BYTES));
+            assert!(p.disk_serial.starts_with("S65DNE0R") && p.disk_serial.len() == 14, "{}", p.disk_serial);
+            // The app's line for a drive of another size, and a name somebody chose.
+            let app = made(l, V1_2, "disk_model = \"Samsung SSD 970 EVO Plus 1TB\"\ndisk_bytes = 1000204886016");
+            assert_eq!((app.disk_model.as_str(), app.disk_bytes), ("SAMSUNG MZVL41T0HBLB-00B07", 1_000_204_886_016));
+            assert_eq!(made(l, V1_2, "disk_model = \"Mine\"").disk_model, "Mine");
+        }
+        // No identity of its own, no laptop, or neither: nothing new.
+        let mut p = HardwareProfile::default();
+        p.set_hardware(V1_2);
+        p.apply_laptop(&ALL[0]);
+        assert!(!p.is_arm_hardware());
+        let mut p = HardwareProfile::default();
+        p.personalize(7);
+        p.set_hardware(V1_2);
+        p.apply_overrides("disk_model = \"Samsung SSD 970 EVO Plus 1TB\"").unwrap();
+        assert_eq!(p.disk_model, "Samsung SSD 970 EVO Plus 1TB");
     }
 
     #[test]
