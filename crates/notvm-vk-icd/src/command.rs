@@ -48,7 +48,7 @@ pub struct Commands {
 
 impl Commands {
     fn reset(&mut self) {
-        self.core = CommandBuffer::default();
+        self.core.reset();
         self.failed = None;
         self.pass = None;
     }
