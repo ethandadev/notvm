@@ -82,8 +82,7 @@ impl Emit {
             Operand::Imm(n) => (n & 0xffff) as u32,
             _ => 0,
         };
-        let top = notvm_x86::MemRef { seg: 2, base: Some(4), index: None, scale: 1, disp: 0, rip: false };
-        self.load(NEXT, &top, 8)?;
+        self.load_top(NEXT, 8)?;
         self.refuse_far(NEXT)?;
         if 8 + extra <= 0xfff {
             self.asm.add_imm(Size::X, rsp, rsp, 8 + extra)

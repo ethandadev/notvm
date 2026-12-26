@@ -212,6 +212,13 @@ impl Generator {
         }
     }
 
+    /// Sometimes a prefix for 32-bit addresses, which does nothing to the stack's: 64 bits always.
+    fn idle_prefix(&mut self) {
+        if self.r.one_in(8) {
+            self.code.push(0x67);
+        }
+    }
+
     fn instruction(&mut self) {
         let size: u8 = self.r.pick(&[1, 2, 4, 8]);
         let wide: u8 = self.r.pick(&[2, 4, 4, 8, 8]);
@@ -438,6 +445,7 @@ impl Generator {
             33..=36 if !self.left => match self.r.below(6) {
                 0 => {
                     let n = self.r.below(8) as u8;
+                    self.idle_prefix();
                     if self.r.one_in(8) {
                         self.code.push(0x66);
                     }
@@ -449,6 +457,7 @@ impl Generator {
                 1 => {
                     // Never into RSP or RBP, nor R12 to R14.
                     let n = self.r.pick(&WRITTEN);
+                    self.idle_prefix();
                     if n >= 8 {
                         self.code.push(0x41);
                     }
@@ -473,6 +482,7 @@ impl Generator {
                 }
                 _ => {
                     if self.r.one_in(4) {
+                        self.idle_prefix();
                         self.code.push(0xc9);
                         self.left = true;
                     } else if self.r.one_in(4) {
@@ -526,7 +536,11 @@ impl Generator {
             4 if !self.left => {
                 // PUSH R14, then CALL or JMP through it, or RET to it.
                 self.code.extend([0x41, 0x56]);
-                match self.r.below(4) {
+                let way = self.r.below(4);
+                if way >= 2 {
+                    self.idle_prefix();
+                }
+                match way {
                     0 => self.code.extend([0xff, 0x14, 0x24]),
                     1 => self.code.extend([0xff, 0x24, 0x24]),
                     2 => self.code.push(0xc3),

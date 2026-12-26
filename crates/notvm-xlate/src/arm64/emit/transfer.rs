@@ -194,9 +194,22 @@ impl Emit {
         }
     }
 
+    /// The stack is addressed with 64 bits, whatever the instruction's prefix says of its operand.
+    fn on_stack(&mut self, access: impl FnOnce(&mut Emit) -> Result) -> Result {
+        let adsize = core::mem::replace(&mut self.adsize, 8);
+        let done = access(self);
+        self.adsize = adsize;
+        done
+    }
+
+    /// Load what the stack pointer is at.
+    pub(super) fn load_top(&mut self, d: Reg, bytes: u8) -> Result {
+        self.on_stack(|e| e.load(d, &stack(0), bytes))
+    }
+
     /// Store below the stack pointer, then move it.
     pub(super) fn push_register(&mut self, v: Reg, bytes: u8) -> Result {
-        self.store(v, &stack(-i64::from(bytes)), bytes)?;
+        self.on_stack(|e| e.store(v, &stack(-i64::from(bytes)), bytes))?;
         self.asm.sub_imm(Size::X, GUEST[4], GUEST[4], bytes.into())
     }
 
@@ -209,7 +222,7 @@ impl Emit {
     pub(super) fn pop(&mut self, insn: &Insn) -> Result {
         let bytes = insn.opsize;
         let rsp = GUEST[4];
-        self.load(T1, &stack(0), bytes)?;
+        self.load_top(T1, bytes)?;
         match insn.operands[0] {
             Operand::Mem { mut at, size } => {
                 // A destination addressed through RSP sees it already moved.
@@ -229,7 +242,7 @@ impl Emit {
     pub(super) fn leave(&mut self, insn: &Insn) -> Result {
         let bytes = insn.opsize;
         let (rsp, rbp) = (GUEST[4], GUEST[5]);
-        self.load(T1, &MemRef { base: Some(5), ..stack(0) }, bytes)?;
+        self.on_stack(|e| e.load(T1, &MemRef { base: Some(5), ..stack(0) }, bytes))?;
         self.asm.add_imm(Size::X, rsp, rbp, bytes.into())?;
         self.write_register(Operand::Reg { n: 5, size: bytes }, bytes, T1)
     }
