@@ -49,6 +49,17 @@ the boot loader and the OS console appear on screen before any OS graphics drive
 If the build dies in the linker with `Symbol not found` or `Library not loaded`, Homebrew's `llvm` and `lld` are out
 of step. Upgrade both, or point `LLVM_BIN` at a directory with a `clang` and `ld.lld` that match.
 
+## Nested virtualization
+
+With `--nested` the firmware starts at EL2, the hypervisor's level, and hands over there, so that the guest has KVM. Two
+things of Apple's Hypervisor.framework are not as EDK2 expects, both measured by
+[el2_timers.rs](../crates/notvm-hv/examples/el2_timers.rs) on an M3 Max with macOS 26:
+
+- The virtual timer, which EDK2's platforms for virtual machines use, never fires at EL2. `NotvmTimerCounterLib` uses
+  the physical timer there, and the virtual one at EL1 as before.
+- Interrupts come to EL2 only when HCR_EL2 asks for them by name (IMO). EDK2 sets TGE, which the architecture says is
+  enough. `NotvmPlatformPeiLib` sets IMO, FMO and AMO as well.
+
 ## UEFI variables
 
 Boot entries and Secure Boot keys live in a 1 MiB NOR flash, saved to the file given with `--nvram` (by default

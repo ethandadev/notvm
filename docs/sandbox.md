@@ -284,5 +284,5 @@ given the file and answers the process with a generic icon.
   `crates/notvm-core/tests/sandbox.rs`.
 - Not tried: a window on the screen with the sandbox on (the [checklist](#try-it-in-a-window) is for that), dropping a
   file on it, immersive mode, the clipboard's picture of the screen, a real USB device, the camera, the microphone, a
-  game controller, `--print-on` to a real printer (`lpstat` and the clipboard tool are tried in the test), `--nested`,
+  game controller, `--print-on` to a real printer (`lpstat` and the clipboard tool are tried in the test),
   Windows and macOS guests, and the app with the sandbox on.
