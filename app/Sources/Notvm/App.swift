@@ -483,7 +483,7 @@ struct MachineRow: View {
                     } else {
                         Text(machine.name)
                     }
-                    Text(state.title)
+                    Text(state.said(suspending: library.suspending.contains(machine.id)))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

@@ -24,6 +24,11 @@ enum MachineState: String, CaseIterable {
         case .template: String(localized: "Template")
         }
     }
+
+    /// `title`, or that it is being suspended: a machine that is being saved is paused, and the header's word is this.
+    func said(suspending: Bool) -> String {
+        suspending ? String(localized: "Suspending…") : title
+    }
 }
 
 /// Which machines a typed filter leaves in the sidebar. Pure, so that it can be tested without a window.
