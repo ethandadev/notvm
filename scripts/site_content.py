@@ -124,9 +124,9 @@ guide('alpine-linux-on-mac', 'Alpine Linux on a Mac', 'Alpine, a small ARM Linux
       [('Choose Get an Installer', 'In notvm, choose <strong>Get an Installer</strong> and pick Alpine. The app shows the size of the download before fetching it.'),
        ('Install', 'The installer starts in the machine\u2019s window. Answer its questions there.'),
        ('Start it', 'Start the machine, then log in in its window or over ssh.')],
-      ['Alpine is in the app\u2019s installer list and downloads from inside the app.',
+      ['Alpine\u2019s kernel was booted to a shell. It is in the app\u2019s installer list and downloads from inside the app.',
        'Anything notvm does for every machine applies to an Alpine machine too: suspend and resume, snapshots, copies, export as one <code>.notvm</code> file, network limits and choosing which cores it uses.'],
-      ['Alpine is not in the project\u2019s table of systems booted and recorded (Debian, Ubuntu, Fedora, NixOS, FreeBSD, OpenBSD, Arch and Windows are), so this page has no test results to point to. If you try it, a <a href="' + GH + '/issues/new?template=bug_report.yml" rel="noopener">report</a> helps.',
+      ['Alpine was not installed in testing, and no desktop was tried (<a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">systems tried</a>). If you install it, a <a href="' + GH + '/issues/new?template=bug_report.yml" rel="noopener">report</a> helps.',
        'ARM only. Intel (x86) Alpine does not run.'],
       ['A small system is quick to download and start, but how quick has not been measured here.'],
       ['install', 'debian-on-mac', 'freebsd-openbsd-on-apple-silicon', 'networking'])
@@ -135,7 +135,7 @@ guide('freebsd-openbsd-on-apple-silicon', 'FreeBSD and OpenBSD on Apple silicon'
       'Run FreeBSD and OpenBSD on Apple silicon | notvm',
       'How to run FreeBSD and OpenBSD (ARM) on a Mac with Apple silicon using notvm, a free virtual machine: steps, results, and the one setting OpenBSD needs.',
       'Run FreeBSD and OpenBSD on Apple silicon',
-      'notvm runs FreeBSD and OpenBSD for ARM on Macs with Apple silicon. Both are in the app\u2019s Get an Installer list, and both were installed and booted in testing.',
+      'notvm runs FreeBSD and OpenBSD for ARM on Macs with Apple silicon. Both are in the app\u2019s Get an Installer list. In testing OpenBSD was installed and FreeBSD\u2019s ready-made image was booted.',
       [('Choose Get an Installer', 'In notvm, choose <strong>Get an Installer</strong> and pick FreeBSD or OpenBSD.'),
        ('Install', 'The installer starts in the machine\u2019s window. Answer its questions there. (OpenBSD has no ready-made image: it is installed from its miniroot or install image.)'),
        ('Start it', 'Start the finished machine. On a FreeBSD VM image, <code>root</code> has no password until you set one.')],
@@ -143,6 +143,7 @@ guide('freebsd-openbsd-on-apple-silicon', 'FreeBSD and OpenBSD on Apple silicon'
        'OpenBSD 8.0\u2019s miniroot installer was installed to the disk, and the installed system booted, with a working network, disk, reboot and power button. ' + SHARED_TESTED],
       ['With a window, OpenBSD must have no 3D display adapter: with it, OpenBSD keeps writing to the screen the firmware set up, and the installer cannot be seen. The app makes OpenBSD machines without the adapter; from the command line, leave out <code>--gpu</code>.',
        'OpenBSD\u2019s <code>fw_update</code> gave up fetching its file list at the first boots, because the server held the connection for 10 seconds after the file; other downloads worked.',
+       'FreeBSD was not installed: its installer started, and went no further.',
        'The full-size FreeBSD and OpenBSD installers were not booted in the recorded tests, and no desktop of either was tried.',
        'ARM only. x86 BSDs do not run.'],
       ['The serial console works either way for OpenBSD.'],
@@ -168,7 +169,7 @@ PAGES['windows-11-arm-on-mac'] = dict(
         'Suspend: a copy of a Windows 11 machine (6 processors, 8 GB, Secure Boot, USB network adapter) was suspended and resumed three times in a row at the sign-in screen; the same picture came back, the mouse and keyboard worked, and the network carried traffic after resuming.',
         'Snapshots restore the machine\u2019s TPM state and UEFI variables with the disk, so an encrypted Windows disk still unlocks.']) +
     '<h2>What doesn\u2019t work, or hasn\u2019t been tried</h2>' + ul([
-        'Windows was not tested for 1.0.0. What this page says works was seen with earlier versions.',
+        'What this page says works was seen on machines made by 0.9.0 or earlier. On a new machine made by 1.0.0, Windows\u2019 installer starts and sees its disk; nothing further was tried.',
         'Windows graphics are not accelerated. 3D (OpenGL and Vulkan) is experimental and for Linux only, because Microsoft and virtio-win ship no ARM64 driver for the virtual GPU. The research is in <a href="' + GH + '/blob/main/docs/windows-3d.md" rel="noopener">windows-3d.md</a>.',
         'None of the newer features (the touchpad, the fingerprint reader, the laptop profiles) has been tried on Windows, and neither has forking a running Windows machine.',
         'The optional clipboard helper has a PowerShell script for Windows; pasting pictures and some other conveniences are Linux only.',
@@ -196,7 +197,7 @@ PAGES['3d-graphics'] = dict(
     '<h2>What it cannot do</h2>' + ul([
         'Windows graphics are not accelerated: Microsoft and virtio-win ship no ARM64 driver for the virtual GPU (<a href="/windows-11-arm-on-mac/">Windows 11 ARM</a>).',
         'macOS\u2019s OpenGL stops at 4.1, so a program that needs more does not use the GPU. Blender 4 needs OpenGL 4.3 with storage buffers: it opens and works on the guest\u2019s software OpenGL (llvmpipe), slowly.',
-        'Direct3D games have not been made to work; <a href="' + GH + '/blob/main/docs/directx-on-linux.md" rel="noopener">the feasibility study</a> says what it would take.',
+        'Direct3D games have not been made to work. Two small Direct3D 9 and 11 test programs drew correctly, with a patched DXVK that is not part of notvm; <a href="' + GH + '/blob/main/docs/directx-on-linux.md" rel="noopener">the feasibility study</a> says what it would take.',
         'A running Vulkan program cannot be suspended.',
         'A guest can tell that 3D is a virtual device (<a href="/realistic-hardware/">what still shows</a>).']) +
     '<h2>Faster in 1.0.0</h2>'
@@ -223,7 +224,7 @@ PAGES['3d-graphics'] = dict(
                                                    ['GPU memory copy', '124 GB/s', '118 GB/s', '95%'],
                                                    ['GPU round trips, empty work', '12,300 /s', '5,600 /s', '46%']]) +
     '<p>Full tables and caveats: <a href="' + GH + '/blob/main/docs/benchmarks.md" rel="noopener">benchmarks.md</a> and <a href="' + GH + '#speed" rel="noopener">the README\u2019s speed section</a>.</p>'
-    '<h2>Apps tried</h2><p>On 18 December 2026, with 0.8.0 and a checkout of 0.9.0 in a Debian 13 guest: glmark2 ran its scenes off screen, and Firefox drew a WebGL 2 page on the guest\u2019s display. They were short single runs; see <a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">apps and games tried</a>.</p>',
+    '<h2>Apps tried</h2><p>On 18 December 2026, with 0.8.0 and a checkout of 0.9.0 in a Debian 13 guest: glmark2 ran its scenes off screen, and Firefox drew a WebGL 2 page on the guest\u2019s display. On 19 December, with builds of the code that became 1.0.0, SuperTuxKart ran its benchmark at 114 to 118 frames a second, 0 A.D. a recorded replay at 57.5, and Godot 4.8 its editor and a small project. More games were only started, to their menus. These were short single runs; see <a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">apps and games tried</a>.</p>',
     related=['realistic-hardware', 'arch-linux-arm-on-mac', 'windows-11-arm-on-mac', 'compare/parallels'])
 
 PAGES['snapshots-and-suspend'] = dict(
@@ -270,7 +271,7 @@ PAGES['realistic-hardware'] = dict(
     '<h2>New in machines made with 1.0.0</h2>' + ul([
         'With 3D on and the default ThinkPad, OpenGL and Vulkan name an Intel Iris Xe GPU where they named the Mac\u2019s. The names the Arm laptop profiles give have not been read in a guest.',
         'The firmware tables describe the laptop\u2019s three caches, a battery and a boot status, soldered LPDDR5 memory and a processor with no socket. The battery is 57 Wh, with a model and serial number.',
-        'The NVMe drive answers as a Samsung drive does in more places, and it and the USB controller show a PCI Express link.']) +
+        'The NVMe drive answers as a Samsung drive does in more places, and it and the USB controller have a PCI Express capability, as devices built into the processor do.']) +
     '<p>A machine made before 1.0.0 keeps the hardware it had, the Mac\u2019s GPU name included, so that Windows\u2019 activation and a suspended machine see nothing change.</p>'
     '<h2>What it does not hide</h2>' + ul([
         'With 3D, <code>virgl</code> and <code>Venus</code> stay in the graphics names, the virtual GPU keeps its PCI ID <code>1af4:1050</code>, and Vulkan lists a CPU-type device.',
@@ -310,7 +311,7 @@ PAGES['x86-programs-on-arm-linux'] = dict(
     related=['debian-on-mac', 'ubuntu-on-apple-silicon', 'compare/utm', 'command-line'])
 
 PAGES['networking'] = dict(
-    title='Networking for Mac VMs: port forwarding, bridged, host-only | notvm',
+    title='Mac VM networking: port forwarding, bridged, host-only | notvm',
     desc='How a notvm machine gets its network: NAT with port forwarding and IPv6, host-only, bridged through vmnet, and private networks between machines.',
     h1='Networking and port forwarding',
     lead='A notvm machine has its own network by default, and the options below change it: forward a port in, keep it off the internet, put it on your own network, or join machines together.',
@@ -318,7 +319,7 @@ PAGES['networking'] = dict(
     body='<h2>The default network</h2>' + ul([
         'The machine sits behind notvm\u2019s NAT and reaches the internet through your Mac. Its address is its own, made for each machine.',
         'A port forward opens a port on your Mac\u2019s loopback address to a port in the machine, for example <code>--forward 2222:22</code> for ssh; <code>notvm ctl &lt;disk&gt; forward 8080:80</code> opens one while it runs. The app has a Ports row with a copy-able ssh command, and <code>notvm ssh &lt;machine&gt;</code> logs in.',
-        'IPv6 works: the machine makes its own IPv6 address and, if your Mac has IPv6, goes out through it. Over IPv6 a machine cannot reach your Mac\u2019s own services; over IPv4 it reaches only the ones you name with <code>--host-port</code>.',
+        'IPv6 works: the machine makes its own IPv6 address and, if your Mac has IPv6, goes out through it. A machine cannot reach your Mac\u2019s own services, except, over IPv4, the ones you name with <code>--host-port</code>.',
         'You can cap a machine\u2019s network speed, and <code>--pcap</code> records everything it sends and receives for Wireshark. The capture holds whatever the guest sent, passwords of unencrypted services included.']) +
     '<h2>Other networks</h2>' + ul([
         '<strong>Host-only</strong> (<code>--host-only</code>): nothing beyond your Mac. No traffic goes to the internet or your local network, and no names are looked up. Tried with a Debian 13 guest that could not get out even with a default route added by hand.',
@@ -359,7 +360,7 @@ PAGES['command-line'] = dict(
 NOTE = ('<p class="fine">What this page says about notvm comes from the project\u2019s own README and docs. What it says about other products is public information as we understand it on 21 December 2026; '
         'check each product\u2019s own site before you decide, as prices, licences and features change.</p>')
 NOTVM_LIMITS = ['ARM guests only: no Intel (x86) systems, and x86-64 programs only inside Linux, slowly.',
-                'Windows 11 installs and runs to the desktop, and little beyond that has been tested; it was not tested for 1.0.0. There is no Windows graphics acceleration.',
+                'Windows 11 installs and runs to the desktop, and little beyond that has been tested; on a machine made by 1.0.0 only the start of the installer was tried. There is no Windows graphics acceleration.',
                 'Experimental 3D, Linux only. No multiple monitors yet.',
                 'It is new: the first release was on 12 December 2026, and the latest is ' + VERSION + '. It is one developer\u2019s project, written from scratch.',
                 'It cannot hide completely that it is a virtual machine.']
@@ -392,7 +393,7 @@ PAGES['compare'] = dict(
 
 PAGES['compare/utm'] = dict(
     title='notvm vs UTM: a free Mac virtual machine comparison | notvm',
-    desc='notvm and UTM compared fairly: both are free and open source, but UTM emulates x86 and many other systems with QEMU and notvm is ARM only and aims to look like a laptop.',
+    desc='notvm and UTM compared fairly: both are free and open source. UTM also emulates x86 with QEMU; notvm is ARM only and aims to look like a laptop.',
     h1='notvm and UTM',
     lead='UTM is the established free virtual machine app for Macs. notvm is a newer, narrower one. Here is where they differ, and where UTM is the better choice.',
     crumb='notvm and UTM', blurb='Both free and open source; UTM emulates x86, notvm is ARM only.', kind='article', crumbs=[('Compare', '/compare/')],
@@ -540,9 +541,9 @@ FAQ = [
     ('What is notvm?', 'notvm is a free, open-source virtual machine app for Macs with Apple silicon. It runs ARM Linux (Debian, Ubuntu, Fedora, Alpine and Arch Linux ARM), FreeBSD, OpenBSD and Windows 11 ARM, and tries to make the system inside believe it is running on a real laptop.'),
     ('Is notvm free?', 'Yes. notvm is free and open source under the MIT licence, and the source is on <a href="https://github.com/ethandadev/notvm" rel="noopener">GitHub</a>.'),
     ('Which Macs does it run on?', 'Any Mac with Apple silicon (an M1 or newer) on macOS 26.'),
-    ('Can I run Windows 11 on a Mac with notvm?', 'Yes, Windows 11 for ARM. You bring your own Windows installer and licence. It installs with a TPM and Secure Boot and runs to the desktop; little beyond that has been tested, Windows was not tested for 1.0.0, and its graphics are not accelerated. <a href="/windows-11-arm-on-mac/">The Windows 11 ARM guide</a> has the details.'),
+    ('Can I run Windows 11 on a Mac with notvm?', 'Yes, Windows 11 for ARM. You bring your own Windows installer and licence. It installs with a TPM and Secure Boot and runs to the desktop; little beyond that has been tested, and on a machine made by 1.0.0 only the start of the installer was tried. Its graphics are not accelerated. <a href="/windows-11-arm-on-mac/">The Windows 11 ARM guide</a> has the details.'),
     ('Can notvm run Intel (x86) Windows or Linux?', 'No. Machines are ARM only. x86-64 Linux programs can run inside a Linux machine through box64, slowly and not all of them. <a href="/x86-programs-on-arm-linux/">What ran and what did not</a>.'),
-    ('Which Linux systems can I run?', 'From inside the app you can download installers for Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM, FreeBSD and OpenBSD. Debian, Ubuntu, Fedora, NixOS, FreeBSD, OpenBSD and Arch were booted in testing. See the guides for <a href="/debian-on-mac/">Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> and <a href="/arch-linux-arm-on-mac/">Arch</a>.'),
+    ('Which Linux systems can I run?', 'From inside the app you can download installers for Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM, FreeBSD and OpenBSD. Debian and OpenBSD were installed in testing; Arch, Ubuntu, Fedora, FreeBSD, NixOS and Alpine were booted. See the guides for <a href="/debian-on-mac/">Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> and <a href="/arch-linux-arm-on-mac/">Arch</a>.'),
     ('Do I have to install anything inside the virtual machine?', 'No guest tools and no agent are needed. A small optional script lets you copy and paste text between the Mac and a machine, and you run it yourself if you want it.'),
     ('Is notvm an alternative to UTM, Parallels or VMware Fusion?', 'For ARM Linux and BSD guests it can be, and it is free. It cannot run Intel systems as UTM can, and its Windows support is far younger than the commercial products\u2019. <a href="/compare/">A fair comparison</a> states the limits.'),
     ('Does notvm hide completely that it is a virtual machine?', 'No. Linux passes the usual checks (<code>systemd-detect-virt</code> says <code>none</code>), but timing is never quite like real hardware and the project\u2019s own scorecard lists what still shows. <a href="/realistic-hardware/">What it hides and what it does not</a>.'),

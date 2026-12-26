@@ -27,7 +27,7 @@ Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can
 
 ## Comparisons (written from the project's own facts, limits included)
 - [notvm next to UTM, Parallels and VMware Fusion](https://notvm.ethandadev.com/compare/): A fair comparison of notvm with UTM, Parallels Desktop, VMware Fusion and Apple’s Virtualization framework for running Linux and Windows on Apple silicon.
-- [notvm and UTM](https://notvm.ethandadev.com/compare/utm/): notvm and UTM compared fairly: both are free and open source, but UTM emulates x86 and many other systems with QEMU and notvm is ARM only and aims to look like a laptop.
+- [notvm and UTM](https://notvm.ethandadev.com/compare/utm/): notvm and UTM compared fairly: both are free and open source. UTM also emulates x86 with QEMU; notvm is ARM only and aims to look like a laptop.
 - [notvm and Parallels Desktop](https://notvm.ethandadev.com/compare/parallels/): notvm compared fairly with Parallels Desktop: notvm is free, open source and ARM only; Parallels is a commercial product with more mature Windows support.
 - [notvm and VMware Fusion](https://notvm.ethandadev.com/compare/vmware-fusion/): notvm compared fairly with VMware Fusion on Apple silicon: free and open source and ARM only, against an established product with broader guest support.
 - [notvm and Apple’s Virtualization framework](https://notvm.ethandadev.com/compare/apple-virtualization-framework/): notvm’s own engine next to Apple’s Virtualization framework on the same Mac: the measured figures with their conditions, and what each can do.
