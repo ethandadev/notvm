@@ -263,10 +263,15 @@ fn give(shared: &mut Shared, header: Header, frame: &[u8]) -> Given {
     let mut buffers = Vec::new();
     let mut room = 0;
     while room < total {
+        // A ring's worth and still not enough will never be. Asked before the next is taken, as the guest may announce
+        // more buffers than its ring holds.
+        if buffers.len() >= shared.pass_limit(RX) {
+            shared.untake(RX, buffers.len());
+            return Given::Dropped;
+        }
         let Some(request) = shared.take(RX) else {
             shared.untake(RX, buffers.len());
-            // A ring's worth and still not enough will never be.
-            return if buffers.len() >= shared.pass_limit(RX) { Given::Dropped } else { Given::Full };
+            return Given::Full;
         };
         room += request.reply.iter().map(|&(_, len)| len as usize).sum::<usize>();
         buffers.push(request);
@@ -590,6 +595,36 @@ mod tests {
         assert_eq!(got[HEADER..], frame);
         let used: Vec<_> = (0..3).map(|i| u16_at(&shared_now, base + 0x2004 + i * 8 + 4)).collect();
         assert_eq!(used, [100, 100, 62]);
+    }
+
+    /// An index far past what the ring holds does not make the card collect buffers past a ring's worth.
+    #[test]
+    fn a_ring_announced_many_times_over_is_looked_at_once() {
+        let (mut pci, shared, _doorbell) = VirtioPci::new(device([2; 6]), Rng::new(1).ram(), Box::new(|_| {}));
+        pci.bar_write(0, 0x08, 4, 0);
+        pci.bar_write(0, 0x0c, 4, F_MRG_RXBUF);
+        let base = shared.lock().unwrap().ram.base;
+        shared.lock().unwrap().ram.write(base, &vec![0; 0x8000]);
+        set_up(&mut pci, RX as u64, 8, base);
+        let mut shared = shared.lock().unwrap();
+        // Eight buffers of one byte, all the same place in the ring over and over.
+        let mut d = [0u8; 16];
+        d[..8].copy_from_slice(&(base + 0x4000).to_le_bytes());
+        d[8] = 1;
+        d[12] = 2; // the device writes it
+        for i in 0..8u64 {
+            shared.ram.write(base + i * 16, &d);
+            shared.ram.write(base + 0x1004 + i * 2, &(i as u16).to_le_bytes());
+        }
+        shared.ram.write(base + 0x1002, &5000u16.to_le_bytes());
+        assert_eq!(give(&mut shared, Header::default(), &data(60)), Given::Dropped);
+        assert_eq!(u16_at(&shared, base + 0x2002), 0);
+        // Nothing was taken: the first buffer is still the next one.
+        d[8] = 100;
+        shared.ram.write(base, &d);
+        shared.ram.write(base + 0x1002, &1u16.to_le_bytes());
+        assert_eq!(give(&mut shared, Header::default(), &data(60)), Given::Delivered);
+        assert_eq!(u16_at(&shared, base + 0x2004 + 4), 72);
     }
 
     /// Rings of any shape, naming any memory, and whatever is in them.
