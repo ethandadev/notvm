@@ -367,10 +367,8 @@ private final class Number { var value = 4 }
         window.orderOut(nil)
         window.contentView = NSView()
     }
-    var beforeClick: @MainActor () -> Void = {}
     func click(_ name: String) async throws {
         try await Task.sleep(for: .milliseconds(1300))
-        beforeClick()
         let found = Element(object: try #require(window.contentView)).all
         let button = try #require(found.first { $0.role == "AXButton" && $0.words.hasPrefix(name) }, "no \(name)")
         let frame = window.convertFromScreen(button.frame)
@@ -388,12 +386,10 @@ private final class Number { var value = 4 }
         keep.library.pose(machine.id, .init(
             running: true, pid: 4242, usage: [Usage(cores: 0.2, memory: 1 << 30)], since: since))
     }
-    // Started at the moment of the click.
-    beforeClick = { run(since: .now) }
-    run(since: .now)
+    // Started only just, however long this takes on a busy Mac.
+    run(since: Date(timeIntervalSinceNow: 3600))
     try await click("Shut down")
     #expect(pressed == 0)
-    beforeClick = {}
     run(since: Date(timeIntervalSinceNow: -60))
     try await click("Shut down")
     #expect(pressed == 1)
