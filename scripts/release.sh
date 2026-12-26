@@ -210,7 +210,8 @@ info() { plutil -extract "$1" raw "$APP/Contents/Info.plist"; }
 [ "$(info CFBundleShortVersionString)" = "$version" ] || stop "Info.plist has another version"
 [ "$(info NotvmCommit)" = "$short" ] || stop "Info.plist names another commit"
 if info NotvmRoot >/dev/null 2>&1; then stop "Info.plist names the checkout"; fi
-said=$("$APP/Contents/Helpers/notvm" --version)
+# Run from the image: once something of a copy has run, macOS does not let this script change or remove that copy.
+said=$("$WORK/image/notvm.app/Contents/Helpers/notvm" --version)
 [ "$said" = "notvm $version ($short)" ] || stop "notvm says it is '$said'"
 ok "it says $version ($short) in Info.plist and in notvm --version"
 
@@ -250,13 +251,16 @@ done <"$WORK/files"
 ok "$programs programs and libraries: arm64, signed by $team, hardened, for macOS $minimum, loading nothing from elsewhere"
 # As on a Mac without Homebrew: every library with all that it loads.
 sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local"))' \
-    "$(xcrun -f python3)" -I -c 'import ctypes, sys; [ctypes.CDLL(p) for p in sys.argv[1:]]' "$APP"/Contents/Frameworks/*.dylib ||
+    "$(xcrun -f python3)" -I -c 'import ctypes, sys; [ctypes.CDLL(p) for p in sys.argv[1:]]' "$WORK"/image/notvm.app/Contents/Frameworks/*.dylib ||
     stop "a library does not load without Homebrew"
 ok "its libraries load with Homebrew out of reach"
-if LC_ALL=C grep -rlaF -e /Users/ -e "$(id -un)" -e "$(git config user.email || echo /Users/)" "$APP" "$WORK/image/.DS_Store"; then
-    stop "the files above name whoever built it"
-fi
-ok "nothing in it names whoever built it"
+# The last release's own firmware has a path of the Mac that built it, which is out already.
+named=$(LC_ALL=C grep -rlaF -e "$HOME/" -e "$(id -un)" -e "$(git config user.email || echo "$HOME/")" "$APP" "$WORK/image/.DS_Store" |
+    while read -r file; do
+        cmp -s "$file" "$LAST/Contents/Resources/notvm-efi.fd" || echo "${file#"$WORK/"}"
+    done)
+[ -z "$named" ] || stop "these name whoever built it: $named"
+ok "nothing in it names whoever built it, but for the firmware if that is $last's"
 
 gone=$(LC_ALL=C comm -13 "$WORK/files" "$WORK/last-files" | tr '\n' ' ')
 [ -z "$gone" ] || soft files "$last had these too: $gone"
@@ -266,18 +270,21 @@ resources=$APP/Contents/Resources
 cmp -s "$resources/Film.mp4" "$SRC/app/Resources/Film.mp4" || stop "the film is not the commit's"
 cmp -s "$resources/notvm-efi.fd" "$SRC/artifacts/notvm-efi.fd" || stop "the firmware is not the one put in"
 cmp -s "$resources/Licenses/notvm-NOTICE.md" "$SRC/NOTICE.md" || stop "NOTICE.md is not the commit's"
-[ -s "$resources/en.lproj/Localizable.strings" ] || stop "there are no strings"
+# Nothing, as long as the catalog has English alone: that is what is in the program.
+mkdir "$WORK/strings"
+xcrun xcstringstool compile "$SRC/app/Localizable.xcstrings" --output-directory "$WORK/strings"
+(cd "$WORK/strings" && find . -type f) >"$WORK/translations"
+while read -r file; do [ -s "$resources/$file" ] || stop "the translation $file is missing"; done <"$WORK/translations"
 actions=$(plutil -extract actions raw "$resources/Metadata.appintents/extract.actionsdata" | wc -l | tr -d ' ')
 [ "$actions" -gt 0 ] || stop "Shortcuts would see no actions"
 [ -f "$resources/vulkan/kosmickrisp.json" ] || stop "there is no Vulkan driver"
-ok "all that $last had is in it, with the film, strings, firmware, licences, Vulkan and $actions actions for Shortcuts"
+ok "all that $last had is in it, with the film, every translation there is, firmware, licences, Vulkan and $actions actions for Shortcuts"
 bytes=$(stat -f %z "$DMG")
 before=$(stat -f %z "$WORK/notvm-${last#v}.dmg")
 percent=$((bytes * 100 / before))
 if [ $percent -gt 150 ] || [ $percent -lt 70 ]; then soft size "the image is $percent% of $last's size"; fi
 ok "$((bytes / 1000000)) MB, $percent% of $last"
-xattr -d com.apple.quarantine "$APP"
-ditto "$APP" "$OUT/notvm.app"
+ditto "$WORK/image/notvm.app" "$OUT/notvm.app"
 echo "$commit" >"$OUT/commit.txt"
 
 # MARK: The update
