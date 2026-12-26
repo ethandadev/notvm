@@ -20,11 +20,13 @@ enum FenceState {
 #[derive(Debug)]
 pub struct Fence {
     state: Mutex<FenceState>,
+    changed: Condvar,
 }
 
 impl Fence {
     pub fn new(signaled: bool) -> Self {
-        Self { state: Mutex::new(if signaled { FenceState::Signaled } else { FenceState::Unsignaled }) }
+        let state = if signaled { FenceState::Signaled } else { FenceState::Unsignaled };
+        Self { state: Mutex::new(state), changed: Condvar::new() }
     }
 
     pub fn reset(&self) {
@@ -34,6 +36,7 @@ impl Fence {
     /// Ties the fence to a submit.
     pub(crate) fn submitted(&self, number: u64) {
         *lock(&self.state) = FenceState::Submitted(number);
+        self.changed.notify_all();
     }
 
     pub fn is_signaled<G: Gpu>(&self, queue: &Queue<G>) -> Result<bool> {
@@ -43,18 +46,24 @@ impl Fence {
     /// Waits for it; false when the time is up first. One that was never submitted is waited for
     /// too, as another thread may still submit it.
     pub fn wait<G: Gpu>(&self, queue: &Queue<G>, nanoseconds: u64) -> Result<bool> {
-        let end = Instant::now().checked_add(Duration::from_nanos(nanoseconds));
+        let start = Instant::now();
+        let limit = Duration::from_nanos(nanoseconds);
         loop {
-            let left = end.map_or(u64::MAX, |end| {
-                u64::try_from(end.saturating_duration_since(Instant::now()).as_nanos()).unwrap_or(u64::MAX)
-            });
-            // Copied out, so that nobody waits for this lock while we wait for the GPU.
-            let state = *lock(&self.state);
-            match state {
+            let left = limit.saturating_sub(start.elapsed());
+            let state = lock(&self.state);
+            match *state {
                 FenceState::Signaled => return Ok(true),
-                FenceState::Submitted(number) => return queue.wait(number, left),
-                FenceState::Unsignaled if left == 0 => return Ok(false),
-                FenceState::Unsignaled => std::thread::sleep(Duration::from_micros(100)),
+                FenceState::Submitted(number) => {
+                    // Let go, so that nobody waits for this lock while we wait for the GPU.
+                    drop(state);
+                    return queue.wait(number, u64::try_from(left.as_nanos()).unwrap_or(u64::MAX));
+                }
+                FenceState::Unsignaled if left.is_zero() => return Ok(false),
+                FenceState::Unsignaled => {
+                    // In short sleeps: a device that is lost meanwhile will never submit it.
+                    drop(self.changed.wait_timeout(state, left.min(Duration::from_millis(10))));
+                    queue.completed()?;
+                }
             }
         }
     }
@@ -62,8 +71,8 @@ impl Fence {
 
 /// `VkSemaphore`. A binary one is a timeline of 0 and 1 to its users.
 ///
-/// **A simple version:** a submit waits on the processor. That is right for one queue, and enough
-/// until milestone V0's queue takes its place.
+/// A submit waits on the processor. With one queue a binary one that an earlier submit signals is
+/// signaled by then, and [`Queue::order`] keeps the GPU's work in order.
 #[derive(Debug)]
 pub struct Semaphore {
     timeline: bool,
@@ -78,6 +87,11 @@ impl Semaphore {
 
     pub fn timeline(value: u64) -> Self {
         Self { timeline: true, value: Mutex::new(value), changed: Condvar::new() }
+    }
+
+    /// Whether it is a timeline, whose value the host can see.
+    pub fn is_timeline(&self) -> bool {
+        self.timeline
     }
 
     /// The value of a timeline.
@@ -111,5 +125,27 @@ impl Semaphore {
             *now = 0;
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semaphores_move_forward_and_binary_ones_are_taken() {
+        let binary = Semaphore::binary();
+        assert_eq!(binary.wait(0, 1000), Ok(false));
+        binary.signal(0).unwrap();
+        assert_eq!(binary.wait(0, 1000), Ok(true));
+        assert_eq!(binary.wait(0, 1000), Ok(false));
+        let timeline = Semaphore::timeline(5);
+        assert_eq!(timeline.signal(5), Err(Error::Invalid("semaphore value")));
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| timeline.wait(7, u64::MAX));
+            timeline.signal(8).unwrap();
+            assert_eq!(waiter.join().unwrap(), Ok(true));
+        });
+        assert_eq!((timeline.value(), timeline.is_timeline(), binary.is_timeline()), (8, true, false));
     }
 }
