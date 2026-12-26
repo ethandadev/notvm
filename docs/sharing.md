@@ -46,6 +46,7 @@ Everything is in your own account; nothing needs an administrator, except possib
 | Linux: `~/.config/autostart/notvm-helper.desktop` | an autostart entry | starts it with the desktop session |
 | Linux: `~/.config/systemd/user/notvm-helper.service` | a user unit, enabled | the same, and starts it again if it stops |
 | Linux: `~/.local/share/notvm/printer` | one word, the printer's name | so that `uninstall` removes that printer and no other |
+| Linux: `~/.local/share/notvm/power-before` | one word, a power profile; only while the Mac's Low Power Mode has the machine in `power-saver` | the profile to go back to |
 | Windows: `%LOCALAPPDATA%\notvm\helper.ps1` | a copy of the script | what runs |
 | Windows: `HKCU:\Software\Microsoft\Windows\CurrentVersion\Run`, value `notvm-helper` | a per-user startup entry | starts it when you sign in |
 | Windows: `%LOCALAPPDATA%\notvm\printer.txt` | the printer's name | so that `uninstall` removes that printer and no other |
@@ -83,9 +84,21 @@ curl -s http://10.0.2.2:81/linux.sh | sudo sh -s clock-remove   # take it away
 ```
 
 It adds `/usr/local/lib/notvm/clock.sh` (a copy of the script) and `/etc/systemd/system/notvm-clock.service`, and needs
-systemd. Every five seconds the service checks whether the chip has moved on further than the time the system has been
-running, and sets the clock forward by the difference. A clock set by hand or by a time server is left alone; it never
+systemd. Twice a second the service checks whether the chip has moved on further than the time the system has been
+running, and sets the clock forward by the difference, then once more at the chip's next second to get the fraction
+right. A gap of a second or two may go unseen, since the chip counts whole seconds. A clock set by hand or by a time server is left alone; it never
 sets the clock back. There is no such mode for Windows.
+
+A chip alarm cannot do this without the service: Linux takes the time from the clock chip when it starts and when it
+wakes from a sleep of its own, and neither a Mac's sleep nor a suspend is one.
+
+## Low Power Mode (Linux)
+
+While the Mac is in Low Power Mode the running helper keeps the machine to the `power-saver` profile, and puts its own
+profile back afterwards, or when the helper stops. It needs `power-profiles-daemon` or `tuned-ppd` in the machine, as
+GNOME and KDE desktops usually have, and does nothing without. A profile you pick in the machine meanwhile stays, and a
+machine that was saving power already is left so. This goes by the Mac's setting alone, whatever the app's **Ease
+machines off** says.
 
 ## What it is safe against, and what it is not
 
