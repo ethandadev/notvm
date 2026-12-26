@@ -481,7 +481,7 @@ pub fn end() -> Result<(), String> {
     recording.stop()
 }
 
-/// Before the process ends: a recording that is not finished cannot be played.
+/// Before the process ends: give the recording its end and its name.
 pub fn finish() {
     let _ = end();
 }

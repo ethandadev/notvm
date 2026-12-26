@@ -860,7 +860,7 @@ starts again starts plugged in as the Mac is.
 ./target/release/notvm ctl disk.img record stop
 ```
 
-An H.264 MP4 at up to 30 pictures a second. With `--sound` it has a second track, AAC at 48 kHz stereo, of what the
+H.264 video in a QuickTime container, named `.mp4`, at up to 30 pictures a second. With `--sound` it has a second track, AAC at 48 kHz stereo, of what the
 guest plays through its sound card, placed by when the card took it from the guest, with silence where nothing plays,
 so that it runs as long as the picture. Sound is off unless asked for: a recording made to show a screen should not
 take in whatever else the guest happens to play, and a machine with `--no-audio` has none (asking is refused). The
@@ -869,7 +869,8 @@ but the machine needs a screen (`--window`, `--screen` or `--gpu`). The pointer 
 with a hardware cursor. The video keeps the size the screen had at the start (at most 4096x2304); a screen that changes
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
-killed, that part file is left and cannot be played. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
+killed, that part file is left, and plays up to about a second or two before the end: the app gives it its name, and
+from the command line you rename it yourself. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
 changing its resolution and shutting down while it recorded; not with 3D. The sound was tried with a
 guest playing a quiet 440 Hz tone: 8 seconds of both tracks, with the tone in the sound track.
 
