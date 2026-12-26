@@ -287,6 +287,40 @@ fn name_without_replacing(part: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether there is a video in the file: a writer that failed leaves the parts it had written, or nothing.
+fn plays(path: &Path) -> bool {
+    autoreleasepool(|_| {
+        let Ok(text) = CString::new(path.as_os_str().as_bytes()) else { return false };
+        // SAFETY: Foundation's and AVFoundation's own classes, with the types they declare.
+        unsafe {
+            let string: Option<Retained<AnyObject>> = msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()];
+            let Some(string) = string else { return false };
+            let url: Retained<AnyObject> = msg_send![class!(NSURL), fileURLWithPath: &*string];
+            let nothing: *const AnyObject = std::ptr::null();
+            let asset: Retained<AnyObject> = msg_send![class!(AVURLAsset), URLAssetWithURL: &*url, options: nothing];
+            let tracks: Retained<AnyObject> = msg_send![&*asset, tracks];
+            let count: usize = msg_send![&*tracks, count];
+            count > 0
+        }
+    })
+}
+
+/// Give a whole recording its name; of one that went wrong, too, what plays. Says what went wrong and where it is.
+fn settle(filmed: Result<(), String>, part: &Path, path: &Path) -> Result<(), String> {
+    let left = |why: String| format!("the recording is left at {}: {why}", part.display());
+    match filmed {
+        Ok(()) => name_without_replacing(part, path).map_err(|e| left(e.to_string())),
+        Err(why) if !plays(part) => {
+            let _ = std::fs::remove_file(part);
+            Err(why)
+        }
+        Err(why) => match name_without_replacing(part, path) {
+            Ok(()) => Err(format!("{why}; what was recorded until then is in {}", path.display())),
+            Err(e) => Err(left(format!("{why}; {e}"))),
+        },
+    }
+}
+
 /// Take pictures of `fb` until told to stop or `length` has passed.
 fn film(
     fb: &Framebuffer,
@@ -391,10 +425,7 @@ impl Recording {
             if sound {
                 notvm_core::sound::stop_listening();
             }
-            let done = filmed.and_then(|()| {
-                name_without_replacing(&part, &path)
-                    .map_err(|e| format!("the recording is left at {}: {e}", part.display()))
-            });
+            let done = settle(filmed, &part, &path);
             if let Err(why) = &done {
                 eprintln!("notvm: the recording failed: {why}\r");
             }
@@ -672,6 +703,51 @@ mod tests {
         let found = tracks(&part);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found.iter().all(|(_, seconds)| *seconds >= 3.0), "{found:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Fills the volume it is given, so it is run by hand on a small image of its own.
+    #[test]
+    #[ignore = "needs NOTVM_TEST_FULL_DISK, the mount point of a small empty volume"]
+    fn a_disk_that_fills_leaves_a_file_that_plays() {
+        let dir = PathBuf::from(std::env::var_os("NOTVM_TEST_FULL_DISK").unwrap());
+        let path = dir.join("full.mp4");
+        let fb = Arc::new(Framebuffer::new(640, 480));
+        let recording = Recording::start(fb.clone(), &path, None, false).unwrap();
+        for step in 0..2000u32 {
+            let noise: Vec<u32> = (0..640 * 480).map(|i: u32| (i ^ step).wrapping_mul(0x9e37_79b9) >> 8).collect();
+            fb.write_scanout(0, 0, 640, &noise);
+            if step == 150 {
+                use std::io::Write;
+                let mut ballast = std::fs::File::create(dir.join("ballast")).unwrap();
+                while ballast.write_all(&[1; 65536]).is_ok() {}
+            }
+            if recording.finished() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let said = recording.stop().unwrap_err();
+        assert!(said.contains("until then is in"), "{said}");
+        assert!(tracks(&path).iter().any(|(_, seconds)| *seconds >= 1.0), "{said}");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().path() != dir.join(".fseventsd")).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_recording_that_went_wrong_keeps_what_plays() {
+        let dir = scratch("wrong");
+        let (part, path) = (dir.join("a.part.mp4"), dir.join("a.mp4"));
+        let recording = Recording::start(Arc::new(Framebuffer::new(64, 64)), &part, None, false).unwrap();
+        recording.stop().unwrap();
+        let said = settle(Err("broke".into()), &part, &path).unwrap_err();
+        assert!(said.starts_with("broke; ") && said.ends_with("a.mp4"), "{said}");
+        assert!(plays(&path) && !part.exists());
+        std::fs::write(&part, "no video").unwrap();
+        assert_eq!(settle(Err("broke".into()), &part, &dir.join("b.mp4")), Err("broke".into()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
