@@ -1314,11 +1314,15 @@ final class Library {
     @discardableResult
     func tryOut(_ image: URL) async -> UUID? {
         var drive = image
+        // A trial runs on a copy of its disk. Where a disk takes its whole size at once, so does the copy, and both are
+        // written in full before the machine starts: a small one, then, and room for the two.
+        let volume = diskVolume
+        let gigabytes = volume.sparse ? newDiskGigabytes : min(newDiskGigabytes, 16)
+        let taken = volume.sparse ? gigabytes : gigabytes * 2
         // The copy of an image that is not a CD is on the same drive as the disk, and takes its room first.
-        let gigabytes = newDiskGigabytes
         let copied = image.pathExtension.lowercased() == "iso" ? 0
             : (try? image.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
-        if let why = diskVolume.refusal(gigabytes, needing: Int64(gigabytes) << 30 + copied) {
+        if let why = volume.refusal(taken, needing: Int64(taken) << 30 + copied) {
             problem = why
             return nil
         }

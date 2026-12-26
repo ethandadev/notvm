@@ -49,9 +49,22 @@ private func stick(free gigabytes: Int64) -> DiskVolume {
     let kept = try #require(keep.library.keep(installer: try keep.file("x.iso")))
     let trial = try #require(await keep.library.tryOut(try keep.file("y.iso")))
     let imported = try #require(await keep.library.importDisk(try keep.file("c.qcow2"), model: nil))
-    for id in [kept, trial, imported] {
+    for id in [kept, imported] {
         #expect(keep.library.machines.first { $0.id == id }?.diskBytes == UInt64(expected) << 30)
     }
+    // It runs on a copy, which takes as much again.
+    #expect(keep.library.machines.first { $0.id == trial }?.diskBytes == 16 << 30)
+}
+
+@MainActor @Test func aTrialIsNotBegunWithoutRoomForTheCopyItRunsOn() async throws {
+    let keep = try Keep("room-twice")
+    keep.library.launch = { _, _ in true }
+    onStick(keep, free: 31)
+    #expect(await keep.library.tryOut(try keep.file("x.iso")) == nil)
+    #expect(keep.library.problem?.contains("32 GB") == true)
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+    onStick(keep, free: 32)
+    #expect(await keep.library.tryOut(try keep.file("x.iso")) != nil)
 }
 
 @MainActor @Test func aSizeThatCannotFitIsSaidBeforeAnythingIsMade() async throws {
