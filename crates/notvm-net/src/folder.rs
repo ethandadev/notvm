@@ -14,8 +14,8 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) const DEPTH: usize = 128;
 /// The most links followed for one path.
 const LINKS: usize = 32;
-/// The most entries [`Folder::size`] counts.
-const ENTRIES: u64 = 2_000_000;
+/// The most entries [`size`] counts; few in the tests, so that they can pass it.
+const ENTRIES: u64 = if cfg!(test) { 1_000 } else { 2_000_000 };
 
 /// What a file is, as the system says it.
 #[derive(Clone, Copy)]

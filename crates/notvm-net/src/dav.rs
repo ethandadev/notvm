@@ -61,6 +61,16 @@ impl Room {
         self.used = self.used.saturating_sub(bytes);
     }
 
+    /// What was `bytes` long has been removed from the folder. Where that was too much to count, what is left is
+    /// counted instead.
+    fn gone(&mut self, folder: &Folder, bytes: u64) {
+        if bytes == u64::MAX {
+            self.used = folder::size(folder.fd(), c".");
+        } else {
+            self.removed(bytes);
+        }
+    }
+
     /// The length of what is at `place`, where it is counted at all.
     fn size_of(&self, place: &Place) -> u64 {
         self.quota.map_or(0, |_| folder::size(place.dir(), place.name()))
@@ -444,7 +454,7 @@ impl Share {
                 let mut room = self.room.lock().unwrap();
                 let size = room.size_of(&place);
                 folder::remove(place.dir(), place.name(), 0)?;
-                room.removed(size);
+                room.gone(&self.folder, size);
                 drop(room);
                 reply(out, "204 No Content", &[], b"")
             }
@@ -475,14 +485,15 @@ impl Share {
                 let mut room = self.room.lock().unwrap();
                 let old = if target.is_some() && !same { room.size_of(&there) } else { 0 };
                 let new = if method == "COPY" { room.size_of(&place) } else { 0 };
-                if new != 0 && !room.holds(&self.folder, new, old) {
+                // A target too big to count frees an unknown amount, so none is allowed for.
+                if new != 0 && !room.holds(&self.folder, new, if old == u64::MAX { 0 } else { old }) {
                     return reply(out, "507 Insufficient Storage", &[], b"");
                 }
                 // A file is replaced by the rename itself; anything else is removed first.
                 let replaced = method == "MOVE" && !source.is_dir() && target.is_some_and(|t| !t.is_dir());
                 if target.is_some() && !same && !replaced {
                     folder::remove(there.dir(), there.name(), 0)?;
-                    room.removed(old);
+                    room.gone(&self.folder, old);
                 }
                 let done = if method == "MOVE" {
                     folder::rename(place.dir(), place.name(), there.dir(), there.name())
@@ -862,6 +873,31 @@ mod tests {
         assert_eq!(status("PUT", "/f", "", "0123456789ab"), "201");
         assert_eq!(status("PUT", "/g", "", "0123456789ab"), "201");
         assert_eq!(status("PUT", "/h", "", "01"), "507");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn removing_more_than_can_be_counted_does_not_empty_the_count() {
+        let dir = folder("uncounted");
+        let share = dir.join("share");
+        let dav = Dav::start(&share, true).unwrap();
+        // Ten bytes are there.
+        dav.limit(Some(100), FILE_MAX);
+        let status = |method: &str, target: &str, headers: &str, body: &str| {
+            ask(&dav, &request(method, target, headers, body))[9..12].to_string()
+        };
+        let body = "x".repeat(80);
+        assert_eq!(status("PUT", "/full", "", &body), "201");
+        let crowd = || {
+            fs::create_dir(share.join("many")).unwrap();
+            (0..1_100).for_each(|n| fs::write(share.join(format!("many/{n}")), "").unwrap());
+        };
+        crowd();
+        assert_eq!(status("DELETE", "/many", "", ""), "204");
+        assert_eq!(status("PUT", "/more", "", &body), "507");
+        // Nor when it is what a copy takes the place of.
+        crowd();
+        assert_eq!(status("COPY", "/full", "Destination: /many\r\n", ""), "507");
         fs::remove_dir_all(dir).unwrap();
     }
 
