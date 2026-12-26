@@ -507,6 +507,8 @@ struct OnboardingView: View {
         // A machine of UTM's or Parallels' is brought over as it is, with nothing left to set up.
         if let bundle = urls.first(where: ForeignBundle.looks) {
             Task { if let id = await library.importBundle(bundle) { library.page = .machine(id) } }
+            onboarded = true
+            forgetLookUp()
             dismiss()
             return true
         }
