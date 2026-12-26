@@ -2,15 +2,18 @@
 
 mod bcd;
 mod event;
+mod far;
 mod flow;
 mod int;
 mod segment;
 mod string;
+mod system;
 mod x87;
 
 pub use x87::X87;
 
 pub use event::{deliver, Event};
+pub(crate) use flow::WRITABLE;
 
 use crate::decode::decode;
 use crate::flags;
@@ -21,9 +24,8 @@ use crate::state::{Access, Cpu, Fault, Memory, Mode, Ports, CS, RSP, SS};
 /// Why `step` did not finish an ordinary instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// The guest is to be given this exception. The processor is as it was before the instruction,
-    /// except that a repeated string instruction keeps its progress, and that the traps (#BP, #OF
-    /// and INT1's #DB) leave RIP after the instruction.
+    /// The guest is to be given this exception, with `deliver`. The processor is as it was before
+    /// the instruction, except that a repeated string instruction keeps its progress.
     Fault(Fault),
     /// HLT has run.
     Halt,
@@ -31,8 +33,6 @@ pub enum Stop {
     Syscall,
     /// A fault while delivering a double fault: the processor has shut down.
     Shutdown,
-    /// INT n has run: delivery through the IDT is not modelled yet.
-    Interrupt(u8),
     /// An instruction this interpreter does not have yet. Nothing has changed, and it is not the
     /// guest's fault.
     Unsupported(Op),
@@ -83,6 +83,10 @@ pub fn step(cpu: &mut Cpu, mem: &mut dyn Memory, ports: &mut dyn Ports) -> Resul
         }
         other => {
             s.cpu.rip = s.next;
+            // RF lasts one instruction, the one IRET returned to.
+            if s.insn.op != Op::Iret {
+                s.cpu.flags &= !flags::RF;
+            }
             other
         }
     }
@@ -133,6 +137,9 @@ impl Step<'_> {
             return done;
         }
         if let Some(done) = self.x87() {
+            return done;
+        }
+        if let Some(done) = self.system() {
             return done;
         }
         if let Some(done) = self.bcd() {

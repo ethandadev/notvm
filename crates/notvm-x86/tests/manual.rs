@@ -122,7 +122,7 @@ fn invalid_and_too_long_instructions() {
 
 #[test]
 fn what_is_not_done_yet_says_so_and_changes_nothing() {
-    for (code, op) in [(&[0x0f, 0x58, 0xc1][..], Op::Simd), (&[0x0f, 0xa2], Op::Cpuid), (&[0xcf], Op::Iret)] {
+    for (code, op) in [(&[0x0f, 0x58, 0xc1][..], Op::Simd), (&[0x0f, 0xa2], Op::Cpuid)] {
         let (mut cpu, mut ram) = machine(Cpu::prot32(), code);
         let before = cpu.clone();
         assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Unsupported(op)));
@@ -323,22 +323,6 @@ fn privilege() {
     });
     assert_eq!(c.flags, 2 | IOPL);
     assert_eq!(one(&mut machine(Cpu::prot32(), &[0xf4]).0, &mut machine(Cpu::prot32(), &[0xf4]).1), Err(Stop::Halt));
-}
-
-#[test]
-fn traps() {
-    let (mut cpu, mut ram) = machine(Cpu::prot32(), &[0xcd, 0x80]);
-    assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Interrupt(0x80)));
-    assert_eq!(cpu.rip, AT + 2);
-    // INT3, with and without a prefix, INTO and INT1 save the address of what follows.
-    for (code, fault) in
-        [(&[0xcc][..], Fault::Bp), (&[0x66, 0xcc], Fault::Bp), (&[0xce], Fault::Of), (&[0xf1], Fault::Db)]
-    {
-        let (mut cpu, mut ram) = machine(Cpu::prot32(), code);
-        cpu.flags |= OF;
-        assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Fault(fault)));
-        assert_eq!(cpu.rip, AT + code.len() as u64);
-    }
 }
 
 #[test]

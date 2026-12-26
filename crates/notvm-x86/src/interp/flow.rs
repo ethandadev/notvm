@@ -7,7 +7,7 @@ use crate::mmu::check_segment;
 use crate::state::{Access, Fault, Mode, CS, RBP, RCX, RSP, SS};
 
 /// The flags POPF can change at privilege level 0.
-const WRITABLE: u64 =
+pub(crate) const WRITABLE: u64 =
     flags::STATUS | flags::TF | flags::IF | flags::DF | flags::IOPL | flags::NT | flags::AC | flags::ID;
 
 impl Step<'_> {
@@ -40,24 +40,10 @@ impl Step<'_> {
             Leave => self.leave(),
             Hlt => self.halt(),
             Syscall if self.mode == Mode::Long64 => Err(Stop::Syscall),
-            Int => match self.insn.operands[0] {
-                Operand::Imm(n) => Err(Stop::Interrupt(n as u8)),
-                _ => Err(Fault::Ud.into()),
-            },
-            Int3 => self.trap(Fault::Bp),
-            Int1 => self.trap(Fault::Db),
-            Into if self.flag(flags::OF) => self.trap(Fault::Of),
-            Into => Ok(()),
             In => self.port_in(),
             Out => self.port_out(),
             _ => return None,
         })
-    }
-
-    /// A trap is taken with the instruction done, so what gets saved is where the next one begins.
-    fn trap(&mut self, f: Fault) -> Done {
-        self.cpu.rip = self.next;
-        Err(f.into())
     }
 
     /// A near transfer to where the code segment does not reach faults as it is made.
