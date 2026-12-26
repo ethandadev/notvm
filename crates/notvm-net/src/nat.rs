@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -221,8 +221,9 @@ impl Wire for Arc<dyn Link> {
 }
 
 /// One frame that comes in from the wire: take it if it is for the guest or for everyone, as an adapter does, and say
-/// whether the guest is still there to take more.
-fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8]) -> bool {
+/// whether the guest is still there to take more. What a guest that is behind, or paused, has no room for is waited with
+/// if `wait`, and dropped if not: the process that has a bridge gives up one that is held up for long.
+fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8], wait: bool) -> bool {
     let Some(inner) = inner.upgrade() else { return false };
     let nat = Nat(inner);
     if frame.len() < 14 {
@@ -235,7 +236,10 @@ fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8]) -> bool {
     nat.record(frame);
     // Waiting here holds back the wire's own thread, which is what a slow line does.
     nat.pace(frame.len());
-    nat.0.tx.send(frame.to_vec()).is_ok()
+    if wait {
+        return nat.0.tx.send(frame.to_vec()).is_ok();
+    }
+    !matches!(nat.0.tx.try_send(frame.to_vec()), Err(TrySendError::Disconnected(_)))
 }
 
 /// Whether `port` of `proto` (UDP or TCP) is where a time server answers: NTP and the time it sends under NTS (UDP 123),
@@ -474,7 +478,7 @@ impl Nat {
     /// theirs come to it. No gateway answers, so it reaches neither the Mac nor the internet. Before its first frame.
     pub fn join(&self, directory: &std::path::Path) -> std::io::Result<()> {
         let inner = Arc::downgrade(&self.0);
-        let switch = VSwitch::join(directory, move |frame| from_wire(&inner, frame))?;
+        let switch = VSwitch::join(directory, move |frame| from_wire(&inner, frame, true))?;
         let _ = self.0.switch.set(Box::new(switch));
         Ok(())
     }
@@ -485,7 +489,7 @@ impl Nat {
     /// its own. Before its first frame. The speed limits hold.
     pub fn bridge(&self, link: Arc<dyn Link>) {
         let inner = Arc::downgrade(&self.0);
-        link.on_receive(Box::new(move |frame| from_wire(&inner, frame)));
+        link.on_receive(Box::new(move |frame| from_wire(&inner, frame, false)));
         let _ = self.0.switch.set(Box::new(link));
         let _ = self.0.bridged.set(());
     }
@@ -2762,6 +2766,22 @@ mod tests {
     }
 
     const ROUTER: [u8; 6] = [0x3c, 0x22, 0xfb, 1, 2, 3];
+
+    #[test]
+    fn a_bridged_guest_that_takes_nothing_does_not_hold_up_the_wire() {
+        let (nat, rx) = setup_closed();
+        let link = Arc::new(FakeLink::default());
+        nat.bridge(link.clone());
+        // More than waits for a guest that is paused. The bridge process gives up a wire that is held up for long.
+        let (told, done) = channel();
+        std::thread::spawn(move || {
+            let mut frame = [0u8; 60];
+            frame[..6].fill(0xff);
+            told.send((0..2000).all(|_| link.arrives(&frame)))
+        });
+        assert!(done.recv_timeout(Duration::from_secs(10)).expect("the wire was held up"));
+        assert!(rx.try_iter().count() > 100);
+    }
 
     #[test]
     fn a_bridged_guest_frames_go_out_whole_and_nothing_answers_for_a_gateway() {
