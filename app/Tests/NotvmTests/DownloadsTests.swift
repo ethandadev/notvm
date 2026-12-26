@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Testing
@@ -710,4 +711,37 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(library.problem?.contains("Stick") == true)
     #expect(!asked.withLock { $0 }.contains("GET /iso/test-1.10.iso"))
     #expect(library.machines.isEmpty)
+}
+
+@Test @MainActor func aSignedListIsTakenOnlyWithTheRightSignature() async throws {
+    let distributor = Curve25519.Signing.PrivateKey()
+    let number = Data("Ed".utf8) + Data(repeating: 1, count: 8)
+    let key = (number + distributor.publicKey.rawRepresentation).base64EncodedString()
+    for (signer, taken) in [(distributor, true), (Curve25519.Signing.PrivateKey(), false)] {
+        var files = try distribution()
+        let list = try #require(files["/iso/SHA256SUMS"])
+        let signature = (number + (try signer.signature(for: list))).base64EncodedString()
+        files["/iso/SHA256SUMS.sig"] = Data("untrusted comment: test\n\(signature)\n".utf8) + list
+        let (listener, folder, asked) = try await server(files)
+        defer { listener.cancel() }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let library = library(dir)
+        library.downloads.trusts = { _ in true }
+        library.downloads.signedBy = { _ in .signify(file: "SHA256SUMS.sig", key: key) }
+        let test = installer(at: folder)
+        library.downloads.find(test, into: library)
+        try await settle(library.downloads)
+
+        if taken {
+            guard case .offered = library.downloads.states[test.id] else {
+                Issue.record("not offered: \(String(describing: library.downloads.states[test.id]))")
+                continue
+            }
+        } else {
+            #expect(library.downloads.states[test.id]
+                == .failed(Downloads.Failure.unsigned(test.shortName).localizedDescription))
+            #expect(!asked.withLock { $0 }.contains { $0.hasSuffix("test-1.10.iso") })
+        }
+    }
 }

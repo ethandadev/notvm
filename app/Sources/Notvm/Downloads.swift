@@ -379,7 +379,35 @@ final class Downloads {
 
     /// What is at `url`. The lists of checksums are only believed from the host they were asked of.
     private func text(_ url: URL) async throws -> String {
-        String(decoding: try await answer(URLRequest(url: url), sameHost: true).0, as: UTF8.self)
+        String(decoding: try await data(url), as: UTF8.self)
+    }
+
+    private func data(_ url: URL) async throws -> Data {
+        try await answer(URLRequest(url: url), sameHost: true).0
+    }
+
+    /// Whose signature a list of checksums has to carry; tests answer with keys of their own.
+    @ObservationIgnored var signedBy: (Installer) -> Signatures.Rule? = Signatures.rule(for:)
+
+    /// The list of checksums at `url`, and if `installer`'s distribution signs it, only as far as it is signed.
+    private func list(_ url: URL, of installer: Installer) async throws -> String {
+        let list: String?
+        switch signedBy(installer) {
+        case nil:
+            list = try await text(url)
+        case .detached(let suffix, let key):
+            let signed = try await data(url)
+            let signature = try await data(URL(string: url.absoluteString + suffix)!)
+            list = Signatures.verifies(signed, signature: signature, key: key)
+                ? String(decoding: signed, as: UTF8.self) : nil
+        case .clearsigned(let key):
+            list = Signatures.clearsigned(try await text(url), key: key)
+        case .signify(let file, let key):
+            let folder = url.deletingLastPathComponent()
+            list = Signatures.signifyMessage(try await data(folder.appendingPathComponent(file)), key: key)
+        }
+        guard let list else { throw Failure.unsigned(installer.shortName) }
+        return list
     }
 
     /// The size of what is at `url`, without fetching it.
@@ -406,13 +434,15 @@ final class Downloads {
             switch installer.sums {
             case .sha256(let pattern):
                 guard let sums = Installer.newest(in: listing, matching: pattern, at: folderPath),
-                    let found = Installer.checksum(of: name, in: try await text(installer.folder.appendingPathComponent(sums)))
+                    let found = Installer.checksum(
+                        of: name, in: try await list(installer.folder.appendingPathComponent(sums), of: installer))
                 else { throw Failure.notListed }
                 wanted = .sha256(found)
-            case .blake2b(let list):
+            case .blake2b(let sums):
                 // The list is a folder above the images, and names them from there.
                 let listed = "\(installer.folder.lastPathComponent)/\(name)"
-                guard let found = Installer.checksum(of: listed, in: try await text(list), tag: "BLAKE2b", digits: 128)
+                guard let found = Installer.checksum(
+                    of: listed, in: try await list(sums, of: installer), tag: "BLAKE2b", digits: 128)
                 else { throw Failure.notListed }
                 wanted = .blake2b(found)
             case nil:
@@ -501,7 +531,7 @@ final class Downloads {
     }
 
     enum Failure: LocalizedError {
-        case refused(String), insecure(String), redirected(String), disagree(String), notListed, corrupt, noMac(String)
+        case refused(String), insecure(String), redirected(String), disagree(String), unsigned(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
             case .noMac(let why): why.isEmpty
@@ -512,6 +542,9 @@ final class Downloads {
             case .redirected(let host): String(localized: "\(host) sent the list of checksums to another server, so it was not used.")
             case .disagree(let file): String(localized: """
                 The distributor’s two lists of checksums do not agree about \(file), so it was not downloaded.
+                """)
+            case .unsigned(let name): String(localized: """
+                The signature on \(name)’s list of checksums is not right, so nothing was downloaded. Try again later.
                 """)
             case .notListed: String(localized: """
                 The image is no longer where it was. Try the distribution’s own page.
