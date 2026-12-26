@@ -215,23 +215,107 @@ fn aml_package(op: &[u8], contents: &[u8]) -> Vec<u8> {
     if len + 1 < 0x40 {
         out.push((len + 1) as u8);
     } else {
-        let total = len + 2;
-        assert!(total <= 0xfff, "AML package too large");
-        out.extend_from_slice(&[0x40 | (total & 0xf) as u8, (total >> 4) as u8]);
+        // Two bytes hold twelve bits of length, three hold twenty.
+        let more = if len + 2 <= 0xfff { 1 } else { 2 };
+        let total = len + 1 + more;
+        assert!(total <= 0xf_ffff, "AML package too large");
+        out.push((more << 6) as u8 | (total & 0xf) as u8);
+        out.extend_from_slice(&((total >> 4) as u16).to_le_bytes()[..more]);
     }
     out.extend_from_slice(contents);
     out
 }
 
+/// How fast the processors are said to be, for `_CPC`; performance is counted in MHz.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Speeds {
+    pub highest: u32,
+    pub nominal: u32,
+}
+
+/// The speeds of the processors of `profile`, for a machine that is shown them. The highest is SMBIOS's, the nominal
+/// one two thirds of it, as a thin laptop's base clock is to its boost.
+pub fn speeds(profile: &crate::smbios::HardwareProfile) -> Option<Speeds> {
+    let highest = u32::from(profile.cpu_max_mhz);
+    shows_power(profile).then_some(Speeds { highest, nominal: highest * 2 / 3 / 100 * 100 })
+}
+
+/// An AML integer in its shortest form.
+fn aml_integer(out: &mut Vec<u8>, v: u32) {
+    match v {
+        0 | 1 => out.push(v as u8),
+        2..=0xff => out.extend_from_slice(&[0x0a, v as u8]),
+        0x100..=0xffff => {
+            out.push(0x0b);
+            out.extend_from_slice(&(v as u16).to_le_bytes());
+        }
+        _ => {
+            out.push(0x0c);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+}
+
+/// `ResourceTemplate () { Register (SystemMemory, width, 0, address, access) }`; all zeros is a register there is not.
+fn aml_register(out: &mut Vec<u8>, width: u8, address: u64) {
+    let access = match width {
+        32 => 3,
+        64 => 4,
+        _ => 0,
+    };
+    let mut resource = vec![0x0a, 17, 0x82, 12, 0, 0, width, 0, access];
+    resource.extend_from_slice(&address.to_le_bytes());
+    resource.extend_from_slice(&[0x79, 0]);
+    out.extend(aml_package(&[0x11], &resource)); // BufferOp
+}
+
+/// The registers behind the battery's that the guest's frequency driver uses (`notvm-devices`' `battery.rs` has the
+/// same places): counters all processors share, and each one's desired performance.
+const CPC_REFERENCE: u64 = boot::BATTERY_BASE + 0x40;
+const CPC_DELIVERED: u64 = boot::BATTERY_BASE + 0x48;
+const CPC_DESIRED: u64 = boot::BATTERY_BASE + 0x100;
+
+/// `Name (_CPC, ...)` of processor `cpu`, revision 3 (ACPI 6.2, 8.4.7.1).
+fn cpc(cpu: u32, speeds: Speeds) -> Vec<u8> {
+    const LOWEST_NONLINEAR: u32 = 1000;
+    const LOWEST: u32 = 400;
+    let mut e = vec![23u8]; // NumElements
+    let int = aml_integer;
+    let none = |e: &mut Vec<u8>| aml_register(e, 0, 0);
+    int(&mut e, 23); // NumEntries
+    int(&mut e, 3); // Revision
+    for v in [speeds.highest, speeds.nominal, LOWEST_NONLINEAR, LOWEST] {
+        int(&mut e, v);
+    }
+    none(&mut e); // guaranteed performance
+    aml_register(&mut e, 32, CPC_DESIRED + 4 * u64::from(cpu));
+    (0..4).for_each(|_| none(&mut e)); // minimum, maximum, tolerance, time window
+    int(&mut e, 0); // the counters never wrap
+    aml_register(&mut e, 64, CPC_REFERENCE);
+    aml_register(&mut e, 64, CPC_DELIVERED);
+    (0..2).for_each(|_| none(&mut e)); // performance limited, enable
+    int(&mut e, 0); // no autonomous selection
+    (0..2).for_each(|_| none(&mut e)); // activity window, energy preference
+    int(&mut e, speeds.nominal); // the reference counter's performance
+    int(&mut e, LOWEST); // MHz
+    int(&mut e, speeds.nominal); // MHz
+    let mut name = b"\x08_CPC".to_vec();
+    name.extend(aml_package(&[0x12], &e)); // PackageOp
+    name
+}
+
 /// SSDT declaring one processor device (`ACPI0007`) per CPU under `\_SB`. Operating systems register their CPU
 /// devices from these; `_UID` matches the MADT and PPTT processor UID.
-fn cpu_ssdt(cpus: u32) -> Vec<u8> {
+fn cpu_ssdt(cpus: u32, speeds: Option<Speeds>) -> Vec<u8> {
     let mut scope = b"\\_SB_".to_vec();
     for cpu in 0..cpus {
         let mut dev = format!("C{cpu:03X}").into_bytes();
         dev.extend_from_slice(b"\x08_HID\x0dACPI0007\0"); // Name(_HID, "ACPI0007")
         dev.extend_from_slice(b"\x08_UID\x0a"); // Name(_UID, <byte>)
         dev.push(cpu as u8);
+        if let Some(speeds) = speeds {
+            dev.extend(cpc(cpu, speeds));
+        }
         scope.extend(aml_package(&[0x5b, 0x82], &dev)); // DeviceOp
     }
     let mut t = header(b"SSDT", 36, 2);
@@ -252,7 +336,7 @@ fn align8(v: &mut Vec<u8>) {
 /// The individual tables (FADT, MADT, GTDT, MCFG, SPCR, PPTT, SSDT, DSDT) without RSDP/XSDT, for firmware that installs them
 /// through the ACPI table protocol (which rebuilds the XSDT and patches the FADT's DSDT pointer itself).
 pub fn tables(cpus: u32, tpm: bool) -> Vec<Vec<u8>> {
-    let mut all = vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), pptt(cpus), cpu_ssdt(cpus), dsdt()];
+    let mut all = vec![fadt(0), madt(cpus), gtdt(), mcfg(), spcr(), pptt(cpus), cpu_ssdt(cpus, None), dsdt()];
     if tpm {
         all.extend([tpm2(), TPM_AML.to_vec()]);
     }
@@ -268,7 +352,12 @@ pub fn shows_power(profile: &crate::smbios::HardwareProfile) -> bool {
 /// header and its battery in the DSDT. A machine with no laptop gets exactly what [`tables`] makes.
 pub fn tables_for(cpus: u32, tpm: bool, profile: &crate::smbios::HardwareProfile) -> Vec<Vec<u8>> {
     let mut all = tables(cpus, tpm);
-    if shows_power(profile) {
+    if let Some(speeds) = speeds(profile) {
+        for t in &mut all {
+            if t.starts_with(b"SSDT") && t.windows(8).any(|w| w == b"ACPI0007") {
+                *t = cpu_ssdt(cpus, Some(speeds));
+            }
+        }
         all.push(POWER_AML.to_vec());
     }
     if profile.laptop.is_none() && profile.has_own_hardware() {
@@ -305,7 +394,7 @@ fn tpm2() -> Vec<u8> {
 /// (always `cfg.base`).
 pub fn build(cfg: &AcpiConfig) -> Vec<u8> {
     // Layout: RSDP (36) | XSDT | FADT | MADT | GTDT | MCFG | SPCR | PPTT | SSDT | DSDT, each 8-byte aligned.
-    let bodies = [madt(cfg.cpus), gtdt(), mcfg(), spcr(), pptt(cfg.cpus), cpu_ssdt(cfg.cpus)];
+    let bodies = [madt(cfg.cpus), gtdt(), mcfg(), spcr(), pptt(cfg.cpus), cpu_ssdt(cfg.cpus, None)];
     let rsdp_len = 40usize; // 36-byte RSDP padded to 8
     let xsdt_len = 36 + 8 * (bodies.len() + 1);
     let mut off = rsdp_len;
@@ -463,10 +552,32 @@ mod tests {
     #[test]
     fn ssdt_declares_one_processor_device_per_cpu() {
         for cpus in [1, 4, 16, 64, boot::MAX_CPUS] {
-            let t = cpu_ssdt(cpus);
+            let t = cpu_ssdt(cpus, None);
             let count = t.windows(8).filter(|w| w == b"ACPI0007").count();
             assert_eq!(count, cpus as usize);
         }
+    }
+
+    /// The reference compiler reads the package back with every register where it is said to be.
+    #[test]
+    fn iasl_reads_cpc() {
+        if std::process::Command::new("iasl").arg("-v").output().is_err() {
+            eprintln!("iasl not installed; skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("notvm-cpc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = cpu_ssdt(boot::MAX_CPUS, Some(Speeds { highest: 3400, nominal: 2200 }));
+        std::fs::write(dir.join("cpu.dat"), &t).unwrap();
+        let out = std::process::Command::new("iasl").arg("-d").arg(dir.join("cpu.dat")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let asl = std::fs::read_to_string(dir.join("cpu.dsl")).unwrap();
+        assert_eq!(asl.matches("Name (_CPC, Package (0x17)").count(), boot::MAX_CPUS as usize);
+        // The disassembler shows the register descriptors as plain buffers, its own compiler's too.
+        for address in [CPC_REFERENCE, CPC_DELIVERED, CPC_DESIRED + 4] {
+            assert!(t.windows(8).any(|w| w == address.to_le_bytes()), "{address:#x}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
