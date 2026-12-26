@@ -191,13 +191,10 @@ fn a_group_is_told_the_id_the_guest_gave_its_device() {
         .iter()
         .rposition(|step| matches!(step.command, Command::EnumeratePhysicalDevices(_)))
         .expect("an enumeration");
-    let created = 1 + steps
-        .iter()
-        .position(|step| matches!(step.command, Command::CreateInstance(_)))
-        .expect("an instance");
+    let created =
+        1 + steps.iter().position(|step| matches!(step.command, Command::CreateInstance(_))).expect("an instance");
     for (before, expected) in [(created, -3), (named, 0)] {
-        let Reply::EnumeratePhysicalDeviceGroups(reply) = answer_to(Recorder::default(), &steps[..before], &ask)
-        else {
+        let Reply::EnumeratePhysicalDeviceGroups(reply) = answer_to(Recorder::default(), &steps[..before], &ask) else {
             panic!("another reply");
         };
         assert_eq!(reply.ret, expected);
@@ -234,10 +231,8 @@ fn a_set_named_twice_is_freed_once() {
 #[test]
 fn a_pipeline_that_fails_is_reported_and_the_other_stays() {
     let steps = bench(&guest_names(), 1);
-    let at = steps
-        .iter()
-        .position(|step| matches!(step.command, Command::CreateGraphicsPipelines(_)))
-        .expect("a pipeline");
+    let at =
+        steps.iter().position(|step| matches!(step.command, Command::CreateGraphicsPipelines(_))).expect("a pipeline");
     let mut command = steps[at].command.clone();
     let Command::CreateGraphicsPipelines(c) = &mut command else { unreachable!() };
     let info = c.create_infos[0].clone();
@@ -254,10 +249,7 @@ fn a_pipeline_that_fails_is_reported_and_the_other_stays() {
 #[test]
 fn the_queries_of_peer_memory_and_of_an_image_modifier_reach_the_driver() {
     let steps = bench(&guest_names(), 1);
-    let created = 1 + steps
-        .iter()
-        .position(|step| matches!(step.command, Command::CreateImage(_)))
-        .expect("an image");
+    let created = 1 + steps.iter().position(|step| matches!(step.command, Command::CreateImage(_))).expect("an image");
     let mut context = after(&steps[..created]);
     let asks = [
         Command::GetDeviceGroupPeerMemoryFeatures(Box::new(GetDeviceGroupPeerMemoryFeatures {
