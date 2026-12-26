@@ -16,5 +16,7 @@ pub const MAX_ATTRIBUTES: u32 = 31;
 pub const MAX_STRIDE: u32 = 2048;
 pub const MAX_SETS: u32 = notvm_msl::layout::MAX_SETS as u32;
 pub const MAX_PUSH: u32 = notvm_msl::layout::MAX_PUSH;
+/// Dynamic buffers in one pipeline layout, of all its sets: their offsets are in every draw's root.
+pub const MAX_DYNAMIC: u32 = 64;
 /// Commands in one command buffer.
 pub const MAX_COMMANDS: usize = 1 << 22;
