@@ -297,6 +297,9 @@
     "3D acceleration (experimental)" : {
 
     },
+    "6 digits" : {
+
+    },
     "A %lld GB disk and the copy that goes with it need %lld GB, and “%@” has %lld GB free. This kind of drive (%@) sets aside the whole of both at once. Free up room." : {
       "localizations" : {
         "en" : {
@@ -857,6 +860,9 @@
 
     },
     "Choose a disc or disk image to plug into “%@”." : {
+
+    },
+    "Choose a kind to use this Mac’s controller in the machine." : {
 
     },
     "Choose a macOS restore file (.ipsw), or pick macOS under Install to download it." : {
@@ -3227,6 +3233,9 @@
     "Running." : {
 
     },
+    "SSH key" : {
+
+    },
     "SSH user" : {
 
     },
@@ -3349,9 +3358,6 @@
 
     },
     "Send files of this Mac into the machine" : {
-
-    },
-    "Send it without all of it?" : {
 
     },
     "Send it without its saved state?" : {
@@ -3704,6 +3710,9 @@
     "Some Linux desktops need you to open it yourself." : {
 
     },
+    "Some things stay behind. Send it anyway?" : {
+
+    },
     "Something went wrong" : {
 
     },
@@ -3753,6 +3762,9 @@
 
     },
     "Start it again. If it keeps happening, the crash report says why." : {
+
+    },
+    "Start it on this Mac too?" : {
 
     },
     "Start or resume the machine" : {
@@ -4534,6 +4546,9 @@
     "Type what this Mac’s keys show" : {
 
     },
+    "Type your user name in the machine first." : {
+
+    },
     "Typing %lld characters into the machine" : {
 
     },
@@ -4789,7 +4804,7 @@
     "Working on %@" : {
 
     },
-    "XInput, with rumble" : {
+    "Xbox 360, with rumble" : {
 
     },
     "Yellow" : {
@@ -4970,9 +4985,6 @@
     "ssh command copied" : {
 
     },
-    "ssh key" : {
-
-    },
     "start the machine “%@”" : {
 
     },
@@ -5018,7 +5030,7 @@
     "“%@” has an encrypted disk. Turn the encryption off in the program it belongs to, then try again." : {
 
     },
-    "“%@” has it. The one here stays until it has been started there; this window hears of it while both stay open." : {
+    "“%@” has it. Keep the one here until it has been started there. This window says when, while it stays open on both Macs." : {
 
     },
     "“%@” has no disk that notvm can read." : {
