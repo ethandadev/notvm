@@ -973,6 +973,9 @@
     "Could not copy the image: %@" : {
 
     },
+    "Could not copy the machine: %@" : {
+
+    },
     "Could not copy the picture." : {
 
     },
@@ -1186,6 +1189,9 @@
           }
         }
       }
+    },
+    "Disks not brought over: %lld. notvm takes two." : {
+
     },
     "Disks without a machine" : {
 
@@ -1691,6 +1697,9 @@
     "Import “%@”?" : {
 
     },
+    "Imported “%@”. Its notes say what was left behind." : {
+
+    },
     "In %lld Minutes" : {
 
     },
@@ -1852,6 +1861,9 @@
     "It was not started again." : {
 
     },
+    "It was on a bridged network. It now uses the usual one, as a bridge needs an administrator." : {
+
+    },
     "It was thrown away." : {
 
     },
@@ -1870,7 +1882,13 @@
     "Its disk was in use." : {
 
     },
+    "Its firmware's variables were not brought over. If it does not start, pick the boot file in the firmware's menu." : {
+
+    },
     "Its options keep the UEFI variables elsewhere (--nvram), which a fork cannot copy." : {
+
+    },
+    "Its saved state was not brought over, so it starts as if its power had been cut." : {
 
     },
     "Its second disk goes to the Trash too." : {
@@ -3815,6 +3833,16 @@
     "The disk image stays where it is." : {
 
     },
+    "The disk needs %llu GB on “%@”, which has %lld GB free. Free up room." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The disk needs %1$llu GB on “%2$@”, which has %3$lld GB free. Free up room."
+          }
+        }
+      }
+    },
     "The disk of “%@” is in use, so it was not moved to the Trash. Shut the machine down first." : {
 
     },
@@ -4517,6 +4545,9 @@
     "notvm can show network names once macOS lets it see where the Mac is." : {
 
     },
+    "notvm cannot read %@. It may be damaged, or made by a newer version of its program." : {
+
+    },
     "notvm cannot send files into a macOS machine." : {
 
     },
@@ -4613,6 +4644,15 @@
     "“%@” did not shut down" : {
 
     },
+    "“%@” does not start through UEFI, which notvm needs." : {
+
+    },
+    "“%@” has an encrypted disk. Turn the encryption off in the program it belongs to, then try again." : {
+
+    },
+    "“%@” has no disk that notvm can read." : {
+
+    },
     "“%@” has no room left." : {
 
     },
@@ -4629,6 +4669,9 @@
         }
       }
     },
+    "“%@” is a machine for Intel PCs, which notvm cannot run yet." : {
+
+    },
     "“%@” is a template. Make a new machine from it in notvm." : {
 
     },
@@ -4636,6 +4679,9 @@
 
     },
     "“%@” is attached already." : {
+
+    },
+    "“%@” is for a processor that notvm does not run: only ARM64 machines can be brought over." : {
 
     },
     "“%@” is not responding" : {
@@ -4695,6 +4741,9 @@
       }
     },
     "“%@” was not moved to the Trash, as it may be in use now." : {
+
+    },
+    "“%@” was not shut down. Shut it down in the program it belongs to, then try again." : {
 
     }
   },
