@@ -1643,6 +1643,10 @@ final class Library {
         sweepThrowaways(alive: Set(answers.keys))
         // Two machines on one disk (disposable ones) would both be given the answer of the first.
         let found = Set(machines.filter { processes[$0.id] != nil || answers[$0.id] != nil }.map(\.id))
+        // `mute` is asked apart from `status` and can be too slow on its own.
+        for (id, answer) in answers where answer.muted == nil && answer.pid == statuses[id]?.pid {
+            answers[id]?.muted = statuses[id]?.muted
+        }
         if statuses != answers { statuses = answers }
         Recordings.shared.match(answers)
         if running != found {
