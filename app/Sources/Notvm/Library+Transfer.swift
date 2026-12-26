@@ -136,6 +136,14 @@ extension Library {
         return settings
     }
 
+    /// Whether the machine has the same hardware once it is over there. A saved state has no other.
+    private func arrivesAsItIs(_ machine: Machine) -> Bool {
+        var there = transferredSettings(machine).imported()
+        (there.id, there.name, there.disk) = (machine.id, machine.name, machine.disk)
+        there.secondDisk = exportedSecondDisk(of: machine) == nil ? nil : machine.secondDisk
+        return there.arguments(firmware: "f", capture: "c") == machine.arguments(firmware: "f", capture: "c")
+    }
+
     private nonisolated static func offerFile(_ role: String, _ file: URL) throws -> TransferOffer.File {
         var found = stat()
         guard stat(file.path, &found) == 0, found.st_mode & S_IFMT == S_IFREG else { throw TransferFiles.failure() }
@@ -197,11 +205,12 @@ extension Library {
         let other = Self.theirWords(welcome.name)
         var state = false
         if isSuspended(machine) {
-            state = welcome.canResume(machine, savedOn: host)
+            state = welcome.canResume(machine, savedOn: host) && arrivesAsItIs(machine)
             if !state {
                 let why = String(localized: """
-                    The saved state of “\(machine.name)” can only carry on on the same chip with the same notvm. Sent to \
-                    “\(other)”, it starts as if it had been shut down by cutting its power.
+                    The saved state of “\(machine.name)” can only carry on on the same chip with the same notvm, and with \
+                    nothing of the machine left behind, such as a shared folder or an installer. Sent to “\(other)”, it \
+                    starts as if it had been shut down by cutting its power.
                     """)
                 guard await shutDown(why) else { throw TransferError.refused(String(localized: "Nothing was sent.")) }
             }
