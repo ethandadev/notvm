@@ -343,9 +343,6 @@
     "A ThinkPad" : {
 
     },
-    "A USB gamepad in the machine follows the controller connected to this Mac while the machine’s window is in front." : {
-
-    },
     "A Zenbook" : {
 
     },
@@ -430,7 +427,7 @@
     "A machine that hides that it is virtual cannot be bridged." : {
 
     },
-    "A machine that hides that it is virtual has no gamepad." : {
+    "A machine that hides that it is virtual has no game controller." : {
 
     },
     "A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
@@ -457,7 +454,7 @@
     "A name with a tab in it cannot go on a USB stick. Rename the file." : {
 
     },
-    "A new machine is listed beside this one, which carries on from this moment when you start it. This one holds still while its memory is written, then runs on.\n\nThe two have the same names and network address, and write to the same shared folder. A second disk or a drive the machine can write to stands in the way of a fork." : {
+    "A new machine appears beside this one. Start it, and it carries on from this moment. This one pauses while its memory is saved, then goes on.\n\nBoth have the same names and network address, and use the same shared folder. A machine with a second disk, or a drive it can write to, cannot be forked." : {
 
     },
     "A notification while the machine keeps running, once it has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
@@ -751,7 +748,7 @@
     "Capture network traffic (.pcap)" : {
 
     },
-    "Capture the mouse (for games and old systems)" : {
+    "Capture the mouse" : {
 
     },
     "Carries on a suspended notvm machine where it left off." : {
@@ -1075,6 +1072,9 @@
     "Cube" : {
 
     },
+    "Current" : {
+
+    },
     "Custom" : {
 
     },
@@ -1102,9 +1102,6 @@
     "Delete Download…" : {
 
     },
-    "Delete snapshot %@" : {
-
-    },
     "Delete the app’s own snapshots (%lld)…" : {
 
     },
@@ -1115,9 +1112,6 @@
 
     },
     "Delete the snapshots the app took by itself?" : {
-
-    },
-    "Delete this snapshot" : {
 
     },
     "Delete…" : {
@@ -1193,7 +1187,7 @@
         }
       }
     },
-    "Disks no machine lists" : {
+    "Disks without a machine" : {
 
     },
     "Dismiss" : {
@@ -1285,7 +1279,7 @@
     "Drive" : {
 
     },
-    "Drives while it runs" : {
+    "Drives" : {
 
     },
     "Drop files on this machine’s page in notvm to send them. Put files in its “To Mac” folder to get them in Downloads." : {
@@ -1471,6 +1465,9 @@
     "For experienced users: Arch Linux ARM through Archboot, a community installer. It starts at a command line." : {
 
     },
+    "For games and old systems." : {
+
+    },
     "Force Stop" : {
 
     },
@@ -1547,6 +1544,9 @@
 
     },
     "German" : {
+
+    },
+    "Gestures work inside the machine. Captures the pointer." : {
 
     },
     "Get an ARM64 Installer" : {
@@ -1888,6 +1888,9 @@
     "Join %@" : {
 
     },
+    "Joined the network after %lld s" : {
+
+    },
     "Keep the Mac awake while a machine runs" : {
 
     },
@@ -2002,7 +2005,7 @@
     "Linux and others" : {
 
     },
-    "Linux in the machine can ask for your Touch ID as a fingerprint, and learns only whether it was you; the machine runs outside the sandbox." : {
+    "Linux in the machine can ask for your Touch ID, and learns only whether it was you. The machine then runs outside the sandbox." : {
 
     },
     "Linux machine" : {
@@ -2239,6 +2242,9 @@
     "More for this machine" : {
 
     },
+    "More for this snapshot" : {
+
+    },
     "More options" : {
 
     },
@@ -2344,7 +2350,7 @@
     "No machine is called \"%@\"." : {
 
     },
-    "No machine lists this disk. Its snapshots and saved state go with it. The room is free once the Trash is emptied." : {
+    "No machine uses this disk. Its snapshots and saved state go with it. The room is free once the Trash is emptied." : {
 
     },
     "No machine uses this file. An installer can be downloaded again, but a copy made to try an image may hold what was written to it. The room is free once the Trash is emptied." : {
@@ -2469,9 +2475,6 @@
 
     },
     "On" : {
-
-    },
-    "On the network in %lld s" : {
 
     },
     "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
@@ -2899,9 +2902,6 @@
 
     },
     "Rename graphics card" : {
-
-    },
-    "Rename it or write a note on it" : {
 
     },
     "Rename the selected machine" : {
@@ -3794,10 +3794,13 @@
     "The clipboard holds too much to type." : {
 
     },
+    "The controller connected to this Mac works in the machine while its window is in front." : {
+
+    },
     "The debug log adds what notvm does to each machine’s log, from its next start. Nothing is sent anywhere." : {
 
     },
-    "The disk comes from here" : {
+    "The disk comes from this snapshot" : {
 
     },
     "The disk file is missing. Move it back, or remove this machine." : {
@@ -4123,7 +4126,7 @@
     "Took a snapshot of “%@”." : {
 
     },
-    "Trackpad as a touchpad (gestures; captures the pointer)" : {
+    "Trackpad as a touchpad" : {
 
     },
     "Trash…" : {
