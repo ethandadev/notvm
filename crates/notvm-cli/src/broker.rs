@@ -220,6 +220,11 @@ fn pass_on(client: UnixStream, child: &Mutex<Option<Child>>) -> io::Result<()> {
         send_descriptor(&child.channel, theirs.as_raw_fd())?;
         tokens
     };
+    // Our copy of the child's end is held until the child says it has its own: macOS can take a socket that is only
+    // on its way in a message for one nothing can reach, and shut it.
+    ours.set_read_timeout(Some(Duration::from_secs(10)))?;
+    ours.read_exact(&mut [0])?;
+    ours.set_read_timeout(None)?;
     drop(theirs);
     writeln!(ours, "{tokens}\n{line}")?;
     io::copy(&mut ours, &mut &client).map(drop)
@@ -264,7 +269,9 @@ pub fn serve(channel: UnixStream, disk: &Path, actions: control::Actions) -> io:
     Ok(())
 }
 
-fn answer(stream: UnixStream, disk: &Path, actions: &control::Actions) -> io::Result<()> {
+fn answer(mut stream: UnixStream, disk: &Path, actions: &control::Actions) -> io::Result<()> {
+    // The socket is here: the supervisor may close its copy.
+    stream.write_all(&[0])?;
     let mut stream = BufReader::new(stream);
     // Not held to the length of a request: each file a request names has a token here, which is longer than its path.
     let mut tokens = String::new();
@@ -407,6 +414,49 @@ mod tests {
         BufReader::new(client).read_line(&mut answer).unwrap();
         assert_eq!(answer, "ok\n");
         passing.join().unwrap().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn no_request_is_lost_while_other_sockets_are_closed() {
+        let dir = std::env::temp_dir().join(format!("notvm-broker-lost-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("disk"), "").unwrap();
+        let (channel, childs) = UnixStream::pair().unwrap();
+        let actions = control::Actions {
+            perform: Box::new(|_| Ok(())),
+            paused: Box::new(|| false),
+            ports: Box::new(Vec::new),
+            helper: Box::new(|| None),
+        };
+        serve(childs, &dir.join("disk"), actions).unwrap();
+        let child = Arc::new(Mutex::new(Some(Child { channel, pid: std::process::id() })));
+        // macOS looks for sockets that nothing can reach any more when one is closed while another is on its way in a
+        // message, and takes one that only this process still held for such.
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let others: Vec<_> = (0..4)
+            .map(|_| {
+                let done = done.clone();
+                std::thread::spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        drop(UnixStream::pair());
+                    }
+                })
+            })
+            .collect();
+        let lost = (0..5000)
+            .filter(|_| {
+                let (mut client, supervisors) = UnixStream::pair().unwrap();
+                writeln!(client, "status").unwrap();
+                let passed = pass_on(supervisors, &child);
+                let mut answer = String::new();
+                let _ = BufReader::new(client).read_line(&mut answer);
+                passed.is_err() || !answer.starts_with("running ")
+            })
+            .count();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        others.into_iter().for_each(|other| other.join().unwrap());
+        assert_eq!(lost, 0);
         fs::remove_dir_all(dir).unwrap();
     }
 
