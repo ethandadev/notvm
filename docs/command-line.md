@@ -667,7 +667,7 @@ While it runs:
   dropped on the machine's window (not when it is sandboxed) is saved to the guest's Downloads. A folder travels as a zip that the script unpacks (with bsdtar, unzip or Python on Linux); the zip is
   removed from the Mac's temporary folder when the guest has it, and after two hours if it never does.
 - A file put into the "To Mac" folder on the guest's desktop is saved to the Mac's Downloads, marked as downloaded. A
-  run takes at most 4 GB of them, and at most 2 GB in one file.
+  run takes at most 2 GiB and 200 files, and at most 512 MiB in one file ([how to change that](sharing.md#what-it-is-safe-against-and-what-it-is-not)).
 - Folders in "To Mac" are not sent; compress them first.
 - On Linux, notifications shown in the guest are also shown on the Mac (at most one every two seconds). This needs
   `dbus-monitor`, which desktops come with. Not on Windows.
