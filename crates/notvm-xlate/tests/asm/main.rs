@@ -17,6 +17,7 @@ mod fp;
 mod int;
 mod mem;
 mod pair;
+mod simd;
 mod system;
 
 pub use table::*;

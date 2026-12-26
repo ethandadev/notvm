@@ -198,6 +198,7 @@ mod fp;
 mod int;
 mod mem;
 mod pair;
+mod simd;
 mod system;
 
 pub use atomic::*;
@@ -209,6 +210,7 @@ pub use fp::*;
 pub use int::*;
 pub use mem::*;
 pub use pair::*;
+pub use simd::*;
 pub use system::*;
 
 /// Instructions in the making. [`Asm::finish`] joins the branches to their labels.
