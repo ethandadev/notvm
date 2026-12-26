@@ -3,20 +3,28 @@
 //! prints one record per line, and this file finds the machine, runs it and makes the table. Nothing in the checks is
 //! tuned: a FAIL is printed as a FAIL.
 use crate::control;
-use std::io::Write;
+use std::io::{BufRead, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("NOTVM_VERSION");
 const SCRIPT: &str = include_str!("../../../scripts/scorecard.sh");
+/// `scripts/scorecard-counters.c`, built: what the script runs for the counters a shell cannot read.
+const COUNTERS: &[u8] = include_bytes!("../../../scripts/scorecard-counters.bin");
+/// The line of the script that takes it.
+const COUNTERS_LINE: &str = "COUNTERS_B64=\n";
 
 pub const USAGE: &str = "usage: notvm scorecard --ssh <user>@<host>[:<port>] [--identity <key>] [options]
        notvm scorecard <disk> --user <name> [--identity <key>] [options]
+       notvm scorecard --serial <socket> [--user <name> --password-stdin] [options]
 
 Runs the virtualization detectors inside a running Linux machine and prints a Markdown table of PASS, FAIL and INFO
 with the evidence line of each. Needs ssh in the guest, key login, and for the full set of checks passwordless sudo and
-`apt install dmidecode pciutils usbutils virt-what` there (a missing tool is an INFO line that says so).
+`apt install dmidecode pciutils usbutils virt-what` there (a missing tool is an INFO line that says so). Over the
+serial console the guest needs neither ssh nor a network.
 
   --ssh <user>@<host>[:<port>]  where the guest's ssh is: a machine started with --forward 2222:22 is 127.0.0.1:2222
   <disk>                        a machine that runs with this disk: its ssh is reached by asking it, through `ctl`, to
@@ -24,6 +32,10 @@ with the evidence line of each. Needs ssh in the guest, key login, and for the f
                                 needs --user
   --user <name>                 the guest's user, with <disk>
   --identity <key>              the ssh private key
+  --serial <socket>             the socket of a machine started with --serial-socket, whose system has a shell or a
+                                login on its serial console; a shell that is already logged in needs nothing more
+  --password-stdin              with --serial and --user: read the password to log in with from the first line of
+                                standard input
   --profile-name <name>         what to call the machine's profile in the table (default: its SMBIOS vendor and product)
   --json                        print JSON instead of the table
   --out <file>                  write there instead of to standard output
@@ -35,6 +47,8 @@ Windows detectors (pafish, al-khaser) are not run by this; they need a Windows m
 struct Options {
     ssh: Option<String>,
     disk: Option<PathBuf>,
+    serial: Option<PathBuf>,
+    password_stdin: bool,
     user: Option<String>,
     identity: Option<PathBuf>,
     profile_name: Option<String>,
@@ -52,6 +66,8 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "-h" | "--help" => return Ok(None),
             "--ssh" => options.ssh = Some(value("user@host[:port]")?),
             "--user" => options.user = Some(value("a user name")?),
+            "--serial" => options.serial = Some(value("the machine's serial socket")?.into()),
+            "--password-stdin" => options.password_stdin = true,
             "--identity" | "-i" => options.identity = Some(value("a key file")?.into()),
             "--profile-name" => options.profile_name = Some(value("a name")?),
             "--out" => options.out = Some(value("a file")?.into()),
@@ -61,6 +77,15 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             disk if options.disk.is_none() => options.disk = Some(disk.into()),
             extra => return Err(format!("unexpected {extra}")),
         }
+    }
+    if options.password_stdin && (options.serial.is_none() || options.user.is_none()) {
+        return Err("--password-stdin is for --serial with --user".into());
+    }
+    if options.serial.is_some() {
+        if options.ssh.is_some() || options.disk.is_some() || options.identity.is_some() {
+            return Err("--serial goes without --ssh, --identity and a disk".into());
+        }
+        return Ok(Some(options));
     }
     if options.ssh.is_none() && options.disk.is_none() {
         return Err(
@@ -303,7 +328,137 @@ fn run_in_guest(user: &str, host: &str, port: u16, identity: Option<&Path>, scri
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn make(options: &Options) -> Result<String, String> {
+/// The script with the counters program in it.
+fn with_counters(script: &str) -> String {
+    script.replacen(COUNTERS_LINE, &format!("COUNTERS_B64={}\n", base64(COUNTERS)), 1)
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { SET[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+
+fn epoch_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// A serial console: what is typed into it, and what has come from it since the last thing that was waited for.
+struct Console<T> {
+    line: T,
+    heard: Vec<u8>,
+}
+
+impl<T: Read + Write> Console<T> {
+    fn say(&mut self, text: &str) -> Result<(), String> {
+        // A little at a time: a console has no way to say that it is full.
+        for piece in text.as_bytes().chunks(512) {
+            self.line.write_all(piece).map_err(|e| format!("the serial console: {e}"))?;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+
+    /// Read until one of `marks` comes, and say which with what came before it; `None` after `patience`.
+    fn wait(&mut self, marks: &[&str], patience: Duration) -> Result<Option<(usize, String)>, String> {
+        let end = Instant::now() + patience;
+        let mut buffer = [0u8; 4096];
+        loop {
+            let text = String::from_utf8_lossy(&self.heard).into_owned();
+            let first = marks.iter().enumerate().filter_map(|(i, m)| text.find(m).map(|at| (at, i, m.len()))).min();
+            if let Some((at, which, length)) = first {
+                self.heard = text.as_bytes()[at + length..].to_vec();
+                return Ok(Some((which, text[..at].to_string())));
+            }
+            if Instant::now() >= end {
+                return Ok(None);
+            }
+            match self.line.read(&mut buffer) {
+                Ok(0) => return Err("the serial console closed; is the machine still running?".into()),
+                Ok(n) => self.heard.extend_from_slice(&buffer[..n]),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(e) => return Err(format!("the serial console: {e}")),
+            }
+        }
+    }
+
+    /// Get a shell that answers, logging in where the console asks for it. Says whether it logged in.
+    fn shell(&mut self, user: Option<&str>, password: Option<&str>, patience: Duration) -> Result<bool, String> {
+        // What the echo of this looks like is not what it prints.
+        const PROBE: &str = "stty -echo; echo NOTVM-\"U\"P\r";
+        self.say("\r")?;
+        let mut logged_in = false;
+        if self.wait(&["login: "], patience)?.is_some() {
+            let user = user.ok_or("the console asks for a login: give --user (and --password-stdin)")?;
+            self.say(&format!("{user}\r"))?;
+            if self.wait(&["assword:"], patience)?.is_some() {
+                let password = password.ok_or("the console asks for a password: give --password-stdin")?;
+                self.say(&format!("{password}\r"))?;
+            }
+            logged_in = true;
+            // The shell takes a moment to start, and what is typed before it does may be thrown away.
+            std::thread::sleep(patience.min(Duration::from_secs(2)));
+        }
+        self.say(PROBE)?;
+        match self.wait(&["NOTVM-UP", "Login incorrect"], patience.max(Duration::from_secs(1)) * 4)? {
+            Some((0, _)) => Ok(logged_in),
+            Some(_) => Err("the console refused the login".into()),
+            None => Err("no shell answers on the serial console".into()),
+        }
+    }
+
+    /// Put the script in a file in the guest, run it and give what it printed.
+    fn run(&mut self, script: &str, patience: Duration) -> Result<String, String> {
+        let mut text = String::from("t=$(mktemp) && base64 -d >\"$t\" <<'NOTVM'\r");
+        for line in base64(script.as_bytes()).as_bytes().chunks(76) {
+            text.push_str(&String::from_utf8_lossy(line));
+            text.push('\r');
+        }
+        text.push_str("NOTVM\r");
+        self.say(&text)?;
+        self.say(&format!(
+            "sh \"$t\" {} </dev/null >\"$t.out\" 2>/dev/null; echo NOTVM-\"B\"EGIN; cat \"$t.out\"; \
+             echo NOTVM-\"E\"ND; rm -f \"$t\" \"$t.out\"; stty echo\r",
+            epoch_now()
+        ))?;
+        let silent = || "the script did not finish on the serial console".to_string();
+        self.wait(&["NOTVM-BEGIN"], patience)?.ok_or_else(silent)?;
+        let (_, printed) = self.wait(&["NOTVM-END"], patience)?.ok_or_else(silent)?;
+        Ok(printed.replace('\r', ""))
+    }
+}
+
+fn run_on_serial(options: &Options, socket: &Path, script: &str) -> Result<String, String> {
+    let password = match options.password_stdin {
+        true => {
+            let mut line = String::new();
+            std::io::stdin().lock().read_line(&mut line).map_err(|e| format!("standard input: {e}"))?;
+            Some(line.trim_end_matches(['\r', '\n']).to_string())
+        }
+        false => None,
+    };
+    let line = UnixStream::connect(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
+    line.set_read_timeout(Some(Duration::from_millis(200))).map_err(|e| e.to_string())?;
+    let mut console = Console { line, heard: Vec::new() };
+    let logged_in = console.shell(options.user.as_deref(), password.as_deref(), Duration::from_secs(3))?;
+    let printed = console.run(script, Duration::from_secs(300));
+    if logged_in {
+        console.say("exit\r")?;
+    }
+    printed
+}
+
+/// What the guest printed, over whichever way was asked for.
+fn run(options: &Options, script: &str) -> Result<String, String> {
+    if let Some(socket) = &options.serial {
+        return run_on_serial(options, socket, script);
+    }
     let (user, host, port) = match (&options.ssh, &options.disk) {
         (Some(target), _) => split_target(target)?,
         (None, Some(disk)) => {
@@ -313,11 +468,15 @@ fn make(options: &Options) -> Result<String, String> {
         }
         _ => unreachable!("parse needs one of them"),
     };
+    run_in_guest(&user, &host, port, options.identity.as_deref(), script)
+}
+
+fn make(options: &Options) -> Result<String, String> {
     let script = match &options.script {
         Some(file) => std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?,
-        None => SCRIPT.to_string(),
+        None => with_counters(SCRIPT),
     };
-    let text = run_in_guest(&user, &host, port, options.identity.as_deref(), &script)?;
+    let text = run(options, &script)?;
     let found = read_records(&text);
     if found.checks.is_empty() {
         return Err("the guest printed no results; is it a Linux machine with `sh`?".into());
@@ -400,6 +559,79 @@ mod tests {
         assert!(split_target("a@h:notaport").is_err());
         assert!(split_target("-oProxyCommand=x@h").is_err());
         assert!(split_target("a@-h").is_err());
+    }
+
+    /// A console that says the next of `answers` each time something that ends a line has been typed.
+    struct Guest {
+        answers: Vec<&'static str>,
+        typed: String,
+        waiting: Vec<u8>,
+    }
+
+    impl Read for Guest {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            if self.waiting.is_empty() {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            let n = self.waiting.len().min(into.len());
+            into[..n].copy_from_slice(&self.waiting[..n]);
+            self.waiting.drain(..n);
+            Ok(n)
+        }
+    }
+
+    impl Write for Guest {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.typed.push_str(&String::from_utf8_lossy(bytes));
+            // Each line of the script's heredoc ends one too, which no answer waits for.
+            let line = bytes.ends_with(b"\r") && !self.typed.contains("base64") || self.typed.ends_with("stty echo\r");
+            if line && !self.answers.is_empty() {
+                self.waiting.extend_from_slice(self.answers.remove(0).as_bytes());
+            }
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn console(answers: &[&'static str]) -> Console<Guest> {
+        let line = Guest { answers: answers.to_vec(), typed: String::new(), waiting: Vec::new() };
+        Console { line, heard: Vec::new() }
+    }
+
+    #[test]
+    fn the_serial_console_logs_in_where_asked_and_returns_what_the_script_printed() {
+        let brief = Duration::from_millis(20);
+        let mut c = console(&["\r\ndebian login: ", "Password: ", "$ ", "NOTVM-UP\r\n$ "]);
+        assert!(c.shell(Some("lab"), Some("pw"), brief).unwrap());
+        assert!(c.line.typed.starts_with("\rlab\rpw\r"), "{}", c.line.typed);
+        c.line.answers = vec!["> > NOTVM-BEGIN\r\nMETA\tend\t1\r\nCHECK\ta\tPASS\tt\te\r\nNOTVM-END\r\n$ "];
+        let printed = c.run("#!/bin/sh\n", brief).unwrap();
+        assert_eq!(read_records(&printed).checks.len(), 1);
+        assert!(c.line.typed.contains("IyEvYmluL3NoCg=="));
+        // A shell that is there already is not logged in to again.
+        let mut c = console(&["$ ", "NOTVM-UP\r\n"]);
+        assert!(!c.shell(None, None, brief).unwrap());
+        // What is missing is named.
+        assert!(console(&["login: "]).shell(None, None, brief).unwrap_err().contains("--user"));
+        let mut c = console(&["login: ", "Password: "]);
+        assert!(c.shell(Some("lab"), None, brief).unwrap_err().contains("--password-stdin"));
+    }
+
+    #[test]
+    fn the_script_takes_the_counters_program_in_base64() {
+        for (bytes, text) in [(&b""[..], ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v"), (b"foob", "Zm9vYg==")]
+        {
+            assert_eq!(base64(bytes), text);
+        }
+        assert_eq!(&COUNTERS[..4], b"\x7fELF");
+        let script = with_counters(SCRIPT);
+        assert!(script.contains("\nCOUNTERS_B64=f0VMR"), "the line that takes it is in the script");
+        let o = parse(&words("--serial s.sock --user lab --password-stdin")).unwrap().unwrap();
+        assert!(o.password_stdin && o.serial.is_some());
+        assert!(parse(&words("--serial s.sock --ssh a@b")).is_err());
+        assert!(parse(&words("--ssh a@b --password-stdin")).is_err());
     }
 
     #[test]
