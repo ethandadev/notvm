@@ -34,6 +34,7 @@ fn lock(disk: &Path) -> io::Result<Option<File>> {
     // A program that is just being started holds a copy of each open file, and its lock with it, for a moment.
     for _ in 0..20 {
         if file.try_lock().is_ok() {
+            edit::finish_rename(disk)?;
             return Ok(Some(file));
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -402,11 +403,13 @@ pub fn list(disk: &Path) -> io::Result<Vec<String>> {
 }
 
 pub const USAGE: &str = "usage: notvm snapshot <disk> save|delete <name>
+       notvm snapshot <disk> rename <old name> <new name>
        notvm snapshot <disk> restore <name> [--discard-current] [--discard-state]
        notvm snapshot <disk> note <name> <text>                 (empty text removes it; list shows it)
        notvm snapshot <disk> list|tree
        notvm snapshot <disk> duplicate <new disk>
-       notvm snapshot <disk> fork <new disk> [--new-identity]   (takes a suspended machine's memory along)";
+       notvm snapshot <disk> fork <new disk> [--new-identity]   (takes a suspended machine's memory along)
+A second disk is not part of a snapshot, and going back leaves it as it is.";
 
 /// `notvm snapshot <disk> ...`
 pub fn command(args: &[String]) -> ! {
@@ -415,6 +418,9 @@ pub fn command(args: &[String]) -> ! {
         eprintln!("{USAGE}");
         std::process::exit(2);
     };
+    if let [disk, ..] = args[..] {
+        edit::settle(Path::new(disk));
+    }
     let done = match args[..] {
         [disk, "save", name] => save(Path::new(disk), name),
         [disk, "restore", name, ref flags @ ..] => {
@@ -443,6 +449,7 @@ pub fn command(args: &[String]) -> ! {
                 }
             })
         }
+        [disk, "rename", old, new] => edit::rename(Path::new(disk), old, new),
         [disk, "note", name, text] => edit::note(Path::new(disk), name, text),
         [disk, "list"] => edit::lines(Path::new(disk)).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
         [disk, "tree"] => tree(Path::new(disk)).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
