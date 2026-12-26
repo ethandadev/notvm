@@ -793,6 +793,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let suspender = disk.map(|disk| Suspender {
         disk: disk.to_path_buf(),
         shape: shape.clone(),
+        hardware: args.profile.hardware,
         ram: ram.clone(),
         screen: screen.clone(),
         busy: AtomicBool::new(false),

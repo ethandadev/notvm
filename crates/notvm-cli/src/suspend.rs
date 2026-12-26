@@ -6,6 +6,7 @@
 
 use notvm_core::bus::Bus;
 use notvm_core::cpus::Processors;
+use notvm_core::hardware::V1_1;
 use notvm_core::ramfile;
 use notvm_core::state::{Reader, Writer};
 use std::fs::{self, File};
@@ -16,6 +17,9 @@ use std::path::{Path, PathBuf};
 const MAGIC: &[u8; 8] = b"notvmsus";
 /// Raised whenever what is written changes.
 const VERSION: u32 = 4;
+/// The same layout, for a machine shown [`V1_1`] or later: 1.0.0 does not have that hardware, and has to
+/// refuse the file instead of running the guest on without it.
+const WITH_HARDWARE_1_1: u32 = 5;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
@@ -96,8 +100,16 @@ fn read_part(input: &mut impl Read) -> io::Result<Vec<u8>> {
 }
 
 /// Write a held, frozen machine to the file of `disk`. The file appears whole or not at all.
-pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, memories: &[&[u8]]) -> Result<(), String> {
-    write_after(disk, shape, processors, bus, memories, || Ok(()))
+/// `hardware` is the revision the machine is shown.
+pub fn write(
+    disk: &Path,
+    shape: &Shape,
+    hardware: u32,
+    processors: &Processors,
+    bus: &Bus,
+    memories: &[&[u8]],
+) -> Result<(), String> {
+    write_after(disk, shape, hardware, processors, bus, memories, || Ok(()))
 }
 
 /// The same, with `prepare` run once the devices have written out what they held and before `disk` is looked at: a
@@ -105,6 +117,7 @@ pub fn write(disk: &Path, shape: &Shape, processors: &Processors, bus: &Bus, mem
 pub fn write_after(
     disk: &Path,
     shape: &Shape,
+    hardware: u32,
     processors: &Processors,
     bus: &Bus,
     memories: &[&[u8]],
@@ -142,7 +155,8 @@ pub fn write_after(
         let _ = fs::remove_file(&partial);
         let mut file = File::options().write(true).create_new(true).mode(0o600).open(&partial)?;
         file.write_all(MAGIC)?;
-        file.write_all(&VERSION.to_le_bytes())?;
+        let version = if hardware >= V1_1 { WITH_HARDWARE_1_1 } else { VERSION };
+        file.write_all(&version.to_le_bytes())?;
         for data in [&header.0, &cpus.0, &devices.0] {
             part(&mut file, data)?;
         }
@@ -172,7 +186,7 @@ pub fn low_memory(disk: &Path) -> Option<u64> {
     }
     let header = read_part(&mut file).ok()?;
     let last = header.len().checked_sub(8)?;
-    [VERSION, WITHOUT_SECOND]
+    [WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND]
         .iter()
         .any(|v| start[8..] == v.to_le_bytes())
         .then(|| u64::from_le_bytes(header[last..].try_into().unwrap()))
@@ -199,7 +213,7 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     let mut start = [0; 12];
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
     let version = u32::from_le_bytes(start[8..].try_into().unwrap());
-    if start[..8] != MAGIC[..] || ![VERSION, WITHOUT_SECOND, OLDER].contains(&version) {
+    if start[..8] != MAGIC[..] || ![WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER].contains(&version) {
         return Err(refuse("another version of notvm wrote it"));
     }
     let mut next = || read_part(&mut rest).map_err(|_| refuse("it is damaged"));
@@ -220,7 +234,7 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
         };
         let then = [r.u64()?, r.u64()?, r.u64()?];
         let second = match version {
-            VERSION => Some((r.bool()?, [r.u64()?, r.u64()?])),
+            VERSION | WITH_HARDWARE_1_1 => Some((r.bool()?, [r.u64()?, r.u64()?])),
             _ => None,
         };
         if version != OLDER {
@@ -274,6 +288,7 @@ impl Saved {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use notvm_core::hardware::{V0_9, V1_0};
 
     #[test]
     fn a_part_is_read_as_far_as_the_file_has_it_and_a_huge_length_is_no_allocation() {
@@ -310,7 +325,7 @@ mod tests {
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
         let memory = vec![7; 1 << 20];
         assert!(open(&disk, &shape).unwrap().is_none());
-        write(&disk, &shape, &processors, &Bus::default(), &[&memory]).unwrap();
+        write(&disk, &shape, V1_0, &processors, &Bus::default(), &[&memory]).unwrap();
         assert_eq!(fs::metadata(file_of(&disk)).unwrap().mode() & 0o777, 0o600);
 
         assert_eq!(low_memory(&disk), Some(256));
@@ -328,7 +343,7 @@ mod tests {
         // One saved before there was a low bank has all its memory in one, and still opens.
         fs::write(&disk, "a disk").unwrap();
         let older = Shape { low_mb: 0, ..shape.clone() };
-        write(&disk, &older, &processors, &Bus::default(), &[&memory]).unwrap();
+        write(&disk, &older, V1_0, &processors, &Bus::default(), &[&memory]).unwrap();
         let mut bytes = fs::read(file_of(&disk)).unwrap();
         bytes[8..12].copy_from_slice(&OLDER.to_le_bytes());
         // Its header is the same, without the second disk and the last number.
@@ -370,12 +385,12 @@ mod tests {
             second: Some(second.clone()),
         };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
-        write(&disk, &shape, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+        write(&disk, &shape, V1_0, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
         assert_eq!(low_memory(&disk), Some(256));
         assert!(open(&disk, &shape).unwrap().is_some());
         // Renamed under a running machine, which still has it open: saving fails, and says what it could not find.
         let gone = Shape { second: Some(dir.join("renamed.img")), ..shape.clone() };
-        let why = write(&disk, &gone, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap_err();
+        let why = write(&disk, &gone, V1_0, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap_err();
         assert!(why.contains("the second disk"), "{why}");
         // Moved, and on a drive that rounds its times.
         let moved = Shape { second: Some(dir.join("moved.img")), ..shape.clone() };
@@ -403,6 +418,36 @@ mod tests {
         fs::write(file_of(&disk), bytes).unwrap();
         assert_eq!(low_memory(&disk), Some(256));
         assert!(open(&disk, &moved).unwrap().is_some());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_machine_shown_hardware_1_1_is_written_as_what_1_0_0_refuses() {
+        let dir = std::env::temp_dir().join(format!("notvm-suspend-hardware-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let disk = dir.join("disk.img");
+        fs::write(&disk, "a disk").unwrap();
+        let shape = Shape {
+            cpus: 1,
+            memory_mb: 1,
+            screen: (0, 0),
+            firmware: true,
+            tpm: false,
+            accelerated: false,
+            vulkan: false,
+            low_mb: 256,
+            second: None,
+        };
+        let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
+        // 1.0.0 reads versions 4, 3 and 2.
+        for (hardware, version) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5)] {
+            write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+            assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], version.to_le_bytes(), "hardware {hardware}");
+            assert_eq!(low_memory(&disk), Some(256));
+            let saved = open(&disk, &shape).unwrap().unwrap();
+            let mut back = vec![0; 1 << 20];
+            assert_eq!(saved.restore(&Bus::default(), &mut [&mut back]).unwrap(), processors);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }

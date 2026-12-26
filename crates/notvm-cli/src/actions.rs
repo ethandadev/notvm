@@ -15,6 +15,8 @@ use std::sync::Arc;
 pub(crate) struct Suspender {
     pub(crate) disk: std::path::PathBuf,
     pub(crate) shape: suspend::Shape,
+    /// The hardware revision the machine is shown.
+    pub(crate) hardware: u32,
     pub(crate) ram: Arc<mem::GuestRam>,
     pub(crate) screen: Option<Arc<Framebuffer>>,
     /// Set while the machine is being written down, and from then on if it was.
@@ -34,7 +36,7 @@ impl Suspender {
         notvm_core::debug!("suspend", "saving");
         let began = std::time::Instant::now();
         let done = self.write_down(machine, |processors, memories| {
-            suspend::write(&self.disk, &self.shape, processors, &machine.bus, memories)
+            suspend::write(&self.disk, &self.shape, self.hardware, processors, &machine.bus, memories)
         });
         match &done {
             Ok(()) => notvm_core::debug!("suspend", "saved in {} ms", began.elapsed().as_millis()),
@@ -59,7 +61,7 @@ impl Suspender {
         }
         let done = self.write_down(machine, |processors, memories| {
             snapshot::fork_running(&self.disk, to, |prepare| {
-                suspend::write_after(to, &self.shape, processors, &machine.bus, memories, prepare)
+                suspend::write_after(to, &self.shape, self.hardware, processors, &machine.bus, memories, prepare)
             })
         });
         // Written or not, this machine carries on: what it does next is not in the copy.

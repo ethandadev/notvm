@@ -654,7 +654,15 @@ mod tests {
         fs::write(beside(&disk, "nvram"), "variables").unwrap();
         fs::write(beside(&disk, "identity"), "0000000000000001\ndefault\nhardware 2\n").unwrap();
         fs::write(beside(&disk, "fingerprint"), "templates").unwrap();
-        crate::suspend::write(&disk, &shape(), &processors(), &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+        crate::suspend::write(
+            &disk,
+            &shape(),
+            notvm_core::hardware::CURRENT,
+            &processors(),
+            &Bus::default(),
+            &[&vec![7; 1 << 20]],
+        )
+        .unwrap();
         // A copy made later than the disk was written: the time goes with it, or the state would not be accepted.
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(fork(&disk, &twin, false).unwrap());
@@ -720,7 +728,15 @@ mod tests {
         };
         let memory = vec![7; 1 << 20];
         let write = |bus: &Bus, prepare: &dyn Fn() -> Result<(), String>| {
-            crate::suspend::write_after(&twin, &shape(), &processors(), bus, &[&memory], prepare)
+            crate::suspend::write_after(
+                &twin,
+                &shape(),
+                notvm_core::hardware::CURRENT,
+                &processors(),
+                bus,
+                &[&memory],
+                prepare,
+            )
         };
         fork_running(&disk, &twin, |prepare| write(&bus(false), prepare)).unwrap();
         assert_eq!(fs::read(&twin).unwrap(), b"a disk with everything on it");
