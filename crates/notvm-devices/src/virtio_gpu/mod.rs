@@ -26,6 +26,8 @@ mod accel;
 mod accel_state;
 mod blob;
 pub mod edid;
+#[cfg(test)]
+mod fuzzing;
 mod journal;
 mod renderer;
 mod state;
