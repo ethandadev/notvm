@@ -19,6 +19,13 @@ import Testing
         #expect(!setup.arguments(.apply, disk: "d").contains("--rootfs"))
     }
 
+    @Test func aMachineLimitedToThisMacIsNotOfferedASetUp() {
+        var machine = Machine(name: "Debian", system: .linux, disk: "d.img")
+        #expect(X86Setup.canSetUp(machine))
+        machine.reach = .hostOnly
+        #expect(X86Setup.isFor(machine) && !X86Setup.canSetUp(machine))
+    }
+
     @Test func theReasonIsTheScriptsOwnLine() {
         let log = """
             notvm: forwarded 127.0.0.1:5 to the guest's ssh, for as long as the machine runs
