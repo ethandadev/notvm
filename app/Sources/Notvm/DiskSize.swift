@@ -25,6 +25,16 @@ extension Library {
         return without
     }
 
+    /// The volume the library keeps its disks on.
+    var diskVolume: DiskVolume { volumeHolding(disks) }
+
+    /// The size a new machine's disk gets when none is picked.
+    var newDiskGigabytes: Int {
+        DiskVolume.defaultGigabytes(
+            setting: Settings.newDisk, chosen: (16...1024).contains(UserDefaults.standard.integer(forKey: Settings.disk)),
+            on: diskVolume)
+    }
+
     /// A restore may bring back a shorter disk than was last made here. The record of that length comes down to the
     /// file's, so that an earlier version lengthening it again is still seen. It never goes up.
     func lowerGrownSize(of machine: Machine) {

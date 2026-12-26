@@ -133,7 +133,7 @@ final class Downloads {
     /// What the Mac has free where the library is, as last measured. Nil when it has not been, or cannot be.
     private(set) var macFree: Int64?
     /// Asks the Mac; tests answer for it.
-    @ObservationIgnored var freeBytes: @MainActor (Library) -> Int64? = { Health.macFree(at: $0.folder.path) }
+    @ObservationIgnored var freeBytes: @MainActor (Library) -> Int64? = { DiskVolume.holding($0.folder).free }
 
     /// Look again at what the Mac has free, which the person may have changed since.
     func measure(_ library: Library) {
@@ -210,7 +210,10 @@ final class Downloads {
         try Task.checkCancellation()
         let request = asked.removeValue(forKey: installer.id)
         states[installer.id] = nil
-        let size = request?.gigabytes ?? max(Settings.newDisk, 64)
+        // At least 64 GB, which takes no room with sparse files; without them, only macOS has to have that much.
+        let usual = library.newDiskGigabytes
+        let size = request?.gigabytes
+            ?? (installer.system == .macos || library.diskVolume.sparse ? max(usual, 64) : usual)
         guard let id = library.create(
             name: request?.name ?? library.unusedName(installer.shortName), system: installer.system, gigabytes: size,
             installer: file),

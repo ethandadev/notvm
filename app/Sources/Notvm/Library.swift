@@ -482,7 +482,7 @@ final class Library {
         do {
             let file = try FileHandle(forWritingTo: disk)
             defer { try? file.close() }
-            let asked = UInt64(gigabytes ?? Settings.newDisk) << 30
+            let asked = UInt64(gigabytes ?? newDiskGigabytes) << 30
             let held = try file.seekToEnd()
             if held < asked { try file.truncate(atOffset: asked) }
             if held <= asked { machine.diskBytes = asked }
@@ -561,10 +561,13 @@ final class Library {
         return machine.id
     }
 
+    /// What the volume under a folder is like; tests answer for it.
+    @ObservationIgnored var volumeHolding: @MainActor (URL) -> DiskVolume = { DiskVolume.holding($0) }
+
     /// Where fetched installer images are kept.
     var installers: URL { store.deletingLastPathComponent().appendingPathComponent("Installers") }
 
-    private var disks: URL { store.deletingLastPathComponent().appendingPathComponent("Disks") }
+    var disks: URL { store.deletingLastPathComponent().appendingPathComponent("Disks") }
 
     /// Make an empty second drive of `gigabytes` for `machine`, in the library's disk folder, and give it to it. It
     /// takes up room on the Mac only as the machine fills it.
@@ -1247,7 +1250,7 @@ final class Library {
     func keep(installer url: URL) -> UUID? {
         let name = unusedName(MachineNaming.base(forImage: url.lastPathComponent))
         let system = Machine.System.guess(from: url.lastPathComponent)
-        guard let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: url) else {
+        guard let id = create(name: name, system: system, gigabytes: newDiskGigabytes, installer: url) else {
             return nil
         }
         page = .machine(id)
@@ -1293,7 +1296,7 @@ final class Library {
         var system = Machine.System.guess(from: image.lastPathComponent)
         if system == .macos { system = .linux }
         let name = String(localized: "Trying \(image.deletingPathExtension().lastPathComponent)")
-        guard let id = create(name: name, system: system, gigabytes: Settings.newDisk, installer: drive),
+        guard let id = create(name: name, system: system, gigabytes: newDiskGigabytes, installer: drive),
               let index = machines.firstIndex(where: { $0.id == id }) else {
             if drive != image { try? FileManager.default.removeItem(at: drive) }
             return nil
