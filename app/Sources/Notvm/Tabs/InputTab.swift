@@ -4,36 +4,50 @@ import SwiftUI
 extension MachineView {
     @ViewBuilder var inputTab: some View {
         Section("Keyboard") {
-            Picker("Layout inside the machine", selection: layout) {
+            Picker(selection: layout) {
                 ForEach(Machine.Keyboard.layouts(for: machine.system), id: \.id) { Text($0.name).tag($0.id) }
                 if let own = machine.keyboard?.layout,
                    !Machine.Keyboard.layouts(for: machine.system).contains(where: { $0.id == own }) {
                     Text(verbatim: own).tag(own)
                 }
+            } label: {
+                Text("Layout inside the machine")
+                Text("Choose the layout set inside the machine, so that pasted text comes out as written.")
             }
-            caption("Choose the layout set inside the machine, so that pasted text comes out as written.")
-            Toggle("Type what this Mac’s keys show", isOn: byCharacter)
-            caption("The machine gets the character a key types on this Mac, rather than the key’s place.")
+            Toggle(isOn: byCharacter) {
+                Text("Type what this Mac’s keys show")
+                Text("The machine gets the character a key types on this Mac, rather than the key’s place.")
+            }
         }
         Section("Pointer") {
-            Toggle("Trackpad as a touchpad (gestures; captures the pointer)", isOn: flag(\.touchpad))
+            Toggle(isOn: flag(\.touchpad)) {
+                Text("Trackpad as a touchpad")
+                Text("Gestures work inside the machine. Captures the pointer.")
+            }
                 .disabled(!machine.canHaveTouchpad)
-            Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
+            Toggle(isOn: flag(\.captureMouse)) {
+                Text("Capture the mouse")
+                Text("For games and old systems.")
+            }
                 .disabled(machine.touchpad == true && machine.canHaveTouchpad)
         }
         .disabled(frozen)
         if machine.hasUSB {
             Section {
-                Toggle("Game controller", isOn: unsetWhenOff(\.gamepad))
-                    .disabled(!machine.canHaveGamepad)
-                if machine.canHaveGamepad {
-                    caption("A USB gamepad in the machine follows the controller connected to this Mac while the machine’s window is in front.")
-                } else {
-                    caption("A machine that hides that it is virtual has no gamepad.")
+                Toggle(isOn: unsetWhenOff(\.gamepad)) {
+                    Text("Game controller")
+                    if machine.canHaveGamepad {
+                        Text("The controller connected to this Mac works in the machine while its window is in front.")
+                    } else {
+                        Text("A machine that hides that it is virtual has no game controller.")
+                    }
                 }
+                    .disabled(!machine.canHaveGamepad)
                 if machine.canHaveFingerprintReader {
-                    Toggle("Fingerprint reader (Touch ID)", isOn: unsetWhenOff(\.fingerprint))
-                    caption("Linux in the machine can ask for your Touch ID as a fingerprint, and learns only whether it was you; the machine runs outside the sandbox.")
+                    Toggle(isOn: unsetWhenOff(\.fingerprint)) {
+                        Text("Fingerprint reader (Touch ID)")
+                        Text("Linux in the machine can ask for your Touch ID, and learns only whether it was you. The machine then runs outside the sandbox.")
+                    }
                 }
             } header: {
                 Text("Devices")
