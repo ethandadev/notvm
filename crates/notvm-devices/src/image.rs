@@ -17,6 +17,7 @@ use std::io::{self, Error, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const EXTENSION: &str = "ndisk";
 const MAGIC: &[u8; 8] = b"NOTVMDSK";
@@ -171,7 +172,34 @@ pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     if starts_blank && is_hole(file, off, buf.len() as u64) && all_zeros(buf) {
         return Ok(());
     }
-    file.write_all_at(buf, off)
+    if off.is_multiple_of(HOST_PAGE) && (buf.len() as u64).is_multiple_of(HOST_PAGE) {
+        return file.write_all_at(buf, off);
+    }
+    write_part_of_a_block(file, buf, off)
+}
+
+/// Writes that begin or end inside a host block, one at a time: a failed one punches blocks it does not fill, which
+/// another such write must not be in.
+static PART_WRITES: Mutex<()> = Mutex::new(());
+
+/// A write that fills only part of its first or last block. On APFS with the disk full, such a write into a hole can
+/// fail and leave bytes nobody wrote in the rest of the block: the block is made a hole again, so that it reads as the
+/// zeros it did.
+fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+    let _one = PART_WRITES.lock().unwrap_or_else(|e| e.into_inner());
+    let end = off.saturating_add(buf.len() as u64);
+    let block = |at: u64| at / HOST_PAGE * HOST_PAGE;
+    let was_hole = |part: bool, at: u64| (part && is_hole(file, at, HOST_PAGE)).then_some(at);
+    let first = was_hole(!off.is_multiple_of(HOST_PAGE) || end < off + HOST_PAGE, block(off));
+    let last = block(end.saturating_sub(1));
+    let last = was_hole(!end.is_multiple_of(HOST_PAGE) && last != block(off), last);
+    let written = file.write_all_at(buf, off);
+    if written.is_err() {
+        for at in [first, last].into_iter().flatten() {
+            punch(file, at, HOST_PAGE);
+        }
+    }
+    written
 }
 
 /// Write zeros over `[off, end)`, leaving alone what is a hole already.
@@ -1277,6 +1305,82 @@ mod tests {
         check(&image, "after");
         std::fs::remove_file(volume.join("fill")).unwrap();
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Run as the one above. The volume is filled, and writes of single sectors and odd lengths into holes fail; what
+    /// is around them in their blocks still reads as zeros, in the file and in a clone of it.
+    #[test]
+    #[ignore = "needs a small volume of its own"]
+    fn writes_that_fail_on_a_full_volume_leave_their_neighbours_alone() {
+        const SIZE: u64 = 32 << 20;
+        let volume = PathBuf::from(std::env::var_os("NOTVM_TEST_VOLUME").expect("NOTVM_TEST_VOLUME"));
+        let mut failed = 0;
+        for seed in 1..=8u64 {
+            let (path, fill, copy) = (volume.join("b.img"), volume.join("fill"), volume.join("c.img"));
+            for old in [&path, &fill, &copy] {
+                let _ = std::fs::remove_file(old);
+            }
+            let file = File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+            file.set_len(SIZE).unwrap();
+            // What each sector reads as, where that is known: not where a write failed.
+            let mut model = vec![Some(0u8); (SIZE / 512) as usize];
+            let mut random = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut next = |below: u64| {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                random % below
+            };
+            let check = |file: &File, model: &[Option<u8>], what: &str| {
+                let mut all = vec![0; SIZE as usize];
+                read_zero_filled(file, &mut all, 0).unwrap();
+                for (i, (sector, expect)) in all.chunks(512).zip(model).enumerate() {
+                    if let Some(byte) = *expect {
+                        assert!(sector.iter().all(|&b| b == byte), "seed {seed}, {what}: sector {i}");
+                    }
+                }
+            };
+            for step in 0..2000 {
+                if step == 700 {
+                    let mut filler = File::create(&fill).unwrap();
+                    for size in [1 << 20, 4096] {
+                        while io::Write::write_all(&mut filler, &vec![1; size]).is_ok() {}
+                    }
+                    let _ = filler.sync_all();
+                }
+                let choice = next(100);
+                let at = next(SIZE / 512 - 800);
+                let n = [1, 3, 8, 9, 16, 64, 128, 376, 700][next(9) as usize];
+                let sectors = at as usize..(at + n) as usize;
+                if choice < 65 {
+                    let byte = next(255) as u8 + 1;
+                    let written = write_at(&file, &vec![byte; (n * 512) as usize], at * 512);
+                    failed += u32::from(written.is_err());
+                    model[sectors].fill(written.is_ok().then_some(byte));
+                } else if choice < 85 {
+                    let (start, stop) =
+                        ((at * 512).next_multiple_of(HOST_PAGE), (at + n) * 512 / HOST_PAGE * HOST_PAGE);
+                    if start < stop {
+                        let whole = (start / 512) as usize..(stop / 512) as usize;
+                        model[whole].fill(punch(&file, start, stop - start).then_some(0));
+                    }
+                } else if choice < 95 {
+                    let _ = barrier(&file);
+                    check(&file, &model, "live");
+                } else {
+                    let _ = std::fs::remove_file(&copy);
+                    let name = |p: &Path| std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+                    // SAFETY: two names that end in a zero.
+                    if unsafe { libc::clonefile(name(&path).as_ptr(), name(&copy).as_ptr(), 0) } == 0 {
+                        check(&File::open(&copy).unwrap(), &model, "clone");
+                    }
+                }
+            }
+            for old in [&path, &fill, &copy] {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+        assert!(failed > 0, "the volume never filled");
     }
 
     #[test]
