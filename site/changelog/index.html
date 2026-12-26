@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>notvm changelog: release notes for every version | notvm</title>
-<meta name="description" content="What changed in each notvm release, from 0.1.0 to 0.9.0, with the release notes for each.">
+<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.">
 <link rel="canonical" href="https://notvm.ethandadev.com/changelog/">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
@@ -21,7 +21,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://notvm.ethandadev.com/changelog/">
 <meta property="og:title" content="notvm changelog: release notes for every version | notvm">
-<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 0.9.0, with the release notes for each.">
+<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.">
 <meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -29,13 +29,13 @@
 <meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="notvm changelog: release notes for every version | notvm">
-<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 0.9.0, with the release notes for each.">
+<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.">
 <meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <link rel="stylesheet" href="/style.css?v=af602223">
 <link rel="stylesheet" href="/pages.css?v=50e93484">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://notvm.ethandadev.com/"},{"@type":"ListItem","position":2,"name":"Changelog","item":"https://notvm.ethandadev.com/changelog/"}]}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 0.9.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-26","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.0.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-26","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
 </head>
 <body class="inner">
 <a class="skip" href="#main">Skip to the page</a>
@@ -44,8 +44,147 @@
 <div class="crumbs" role="navigation" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Changelog</li></ol></div>
 <article>
 <h1>notvm changelog</h1>
-<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 0.9.0.</p>
-<p class="fine">Newest first. These are the release notes, from 0.9.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.0.0.</p>
+<p class="fine">Newest first. These are the release notes, from 1.0.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<section class="release" id="v1.0.0"><h2>notvm 1.0.0</h2><p class="fine"><time datetime="2026-12-26">26 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.0.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
+<h3>What matters most</h3>
+<ul>
+<li>The app does far more around your machines: an overview of all of them, Restart, a command palette (⌘K), a quick look at a screen (Space), ports, notifications with buttons, and downloads you can follow.</li>
+<li>3D in Linux is faster: OpenGL 1.7 to 2 times as fast in one benchmark, Vulkan about 1.6 times in another.</li>
+<li>With 3D on, a machine&#x27;s screen could stop changing for good. That is fixed.</li>
+<li>A machine made to try an image and then kept could be deleted, disk and all, if “Discard changes when it shuts down” was turned on again later. That is fixed: a kept machine now stays kept, including one kept with 0.9.0. A trial is deleted only while its disk is still empty and it has not been renamed, pinned, tagged, given notes or given other hardware.</li>
+<li>A suspended machine no longer carries on if its second disk has been written to since, or is another disk, which would damage what is on it. notvm says so and leaves the saved state where it is.</li>
+<li>New machines look more like a real laptop, down to the name of their graphics.</li>
+</ul>
+<h3>Before you update</h3>
+<ul>
+<li>Your machines stay as they are. A machine made before 1.0.0 keeps its hardware, so Windows&#x27; activation should see nothing new. A Debian machine from 0.9.0 was moved to 1.0.0 and back in a test: same hardware, same files, same snapshots.</li>
+<li>A Linux machine suspended on 0.9.0 resumed on 1.0.0, also with 3D or Vulkan on.</li>
+<li><strong>Windows is not fully tested.</strong> Windows 11 installs and runs to the desktop on machines made by 0.9.0. On a machine made by 1.0.0, only the start of its installer was tried: it starts and sees its disk. None of the new features was tried in Windows.</li>
+<li>Shut down or suspend your machines first. notvm does not update while one is running.</li>
+<li>If you go back to 0.9.0, shut your machines down first. 0.9.0 cannot resume a machine that was suspended on 1.0.0; the saved state stays, and 1.0.0 still can.</li>
+</ul>
+<h3>Finding and starting machines</h3>
+<ul>
+<li>All Machines is an overview you can search, sort and group. Each card has a small graph of what the machine uses.</li>
+<li>The sidebar searches names, systems, states and tags: &quot;win run&quot; finds the running Windows machine. You can pin a machine, move it, and give it tags, a color and a symbol.</li>
+<li>⌘K opens a command palette with your machines and nearly everything the app can do.</li>
+<li>F2 renames a machine, Return starts or resumes it, and a double-click shows its window.</li>
+<li>The menu bar icon is now a laptop, like the app&#x27;s own icon, and larger. It was a bare ≠ sign.</li>
+<li>The Dock menu and the menu bar item list your machines, pinned ones first, and can start, pause, suspend and shut them down. Start in the menu bar, in Settings, opens no window when notvm starts at login.</li>
+<li>Removing a machine from the list can be undone, also later from the Edit menu.</li>
+</ul>
+<h3>Making a machine</h3>
+<ul>
+<li>The disk size you pick is the size the machine sees, and 500 GB is what you get unless you pick another. Before, a machine saw at least 500 GB (465.8 GiB), however small the size you picked; a machine made before 1.0.0 still does, and so does one that 0.9.0 has run since. Plus and minus go through 16, 32, 64, 128, 250, 500 and 1000 GB.</li>
+<li>On an ExFAT or HFS+ drive, which sets aside a whole disk at once, a new machine gets 64 GB or what fits, one that you only try gets 16 GB, and a size that cannot fit is said before anything is made.</li>
+<li>A download shows how much has come and about how long is left, in the app and on the Dock icon. One that would not fit on your Mac is not begun, and the Mac stays awake until it ends.</li>
+<li>An image that by its name is built for Intel is warned of, with the way to an ARM one. It is not blocked.</li>
+<li>New Machine names the machine after its system, says why Create is off, and can set cores and memory.</li>
+<li>The welcome&#x27;s last button downloads the installer and makes the machine. You can also drop an installer or another program&#x27;s disk on the welcome. Its film shows the app as it is now, in 53 seconds.</li>
+<li>A short checklist on a new machine&#x27;s page helps with installing, ssh and a first snapshot. After the install, the page offers once to eject the installer.</li>
+<li>Open an exported <code>.notvm</code> file or an installer image from the Finder, or drop it on the Dock icon. notvm does not become your usual app for disc images.</li>
+</ul>
+<h3>While a machine runs</h3>
+<ul>
+<li>Restart shuts a machine down and starts it again. It never cuts the power: a system that has not shut down in 90 seconds is left as it is.</li>
+<li>Changes are waiting: settings you change while a machine runs are pointed out on its page, with Restart Now.</li>
+<li>Ports are added and removed on the General tab, with Open in Browser for the usual web ports. The SSH user moved there too.</li>
+<li>Space shows a large picture of a machine&#x27;s screen. Float Small Window keeps a small one over everything else, to look at only.</li>
+<li>Drop files anywhere on a machine&#x27;s page, or use Send Files. They go to its Downloads if the guest helper is running, otherwise in on a USB stick. Eject USB Sticks takes the sticks out again.</li>
+<li>A running machine’s page is less crowded: Show Window, Pause, Suspend and Power are one row of round glass buttons, Immersive Mode and Copy Screenshot are in the toolbar, and the other tools are named in its More menu. The round buttons split apart as a machine starts and merge as it stops.</li>
+<li>Buttons throughout are rounder: capsules for words and circles for single icons, in Liquid Glass where a button stands alone, with a new stepper for cores, memory and disk size.</li>
+<li>Film the screen from that More menu or the Machine menu. Copy or save a screenshot, then drag it out of the notice or share it.</li>
+<li>The guest helper&#x27;s command has Copy and Type It into the Machine buttons. Nothing runs until you press Return there.</li>
+<li>Suspend All, Shut Down All, and Suspend and Quit.</li>
+<li>A machine can suspend by itself when the Mac has had no input for a while or its battery is low. This is off until you turn it on.</li>
+<li>Clicking a notification opens its machine, and its buttons can start, resume, suspend or show it.</li>
+</ul>
+<h3>Snapshots, copies and exports</h3>
+<ul>
+<li>Snapshots show when they were made, as a list or a timeline.</li>
+<li>Shut Down, Snapshot and Start Again does all three. If the system does not shut down, nothing is taken.</li>
+<li>An export also takes the machine&#x27;s hardware identity, its setup screen choices and a second disk that notvm keeps. It says beforehand what it cannot take.</li>
+<li>A copy gets a second disk of its own, where it used to share the original&#x27;s.</li>
+</ul>
+<p><strong>Looking like a laptop</strong> (machines made with 1.0.0)</p>
+<ul>
+<li>With 3D on, the graphics have a laptop&#x27;s name, where they said Apple&#x27;s GPU before: <code>Mesa Intel(R) Iris(R) Xe Graphics (RPL-P)</code>, inside <code>virgl (…)</code> for OpenGL and <code>Virtio-GPU Venus (…)</code> for Vulkan.</li>
+<li>The laptop&#x27;s caches, soldered memory, BIOS release and 57 Wh battery are described as a real one&#x27;s are, and the drive answers as a Samsung drive does.</li>
+<li><code>notvm scorecard</code> has eleven more checks. On this version a new machine has 25 PASS, 9 FAIL and 7 INFO, and 22, 12 and 7 with Vulkan on. The failures were left in.</li>
+</ul>
+<h3>3D in Linux</h3>
+<ul>
+<li>OpenGL: glmark2 went from a median of 460 to 1049 over three runs each, on the Mac&#x27;s efficiency cores. It varies 10 to 15 percent, so read it as a doubling. At normal priority it now scores about 2,250, with no &quot;before&quot; to compare.</li>
+<li>Vulkan: vkmark went from a median of 907 to 1465 over three runs each, at normal priority. Both were measured in a test machine with 2 processors, at 1280x720.</li>
+<li>Games with thousands of textures work. SuperTux&#x27;s window no longer stays black.</li>
+</ul>
+<h3>Reading and moving around</h3>
+<ul>
+<li>With Reduce Motion on, things fade instead of sliding or growing. With Increase Contrast on, cards, banners and the picked tab have an edge. With Reduce Transparency on, the command palette and Quick Look are solid.</li>
+<li>All Machines and a machine&#x27;s pages have more room: a running card&#x27;s figures stay on one line, cards no longer replay their entrance each time, and on the Console and Advanced tabs fewer buttons sit in a row, with Clear View and the log&#x27;s file in a More menu.</li>
+<li>Warnings are in the ordinary text color, with a colored triangle beside them, so they read in light mode.</li>
+<li>A machine&#x27;s page is tidier, with its tabs in a glass bar; a tab’s page comes in from the side its tab is on. Settings are grouped, and end with Reset All Settings, which asks first.</li>
+</ul>
+<h3>Fixed: things that could be lost</h3>
+<ul>
+<li>One entry in the list of machines that cannot be read no longer empties the list, and each save keeps the list before it.</li>
+<li>An export that fails leaves the old file as it was, and no longer says it worked. An export or import refuses a disk that sits on top of another image.</li>
+<li>A machine suspended from the command line can be resumed after its settings were changed. If a resume fails for that reason, the app offers the earlier settings.</li>
+<li>Suspending a machine no longer undoes its pin, tags, color, ports and other settings.</li>
+<li>Quitting while a machine is still being suspended asks first.</li>
+<li>Scheduled snapshots that fail say so on the machine&#x27;s page.</li>
+<li>Move Disk to Trash also takes a second disk that notvm made, when no other machine uses it, and says so.</li>
+</ul>
+<h3>Fixed: the rest</h3>
+<ul>
+<li>Typing into a machine that has just died can no longer end the app.</li>
+<li>A recording can be stopped after the app was quit and opened again, and a stopped machine is no longer shown as being filmed.</li>
+<li>A USB stick of a few hundred files works for a sandboxed machine.</li>
+<li>With <code>--sandbox</code> and a Vulkan driver of your own, the machine can read that driver&#x27;s folder and no longer the ones above it.</li>
+<li>An import keeps the laptop model and &quot;Hide that it is a virtual machine&quot;.</li>
+<li>Shortcuts and Siri say when a start or a snapshot failed, where they said it had worked.</li>
+<li>The app no longer gives two machines the same name by itself.</li>
+<li>A failed suspend for the idle Mac or a low battery is not tried again every half minute.</li>
+<li>Suspending a machine no longer also says that it stopped.</li>
+<li>Snapshot names no longer depend on the Mac&#x27;s calendar and clock settings.</li>
+<li>The pictures of running machines write far less to your Mac&#x27;s disk: they are compressed, and a screen that has not changed is not written again.</li>
+</ul>
+<h3>Known limits</h3>
+<ul>
+<li>notvm does not hide completely. Timing is never quite like real hardware, and 3D is a virtual device that a guest can tell.</li>
+<li>Only ARM systems run. x86-64 programs run in a Linux machine through box64, slowly and not all of them.</li>
+<li>3D is for Linux only, experimental and off by default. Use it only with a machine you trust.</li>
+<li>While a full-screen game runs on the Mac, machines are several times slower, as with 0.9.0. Vulkan may then be slower than it was in 0.9.0.</li>
+<li>Blender 4&#x27;s Solid X-ray view fails unless Outline Selected is off. A patched graphics driver that fixes it can be built from source; it is not in the app.</li>
+<li>Several monitors, and the Mac&#x27;s built-in Wi-Fi and Bluetooth, are not supported.</li>
+<li>Machines with the camera, the microphone or Vulkan run outside the sandbox.</li>
+<li>A desktop has to take a new screen size itself: KDE Plasma does, a plain Openbox session did not.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>A built app, as shipped, on a Mac that never had Homebrew.</li>
+<li>A macOS guest: no installation has finished in a test.</li>
+<li>The touchpad with a real trackpad in Windows, the Touch ID prompt, bridged networking, and the app&#x27;s sandboxed window path.</li>
+<li>Suspend on a low battery, on an unplugged Mac.</li>
+<li>Disks made by VMware or VirtualBox. Images written by <code>qemu-img</code> 10.0 were imported and matched byte for byte.</li>
+<li>FEX-Emu, and x86 programs with a window.</li>
+<li>A USB stick of files from the app&#x27;s page or a window, on a desktop that opens sticks by itself, or in Windows. It was tried in Debian from the command line.</li>
+<li>In a built app with a real guest, these have not been tried: Float Small Window, double-click to show the window, dragging or sharing the screenshot from its notice, clicking a notification and its buttons, opening a file from the Finder or the Dock icon, and Start in the menu bar at a real login.</li>
+<li>The buttons and menu items for Restart, restart with a snapshot, ports of a running machine and Eject USB Sticks. What they do was run with a real Debian guest through the app&#x27;s own code, without its windows.</li>
+<li>New Machine, Remove, the question before quitting, snapshots, Settings and Get an Installer in the built app, by hand. Most of their buttons were pressed in hidden test windows, and did what they say. Such windows do not show how things look, and most menus that open on a click were left out.</li>
+<li>Building without the App Intents flags, where the Name field&#x27;s keyboard focus goes, and the height of the settings tabs.</li>
+<li>The Arm laptop profiles&#x27; graphics names, and their Vulkan vendor and device ID, in a guest. The Intel ThinkPad&#x27;s were read.</li>
+<li>The faster Vulkan path with 0 A.D. or Blender. It was checked with vkmark, vkcube, glxgears and glmark2.</li>
+<li>The faster Vulkan path in a machine&#x27;s own window on the Mac. The measurements were made without a window.</li>
+<li>VoiceOver with what was added for it: saying that a machine&#x27;s state or a banner has come, more time for notices with buttons, and keyboard focus around the command palette and Quick Look.</li>
+<li>The five actions for Shortcuts, Siri and Spotlight (Start, Shut Down, Suspend, Resume, Take Snapshot) in a built app.</li>
+<li>The Dock icon showing a running machine&#x27;s screen, in the real Dock.</li>
+<li>The notification for a machine that has gone quiet, and suspending by itself when the Mac is idle. Both were tried in unit tests only.</li>
+<li>Filming from a machine&#x27;s page, and Send Files or a drop on that page. Both were tried from the command line.</li>
+<li>The welcome&#x27;s film in a built app, from start to end.</li>
+</ul>
+<p>More: <a href="https://github.com/ethandadev/notvm/blob/main/docs/compatibility.md" rel="noopener">apps and games tried</a>, <a href="https://github.com/ethandadev/notvm/blob/main/docs/scorecard.md" rel="noopener">what detectors still see</a>, <a href="https://github.com/ethandadev/notvm/blob/main/docs/app-extras.md" rel="noopener">the app&#x27;s extras</a>.</p></section>
 <section class="release" id="v0.9.0"><h2>notvm 0.9.0</h2><p class="fine"><time datetime="2026-12-18">18 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v0.9.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
 <h3>Feels like a real laptop</h3>
 <ul>
