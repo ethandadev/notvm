@@ -200,7 +200,7 @@ fn lengths_and_names_agree_with_llvm() {
                 compared += 1;
                 let ours = decode(s, mode).expect("16 bytes are enough");
                 let bad_length = usize::from(ours.len) != length;
-                let named = !matches!(ours.op, Op::System | Op::X87 | Op::Simd | Op::Vex | Op::Other);
+                let named = !matches!(ours.op, Op::System | Op::Hint | Op::X87 | Op::Simd | Op::Vex | Op::Other);
                 let bad_name = !bad_length && named && !same_name(&text, &ours);
                 if bad_length || bad_name {
                     if let Some(why) = expected(mode, s, &text, &ours) {

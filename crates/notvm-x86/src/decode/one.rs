@@ -105,8 +105,7 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
             let seg = [ES, CS, SS, DS][usize::from(opcode >> 3)];
             d.set(Op::Pop, Operand::Seg(seg as u8), none);
         }
-        // DAA, DAS, AAA, AAS.
-        0x27 | 0x2f | 0x37 | 0x3f if !long => d.out.op = Op::Other,
+        0x27 | 0x2f | 0x37 | 0x3f if !long => super::system::adjust(d, opcode)?,
         0x40..=0x4f => {
             // Only outside 64-bit code, where these are REX prefixes.
             let a = Operand::Reg { n: opcode & 7, size: d.out.opsize };
@@ -135,8 +134,7 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
                 let (a, b) = (d.register(m.reg, d.out.opsize), d.rm(&m, from));
                 d.set(Op::Movsxd, a, b);
             } else {
-                // ARPL.
-                d.out.op = Op::System;
+                super::system::arpl(d, &m);
             }
         }
         0x68 => {
@@ -305,7 +303,7 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
                 super::two::vex(d, opcode)?;
             } else {
                 let m = d.modrm()?;
-                d.out.op = if m.rm.is_memory() { Op::System } else { Op::Invalid };
+                super::system::load_far(d, &m, if opcode == 0xc4 { Op::Les } else { Op::Lds });
             }
         }
         0xc6 | 0xc7 => {
@@ -341,11 +339,7 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
         }
         0xce if !long => d.out.op = Op::Into,
         0xcf => d.out.op = Op::Iret,
-        // AAM and AAD.
-        0xd4 | 0xd5 if !long => {
-            d.number(1)?;
-            d.out.op = Op::Other;
-        }
+        0xd4 | 0xd5 if !long => super::system::adjust(d, opcode)?,
         // SALC, undocumented.
         0xd6 if !long => d.out.op = Op::Other,
         0xd7 => d.out.op = Op::Xlat,

@@ -37,6 +37,14 @@ ops! {
     Syscall = "syscall", Sysret = "sysret", Sysenter = "sysenter", Sysexit = "sysexit",
     Hlt = "hlt", Nop = "nop", Pause = "pause", Fwait = "wait", Cpuid = "cpuid", Rdtsc = "rdtsc",
     Ud1 = "ud1", Ud2 = "ud2",
+    // Segments, descriptor tables and the rest of the system. `Hint` is what does nothing here.
+    Sldt = "sldt", Str = "str", Lldt = "lldt", Ltr = "ltr", Verr = "verr", Verw = "verw",
+    Sgdt = "sgdt", Sidt = "sidt", Lgdt = "lgdt", Lidt = "lidt", Smsw = "smsw", Lmsw = "lmsw",
+    Invlpg = "invlpg", Swapgs = "swapgs", Rdtscp = "rdtscp", Clts = "clts", Invd = "invd",
+    Wbinvd = "wbinvd", MovCr = "mov", MovDr = "mov", Wrmsr = "wrmsr", Rdmsr = "rdmsr", Rdpmc = "rdpmc",
+    Lar = "lar", Lsl = "lsl", Arpl = "arpl", Les = "les", Lds = "lds", Lss = "lss", Lfs = "lfs",
+    Lgs = "lgs", Hint = "(hint)", Clac = "clac", Stac = "stac", Wbnoinvd = "wbnoinvd",
+    Daa = "daa", Das = "das", Aaa = "aaa", Aas = "aas", Aam = "aam", Aad = "aad",
     // Read for their length only; each has a task of its own in the plan.
     System = "(system)", X87 = "(x87)", Simd = "(simd)", Vex = "(vex)", Other = "(other)",
     // No instruction, or one this processor refuses: #UD.

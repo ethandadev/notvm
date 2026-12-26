@@ -8,17 +8,15 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
     let none = Operand::None;
     let size = d.out.opsize;
     match opcode {
-        0x00 | 0x01 | 0x02 | 0x03 | 0x0d | 0x18..=0x1f => {
+        0x00..=0x03 | 0x06 | 0x08 | 0x09 | 0x0d | 0x18..=0x1e | 0x20..=0x23 | 0x30 | 0x32 | 0x33 => {
+            super::system::two(d, opcode)?;
+        }
+        0x1f => {
             let m = d.modrm()?;
-            if opcode == 0x1f {
-                let a = d.rm(&m, size);
-                d.set(Op::Nop, a, none);
-            } else {
-                d.out.op = Op::System;
-            }
+            let a = d.rm(&m, size);
+            d.set(Op::Nop, a, none);
         }
         0x05 => d.out.op = Op::Syscall,
-        0x06 | 0x08 | 0x09 => d.out.op = Op::System,
         0x07 => d.out.op = Op::Sysret,
         0x0b => d.out.op = Op::Ud2,
         0x0e => d.out.op = Op::Simd,
@@ -28,12 +26,6 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
             d.number(1)?;
             d.out.op = Op::Other;
         }
-        // Moves to and from control and debug registers: always registers, whatever mod says.
-        0x20..=0x23 => {
-            d.byte()?;
-            d.out.op = Op::System;
-        }
-        0x30 | 0x32 | 0x33 => d.out.op = Op::System,
         0x31 => d.out.op = Op::Rdtsc,
         0x34 => d.out.op = Op::Sysenter,
         0x35 => d.out.op = Op::Sysexit,
@@ -115,10 +107,14 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
             let (a, b) = (d.rm(&m, size), d.register(m.reg, size));
             d.set(if opcode < 0xc0 { Op::Cmpxchg } else { Op::Xadd }, a, b);
         }
-        // LSS, LFS, LGS.
         0xb2 | 0xb4 | 0xb5 => {
             let m = d.modrm()?;
-            d.out.op = if m.rm.is_memory() { Op::System } else { Op::Invalid };
+            let op = match opcode {
+                0xb2 => Op::Lss,
+                0xb4 => Op::Lfs,
+                _ => Op::Lgs,
+            };
+            super::system::load_far(d, &m, op);
         }
         0xb6 | 0xb7 | 0xbe | 0xbf => {
             let m = d.modrm()?;
