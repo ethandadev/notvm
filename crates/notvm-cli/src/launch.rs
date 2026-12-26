@@ -310,7 +310,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     // A suspended machine's state is beside its disk. One run on a throwaway copy of the disk leaves it alone. The
     // memory holds what an encrypted second disk does, so it is written down only if it can be sealed.
     let clear = second_sealed && !sealed;
-    let disk = args.disk.as_deref().filter(|_| !args.disposable && !clear).map(std::path::Path::new);
+    let disk = args.disk.as_deref().filter(|_| !args.disposable).map(std::path::Path::new);
     let shape = suspend::Shape {
         cpus: args.cpus,
         memory_mb: args.mem_mb as u64,
@@ -797,7 +797,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     // What `notvm ctl … suspend` and `fork` need.
     let remote = Arc::new(AtomicU8::new(0));
-    let suspender = disk.map(|disk| Suspender {
+    let suspender = disk.filter(|_| !clear).map(|disk| Suspender {
         disk: disk.to_path_buf(),
         shape: shape.clone(),
         ram: ram.clone(),
