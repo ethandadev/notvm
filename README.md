@@ -24,7 +24,7 @@ If notvm is useful to you, a [star on GitHub](https://github.com/ethandadev/notv
 
 <br>
 
-<img src="docs/images/app.png" width="860" alt="The notvm app running a Linux machine">
+<img src="docs/images/app.png" width="720" alt="The notvm app with a running Debian machine: its desktop, its processor and memory, and its hardware settings">
 
 <br><br>
 
