@@ -561,7 +561,8 @@ struct MenuBarMenu: View {
                     .disabled(!library.canRestart(machine))
                 }
                 Button("Shut Down") { library.shutDown(machine.id) }.disabled(suspending)
-                ShutdownLaterMenu(library: library, machine: machine).disabled(suspending)
+                // Left out rather than dimmed: a menu inside a menu does not dim.
+                if !suspending { ShutdownLaterMenu(library: library, machine: machine) }
                 // The question is asked in the window of the app, as it is from the sidebar.
                 Button("Force Stop…") {
                     library.stopping = machine.id
