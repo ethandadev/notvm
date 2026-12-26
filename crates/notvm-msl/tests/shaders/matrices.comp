@@ -1,0 +1,40 @@
+#version 450
+// Matrices by columns and by rows, in a uniform block and a storage block.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out {
+    layout(row_major) mat3x2 rows_out;
+    layout(column_major) mat3x2 columns_out;
+    layout(row_major) mat4 big_out;
+    float r[];
+};
+layout(set = 0, binding = 1, std140) uniform In {
+    layout(column_major) mat3 columns;
+    layout(row_major) mat3 rows;
+    layout(row_major) mat2x3 tall;
+    layout(row_major) mat4 big;
+};
+void main() {
+    vec3 v = vec3(1.0, 2.0, 3.0);
+    vec3 a = columns * v;
+    vec3 b = rows * v;
+    vec3 c = v * rows;
+    int i = 0;
+    r[i++] = a.x; r[i++] = a.y; r[i++] = a.z;
+    r[i++] = b.x; r[i++] = b.y; r[i++] = b.z;
+    r[i++] = c.x; r[i++] = c.y; r[i++] = c.z;
+    r[i++] = columns[1][2];
+    r[i++] = rows[1][2];
+    vec3 column = rows[2];
+    r[i++] = column.x; r[i++] = column.y; r[i++] = column.z;
+    r[i++] = tall[1][0]; r[i++] = tall[0][2];
+    mat3 product = columns * rows;
+    r[i++] = product[0][0]; r[i++] = product[2][1];
+    mat3 flipped = transpose(columns);
+    r[i++] = flipped[2][0];
+    mat3x2 small = transpose(tall);
+    rows_out = small;
+    columns_out = small;
+    big_out = big * 2.0;
+    big_out[3][1] = 100.0;
+    big_out[2] = vec4(7.0, 8.0, 9.0, 10.0);
+}

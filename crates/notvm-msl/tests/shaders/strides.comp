@@ -1,0 +1,29 @@
+#version 450
+// Arrays whose elements are further apart than they are long, and arrays in structures.
+layout(local_size_x = 1) in;
+struct Pair { float x; vec2 y[2]; };
+layout(set = 0, binding = 0, std430) buffer Out { uint length_of_tail; float head[3]; float tail[]; };
+layout(set = 0, binding = 1, std140) uniform In {
+    float loose[4];
+    Pair pairs[3];
+    vec2 grid[2][3];
+};
+layout(set = 0, binding = 2, std430) readonly buffer Index { uint at[]; };
+void main() {
+    float local[4] = float[4](0.0, 0.0, 0.0, 0.0);
+    for (int i = 0; i < 4; i++) local[i] = loose[i] * 2.0;
+    int n = 0;
+    for (int i = 0; i < 4; i++) tail[n++] = local[3 - i];
+    for (int i = 0; i < 3; i++) {
+        Pair p = pairs[at[i]];
+        tail[n++] = p.x;
+        tail[n++] = p.y[1].x;
+    }
+    tail[n++] = grid[1][2].y;
+    tail[n++] = grid[at[0]][at[1]].x;
+    float copy[4] = loose;
+    head[0] = copy[at[2]];
+    head[1] = float(tail.length());
+    head[2] = local[at[1]];
+    length_of_tail = uint(tail.length());
+}

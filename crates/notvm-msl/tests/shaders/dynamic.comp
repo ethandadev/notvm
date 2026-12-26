@@ -1,0 +1,11 @@
+#version 450
+// A dynamic buffer of each kind: the offset comes from the root.
+layout(local_size_x = 2) in;
+layout(set = 0, binding = 0, std430) buffer Out { uvec4 r[]; };
+layout(set = 0, binding = 2) uniform U { uvec4 u; };
+layout(set = 1, binding = 3, std430) readonly buffer S { uvec4 s[]; };
+layout(set = 1, binding = 1) uniform Many { uvec4 m; } many[3];
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    r[i] = u + s[i] + many[i % 3u].m * 1000u;
+}

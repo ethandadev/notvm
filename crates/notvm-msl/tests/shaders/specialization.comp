@@ -1,0 +1,25 @@
+#version 450
+// Specialization constants: of every type, in expressions, as an array's length and as the
+// workgroup's size.
+layout(local_size_x_id = 0) in;
+layout(constant_id = 1) const int number = 3;
+layout(constant_id = 2) const bool flag = false;
+layout(constant_id = 3) const float half_of = 0.5;
+layout(constant_id = 4) const uint length_of = 2u;
+const int twice = number * 2 + 1;
+const uvec2 both = uvec2(length_of, length_of * 3u);
+layout(set = 0, binding = 0, std430) buffer Out { uint r[]; };
+void main() {
+    if (gl_LocalInvocationID.x != gl_WorkGroupSize.x - 1u) return;
+    uint values[length_of * 2u];
+    for (uint i = 0u; i < values.length(); i++) values[i] = i + 1u;
+    uint sum = 0u;
+    for (uint i = 0u; i < values.length(); i++) sum += values[i];
+    r[0] = sum;
+    r[1] = uint(twice);
+    r[2] = flag ? 1u : 2u;
+    r[3] = uint(half_of * 100.0);
+    r[4] = both.x + 10u * both.y;
+    r[5] = gl_WorkGroupSize.x;
+    r[6] = uint(values.length());
+}
