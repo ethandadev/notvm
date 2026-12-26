@@ -1,7 +1,7 @@
 # x86-64 machines: the plan
 
 How notvm will run operating systems made for ordinary PCs, with a translator of our own. Written 25 December 2026.
-Nothing here is built. The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
+Built so far: X0, the interpreter, and the arm64 assembler; X1 is under way ([its tasks](#x1-cut-for-several-engineers)). The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
 26.6.2, with other work running on the Mac: best of several runs, good to about 10%, less for the largest memory tests.
 Those marked *estimate* are judgement.
 
@@ -245,6 +245,48 @@ A faulting instruction leaves the processor as it was, except what the manual sa
 
 T7 gives T2, T4 and T5 a first file of ten operations on its first day, so that they need not wait. X0 ends with
 all of it joined, and `step` running a static 64-bit "hello" with stand-in system calls.
+
+## X1, cut for several engineers
+
+X0 is built, in `notvm-x86`, and the assembler in `notvm-xlate`. What X0 left out stays out here: task switches,
+virtual 8086 mode, #DB from TF and the debug registers, #AC.
+
+**Decisions.**
+
+- **Time is counted in instructions**: one is a nanosecond and a tick of the time-stamp counter, and `HLT` jumps to the
+  next timer. So a machine does the same at every start, and two engines can be compared over a whole start. Guest time
+  runs slower than the clock on the wall while the interpreter works; whoever shows it to people waits out the sleep.
+- **No 8259, 8254 or HPET.** CPUID gives the clock's rate (leaves 0x15 and 0x16), says that the local APIC's timer runs on
+  in sleep, and offers its deadline mode; Linux then asks for no older timer. (From the kernel's source as we remember
+  it; the Linux task proves it.) No x2APIC either, until there are several processors.
+- **Engines are exact.** Each leaves what `Stepper`, the plain interpreter, leaves after the same number of instructions.
+- **Interrupts reach an engine as a bit** (`Signals`), as they will reach translated code in X2.
+
+**The seams** are on the branch the tasks start from, with something behind each, so that everything builds:
+
+| Seam | Where | Behind it now |
+|---|---|---|
+| `Engine::run(cpu, mem, ports, signals, budget) -> Exit`, `Signals`, `execute` for a decoded instruction | `notvm-x86/src/engine.rs`, `interp/mod.rs` | `Stepper`, whole, about 10 million instructions a second (measured, a small loop); `Blocks` only calls it |
+| `Physical::ram`, `watch` and `written`: code kept from a page, and writes to it | `notvm-x86/src/mmu.rs` | whole in `PcMemory` |
+| `Ports::read_msr` and `write_msr`: registers that belong to a chip | `notvm-x86/src/state.rs` | the deadline register, in `Board` |
+| `Board`: who has which address and port, and how lines reach the processor | `notvm-pc/src/board.rs`, `map.rs` | whole; the chips are empty, but the serial port sends |
+| `Machine::new`, `run(until)`, `ram_mut`, `type_in`, `printed`, `time`, `slept` | `notvm-pc/src/machine.rs` | works, not yet tested with interrupts |
+| `Lapic`, `IoApic`, `Uart`, `Cmos`, `Power`, `tables::write`, `linux::load` | `notvm-pc/src/` | signatures |
+| `translate(&Block, Order) -> Code` | `notvm-xlate/src/translate.rs` | translates nothing |
+
+A signature in this table changes only by adding to it.
+
+| Task | Owns | Do | Done when |
+|---|---|---|---|
+| **P1** Interrupts and the loop | `notvm-pc/src/`: `machine`, `board`, `bus`, `map`, `lapic`, `ioapic`; `notvm-pc/tests/machine.rs`, `kernels.rs`; `tests/x86/kernels/` | the local APIC with its three timer modes, the I/O APIC, the run loop; small kernels of our own for paging, faults and interrupts | every test kernel passes on `Stepper` and on `Blocks`, with the same end and the same time |
+| **P2** Chips and tables | `notvm-pc/src/`: `uart`, `cmos`, `power`, `tables`; `notvm-pc/acpi/`; `notvm-pc/examples/pc.rs`; `notvm-pc/tests/chips.rs`, `tables.rs`; `scripts/build-pc-dsdt.sh` | the 16550, the CMOS clock, ACPI's registers and tables, and a program that runs a kernel in a terminal | register tests from the data sheets; `iasl` reads every table back without a remark |
+| **P3** Linux | `notvm-pc/src/linux.rs`; `notvm-pc/tests/linux.rs`; `scripts/fetch-x86-linux.sh`; in `notvm-x86`: `cpuid`, `sys`, `decode/`, `f80`, and `interp/` but for P4's four files | the start of a bzImage, the kernel and root from Alpine, and whatever the kernel finds wrong in the processor | alone: the kernel unpacks itself and prints until it needs a timer. Joined: a login, in a test |
+| **P4** Speed | in `notvm-x86`: `blocks`, `engine`, `mmu`, `state`, `insn`, `flags`, `lib`, `interp/mod.rs`, `int.rs`, `flow.rs`, `string.rs`; `tests/engine.rs`, `blocks.rs`; `examples/speed.rs` | decoded blocks kept by physical address, a faster way to memory, repeated strings in one go | 5 times `Stepper` or better on the benchmark, and equal to it on random programs that change their own code |
+| **P5** Beside it: to arm64 | `notvm-xlate` but for `src/arm64/asm*` and `tests/asm` | integer code from decoded blocks to arm64: guest registers in x0 to x15, lazy flags, both memory orders; run in a `MAP_JIT` area in tests | every recorded integer case is translated or named as left to the interpreter, and none differs |
+
+**Joining.** P1, P2 and P4 go in in any order, then P3, whose ignored test `a_login_on_the_serial_console` ends the
+milestone: `cargo test --release -p notvm-pc --test linux -- --ignored`. It prints instructions, guest time and real time to
+the login. P5 waits on nobody. The seven kernels, the VM and `notvm-xrt` are the other half of X2.
 
 ## Risks, and when to change course
 
