@@ -19,6 +19,26 @@ const STATE_DIRECTORY: &str = ".state";
 /// The file in the snapshot directory that names the snapshot the disk comes from.
 const CURRENT: &str = ".current";
 
+/// The file that a command changing the snapshots holds locked.
+const LOCK: &str = ".lock";
+
+/// Held by a command while it changes the snapshots, so that no two do at once. It is not the disk's lock, which a
+/// running machine holds: what only changes names is done while it runs. None when there are no snapshots to guard.
+fn lock(disk: &Path) -> io::Result<Option<File>> {
+    if !directory(disk).is_dir() {
+        return Ok(None);
+    }
+    let file = File::options().write(true).create(true).truncate(false).open(directory(disk).join(LOCK))?;
+    // A program that is just being started holds a copy of each open file, and its lock with it, for a moment.
+    for _ in 0..20 {
+        if file.try_lock().is_ok() {
+            return Ok(Some(file));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Err(io::Error::other(format!("another snapshot command is working on {}", disk.display())))
+}
+
 /// Open a disk image for a VM or for a snapshot of it. Two users at once would corrupt it, so it is locked for as
 /// long as the file stays open.
 pub fn open_locked(disk: &Path) -> io::Result<File> {
@@ -143,6 +163,9 @@ fn keep(disk: &Path, name: &str) -> io::Result<()> {
 
 pub fn save(disk: &Path, name: &str) -> io::Result<()> {
     let _lock = open_locked(disk)?;
+    path_of(disk, name)?;
+    fs::create_dir_all(directory(disk))?;
+    let _snapshots = lock(disk)?;
     keep(disk, name)
 }
 
@@ -169,6 +192,7 @@ fn unused_name(disk: &Path) -> io::Result<String> {
 /// Go back to the snapshot `name`. Returns the name of the snapshot that what was there is kept as, if it is.
 pub fn restore(disk: &Path, name: &str, discard: Discard) -> io::Result<Option<String>> {
     let _lock = open_locked(disk)?;
+    let _snapshots = lock(disk)?;
     let from = existing(disk, name)?;
     let suspended = crate::suspend::file_of(disk);
     if !discard.state && suspended.exists() {
@@ -339,6 +363,7 @@ pub fn fork_running(
 
 /// Delete one snapshot. Those taken from it become children of the one it was taken from.
 pub fn delete(disk: &Path, name: &str) -> io::Result<()> {
+    let _snapshots = lock(disk)?;
     let path = existing(disk, name)?;
     let parent = parent_of(disk, name);
     let children: Vec<String> =
@@ -660,6 +685,30 @@ mod tests {
         assert!(fork_running(&disk, &twin, |prepare| prepare().and(Err("out of room".into()))).is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "only the original disk and its TPM");
         drop(held);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn one_snapshot_command_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("notvm-one-at-a-time-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let disk = dir.join("disk.img");
+        fs::write(&disk, "a disk").unwrap();
+        assert!(delete(&disk, "a").is_err());
+        assert!(!directory(&disk).exists(), "nothing is made for a disk with no snapshots");
+        save(&disk, "a").unwrap();
+        let held = lock(&disk).unwrap();
+        assert!(delete(&disk, "a").unwrap_err().to_string().contains("another snapshot command"));
+        assert!(save(&disk, "b").is_err());
+        assert!(restore(&disk, "a", Discard::default()).is_err());
+        assert_eq!(list(&disk).unwrap(), ["a"]);
+        drop(held);
+        delete(&disk, "a").unwrap();
         fs::remove_dir_all(dir).unwrap();
     }
 }
