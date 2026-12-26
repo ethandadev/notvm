@@ -321,7 +321,7 @@ struct NewMachineView: View {
             HStack(spacing: 4) {
                 Text("Gets \(cpusOverride ?? usual.cpus) cores and \(memoryOverride ?? usual.memoryGB) GB of memory.")
                 Button("Change the usual in Settings…") {
-                    UserDefaults.standard.set(SettingsView.Pane.newMachines.rawValue, forKey: Settings.pane)
+                    UserDefaults.app.set(SettingsView.Pane.newMachines.rawValue, forKey: Settings.pane)
                     openSettings()
                     NSApp.activate()
                 }

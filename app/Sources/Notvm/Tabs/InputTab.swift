@@ -34,12 +34,18 @@ extension MachineView {
         .disabled(frozen)
         if machine.hasUSB {
             Section {
-                Toggle(isOn: unsetWhenOff(\.gamepad)) {
+                Picker(selection: gamePad) {
+                    Text("None").tag(Machine.GamePad.none)
+                    Text("Ordinary").tag(Machine.GamePad.ordinary)
+                    Text("XInput, with rumble").tag(Machine.GamePad.xinput)
+                } label: {
                     Text("Game controller")
-                    if machine.canHaveGamepad {
-                        Text("The controller connected to this Mac works in the machine while its window is in front.")
-                    } else {
+                    if !machine.canHaveGamepad {
                         Text("A machine that hides that it is virtual has no game controller.")
+                    } else if machine.gamePad == .xinput {
+                        Text("Seen as an Xbox 360 controller, which games on Windows expect.")
+                    } else {
+                        Text("The controller connected to this Mac works in the machine while its window is in front.")
                     }
                 }
                     .disabled(!machine.canHaveGamepad)
@@ -59,6 +65,10 @@ extension MachineView {
     /// Nil, rather than false, when off, so that turning a device on and off again is no change to the hardware.
     private func unsetWhenOff(_ key: WritableKeyPath<Machine, Bool?>) -> Binding<Bool> {
         Binding { machine[keyPath: key] == true } set: { machine[keyPath: key] = $0 ? true : nil }
+    }
+
+    private var gamePad: Binding<Machine.GamePad> {
+        Binding { machine.gamePad } set: { machine.gamePad = $0 }
     }
 
     private var layout: Binding<String> {

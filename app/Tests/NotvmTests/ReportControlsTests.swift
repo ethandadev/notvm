@@ -180,7 +180,7 @@ struct ReportControls {
         let (folder, library, machine) = try world()
         defer { try? FileManager.default.removeItem(at: folder) }
         // The switch for every machine, which would keep this one's debug log on, is off unless a user set it.
-        try #require(!UserDefaults.standard.bool(forKey: Settings.debugLog))
+        try #require(!UserDefaults.app.bool(forKey: Settings.debugLog))
         library.pose(machine.id, .init(running: true))
         NSApplication.shared.setActivationPolicy(.prohibited)
         // SwiftUI describes its controls only once an assistive app asks; this asks as one would.

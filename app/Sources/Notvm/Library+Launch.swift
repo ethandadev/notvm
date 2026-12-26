@@ -47,7 +47,7 @@ extension Library {
         let arguments = machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
             identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
-            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog), lan: lanFolder.path, bridge: bridge)
+            verbose: UserDefaults.app.bool(forKey: Settings.debugLog), lan: lanFolder.path, bridge: bridge)
         return Unattended.adding(answerDrive(of: machine.id), to: arguments)
     }
 

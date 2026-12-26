@@ -16,7 +16,7 @@ use notvm_core::machine::{Boot, Machine};
 use notvm_core::mem;
 use notvm_core::smbios::Draw;
 use notvm_devices::balloon;
-use notvm_devices::chipset::Quiet;
+use notvm_devices::chipset::{self, Quiet};
 use notvm_devices::e1000::E1000;
 use notvm_devices::encrypted;
 use notvm_devices::hda::Hda;
@@ -433,13 +433,18 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // An Arm laptop: its host bridge and USB say Qualcomm, and it has no Intel display function or network card.
     let arm = args.profile.laptop.filter(|_| args.profile.is_arm_hardware()).map(|l| l.pci_vendor);
+    // Intel's display function, which does nothing: where Intel has it, and where the card this leaves out would be.
+    // Only with `--stealth`, which moves the network to USB. Without, the Intel network card is in that place, and the
+    // guest would lose its network. With `--gpu` the guest has an adapter that works, and a second one that does
+    // nothing would be one more thing to explain.
+    let intel_display = args.own.is_some_and(|own| own.chipset)
+        && args.stealth.is_some()
+        && arm.is_none()
+        && !args.gpu
+        && (!args.net || args.usb_nic);
     if args.own.is_some_and(|own| own.chipset) {
         host.add(0, Box::new(arm.map_or_else(Quiet::host_bridge, Quiet::arm_host_bridge)));
-        // Where Intel has it, and where the card this leaves out would be: only with `--stealth`, which moves the
-        // network to USB. Without, the Intel network card is in that place, and the guest would lose its network.
-        // With `--gpu` the guest has an adapter that works, and a second one that does nothing would be one more
-        // thing to explain.
-        if args.stealth.is_some() && arm.is_none() && !args.gpu && (!args.net || args.usb_nic) {
+        if intel_display {
             host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
         }
     }
@@ -585,7 +590,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.camera && !xhci.attach(Arc::new(UsbCamera::new())) {
             eprintln!("notvm: no USB port is free for the camera");
         }
-        if args.gamepad && !xhci.add_gamepad() {
+        if args.gamepad && !(if args.xinput { xhci.add_xinput_gamepad() } else { xhci.add_gamepad() }) {
             eprintln!("notvm: no USB port is free for the gamepad");
         }
         if args.light_sensor {
@@ -657,7 +662,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             // The default is QEMU's.
             // Intel's on an Arm laptop too (see `laptops::QUALCOMM`), with that laptop's maker.
             let (maker, board) = arm.map_or((0x17aa, 0x2315), |maker| (maker, 0x0001));
-            audio.config().set_ids(0x8086, 0x51ca, maker, board);
+            let device = chipset::audio_id(args.profile.hardware, intel_display);
+            audio.config().set_ids(0x8086, device, maker, board);
         }
         host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(audio));
     }

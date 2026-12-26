@@ -110,7 +110,7 @@ final class Library {
     /// What the window shows, and the sheets and questions that menus open.
     var page: Page? {
         didSet {
-            UserDefaults.standard.set(page?.stored, forKey: Settings.page)
+            UserDefaults.app.set(page?.stored, forKey: Settings.page)
             // What was gone to is not left behind a preview.
             if page != oldValue { closePreview() }
         }
@@ -156,6 +156,9 @@ final class Library {
     var stateRevision = 0
     var inputs: [UUID: Pipe] = [:]
     private var timer: Timer?
+    /// Whether the list is brought up to date every second. Not in the tests, which say themselves who answers: a test
+    /// held up for ten seconds would otherwise find its throwaway machine, which never ran, already swept away.
+    @ObservationIgnored var refreshesItself = !TestRun.isOne
     private var meter = Meter()
     /// Kept here, not in the view, so that a download goes on being shown when the page is left and come back to.
     @ObservationIgnored let downloads = Downloads()
@@ -255,7 +258,10 @@ final class Library {
             }
         }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                guard let self, self.refreshesItself else { return }
+                self.refresh()
+            }
         }
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
         RunLoop.main.add(timer, forMode: .common)
@@ -389,7 +395,7 @@ final class Library {
 
     /// The page that was showing when the app last quit, if it is still there; otherwise the first machine.
     var lastPage: Page? {
-        let kept = UserDefaults.standard.string(forKey: Settings.page).flatMap(Page.init(stored:))
+        let kept = UserDefaults.app.string(forKey: Settings.page).flatMap(Page.init(stored:))
         if case .machine(let id) = kept, !machines.contains(where: { $0.id == id }) {
             return machines.first.map { .machine($0.id) }
         }
@@ -1380,7 +1386,7 @@ final class Library {
     func follow(_ link: MachineLink) -> Task<Void, Never> {
         Task {
             await firstLook?.value
-            let allowed = UserDefaults.standard.bool(forKey: Settings.allowLinks)
+            let allowed = UserDefaults.app.bool(forKey: Settings.allowLinks)
             guard !link.needsConfirmation(linksAllowed: allowed) || confirmLink(link) else { return }
             act(on: link)
         }
@@ -1511,7 +1517,7 @@ final class Library {
 
     /// Whether a notification is wanted now: the person asked to be told, and is not looking at the app.
     private var tells: Bool {
-        !appIsInFront() && UserDefaults.standard.object(forKey: Settings.notify) as? Bool ?? true
+        !appIsInFront() && UserDefaults.app.object(forKey: Settings.notify) as? Bool ?? true
     }
 
     /// Tell the user a download has ended, under the same setting as a stopped machine.
@@ -1747,7 +1753,7 @@ final class Library {
         }
         refreshDockPicture()
         watchQuiet()
-        keepAwake(!running.isEmpty && UserDefaults.standard.bool(forKey: Settings.keepAwake))
+        keepAwake(!running.isEmpty && UserDefaults.app.bool(forKey: Settings.keepAwake))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.
         // The pages that show them are in the main window; the small window being seen says nothing of it.

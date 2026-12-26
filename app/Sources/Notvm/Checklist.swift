@@ -57,8 +57,8 @@ struct Checklist: Equatable {
     private static func key(_ id: UUID) -> String { "checklistInstalled.\(id.uuidString)" }
 
     /// That the machine was once seen to hold a system. It stays so when the installer is ejected.
-    static func recorded(_ id: UUID, in store: UserDefaults = .standard) -> Bool { store.bool(forKey: key(id)) }
-    static func record(_ id: UUID, in store: UserDefaults = .standard) { store.set(true, forKey: key(id)) }
+    static func recorded(_ id: UUID, in store: UserDefaults = .app) -> Bool { store.bool(forKey: key(id)) }
+    static func record(_ id: UUID, in store: UserDefaults = .app) { store.set(true, forKey: key(id)) }
 
     let items: [Item]
 
@@ -277,11 +277,11 @@ enum Health {
     private static func key(_ id: UUID) -> String { "healthDismissed.\(id.uuidString)" }
 
     static func dismissed(_ id: UUID) -> Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: key(id)) ?? [])
+        Set(UserDefaults.app.stringArray(forKey: key(id)) ?? [])
     }
 
     static func dismiss(_ kind: Kind, of id: UUID) {
-        UserDefaults.standard.set(Array(dismissed(id).union([kind.rawValue])).sorted(), forKey: key(id))
+        UserDefaults.app.set(Array(dismissed(id).union([kind.rawValue])).sorted(), forKey: key(id))
     }
 
     /// What the Mac's disk under `path` has free, counting what it could free up itself.
