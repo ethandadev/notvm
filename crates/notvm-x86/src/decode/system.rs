@@ -60,7 +60,7 @@ pub(super) fn two(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
                     let a = d.rm(&m, size);
                     d.set(op, a, none);
                 }
-                None => d.out.op = Op::System,
+                None => d.out.op = Op::Absent,
             }
         }
         0x01 => group_seven(d)?,
@@ -104,7 +104,7 @@ fn group_seven(d: &mut Decoder) -> Result<(), Stop> {
     let next = d.peek()?;
     let m = d.modrm()?;
     let tables = [Op::Sgdt, Op::Sidt, Op::Lgdt, Op::Lidt];
-    d.out.op = Op::System;
+    d.out.op = Op::Absent;
     match (m.rm, m.group) {
         (Rm::Mem(_), 0..=3) => {
             if d.mode == Mode::Long64 {

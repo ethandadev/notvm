@@ -49,6 +49,8 @@ ops! {
     System = "(system)", X87 = "(x87)", Simd = "(simd)", Vex = "(vex)", Other = "(other)",
     // No instruction, or one this processor refuses: #UD.
     Invalid = "(invalid)",
+    // An instruction of a feature CPUID does not offer: #UD as well.
+    Absent = "(absent)",
     // Longer than 15 bytes: #GP.
     TooLong = "(too long)",
 }

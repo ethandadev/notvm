@@ -416,6 +416,22 @@ fn long_mode_does_not_start_in_a_segment_with_l_set() {
     faults(cpu, &[0x0f, 0x22, 0xc0], Fault::Gp(0));
 }
 
+#[test]
+fn an_instruction_the_processor_does_not_have_is_undefined() {
+    let none = [
+        &[0x0f, 0x01, 0xd0][..], // xgetbv
+        &[0x0f, 0x01, 0xc1],     // vmcall
+        &[0x0f, 0x01, 0xc8],     // monitor
+        &[0x0f, 0x01, 0x28],     // group 7, /5 with memory
+        &[0x0f, 0x00, 0xf0],     // group 6, /6
+    ];
+    for code in none {
+        faults(Cpu::long64(), code, Fault::Ud);
+    }
+    // swapgs outside 64-bit code.
+    faults(Cpu::prot32(), &[0x0f, 0x01, 0xf8], Fault::Ud);
+}
+
 /// Random system instructions and events on random tables: an answer, and never a panic.
 #[test]
 fn random_system_state_never_panics() {

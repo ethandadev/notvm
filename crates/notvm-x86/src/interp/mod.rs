@@ -61,7 +61,7 @@ pub fn step(cpu: &mut Cpu, mem: &mut dyn Memory, ports: &mut dyn Ports) -> Resul
     let insn = fetch(cpu, mem, mode)?;
     let next = cpu.rip.wrapping_add(u64::from(insn.len)) & code_mask(mode);
     match insn.op {
-        Op::Invalid | Op::Ud1 | Op::Ud2 => return Err(Fault::Ud.into()),
+        Op::Invalid | Op::Absent | Op::Ud1 | Op::Ud2 => return Err(Fault::Ud.into()),
         Op::TooLong => return Err(Fault::Gp(0).into()),
         _ => {}
     }
