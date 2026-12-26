@@ -7,6 +7,7 @@ Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can
 ## Main pages
 - [Home](https://notvm.ethandadev.com/): what notvm is and what it does
 - [Install](https://notvm.ethandadev.com/install/): the download or Homebrew, and the first run
+- [Film](https://notvm.ethandadev.com/film.html): the film, 53 seconds, and what it shows in words
 
 ## Guides: running a system on a Mac with Apple silicon
 - [Run Debian on a Mac](https://notvm.ethandadev.com/debian-on-mac/): How to run Debian (ARM) on an M-series Mac with notvm, a free virtual machine: the steps, what has been tried, and what has not.

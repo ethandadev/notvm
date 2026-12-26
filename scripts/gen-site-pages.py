@@ -306,7 +306,8 @@ lines = ['# notvm', '',
          'runs to the desktop but little beyond that has been tested (on a new 1.0.0 machine, only the start of its installer), and Windows has no graphics acceleration. 3D is experimental, off by '
          'default and Linux only. notvm does not hide completely; the project publishes a scorecard with its failures left in.', '']
 lines += ['## Main pages', '- [Home](%s/): what notvm is and what it does' % BASE,
-          '- [Install](%s/install/): the download or Homebrew, and the first run' % BASE]
+          '- [Install](%s/install/): the download or Homebrew, and the first run' % BASE,
+          '- [Film](%s/film.html): the film, 53 seconds, and what it shows in words' % BASE]
 lines += ['', '## Guides: running a system on a Mac with Apple silicon']
 for s in ['debian-on-mac', 'ubuntu-on-apple-silicon', 'fedora-on-apple-silicon', 'arch-linux-arm-on-mac', 'alpine-linux-on-mac',
           'freebsd-openbsd-on-apple-silicon', 'windows-11-arm-on-mac']:
