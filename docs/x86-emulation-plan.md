@@ -1,7 +1,8 @@
 # x86-64 machines: the plan
 
 How notvm will run operating systems made for ordinary PCs, with a translator of our own. Written 25 December 2026.
-Built so far: X0, the interpreter, and the arm64 assembler; X1 is under way ([its tasks](#x1-cut-for-several-engineers)). The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
+Built so far: X0, the interpreter; X1, a small Linux to its login ([what it measured](#x1-as-measured)); and of X2 the
+translator for integer code, tried only in tests on the Mac. The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
 26.6.2, with other work running on the Mac: best of several runs, good to about 10%, less for the largest memory tests.
 Those marked *estimate* are judgement.
 
@@ -258,11 +259,12 @@ virtual 8086 mode, #DB from TF and the debug registers, #AC.
   runs slower than the clock on the wall while the interpreter works; whoever shows it to people waits out the sleep.
 - **No 8259, 8254 or HPET.** CPUID gives the clock's rate (leaves 0x15 and 0x16), says that the local APIC's timer runs on
   in sleep, and offers its deadline mode; Linux then asks for no older timer. (From the kernel's source as we remember
-  it; the Linux task proves it.) No x2APIC either, until there are several processors.
+  it. Linux 7.3 does reach its login so, with the deadline timer and "Using NULL legacy PIC"; which of the leaves it
+  needs for that was not tried one by one.) No x2APIC either, until there are several processors.
 - **Engines are exact.** Each leaves what `Stepper`, the plain interpreter, leaves after the same number of instructions.
 - **Interrupts reach an engine as a bit** (`Signals`), as they will reach translated code in X2.
 
-**The seams** are on the branch the tasks start from, with something behind each, so that everything builds:
+**The seams** as the tasks found them, with something behind each, so that everything built:
 
 | Seam | Where | Behind it now |
 |---|---|---|
@@ -287,6 +289,50 @@ A signature in this table changes only by adding to it.
 **Joining.** P1, P2 and P4 go in in any order, then P3, whose ignored test `a_login_on_the_serial_console` ends the
 milestone: `cargo test --release -p notvm-pc --test linux -- --ignored`. It prints instructions, guest time and real time to
 the login. P5 waits on nobody. The seven kernels, the VM and `notvm-xrt` are the other half of X2.
+
+### X1, as measured
+
+On 27 December 2026, on an M3 Max with much other work running on it (load 9 to 22), so the times are upper bounds.
+
+**The login works.** Alpine 3.25's kernel 7.3.11 and a small root of its packages, fetched by `scripts/fetch-x86-linux.sh`,
+in 512 MB and one processor. The test logs in, runs a few programs, checks a checksum and powers the machine off.
+
+| Engine | Instructions to the login | Guest time | Real time |
+|---|---|---|---|
+| `Blocks`, what a machine uses | 1,235,324,562 | 1.336 s | **25 s** |
+| `Stepper`, the reference | 1,235,324,562 | 1.336 s | 116 s |
+
+Both print the same text on the console and stop after the same number of instructions with the same RIP and CR2. The
+rest of their state was not compared over the whole start; short random programs compare all of it. X2's "10 times
+sooner" therefore means 2.5 s.
+
+**The test kernels pass** on both engines with the same end and time: faults, 4-level paging, 32-bit and PAE paging,
+timers and priorities, lines through the I/O APIC. They found two faults, both corrected: BOUND was missing, and
+CR8 and the local APIC's task priority were two registers and not one.
+
+**The aim of 5 times `Stepper` is met on some loops and not on others** (`cargo run --release -p notvm-x86 --example speed`,
+millions of instructions a second, one run under load, so single rows can be far off):
+
+| Loop | `Stepper`, paging off / on | `Blocks`, off / on | Times, off / on |
+|---|---|---|---|
+| Integers | 16.9 / 16.0 | 94.7 / 91.4 | 5.6 / 5.7 |
+| Memory, 4 MiB (fits our TLB) | 10.8 / 9.8 | 58.4 / 54.9 | 5.4 / 5.6 |
+| Memory, 8 MiB (does not) | 10.1 / 5.4 | 42.6 / 37.4 | 4.2 / 6.9 |
+| Calls and returns | 17.3 / 8.3 | 50.9 / 59.5 | 2.9 / 7.2 |
+| Repeated strings | 20.1 / 17.7 | 967 / 991 | 48 / 56 |
+| Stores | 11.6 / 6.3 | 39.8 / 60.5 | 3.4 / 9.6 |
+| Code that writes over its own page | 7.6 / 7.1 | 9.1 / 8.8 | 1.2 / 1.2 |
+
+An earlier run of the memory rows gave 6.2 / 6.1 for 4 MiB and 5.5 / 4.2 for 8 MiB: past the TLB the aim is missed.
+Over the whole start `Blocks` runs 49 million instructions a second, 4.6 times `Stepper` by the clock.
+
+**To arm64** (P5): two million random blocks (a million seeds in each memory order) and the recorded integer cases, run on
+the Mac beside the interpreter, show no difference; blocks with an access across 16 bytes are left out (313 for TSO, 6,629
+for acquire and release). One x86 instruction becomes 8.45 arm64 words with TSO and 9.12 without, 12.29 and 12.96 if
+every flag is kept. These are words, not time: the seven kernels have not been translated by it, and nothing runs in a VM.
+
+**Not there:** more than one processor, a disk, a network and a screen; what X0 left out; an overflow interrupt from the
+ACPI timer. The fetch script has no automatic test, and the login test runs only by hand, since CI has no kernel.
 
 ## Risks, and when to change course
 
