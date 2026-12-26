@@ -71,7 +71,7 @@ struct MenuBarLabel: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "notequal")
+            Image(nsImage: LaptopMark.image)
             if running > 0 { Text(running, format: .number).monospacedDigit() }
         }
         .accessibilityElement(children: .ignore)
