@@ -437,6 +437,9 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(short(nil, free: 0) == nil)
     #expect(short(bytes, free: nil) == nil)
     #expect(short(bytes, kept: true, free: 0) == nil)
+    // A server may say any size at all.
+    #expect(short(.max, free: 0) == .max)
+    #expect(short(.max, macos: true, free: gigabyte) == .max - gigabyte)
     #expect(DownloadRoom.words(free: 42 * gigabyte, shortfall: nil) == "42 GB free on this Mac")
     #expect(DownloadRoom.words(free: gigabyte, shortfall: 2 * gigabyte + 1)
         == "1 GB free on this Mac. Not enough room. Free up about 3 GB.")
@@ -480,6 +483,10 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     #expect(downloads.overall?.percent == 75)
     #expect(downloads.overall?.words == "Downloading 2 installers, 75 percent")
     #expect(downloads.cards.map(\.id) == [debian.id, ubuntu.id])
+    // Sizes that no server means are still added up.
+    downloads.pose(debian, .fetching(DownloadProgress(done: 109, total: .max)))
+    #expect(downloads.overall?.percent == 0)
+    downloads.pose(debian, .fetching(DownloadProgress(done: 109, total: 1000)))
     // What is checked has come in whole.
     downloads.pose(ubuntu, .checking)
     #expect(downloads.overall?.percent == 77)

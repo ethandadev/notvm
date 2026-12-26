@@ -88,14 +88,20 @@ final class Downloads {
         }.sorted { $0.id < $1.id }
     }
 
+    /// Two sizes together, or the largest there is: what a server says of a size may be anything.
+    nonisolated static func adding(_ one: Int64, _ other: Int64) -> Int64 {
+        let (sum, over) = one.addingReportingOverflow(other)
+        return over ? .max : sum
+    }
+
     private func summarize() {
         let coming = states.filter { Self.isTransfer($0.value) }
         var (done, total) = (Int64(0), Int64(0))
         for (id, state) in coming {
             if case .fetching(let progress) = state, let size = progress.total {
-                (done, total) = (done + min(progress.done, size), total + size)
+                (done, total) = (Self.adding(done, min(progress.done, size)), Self.adding(total, size))
             } else if state == .checking, let size = asked[id]?.bytes {
-                (done, total) = (done + size, total + size)
+                (done, total) = (Self.adding(done, size), Self.adding(total, size))
             }
         }
         let now = coming.isEmpty ? nil : Overall(
