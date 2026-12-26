@@ -6,7 +6,7 @@ mod common;
 use std::sync::Arc;
 
 use notvm_venus::command::Range;
-use notvm_venus::driver::Recorder;
+use notvm_venus::driver::{Call, Recorder};
 use notvm_venus::generated::*;
 use notvm_venus::handles::Kind;
 use notvm_venus::memory::{Plain, Resources, SharedMemory};
@@ -202,4 +202,27 @@ fn a_group_is_told_the_id_the_guest_gave_its_device() {
             assert_eq!(groups[0].physical_devices[0], PHYSICAL);
         }
     }
+}
+
+#[test]
+fn a_set_named_twice_is_freed_once() {
+    let steps = bench(&guest_names(), 1);
+    let allocated = 1 + steps
+        .iter()
+        .position(|step| matches!(step.command, Command::AllocateDescriptorSets(_)))
+        .expect("an allocation");
+    let mut context = after(&steps[..allocated]);
+    let free = Step {
+        command: Command::FreeDescriptorSets(Box::new(FreeDescriptorSets {
+            device: DEVICE,
+            descriptor_pool: DESCRIPTOR_POOL,
+            descriptor_set_count: 3,
+            descriptor_sets: vec![DESCRIPTOR_SET, 0, DESCRIPTOR_SET],
+        })),
+        reply: false,
+    };
+    context.submit(&encode(&[free])).expect("freed");
+    let Some(Call::Command(command)) = context.driver().calls.last() else { panic!("no call") };
+    let Command::FreeDescriptorSets(c) = &**command else { panic!("{}", command.name()) };
+    assert_eq!((c.descriptor_set_count, c.descriptor_sets.len()), (1, 1));
 }
