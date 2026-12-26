@@ -69,6 +69,8 @@ final class Downloads {
         /// The image and size that were offered.
         let file: String
         let bytes: Int64?
+        /// What an installer that installs itself is to be told.
+        var answers: DebianAnswers? = nil
     }
 
     /// A download as All Machines shows it.
@@ -184,7 +186,10 @@ final class Downloads {
     /// Fetch what `find` offered, make a machine with a disk of `gigabytes` and start its installer. False if that was
     /// not begun.
     @discardableResult
-    func download(_ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil) -> Bool {
+    func download(
+        _ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil,
+        answers: DebianAnswers? = nil
+    ) -> Bool {
         guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else {
             return false
         }
@@ -199,7 +204,7 @@ final class Downloads {
             return false
         }
         asked[installer.id] = Request(installer: installer, name: name, gigabytes: gigabytes, file: offer.file,
-                                      bytes: offer.bytes)
+                                      bytes: offer.bytes, answers: answers)
         run(installer, Self.first(of: offer), in: library) { [self] in
             try await bring(offer, of: installer, into: library)
         }
@@ -226,6 +231,15 @@ final class Downloads {
             installer: file),
             await library.diskMade(id),
             let machine = library.machines.first(where: { $0.id == id }) else { return }
+        if let answers = request?.answers {
+            do {
+                try library.prepare(answers, for: machine, installing: file)
+            } catch {
+                // Not started: the installer would sit at its menu, and the person thinks it installs itself.
+                library.problem = String(localized: "Could not prepare the automatic setup: \(error.localizedDescription)")
+                return
+            }
+        }
         // Show the new machine, unless the user has since gone to look at something else.
         if library.page == .installers || library.page == .overview { library.page = .machine(id) }
         announce(ready: machine, started: library.launch(library, machine), in: library)

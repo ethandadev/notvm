@@ -44,10 +44,11 @@ extension Library {
 
     private func arguments(_ machine: Machine, bridge: String? = nil) -> [String] {
         let named = machine.hardwareProfile != nil
-        return machine.arguments(
+        let arguments = machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
             identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
             verbose: UserDefaults.standard.bool(forKey: Settings.debugLog), lan: lanFolder.path, bridge: bridge)
+        return Unattended.adding(answerDrive(of: machine.id), to: arguments)
     }
 
     /// The density the machine's screen says it has: twice the usual on a Retina display, so that the system in it
@@ -202,6 +203,7 @@ extension Library {
         let kept = failed && thrownAway ? machine.flatMap { keepForReport($0) } : nil
         if let machine, machine.isThrowaway { discard(machine) }
         if !thrownAway { settleLaunchRecord(of: id) }
+        finishInstall(id)
         // Only a resume that failed leaves a saved state that other settings would fit.
         var resume = false
         if failed, !thrownAway, let machine, machine.disposable != true,

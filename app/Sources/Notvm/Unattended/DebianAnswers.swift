@@ -39,7 +39,7 @@ struct Account: Equatable, Sendable {
 
 /// What the Debian installer is told, so that it asks nothing: the answers, and the menu of the boot loader that starts
 /// it with them.
-struct DebianAnswers: Sendable {
+struct DebianAnswers: Equatable, Sendable {
     enum Desktop: String, CaseIterable, Sendable {
         case xfce, gnome
 
