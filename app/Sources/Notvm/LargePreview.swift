@@ -190,10 +190,12 @@ struct LargePreview: View {
     }
 
     private func button(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(title, systemImage: symbol, action: action)
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .help(title)
+        Button(action: action) {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly).frame(width: 16, height: 16)
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.circle)
+        .help(title)
     }
 
     private func close() -> KeyPress.Result {
