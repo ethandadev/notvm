@@ -1112,6 +1112,7 @@ mod tests {
             include_str!("../options/mod.rs"),
             include_str!("../options/machine.rs"),
             include_str!("../options/storage.rs"),
+            include_str!("../options/network.rs"),
         ]
         .concat();
         let flags: Vec<&str> = parser

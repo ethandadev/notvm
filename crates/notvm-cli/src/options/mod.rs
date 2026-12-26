@@ -1,16 +1,18 @@
 //! The command line: what notvm is asked to do, and the text that says what it can be asked.
 
 mod machine;
+mod network;
 mod storage;
 #[cfg(test)]
 mod tests;
 mod usage;
 
-use crate::{address_of, check_bridge, list_usb, mebibytes, parse_forward};
 use crate::{gdb, password, setup, stealth};
+use crate::{list_usb, mebibytes};
 use notvm_devices::virtiofs;
 
 use machine::{clock_warning, laptop_defaults};
+use network::{address_of, check_bridge};
 use usage::refuse;
 pub(crate) use usage::{help_for, usage};
 
@@ -264,33 +266,23 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
-        if machine::take(&mut a, &k, &mut val) || storage::take(&mut a, &k, &mut val) {
+        if machine::take(&mut a, &k, &mut val)
+            || storage::take(&mut a, &k, &mut val)
+            || network::take(&mut a, &k, &mut val)
+        {
             continue;
         }
         match k.as_str() {
-            "--no-net" => a.net = false,
-            "--nic" => match val().as_str() {
-                "intel" => a.usb_nic = false,
-                "usb" => a.usb_nic = true,
-                _ => refuse(&k),
-            },
             "--pointer" => match val().as_str() {
                 "tablet" => (a.tablet, a.touchpad) = (true, false),
                 "mouse" => (a.tablet, a.touchpad) = (false, false),
                 "touchpad" => (a.tablet, a.touchpad) = (false, true),
                 _ => refuse(&k),
             },
-            "--forward" => a.forwards.push(parse_forward(&val()).unwrap_or_else(|| refuse(&k))),
-            "--host-port" => a.host_ports.push(val().parse().ok().filter(|&p| p != 0).unwrap_or_else(|| refuse(&k))),
-            "--host-only" => a.host_only = true,
-            "--vm-network" => a.vm_network = Some(val()),
-            "--bridge" => a.bridge = Some(val()),
             "--gpu" => a.gpu = true,
             "--no-usb" => a.usb = false,
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
-            "--net-down" => a.net_down = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
-            "--net-up" => a.net_up = Some(val().parse().unwrap_or_else(|_| refuse(&k))),
             "--camera" => a.camera = true,
             "--share" => a.share = Some((val(), false)),
             "--share-ro" => a.share = Some((val(), true)),
@@ -312,7 +304,6 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
                 id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| refuse(&k))),
             },
             "--usb-image" => a.usb_images.push(val()),
-            "--pcap" => a.pcap = Some(val()),
             "--timings" => a.timings = true,
             "--verbose" => a.verbose = true,
             "--dpi" => {
@@ -367,10 +358,6 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
                 _ => refuse(&k),
             },
             "--keys-by-character" => a.keys_by_character = true,
-            "--mac" => {
-                let parts: Vec<u8> = val().split(':').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
-                a.profile.nic_mac = parts.try_into().unwrap_or_else(|_| refuse(&k));
-            }
             "--gdb" => a.gdb = Some(gdb::At::parse(&val()).unwrap_or_else(|| refuse(&k))),
             "--gdb-wait" => a.gdb_wait = true,
             "--sandbox" => a.sandbox = Some(true),
