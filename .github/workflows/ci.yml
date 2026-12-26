@@ -1,8 +1,27 @@
 name: CI
 on:
+  # A push of documents or the site alone needs no Mac. The last lines are documents that the app's tests read.
   push:
     branches: [main]
+    paths:
+      - "**"
+      - "!**.md"
+      - "!docs/**"
+      - "!site/**"
+      - "!video/**"
+      - "docs/command-line.md"
+      - "docs/sharing.md"
+      - "docs/images/icon.png"
   pull_request:
+    paths:
+      - "**"
+      - "!**.md"
+      - "!docs/**"
+      - "!site/**"
+      - "!video/**"
+      - "docs/command-line.md"
+      - "docs/sharing.md"
+      - "docs/images/icon.png"
 
 # Every small change is pushed, and GitHub has few Macs: the run that is going ends, and of those waiting only the
 # newest is kept.
