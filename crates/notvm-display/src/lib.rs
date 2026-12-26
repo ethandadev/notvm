@@ -226,7 +226,7 @@ impl<I: Input> App<I> {
         let on = measured(&monitor);
         let all = all_measured(window.available_monitors());
         let on = all.into_iter().find(|m| (m.x, m.y) == (on.x, on.y)).unwrap_or(on);
-        let place = Place::of(&on, (corner.x, corner.y), (size.width, size.height), self.zoom);
+        let place = Place::of(0, &on, (corner.x, corner.y), (size.width, size.height), self.zoom);
         let line = place.line();
         for line in [line, Place::screen_line((self.fb.width, self.fb.height))] {
             self.kept.take(&line);
@@ -435,7 +435,7 @@ impl<I: Input> ApplicationHandler for App<I> {
         let monitors = all_measured(event_loop.available_monitors());
         let scale = window.scale_factor();
         let bar = f64::from(window.outer_size().height.saturating_sub(window.inner_size().height)) / scale;
-        if let Some((monitor, place)) = self.kept.open(&monitors, bar, (self.fb.width, self.fb.height)) {
+        if let Some((monitor, place)) = self.kept.open(0, &monitors, bar, (self.fb.width, self.fb.height)) {
             // The size first, since a new size can move the corner.
             let _ = window.request_inner_size(LogicalSize::new(place.width, place.height));
             window.set_outer_position(LogicalPosition::new(monitor.x + place.x, monitor.y + place.y));
