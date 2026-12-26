@@ -281,12 +281,13 @@ impl Battery {
     /// The same as the machine of `profile` shows it: the capacities its DSDT has, and, where it is shown the
     /// power tables, the Mac's wear and its processors' speeds.
     pub fn shown_as(mut self, profile: &HardwareProfile) -> Battery {
+        // Every DSDT has a battery, so only the Mac decides whether there is one to unplug.
+        UNPLUGGABLE.store(self.host.lock().unwrap().power.present, Ordering::Relaxed);
         let capacity = match profile.laptop {
             Some(laptop) => Some((laptop.battery.design_mwh, laptop.battery.full_mwh)),
             None => profile.has_own_hardware().then_some((OWN_DESIGN, OWN_FULL)),
         };
         let Some((design, full)) = capacity else { return self };
-        UNPLUGGABLE.store(self.host.lock().unwrap().power.present, Ordering::Relaxed);
         self = self.with_full(full);
         match notvm_core::acpi::speeds(profile) {
             Some(speeds) => self.with_wear(design).with_performance(speeds.highest, speeds.nominal),
@@ -482,6 +483,12 @@ mod tests {
             told_on_ac: true,
         };
         Battery::new(Arc::new(Mutex::new(host)))
+    }
+
+    #[test]
+    fn a_machine_with_no_identity_of_its_own_can_be_unplugged() {
+        battery().shown_as(&HardwareProfile::default());
+        assert!(can_pretend_unplugged());
     }
 
     #[test]
