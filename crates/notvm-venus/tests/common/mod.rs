@@ -435,8 +435,8 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         pipeline_layout: (n.new)(PIPELINE_LAYOUT),
     })));
     steps.push(module(n, VERTEX_MODULE, 100));
-    for index in 0..2 {
-        steps.push(module(n, FRAGMENT_MODULE[index], 200 + index as u32 * 100));
+    for (index, fragment) in FRAGMENT_MODULE.into_iter().enumerate() {
+        steps.push(module(n, fragment, 200 + index as u32 * 100));
         steps.push(pipeline(n, index));
     }
     buffer_with_memory(n, &mut steps, 65536, 0x80, (VERTEX_BUFFER, VERTEX_MEMORY));
