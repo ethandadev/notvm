@@ -130,12 +130,22 @@ for library in libtpms/lib/libtpms.0.dylib libusb/lib/libusb-1.0.0.dylib; do
     require "/opt/homebrew/opt/$library" || true
 done
 # 3D graphics. With scripts/build-virgl.sh having been run, the renderer that also does Vulkan goes in, with its own
-# process, the Vulkan loader and Mesa's KosmicKrisp driver (brew install mesa). Otherwise Homebrew's, OpenGL only.
+# process, the Vulkan loader and Mesa's KosmicKrisp driver: ours, built by scripts/build-kosmickrisp.sh. Without ours a
+# build for this Mac takes Homebrew's (brew install mesa) and a release build stops. Without virglrenderer's build,
+# Homebrew's, OpenGL only.
 rm -f "$APP/Contents/Helpers/virgl_render_server"
 rm -rf "$APP/Contents/Resources/vulkan"
 LOADER=${VULKAN_LOADER:-/opt/homebrew/lib/libvulkan.1.dylib}
 [ -f "$LOADER" ] || LOADER=/usr/local/lib/libvulkan.1.dylib
-DRIVER=/opt/homebrew/opt/mesa/lib/libvulkan_kosmickrisp.dylib
+KOSMICKRISP=${NOTVM_KK_DIR:-build/kosmickrisp}/icd
+if kosmickrisp_current "$KOSMICKRISP"; then
+    DRIVER=$KOSMICKRISP/libvulkan_kosmickrisp.dylib
+    DRIVER_LICENSE=$KOSMICKRISP/license.rst
+else
+    shortfall "no Vulkan driver of our own in $KOSMICKRISP, or an old one (run scripts/build-kosmickrisp.sh)"
+    DRIVER=/opt/homebrew/opt/mesa/lib/libvulkan_kosmickrisp.dylib
+    DRIVER_LICENSE=/opt/homebrew/opt/mesa/license.rst
+fi
 # A renderer that is older than a patch does not have it.
 stale=$(newer_than build/virgl/lib/libvirglrenderer.1.dylib patches/virglrenderer/*.patch | tr '\n' ' ')
 [ -z "$stale" ] || shortfall "build/virgl is older than ${stale% }; run scripts/build-virgl.sh"
@@ -159,13 +169,17 @@ for library in "$FRAMEWORKS"/*.dylib; do
         exit 1
     fi
 done
-# Their licences.
+# Their licences. Homebrew's driver loads X11's libraries, which ours does not.
+rm -rf "$APP/Contents/Resources/Licenses"
 mkdir -p "$APP/Contents/Resources/Licenses"
+x11=
+[ ! -f "$FRAMEWORKS/libxcb.1.dylib" ] ||
+    x11="libxcb/COPYING libx11/COPYING libxau/COPYING libxdmcp/COPYING xcb-util-keysyms/COPYING"
 for notice in libtpms/LICENSE libusb/COPYING virglrenderer/COPYING libepoxy/COPYING openssl@4/LICENSE.txt \
-    mesa/license.rst spirv-tools/LICENSE zstd/LICENSE libxcb/COPYING libx11/COPYING libxau/COPYING \
-    libxdmcp/COPYING xcb-util-keysyms/COPYING; do
+    spirv-tools/LICENSE zstd/LICENSE $x11; do
     [ -f "/opt/homebrew/opt/$notice" ] && cp "/opt/homebrew/opt/$notice" "$APP/Contents/Resources/Licenses/$(dirname "$notice")-$(basename "$notice")"
 done
+[ ! -f "$FRAMEWORKS/libvulkan_kosmickrisp.dylib" ] || cp "$DRIVER_LICENSE" "$APP/Contents/Resources/Licenses/mesa-license.rst"
 cp NOTICE.md "$APP/Contents/Resources/Licenses/notvm-NOTICE.md" 2>/dev/null || true
 # The Vulkan loader may come from LunarG's SDK, which installs no licence file: it is Apache-2.0, as SPIRV-Tools is.
 if [ -f "$FRAMEWORKS/libvulkan.1.dylib" ]; then

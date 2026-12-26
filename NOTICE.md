@@ -3,7 +3,7 @@
 notvm is licensed under the MIT licence (see `LICENSE`).
 
 The app carries these libraries, which it loads when a machine asks for the feature they give. They are used as they
-come, unmodified (except virglrenderer, see below), and each licence is in the app under `Contents/Resources/Licenses`.
+come, unmodified (except virglrenderer and Mesa, see below), and each licence is in the app under `Contents/Resources/Licenses`.
 
 | Library | For | Licence |
 | --- | --- | --- |
@@ -16,10 +16,12 @@ come, unmodified (except virglrenderer, see below), and each licence is in the a
 | Vulkan loader | Finds the driver | Apache-2.0 |
 | SPIRV-Tools | Used by the driver | Apache-2.0 |
 | Zstandard | Used by the driver | BSD-3-Clause |
-| libxcb, libX11, libXau, libXdmcp, xcb-util-keysyms | Used by the driver | MIT |
 
 virglrenderer is built from its released source with the patches in `patches/virglrenderer`, which make its Vulkan
 renderer work on macOS and run it in a sandbox. The loader is from the Khronos Group: https://github.com/KhronosGroup/Vulkan-Loader.
+
+The Vulkan driver is built by `scripts/build-kosmickrisp.sh` from the released source of Mesa 26.3.2
+(https://archive.mesa3d.org) with the patches in `patches/mesa-kosmickrisp`.
 
 libusb is loaded as a separate library, so it can be replaced with another build of it: put one at
 `Contents/Frameworks/libusb-1.0.0.dylib` and sign the app again. Its source is at https://libusb.info.
