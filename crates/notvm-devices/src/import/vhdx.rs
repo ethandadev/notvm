@@ -216,6 +216,11 @@ pub(super) fn open(file: File) -> io::Result<Vhdx> {
     if !block.is_power_of_two() || !(MIB..=256 * MIB).contains(&block) || !matches!(sector, 512 | 4096) {
         return Err(bad("the image's layout is not believable"));
     }
+    if sector != 512 {
+        return Err(unsupported(
+            "the disk has sectors of 4096 bytes, and notvm's have 512, so a system on it would not find its partitions",
+        ));
+    }
     if size == 0 || size > MAX_SIZE || !size.is_multiple_of(sector) {
         return Err(bad("the image's size is not believable (up to 2 TiB is read)"));
     }

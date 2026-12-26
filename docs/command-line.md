@@ -524,7 +524,7 @@ formatted as one of these is turned down too.
 | qcow2 versions 2 and 3, compressed with zlib or zstd or not, with subclusters or not, with the data in a file of its own or not; with internal snapshots, the current state only; on top of a backing file (qcow2, VMDK, or one said to be raw) | encryption, qcow version 1, a backing file in another format (qed, vpc, ...) |
 | VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts; a snapshot's delta on top of its parent VMDK (in the descriptor or embedded); ESXi's COWD (`VMFSSPARSE`), chosen by its `.vmdk` descriptor | ESXi's SE sparse, raw device mappings, encryption |
 | VHD: fixed, dynamic, and differencing over its parent | |
-| VHDX: fixed, dynamic, and differencing over its parent | one that was not closed cleanly (its log is not replayed) |
+| VHDX: fixed, dynamic, and differencing over its parent | one that was not closed cleanly (its log is not replayed); one with sectors of 4096 bytes |
 | VDI: dynamic and fixed | a snapshot's VDI (its parent is only known to VirtualBox) |
 | raw (`.img`, `.raw`) | |
 

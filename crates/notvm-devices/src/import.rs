@@ -1176,11 +1176,7 @@ impl Foreign {
             }
             let vhdx::Vhdx { mut map, id, parent } = vhdx::open(file)?;
             if let Some(link) = parent {
-                let under = named_parent(path, &link.names, &link.id, Expect::Vhdx, chain)?;
-                if !matches!(&under.reader, Reader::Mapped(Format::Vhdx, m) if m.sector == map.sector) {
-                    return Err(bad("the image sits on a disk with sectors of another size"));
-                }
-                map.parent = Some(under);
+                map.parent = Some(named_parent(path, &link.names, &link.id, Expect::Vhdx, chain)?);
             }
             let size = map.size;
             (Reader::Mapped(Format::Vhdx, Box::new(map)), size, Some(id))

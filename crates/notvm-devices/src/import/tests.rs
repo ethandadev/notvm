@@ -947,6 +947,7 @@ fn turns_down_vhdx_it_cannot_read() {
     check(&[2 * MB], &(99u64 << 20 | 6).to_le_bytes(), "cut short");
     check(&[2 * MB], &(3u64 << 20 | 7).to_le_bytes(), "block map is damaged");
     check(&[MB + (64 << 10)], &3000u32.to_le_bytes(), "layout");
+    check(&[MB + (64 << 10) + 16], &4096u32.to_le_bytes(), "sectors of 4096 bytes");
     // CRC-32C of 32 zero bytes, as RFC 3720 gives it.
     assert_eq!(vhdx::checksum(&[0; 32]), 0x8a91_36aa);
     // A region table that puts things at the far end of what a number holds.
