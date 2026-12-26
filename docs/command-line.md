@@ -303,7 +303,7 @@ Elsewhere the picture is scaled to the window.
 
 A machine's window opens where it was left, with a size and a place for each monitor and the choice of fitted, 100% or
 200%, kept in `<disk>.window`. Another `--screen` puts the window back to that size. Two monitors of the same model
-share one place. Not yet tried on real monitors.
+have a place each. Not yet tried on real monitors.
 
 ## Network
 

@@ -37,13 +37,15 @@ extension MachineView {
                 Picker(selection: gamePad) {
                     Text("None").tag(Machine.GamePad.none)
                     Text("Ordinary").tag(Machine.GamePad.ordinary)
-                    Text("XInput, with rumble").tag(Machine.GamePad.xinput)
+                    Text("Xbox 360, with rumble").tag(Machine.GamePad.xinput)
                 } label: {
                     Text("Game controller")
                     if !machine.canHaveGamepad {
                         Text("A machine that hides that it is virtual has no game controller.")
                     } else if machine.gamePad == .xinput {
                         Text("Seen as an Xbox 360 controller, which games on Windows expect.")
+                    } else if machine.gamePad == .none {
+                        Text("Choose a kind to use this Mac’s controller in the machine.")
                     } else {
                         Text("The controller connected to this Mac works in the machine while its window is in front.")
                     }

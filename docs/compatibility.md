@@ -2,19 +2,41 @@
 
 ## Systems
 
-Tried in December 2026 on an M3 Max with notvm 0.8.0 to the code of 1.0.0. Only ARM (arm64) systems run.
+Tried on 26 and 27 December 2026 on an M3 Max, without a window on the Mac. Only ARM (arm64) systems run.
+
+"notvm" is the version it was tried with. **1.1 test build** is the code almost five hours before 1.1.0 was finished
+(commit `c25ff013`), not 1.1.0 itself. 3D means OpenGL on the Mac's graphics card (virgl), where nothing else is said.
+A machine's clock is behind after a suspend, by about the time it was suspended, until the system asks a time server.
+
+<!-- compat:systems -->
+14 in all: 11 work, 2 work with issues, 0 do not work, 1 was only started.
+
+| System | notvm | Result | What was done | What to know | Not tried |
+| --- | --- | --- | --- | --- | --- |
+| **Fedora KDE Plasma Desktop** 45 (live image) | 1.1.0 | **works** | Installed from its live desktop. Plasma, Firefox, change of screen size, network, sound, 3D, restart, power button, snapshot, suspend | The power button opens Plasma's shut-down screen and waits for you | Vulkan, microphone |
+| **Kali Linux** 2026.4 (network installer) | 1.1 test build | **works** | Installed, with a small Xfce desktop. Change of screen size, network, sound, 3D, restart, power button, snapshot, suspend | After a change of screen size Xfce needs `xrandr --output Virtual-1 --auto`. The installer's package step hung on slow mirrors, so ssh and the desktop were added by hand | Kali's full desktop and tools, Vulkan |
+| **Void Linux** rolling (live image 20250202), Xfce | 1.1.0 | **works** | Installed by hand: its own installer refuses this image. Xfce, change of screen size, network, sound, 3D, restart, power button, snapshot, suspend | Xfce needs `xrandr --output Virtual-1 --auto` after a change of screen size, and ignores the power button until it is set to shut down | Vulkan, microphone |
+| **NixOS** 26.11 (minimal image), labwc | 1.1.0 | **works** | Installed from a configuration with a small desktop. Change of screen size, network, sound, 3D, restart, power button, snapshot, suspend | Sound starts muted in the system. The clock stayed 39 s behind after a suspend, as no time server answered | a larger desktop, Vulkan |
+| **Chimera Linux** rolling (live image 20261103), labwc | 1.1.0 | **works** | Installed with its installer, a small desktop added. Change of screen size, network, sound, 3D, restart, power button, snapshot, suspend | NetworkManager has to be enabled first. The published image itself has three damaged files | GNOME, Plasma, Xfce, the power button with a desktop open, Vulkan, microphone |
+| **Alpine Linux** 3.25.1, Xfce | 1.0.0 (installation), 1.1 test build | **works** | Installed with `setup-alpine`, Xfce added. Change of screen size, network, 3D, restart, power button, snapshot, suspend | Its `virt` kernel has no driver for the sound card; the `lts` kernel sees it. Xfce needs `xrandr --output Virtual-1 --auto` after a change of screen size | playing and recording sound, Vulkan |
+| **Debian** 13.8 (network installer) | 1.1 test build | **works** | Installed with the text installer, without a desktop. Change of screen size, network, sound, 3D, restart, power button, snapshot, suspend | After a suspend the first ssh connection failed once or twice | a desktop in this run (see the programs below, which ran in Debian 13), Vulkan |
+| **Ubuntu Server** 26.10 | 1.1.0 | **works** | Installed with the text installer, offline because its mirror was slow. Network, sound, 3D, restart, power button, snapshot, suspend | In a smaller window the text console keeps its old size, so its last lines are cut off; probably the system's own | a desktop, Vulkan |
+| **Rocky Linux** 10.3, Minimal Install | 1.1.0 | **works** | Installed with the graphical installer. Change of screen size, network, sound, 3D (off screen), restart, power button, snapshot, suspend |  | a desktop, 3D in a window, Vulkan |
+| **Gentoo** minimal image 20261220, OpenRC | 1.1.0 | **works** | Installed with ready-made packages. Network, sound, restart, snapshot, suspend | The power button needs the package `acpid`. The text console is cut off in a smaller window, as in Ubuntu Server | 3D (the ready-made Mesa has no virgl driver), a desktop, microphone |
+| **FreeBSD** 15.2, minimal set | 1.1 test build | **works** | Installed with the text installer. Network, sound, restart, power button, snapshot, suspend | The screen does not follow a change of size. Sound needs `kldload snd_hda`. A program attached to `--serial-socket` is cut off when the system restarts and has to connect again (notvm's, in 1.0.0 too) | a desktop, microphone |
+| **OpenBSD** 8.0, with its own desktop (xenodm, fvwm) | 1.1.0 | **works, with issues** | Installed over the serial console. Desktop with `--gpu`, network, sound, restart, power button, snapshot, suspend | A change of screen size while it runs is not followed; `--screen` at the start works. With `--gpu` the installer takes no keys, so leave that out until it is installed. On a 16 GB disk its automatic layout filled `/usr` | the installer in the app's window, packages from its mirror |
+| **OpenWrt** 25.12.7 (armsr/armv8) | 1.1 test build | **works, with issues** | The ready-made image. Change of screen size, 3D, restart, snapshot, suspend | No network at first: its image has a driver for neither the Intel nor the USB network card. It worked after `kmod-e1000` was added from a USB stick. No sound driver. It ignores the power button; `poweroff` works | `--nic virtio`, which is newer than 1.1.0; Vulkan |
+| **openSUSE Tumbleweed** snapshot 20261223 (network installer) | 1.1.0 | started only | Its graphical installer: screen, keyboard, network, restart, suspend. Stopped at the licence page, which a person has to accept |  | installation, desktop, sound, 3D, power button, snapshot |
+<!-- /compat:systems -->
+
+These were tried earlier, with notvm 0.8.0 to the code of 1.0.0, and not again:
 
 | System | Result | How far it was tried |
 |---|---|---|
-| Debian 13 | **works** | installed with its network installer; the system most of the testing is done on: apps, games, 3D, snapshots, suspend |
 | Arch Linux ARM | **works** | used with a KDE Plasma desktop and 3D, from a disk made by this project's scripts; the Archboot installer the app offers was not tried through to the end |
-| OpenBSD 8.0 | **works** | installed with its installer, network and disk; text only, no desktop tried |
 | Windows 11 ARM | **works, with limits** | on a machine made by 0.9.0: installed with TPM and Secure Boot, runs to the desktop. No 3D, and little else tried. On a machine made by 1.0.0: the installer starts and sees its disk, nothing further tried |
 | Ubuntu 26.04 | **boots** | the official cloud image: network, disk, restart and power button. Not its installer or a desktop |
 | Fedora 45 | **boots** | the official cloud image, the same checks. Not its installer or a desktop |
-| FreeBSD 15.2 | **boots** | the official VM image, the same checks; its installer starts. Not installed, no desktop |
-| NixOS 26.11 | **boots** | its installer, to a shell with network and disk. Not installed |
-| Alpine Linux | **boots** | its kernel, to a shell. Not installed |
 | macOS | **not proven** | the app can fetch it and start its installation on Apple's Virtualization framework, but no installation has been finished in a test |
 | Windows or Linux for Intel PCs | **doesn't run** | single x86-64 programs can run inside an ARM Linux: [x86 programs](x86-programs.md) |
 
@@ -23,11 +45,172 @@ checks are in [Systems tried](command-line.md#systems-tried).
 
 ## Apps and games in a Linux guest
 
+Tried on 26 and 27 December 2026 in a Debian 13 machine with 4 processors and 4 GB. "Works" means used for a few minutes
+and doing its job, not only started. The machine had no sound card in these runs, so sound went no further than Debian's
+own mixer, and nobody heard it. Programs that need an account, a purchase or a licence that a person has to accept were
+taken only as far as they go without. The internet line was slow, so anything over about 700 MB was left out.
+
+### What has a problem
+
+<!-- compat:problems -->
+| Program | notvm | Result | Whose fault | What was done | What is wrong |
+| --- | --- | --- | --- | --- | --- |
+| **Blender** 4.3.2 | 1.0.0 | **works, with issues** | notvm's | On the virtual graphics card it only says that it needs OpenGL 4.3. With the guest's software drawing (LIBGL_ALWAYS_SOFTWARE=1): modelling, X-ray and a small Cycles render worked, sculpting crashed it | The virtual graphics card offers OpenGL 4.1, as the Mac does; Blender 4 asks for 4.3. Sculpting fails without a display too, so that part is not notvm's. The slower way through Zink is described further down |
+| **Cool Retro Term** 1.2.0 | 1.0.0, 1.1 test build, 1.1.0 | **works, with issues** | notvm's | Typed commands and let 40 lines scroll. A still screen is drawn right | Letters are missing or old ones stay under the new text once it scrolls; with the guest's software drawing it is clean. Seen again with 1.1.0. Fixed in 1.2: in a test build of it the text looks as with software drawing |
+| **GZDoom** 4.14.2 with Freedoom 0.13.0 | 1.0.0, 1.1 test build, 1.1.0 | **works, with issues** | notvm's | With Vulkan: walked, turned, fired, took damage, over 100 FPS, picture right. With OpenGL, its default: black. Started from its menu on 1.1.0 it was black in 3 of 3 runs, and right in 3 of 3 with the guest's software drawing | notvm's renderer makes a shader that the Mac refuses (clip distances). With 1.1.0 choose Vulkan in GZDoom. Fixed in 1.2: a test build of it draws the game right with OpenGL, started from its menu. Started straight into a map it is black with software drawing too, which is not notvm's |
+| **Godot editor** 4.8 with the Dodge the Creeps demo | 1.1 test build, 1.1.0 | **works, with issues** | notvm's | The editor opened the demo. Started, the game froze at "Get Ready" every time; with the guest's software drawing it could be played to the end | With the Compatibility renderer (OpenGL) a game with particles freezes: the Mac's OpenGL refuses a command and the program's 3D stops. Seen again with 1.1.0. Fixed in 1.2: in a test build of it the game could be played to the end. Godot's Vulkan renderers worked in an earlier test |
+| **Dolphin emulator** 2503 (Debian) with homebrew Swiss r2191 and FCEUltra GX 4.1.0 | 1.1 test build | **does not work** | not known | Two homebrew programs start, but the window stayed black for 40 to 60 s | Black with the guest's software drawing too, so not the virtual graphics card. Whose fault it is was not found; no real game was tried |
+| **KeePassXC** 2.7.10 | 1.1 test build, 1.1.0 | **works, with issues** | the program's | Opened a database with a key file, added an entry with a generated password, saved, reopened: entry there | Crashes at start (every time, in the check with 1.1.0 too) when it is given a key file and a database on the command line. The crash is in its own window code and also happens with no display. Started plainly it runs |
+| **WebGPU page** Chromium 156.0.8078.159 | 1.0.0, 1.1 test build | **works, with issues** | the program's | With --enable-unsafe-webgpu a sample cube is drawn and a computation of a million values is right | Draws and computes right, but in software: Chromium is offered no graphics card for WebGPU. Forcing Vulkan with flags ends its GPU process (6 of 6). It was traced to Chromium and the guest's Vulkan driver |
+| **PPSSPP** 2.0.2 with homebrew CM File Manager 4.12 | 1.1 test build | **works, with issues** | not known | Started a homebrew file manager, moved in its list and opened a folder; icons and layout right | File names are not drawn, with the guest's software drawing too, so not the virtual graphics card. Only a small file manager was run, no game |
+<!-- /compat:problems -->
+
+### Everything tried
+
+<!-- compat:apps -->
+98 in all: 70 work, 7 work with issues, 1 does not work, 11 were only started, 9 were not tried or have no ARM build.
+
+#### Office and web
+
+| Program | notvm | 3D | Result | What was done, and what to know |
+| --- | --- | --- | --- | --- |
+| **LibreOffice Writer** 26.8.3.1 | 1.0.0 | off | **works** | Typed heading, bold and plain lines, inserted a table, saved as docx in the GUI, quit and reopened: same content and formatting |
+| **LibreOffice Calc** 26.8.3.1 | 1.0.0 | off | **works** | Entered a small table with a SUM formula, saved as xlsx, reopened: values and formula kept |
+| **LibreOffice Impress** 26.8.3.1 | 1.0.0 | off | **works** | Two slides with titles and text, saved as pptx in the GUI, quit and reopened: both slides there |
+| **Evince** 48.1-3+deb13u1 | 1.0.0 | off | **works** | Opened a PDF, changed page, searched for text, zoomed |
+| **Xournal++** 1.2.6 | 1.0.0 | off | **works** | Opened a PDF, drew strokes with the pointer in two colours, added a text box, saved as xopp. Crashed at start until librsvg2-common was added: the lab image was installed without recommended packages, so GTK could not load SVG icons. Guest packaging, not notvm |
+| **CherryTree** 1.2.0 | 1.0.0 | off | **works** | Made a node and a child node with text, saved as ctb, quit and reopened: tree and text there |
+| **Firefox ESR** 153.9.0 | 1.0.0 | off | **works** | Used a local test page (typing, button, animated canvas, 2e8-step JS loop 1.5 s, WebGL2 context present) and loaded debian.org pages in tabs. Web pages loaded slowly; the Mac's own connection was as slow (about 10-20 KB/s per connection) |
+| **Obsidian** 1.16.2 | 1.0.0 | off | **works** | Created a vault, wrote a note with heading, bold and a wiki link, reading view and graph showed them, file on disk matched |
+| **Chromium** 156.0.8078.159 | 1.0.0 | off | **works** | Used a local test page (typing, button, animated canvas, JS loop 367 ms) and loaded debian.org in a second tab. With 3D off WebGL2 is not available (Chromium does not fall back to software WebGL by default) |
+| **Epiphany (GNOME Web)** 48.5 | 1.0.0 | off | **works** | Used a local test page (typing, button, animated canvas, JS loop 169 ms, WebGL present) and loaded debian.org |
+| **Thunderbird** 153.9.0esr | 1.0.0 | off | **works** | Opened a saved .eml message, enabled the local calendar and created an event. No mail account was set up, so sending and receiving were not tried |
+| **Zotero** 11.0 | 1.0.0 | off | **works** | Added a book item, attached a PDF and read it in Zotero's built-in reader. No checksum is published next to the tarball; no account or sync |
+| **Okular** 25.04.2 | 1.1 test build | off | **works** | Opened a 5-page PDF, jumped to a page, searched a word, drew a highlight over text and saved it into the file (/Highlight present on disk); closed and reopened: the highlight was still there |
+| **Scribus** 1.6.3 | 1.1 test build | off | **works** | New document, text frame with typed text, a rectangle, saved as sla, exported PDF (text read back from it), quit and reopened the sla: both objects there |
+| **GnuCash** 5.10 | 1.1 test build | off | **works** | Made a new account set, saved the book, entered a salary and a groceries transaction, running balance right (2415.80), made an Account Summary report, quit and reopened the book: kept |
+| **OnlyOffice** 10.0.0-169 | 1.1 test build | off | **works** | Wrote a document with a heading and bold text, saved as docx; a spreadsheet with a SUM formula (42), saved as xlsx; quit and reopened the docx and one made by LibreOffice: both showed correctly (file contents checked). No account or cloud used |
+| **Tor Browser** 16.0.4 | 1.1 test build | off | **works** | Started it, pressed Connect (connected within 90 s), loaded check.torproject.org, which said the browser is configured to use Tor |
+| **WebGL page** Chromium 156.0.8078.159 | 1.1 test build | opengl | **works** | A local WebGL2 page names 'ANGLE (Mesa, virgl (Apple M3 Max), OpenGL 4.1)' and clears its canvas; the aquarium draws correctly with all textures: 60 fps with 500 fish, 34 fps with 10000. Hardware accelerated with no flags |
+| **Google Earth web** web, Chromium 156 | 1.1 test build | opengl | **works** | Opened the Bernese Alps in 3D with terrain, labels and a place card, moved and zoomed the camera into a ridge; drawn correctly |
+| **WebGPU page** Chromium 156.0.8078.159 | 1.0.0, 1.1 test build | vulkan | **works, with issues** | With --enable-unsafe-webgpu a sample cube is drawn and a computation of a million values is right (see above) |
+
+#### Files and passwords
+
+| Program | notvm | 3D | Result | What was done, and what to know |
+| --- | --- | --- | --- | --- |
+| **FileZilla** 3.68.1 | 1.1 test build | off | **works** | Site Manager SFTP connection (key file) to the guest's own ssh server, uploaded a 20 MB file and a text file, downloaded a file; contents matched. Dragging between panes with the test's synthetic pointer did nothing; double-click transfer was used, so drag and drop is not judged |
+| **KeePassXC** 2.7.10 | 1.1 test build, 1.1.0 | off | **works, with issues** | Opened a database with a key file, added an entry with a generated password, saved, reopened: entry there (see above) |
+| **Syncthing** 1.29.5 | 1.1 test build | off | **works** | Two instances in the guest paired through the web GUI, folder shared and accepted; 30 MB and a text file synced (identical), a file written on the second side came back to the first. Both instances ran in one guest over 127.0.0.1; sync with another computer not tried. 'syncthing cli ... folders ID devices add' panicked (the program's) |
+| **qBittorrent** 5.1.0 | 1.1 test build | off | started only | Started it: the window drew and showed its Legal Notice. Went no further, so no torrent was downloaded. The first run asks for a legal notice to be acknowledged (content shared is your sole responsibility); that is for a person to do. OK was not pressed |
+| **Nextcloud client** 3.16.7 | 1.1 test build | off | started only | Started it: the account wizard opened and drew. No further, so nothing was synced. Needs an account |
+| **Calibre** 8.5.0+ds-1+deb13u3 | 1.1 test build | off | **works** | First-run wizard, added an EPUB through Add books, converted it to PDF in the GUI (text read back from the PDF), opened the book in the viewer and turned to chapter two |
+| **Timeshift** 24.06.6-2 | 1.1 test build | off | **works** | Ran the setup wizard (RSYNC), made a snapshot of the system (12 GB, under 2 minutes), checked the snapshot held the old content of a changed file; the restore preview listed exactly the changed file to restore and the added file to delete. Stopped at the restore disclaimer and cancelled, then deleted the snapshot. The restore itself (and its reboot) was not run: it asks to accept a no-warranty disclaimer |
+| **Bitwarden** 2026.11.2 | 1.1 test build | off | started only | Started it: the window drew and showed the log-in page (email, single sign-on). No further. Needs an account |
+
+#### Chat
+
+| Program | notvm | 3D | Result | What was done, and what to know |
+| --- | --- | --- | --- | --- |
+| **Telegram** 5.7.2 (trixie-backports) | 1.1 test build | off | started only | Started it, went from the welcome page to the login page; it got a QR code from Telegram's servers. No further. Needs an account |
+| **Element** 1.12.38 | 1.1 test build | off | started only | Started it, reached the welcome and sign-in pages; the window drew right. Needs an account |
+| **Discord (web)** site as of 26 December, in Chromium 156.0.8078.159 | 1.1 test build | off | started only | The login page loaded and drew, with its animated background and QR code, after about 5 minutes on the slow line. No further. Needs an account |
+| **Slack (web page)** site as of 26 December, in Chromium 156.0.8078.159 | 1.1 test build | off | started only | The sign-in page loaded and drew within 3 minutes. No further. Needs an account |
+
+#### Pictures, film, sound and 3D
+
+| Program | notvm | 3D | Result | What was done, and what to know |
+| --- | --- | --- | --- | --- |
+| **VLC** 3.0.24 | 1.0.0 | opengl | **works** | Played a 1080p H.264 cut of Big Buck Bunny full screen on a loop for about 90 s through its gl output; picture correct, 4 late/dropped-picture log lines. No video decoding on the GPU (vaInitialize fails) |
+| **GIMP** 3.0.4 | 1.0.0 | opengl | **works** | Opened a 3840x2160 film frame, painted strokes, Selective Gaussian Blur with live preview and applied it, added a text layer, exported a 1.5 MB JPEG |
+| **Audacity** 3.7.3 | 1.0.0 | opengl | **works** | Opened 40 s of film audio, normalized it, played it (recording of the guest's PulseAudio monitor peaked at -1.0 dB, mean -27 dB), exported WAV |
+| **mpv** 0.40.0 | 1.0.0 | opengl | **works** | Played a 3840x2160 30 fps H.264 film full screen (software decode, vo=gpu on virgl) for several minutes; picture correct. Dropped 119-250 of 600 frames in 20 s while the Mac load was 45-100; three later runs at load about 32-50 dropped 0, 79 and 21. Dropped 0 to 250 of 600 frames in 20 s while the Mac was busy with other work, none in one run. Crashes on exit in some runs, which is the guest's |
+| **Inkscape** 1.4 | 1.0.0 | opengl | **works** | Drew a rectangle, circle, star and text, coloured, selected, duplicated and moved them, exported a PNG page |
+| **OpenSCAD** 2021.01 | 1.0.0 | opengl | **works** | Wrote a difference/torus model, previewed it, rotated the view, full CGAL render (31 s), exported a 1 MB STL |
+| **LibreCAD** 2.2.0.2 | 1.0.0 | opengl | **works** | Drew a 200x120 outline and two circles by typed commands, zoomed to fit, saved a DXF |
+| **Blender** 4.3.2 | 1.0.0 | opengl | **works, with issues** | On the virtual graphics card it only says that it needs OpenGL 4.3. With the guest's software drawing (LIBGL_ALWAYS_SOFTWARE=1): modelling, X-ray and a small Cycles render worked, sculpting crashed it (see above) |
+| **Krita** 5.2.9 | 1.0.0 | opengl | **works** | New A4 canvas, painted strokes with several brush presets (plain and textured), saved a PNG |
+| **darktable** 5.0.1 | 1.0.0, 1.1 test build | opengl | **works** | Opened a 4K frame in the darkroom, raised the exposure with live preview, exported a JPEG; preview and export right. A first run noted a blotchy preview. That was the viewer used to look at the screenshot, not the screen |
+| **digiKam** 8.6.0 | 1.1 test build | opengl | **works** | First-run wizard over ~/Pictures (4 pictures, one 4K), rated 4 stars and tagged, image editor: flip and rotate the 4K frame and Save As New Version (meadow_v1.jpg, 1.4 MB, written), searched by the tag (both versions found), full-screen slideshow. Finding faces and automatic tags not tried: an 855 MB download |
+| **FreeCAD** 1.0.0 | 1.1 test build | opengl | **works** | Ran a Python part script in the GUI (plate, wall, holes, boss, torus; saved FCStd and STEP), orbited with the mouse, switched wireframe/flat/top/axonometric views, made a Body, drew a rectangle sketch on XY with the mouse, padded it and saved |
+| **KiCad** 9.0.2 | 1.1 test build | opengl | **works** | Opened the pic_programmer demo board in the PCB editor, tried a move and saved, opened the 3D viewer and rotated the board, ran DRC from kicad-cli (1 violation, 0 unconnected), placed a resistor from the 22130-symbol chooser in the schematic editor, saved, ran ERC (3 violations). kicad-demos, -symbols and -footprints added (about 55 MB); kicad-packages3d (348 MB) not installed, so only the demo's own part models show in 3D. DRC/ERC counts not compared with the untouched demo |
+| **Kdenlive** 24.12.3 | 1.1 test build | opengl | **works** | Added a 1080p clip, put it on the timeline, cut it with two razor cuts, deleted two pieces and moved the rest to the start, played it in the project monitor, added Sepia, rendered MP4-H264/AAC (7.6 s, 227 frames, correct sepia picture). No video decoding or encoding on the GPU in the guest. Kdenlive warns frei0r plugins are missing (not installed) |
+| **OBS Studio** 30.2.3 | 1.1 test build | opengl | **works** | Added a Display Capture (XSHM) source, recorded the screen for 70 s while a film played in mpv: 1280x720 H.264+AAC file, 2120 frames (30 fps), a frame from it shows the desktop and film correctly, sound mean -28 dB; OBS logged 16 lagged frames (0.7%). Streaming not tried |
+| **Ardour** 8.12.0 | 1.1 test build | opengl | **works** | New session on the PulseAudio backend, imported a 40 s stereo WAV as a track, played about 13 s (monitor recording peak -34.9 dB, the same as Ardour's meter), exported a 40 s 16-bit WAV with its loudness report. recording a take and low-latency ALSA/JACK not tried. Ardour warns of the guest's locked-memory limit (Debian's default) |
+| **LMMS** 1.2.2 | 1.1 test build | opengl | **works** | Opened the Impulslogik-Zen demo, played it (30 s recording of the guest's sound, mean -12 dB, meters moving), added three notes in the piano roll and played the pattern, rendered the unchanged demo from the command line (3 min 41 s WAV in 30 s) |
+| **MuseScore** 3.2.3 | 1.1 test build | opengl | **works** | Entered 14 notes by keyboard into a new score, saved it, exported WAV (64 s, peak -0.1 dB) and PDF from the command line, reopened it and played it (monitor recording peak -17.8 dB). The first session played no sound; after a restart of the program it did. Cause not found |
+| **QGIS** 3.40.6 | 1.1 test build | opengl | **works** | Loaded a 100-polygon and a 3000-point layer, counted points per polygon with Processing (sum 3000), graduated colour style, zoomed and panned with the mouse, saved and reopened the project, opened a 3D map view from the View menu and tilted and rotated it. Creating the 3D view from a --code startup script crashed QGIS (signal 11), the same with LIBGL_ALWAYS_SOFTWARE=1, so not notvm's; from the menu it works |
+| **Stellarium** 24.3 | 1.1 test build | opengl | **works** | Full-screen sky with landscape and atmosphere, switched on constellation lines, names and artwork, searched and centred the Orion Nebula and Saturn, zoomed to 0.02 degrees: rings, globe and labelled moons drawn correctly with ground and atmosphere off. 11 to 47 FPS by its own counter |
+
+#### Code and servers
+
+| Program | notvm | 3D | Result | What was done, and what to know |
+| --- | --- | --- | --- | --- |
+| **Cool Retro Term** 1.2.0 | 1.0.0, 1.1 test build, 1.1.0 | opengl | **works, with issues** | Typed commands and let 40 lines scroll. A still screen is drawn right (see above) |
+| **Neovim** NVIM v0.10.4 | 1.0.0 | off | **works** | Wrote a Python program in nvim in xterm on the guest desktop, ran it with :!, edited with :%s, ran it again in a split :terminal; correct output |
+| **Node.js small site** v20.19.2 | 1.0.0 | off | **works** | HTTP site on :3000: 50 POSTed notes saved to a file and listed, 353750 requests at 50 in flight for 60 s with 0 errors; also answered the Mac through an ssh tunnel. Built-in http module, no npm packages |
+| **Emacs** GNU Emacs 30.1 (GTK) | 1.1 test build | off | **works** | GUI Emacs on the guest desktop: wrote a Python file, ran it with M-x compile (correct output), split windows, ran commands in M-x shell, query-replaced a function name and ran it again, made an Org table with Tab, dired; all saved files read back right |
+| **PostgreSQL** 17.12 | 1.1 test build | off | **works** | Loaded 3,000,000 rows, indexed and queried them (indexed lookup 1.8 ms), pgbench 8 clients for 120 s: 563,414 transactions, 0 failed; pg_dump and pg_restore gave the same count and sum; data intact after a service restart |
+| **Docker with a web server** docker.io 26.1.5, nginx 1.31.11 (nginx:alpine) | 1.1 test build | off | **works** | Built an image with a Dockerfile, served it on :8080 and a bind-mounted second nginx on a user network (name lookup and live edit worked), 742,148 requests at 50 in flight in 90 s with 0 errors, 50 MB file with matching checksum in the guest and on the Mac through an ssh tunnel; container came back after a Docker restart |
+| **Podman** 5.4.2 | 1.1 test build | off | **works** | Rootless: pulled alpine from Docker Hub, loaded the nginx image, ran a pod with a bind-mounted nginx on a published port (529,804 requests at 50 in flight in 60 s, 0 errors), built an image from a Containerfile and ran it with a memory limit, pod stop and start. Installed with --no-install-recommends, so pods needed catatonit and systemd cgroups needed dbus-user-session (both Debian recommends); installing them fixed it; alpine pull took 1.5 min on the slow line |
+| **gitg (Git GUI)** 44 | 1.1 test build | off | **works** | Opened a repo with a branch and merge (graph drawn right), read diffs, staged a changed and a new file by double-click, typed a message and committed; git log shows the commit. Toolbar icons show as placeholders: no icon theme in this minimal desktop (--no-install-recommends) |
+| **VSCodium** 1.143.17232 | 1.1 test build | off | **works** | Opened a folder, edited and saved a JavaScript file, ran it in the integrated terminal, searched the folder, committed from Source Control (git log shows it), stopped at a breakpoint under the Node debugger |
+| **Go** go1.24.4 linux/arm64 | 1.1 test build | off | **works** | Fetched github.com/google/uuid with go get, go vet, go test -race passed, built an HTTP server and loaded it with 50 goroutines: 8,923,399 good responses, 0 bad in 90 s; run again in xterm on the desktop |
+| **Rust build of a real crate (ripgrep)** rustc/cargo 1.85.1, ripgrep 15.1.0 | 1.1 test build | off | **works** | cargo install ripgrep --locked: fetched and built the release binary in 3m 13s on 4 processors; used it on /usr/include, the Go source and /usr/share/doc, 6 runs gave the same file list as grep -r |
+| **Python with Jupyter** Python 3.13.5, Jupyter Notebook 6.4.13, NumPy 2.2.4, Matplotlib 3.10.1 | 1.1 test build | off | **works** | Notebook server in the guest opened in Firefox ESR on the desktop; ran four cells by keyboard (platform, 1500x1500 matrix product 1.24 s, a plot drawn inline, a 10^7 sum) and saved; the saved file has all four outputs. NumPy uses Debian's reference BLAS with --no-install-recommends |
+| **.NET** .NET SDK 10.0.405, runtime 10.0.16 | 1.1 test build | off | **works** | New web and console projects, a NuGet package added (Humanizer.Core), Release build, ASP.NET site served 5,023,913 requests from 50 client threads in 90 s with 0 errors, a parallel console program ran on 4 processors as Arm64; run again in xterm on the desktop |
+| **Zed** Zed 1.33.0 (arm64 Linux) | 1.1 test build | off | **works** | Opened a folder, edited and saved a Python file, ran it in the built-in terminal (correct output), project search found the matches in both files. With 3D off it warns of an unsupported graphics card and goes on; not tried with 3D on |
+| **Java with Gradle** OpenJDK 21.0.13, Gradle 9.9.4 | 1.1 test build | off | **works** | gradle init of a Java application with JUnit 5 (dependencies from Maven Central), build and test passed (1 test, 0 failures, 1 min 23 s the first time), run used a parallel stream on aarch64; edited the source and ran gradle build run again in xterm on the desktop; daemon stayed up |
+| **WireGuard** wireguard-tools 1.0.20210914, kernel module | 1.1 test build | off | **works** | Tunnel wg0 (wg-quick, with a preshared key) to a peer in a second network namespace of the same guest: ping 0% loss, a 512 MB file over the tunnel had the same sha256, 8 more fetches at 0.77 to 0.87 GB/s, handshake and counters in wg show. Both ends inside the one guest (no second machine used), so it tests the guest kernel and tools, not notvm's network |
+| **Cockpit** Cockpit 337 | 1.1 test build | off | **works** | Web console in Firefox ESR in the guest: overview, administrative access, stopped and started containerd from its service page (systemctl agreed), ran a command in the built-in terminal (its file was written), storage page showed the disk, its partitions and write graph. Served by cockpit-ws with a local session on 127.0.0.1, so the password login page was not tried; the TLS socket on :9090 answered 200 |
+| **k3s** v1.37.4+k3s1 | 1.1 test build | off | **works** | Single-node cluster Ready; deployed nginx with a ConfigMap page and a NodePort service, 185,471 requests at 50 in flight for 60 s with 0 errors while scaling 3 to 8 pods, deleted 3 pods and they came back, in-cluster name lookup answered. traefik, metrics-server and servicelb were left out |
+| **Tailscale** 1.106.6 | 1.1 test build | off | started only | Daemon started, made its network interface; 'tailscale up' gave a login link; reached the relay servers over TCP. Needs an account. No UDP on this line, on the Mac itself neither |
+| **Pi-hole** Core 6.7, FTL 6.9.1, web 6.6.2 | 1.1 test build | off | **works** | Built its blocklist (91,975 domains), dashboard in Firefox ESR; names resolved through it, blocked ones answered 0.0.0.0, a domain added with deny was blocked and with allow answered again; 1,020,917 queries in 60 s from 10 threads with 40 failures (rate limit switched off first). The flood then filled Docker's default 64 MB /dev/shm and FTL exited (its own log: No space left on device); it started again. Plain UDP queries come back truncated on this line, the Mac's own too, so clients retry over TCP. Published on 127.0.0.2, so no other device used it |
+| **Jellyfin** 12.4.0 (server, web, ffmpeg7) | 1.1 test build | off | started only | Server started and served its setup wizard to Firefox ESR in the guest; its ffmpeg turned a 60 s 1080p film into 720p HLS in 5 s and the result decoded. Library and playback not tried: its setup needs a user account made |
+
+#### Games and emulators
+
+| Program | notvm | 3D | Result | What was done, and what to know |
+| --- | --- | --- | --- | --- |
+| **SuperTuxKart** 1.4 | 1.0.0 | opengl | **works** | Raced on lighthouse 1920x1200 fullscreen for about 2 minutes with arrow keys, picture right; 30 s AI profile run at 68 FPS |
+| **0 A.D.** 0.27.0 | 1.0.0 | opengl | **works** | Skirmish vs Petra AI (random mainland) 1920x1200 for about 3 minutes: box-selected women, sent them to gather (food 300 to 430), trained a Celtic woman (population 9 to 10), scrolled the map; picture right. Started with -autostart and -nosound |
+| **DOSBox** 0.74-3 | 1.0.0 | opengl | **works** | Fullscreen: mounted a folder, dir, wrote and typed back a file, ran a hand-made 53-byte mode 13h animation, left it with a key and exit; pictures right. Sound not tested (SDL dummy audio). No third-party DOS game was downloaded |
+| **OpenTTD** 14.1 (OpenGFX) | 1.0.0 | opengl | **works** | New random map, window at 1920x1170, road tool built road (money fell from 100,000 to 98,189), fast forward through 10 game months, saved the game (file checked); picture right. Run with -v sdl-opengl, sound and music off |
+| **Luanti** 5.10.0 | 1.0.0 | opengl | **works** | Walked, flew up/looked with the mouse, placed 3 blocks (stack 999 to 996) on generated terrain, fullscreen 1920x1200 for about 3 minutes; FPS 18-26 on screen. Used a tiny game written for the test (Debian ships none; no ContentDB download). Relative mouse look worked |
+| **Doom (Chocolate Doom + Freedoom)** 3.1.0 / freedoom 0.13.0 | 1.0.0 | opengl | **works** | Fullscreen, map 1 of Freedoom 2: walked, turned, fired (ammo 50 down to 26), was hit by monsters (health 20%); picture right |
+| **SuperTux** 0.6.3 | 1.1 test build | opengl | **works** | Fullscreen 1920x1200 for about 3 minutes in the level Welcome to Antarctica: ran, jumped, died and respawned at the start; picture right, on-screen counter 67 FPS average (min 42) |
+| **ScummVM** 2.9.0 with Beneath a Steel Sky 0.0372 | 1.1 test build | opengl | **works** | Fullscreen 1920x1200, OpenGL output: skipped the intro, walked the character to the door by mouse, saved to slot 1 through the ScummVM menu (save file checked); picture right |
+| **Battle for Wesnoth** 1.18.5 | 1.1 test build | opengl | **works** | Fullscreen 1920x1200, skirmish on The Freelands against the computer: recruited units, ended turns, reached turn 3 (the AI played in between); picture right. Run with --nosound |
+| **GZDoom** 4.14.2 with Freedoom 0.13.0 | 1.0.0, 1.1 test build, 1.1.0 | opengl and vulkan | **works, with issues** | With Vulkan: walked, turned, fired, took damage, over 100 FPS, picture right. With OpenGL, its default: black. Started from its menu on 1.1.0 it was black in 3 of 3 runs, and right in 3 of 3 with the guest's software drawing (see above) |
+| **Godot editor** 4.8 with the Dodge the Creeps demo | 1.1 test build, 1.1.0 | opengl (virgl) | **works, with issues** | The editor opened the demo. Started, the game froze at "Get Ready" every time; with the guest's software drawing it could be played to the end (see above) |
+| **RetroArch** 1.20.0+dfsg-2+b1 with Nestopia core; homebrew Thwaite 0.04 | 1.1 test build | opengl | **works** | Fullscreen 1920x1200 on virgl: started Thwaite, played a level by keyboard (score 4900, ruined town, pause), saved a state with F2 and loaded it with F4; picture right |
+| **Dolphin emulator** 2503 (Debian) with homebrew Swiss r2191 and FCEUltra GX 4.1.0 | 1.1 test build | opengl | **does not work** | Two homebrew programs start, but the window stayed black for 40 to 60 s (see above) |
+| **Prism Launcher** 12.0.0 | 1.1 test build | opengl | started only | Set-up wizard, main window and the Add Instance dialog, which downloaded and listed the Minecraft versions; picture right. Not taken further: launching needs a Microsoft account. Works only as far as it goes without an account; no instance was made or started. An 'error running the update check' box appeared at first start (cause not looked for) |
+| **Steam (through box64)** steam launcher 1.0.0.87, bootstrap 32-bit binary; box64 0.3.4 | 1.1 test build | off | started only | Start only: its 32-bit starter program runs under box64, then stops with "Steam data link does not exist". No window was seen. It was run without its launcher script, which makes that link. Its agreement needs a person |
+| **PPSSPP** 2.0.2 with homebrew CM File Manager 4.12 | 1.1 test build | opengl | **works, with issues** | Started a homebrew file manager, moved in its list and opened a folder; icons and layout right (see above) |
+
+#### Not tried
+
+| Program | Why |
+| --- | --- |
+| **Joplin** | The project has no arm64 build of its own; Flathub has one. 645 MB, too large for the test's slow line |
+| **Signal** | Its own package archive has no arm64 build; Flathub has one. Too slow to download on the test's line, and it needs a phone account |
+| **Zoom** | The download page offers only an Intel build for Linux. The web version was not tried |
+| **IntelliJ IDEA Community** | 1.5 GB, over the test's limit. An arm64 build exists |
+| **Ollama with the smallest model** | 1.8 GB, over the test's limit. An arm64 build exists |
+| **Home Assistant** | 677 MB, about 3 hours on the test's line. An arm64 image exists |
+| **Xonotic** | Not in Debian 13; 1.2 GB from Flathub, over the test's limit. An arm64 build exists |
+| **OpenRCT2** | Not in Debian 13; the Flathub build was too slow to download, and it needs the files of a paid game. An arm64 build exists |
+| **Minecraft server** | It runs only after a person accepts its licence |
+<!-- /compat:apps -->
+
+## Earlier runs, 18 to 20 December
+
 **Versions.** The first apps (18 December 2026) were run with notvm 0.8.0 and with the 0.9.0 checkout, before the release.
 The games, Godot, Wine and Blender (19 December) and the Zink runs (20 December) were run with builds of the checkout
 after 0.9.0 was released; it still reported 0.9.0, as the version number had not been changed, so those are the code
-that became 1.0.0, not 0.9.0 as released. Nothing here has been rerun on a 1.0.0 build, and the tables below keep the
-results as they were found.
+that became 1.0.0, not 0.9.0 as released. The tables below keep the results as they were found;
+what was tried again later is in the tables above.
 
 The Mac's side was virglrenderer 1.3.0 built by `scripts/build-virgl.sh` with the patches in `patches/virglrenderer`.
 Guest: the Debian 13 lab machine ([lab-vm.md](lab-vm.md)), arm64, kernel 6.12.121, Mesa 25.0.7 for OpenGL and
@@ -75,7 +258,6 @@ Vulkan). **Works**: did what was asked. **Issue**: worked, with the problem desc
 | Hedgewars | 1.0.2 | `--vulkan` | works (started only) | its menu (Qt) |
 | OpenTTD | 14.1 | `--vulkan` | works (started only) | starts and offers to download its free graphics set (not installed with `--no-install-recommends`) |
 | Windows programs (Wine) | 10.0 | `--vulkan` | issue | see "Windows programs and DirectX" below |
-| Sound | | | not tried | the lab machine runs with `--no-audio`; a run with the sound card would play through the Mac's speakers |
 
 ### Games on Zink instead of virgl (opt-in, 20 December 2026)
 
@@ -169,9 +351,8 @@ there are geometry shaders on Metal or an OpenGL past 4.1.
 
 ### Not tried
 
-Blender Cycles, long game runs and repeated benchmarks (kept out to keep the Mac cool and quiet),
-Xonotic (not in Debian 13), playing the games past their menus, x86 Windows programs (FEX or box64 with Wine), sound (`aplay`, `pw-play`), Docker itself (Podman was used), and Firefox or
-Chromium with a full desktop session.
+Blender Cycles on the GPU, long game runs and repeated benchmarks (kept out to keep the Mac cool and quiet), Xonotic, and
+x86 Windows programs (FEX or box64 with Wine).
 
 ## How to reproduce
 

@@ -14,7 +14,7 @@ final class TransferWindow {
 
     var side = Side.send
     /// The Macs found, by the names they give.
-    private(set) var found: [NWBrowser.Result] = []
+    private(set) var found: [NWEndpoint] = []
     private(set) var code = TransferPairing.newCode()
     private(set) var status = ""
     private(set) var progress: Double?
@@ -38,8 +38,20 @@ final class TransferWindow {
     /// Codes that this Mac has begun to prove, which are not to be typed again. Kept for as long as the app runs.
     private static var burnt: Set<String> = []
 
-    nonisolated static func name(of result: NWBrowser.Result) -> String {
-        if case .service(let name, _, _, _) = result.endpoint { return name }
+    /// Set for pictures of the app, which look for no Mac and are found by none: what is chosen and typed.
+    @ObservationIgnored private(set) var posed: (machine: UUID?, mac: NWEndpoint?, typed: String)?
+
+    func pose(_ side: Side, macs: [String] = [], machine: UUID? = nil, typed: String = "", code: String = "",
+              status: String = "", progress: Double? = nil, arrived: UUID? = nil, asking: Question? = nil) {
+        found = macs.map { .service(name: $0, type: Self.service, domain: "local.", interface: nil) }
+        posed = (machine, found.first, typed)
+        (self.side, self.code, self.status) = (side, code, status)
+        (self.progress, self.arrived, self.asking) = (progress, arrived, asking)
+        busy = progress != nil || asking != nil
+    }
+
+    nonisolated static func name(of mac: NWEndpoint) -> String {
+        if case .service(let name, _, _, _) = mac { return name }
         return "Mac"
     }
 
@@ -59,6 +71,7 @@ final class TransferWindow {
     }
 
     func open(_ side: Side, library: Library) {
+        guard posed == nil else { return }
         close()
         self.side = side
         switch side {
@@ -71,7 +84,7 @@ final class TransferWindow {
         let browser = NWBrowser(for: .bonjour(type: Self.service, domain: nil), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             Task { @MainActor in
-                self?.found = results.sorted { Self.name(of: $0) < Self.name(of: $1) }
+                self?.found = results.map(\.endpoint).sorted { Self.name(of: $0) < Self.name(of: $1) }
             }
         }
         browser.start(queue: .main)
@@ -142,7 +155,7 @@ final class TransferWindow {
     }
 
     /// Send `machine` to the Mac found, with the code that it shows.
-    func send(_ machine: UUID, to result: NWBrowser.Result, typed: String, library: Library) {
+    func send(_ machine: UUID, to mac: NWEndpoint, typed: String, library: Library) {
         guard !busy, let code = TransferPairing.code(from: typed) else { return }
         guard !Self.burnt.contains(code) else {
             status = Self.usedCode
@@ -150,7 +163,7 @@ final class TransferWindow {
         }
         busy = true
         status = String(localized: "Connecting…")
-        let link = TransferLink(NWConnection(to: result.endpoint, using: .tcp))
+        let link = TransferLink(NWConnection(to: mac, using: .tcp))
         self.link = link
         work = Task {
             var used = false
@@ -160,7 +173,7 @@ final class TransferWindow {
                     connect: { try await link.start() },
                     leaveBehind: { [weak self] why in
                         guard let self else { return false }
-                        return await ask(Question(title: "Send it without all of it?", yes: "Send It", why: why))
+                        return await ask(Question(title: "Some things stay behind. Send it anyway?", yes: "Send It", why: why))
                     },
                     shutDown: { [weak self] why in
                         guard let self else { return false }
@@ -171,8 +184,8 @@ final class TransferWindow {
                     sent: { [weak self] name in
                         self?.progress = nil
                         self?.status = String(localized: """
-                            “\(name)” has it. The one here stays until it has been started there; this window hears of it \
-                            while both stay open.
+                            “\(name)” has it. Keep the one here until it has been started there. This window says when, \
+                            while it stays open on both Macs.
                             """)
                     },
                     used: {
@@ -226,11 +239,17 @@ struct TransferView: View {
     static let window = "transfer"
 
     @Environment(Library.self) private var library
-    @State private var transfer = TransferWindow()
-    @State private var side = TransferWindow.Side.send
+    @State private var transfer: TransferWindow
+    @State private var side: TransferWindow.Side
     @State private var machine: UUID?
-    @State private var mac: NWBrowser.Result?
+    @State private var mac: NWEndpoint?
     @State private var typed = ""
+
+    @MainActor init(_ transfer: TransferWindow? = nil) {
+        let transfer = transfer ?? TransferWindow()
+        _transfer = State(initialValue: transfer)
+        _side = State(initialValue: transfer.side)
+    }
 
     var body: some View {
         Form {
@@ -247,11 +266,16 @@ struct TransferView: View {
             if !transfer.status.isEmpty {
                 Text(transfer.status).foregroundStyle(.secondary).textSelection(.enabled)
             }
+            // Under the words that say to start it, and apart from what is left of another.
+            if side == .receive { arrivals }
         }
         .formStyle(.grouped)
         .frame(width: 480, height: 420)
         .roundControls()
-        .onAppear { transfer.open(side, library: library) }
+        .onAppear {
+            transfer.open(side, library: library)
+            if let posed = transfer.posed { (machine, mac, typed) = posed }
+        }
         .onDisappear { transfer.close() }
         // A window that is closed may be kept, so its closing is listened for as well.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
@@ -276,10 +300,10 @@ struct TransferView: View {
                 ForEach(library.machines) { Text($0.name).tag(UUID?.some($0.id)) }
             }
             Picker("To", selection: $mac) {
-                Text(transfer.found.isEmpty ? "Looking for Macs…" : "Choose a Mac").tag(NWBrowser.Result?.none)
-                ForEach(transfer.found, id: \.self) { Text(TransferWindow.name(of: $0)).tag(NWBrowser.Result?.some($0)) }
+                Text(transfer.found.isEmpty ? "Looking for Macs…" : "Choose a Mac").tag(NWEndpoint?.none)
+                ForEach(transfer.found, id: \.self) { Text(TransferWindow.name(of: $0)).tag(NWEndpoint?.some($0)) }
             }
-            TextField("Code shown there", text: $typed)
+            TextField("Code shown there", text: $typed, prompt: Text("6 digits"))
                 .monospacedDigit()
         } footer: {
             Text("On the other Mac, open this window in notvm and choose Receives One.")
@@ -288,29 +312,42 @@ struct TransferView: View {
             if let machine, let mac { transfer.send(machine, to: mac, typed: typed, library: library) }
             typed = ""
         }
+        .buttonStyle(.borderedProminent)
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .disabled(transfer.busy || machine == nil || mac == nil || TransferPairing.code(from: typed) == nil)
     }
 
     @ViewBuilder private var receiving: some View {
         Section {
             LabeledContent("Code") {
-                Text(verbatim: "\(transfer.code.prefix(3)) \(transfer.code.suffix(3))")
-                    .font(.largeTitle.monospacedDigit())
-                    .accessibilityLabel(transfer.code.map(String.init).joined(separator: " "))
-                    .textSelection(.enabled)
-                Button("New Code") { transfer.newCode() }
-                    .disabled(transfer.busy)
+                // In one row, centred: bare, the button is set at the top of the large digits.
+                HStack(spacing: Space.medium) {
+                    Text(verbatim: "\(transfer.code.prefix(3)) \(transfer.code.suffix(3))")
+                        .font(.largeTitle.monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel(transfer.code.map(String.init).joined(separator: " "))
+                        .textSelection(.enabled)
+                    Button("New Code") { transfer.newCode() }
+                        .disabled(transfer.busy)
+                }
             }
         } footer: {
             Text("Type this on the Mac that sends. Whoever types it can send a machine to this Mac.")
         }
+    }
+
+    @ViewBuilder private var arrivals: some View {
         if let id = transfer.arrived, let machine = library.machines.first(where: { $0.id == id }) {
             Button("Start “\(machine.name)”") { library.start(machine) }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .disabled(library.running.contains(id))
         }
         if !transfer.busy && !library.unfinishedTransfers.isEmpty {
-            LabeledContent("A machine arrived only in part.") {
-                Button("Discard It") { library.discardUnfinishedTransfers() }
+            Section {
+                LabeledContent("A machine arrived only in part.") {
+                    Button("Discard It") { library.discardUnfinishedTransfers() }
+                }
             }
         }
     }
@@ -323,17 +360,15 @@ struct SentNote: View {
 
     var body: some View {
         if let sent = library.sentMark(of: machine.id) {
-            HStack {
-                Label(sent.started
-                      ? "Sent to “\(sent.to)”, where it has been started. This one is still here."
-                      : "Sent to “\(sent.to)”. Keep this one until it has been started there.",
-                      systemImage: "paperplane")
-                Spacer()
-                Button("Dismiss") { library.forgetSentMark(of: machine.id) }
-            }
-            .font(.callout)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
+            PageBanner(symbol: "paperplane", color: .secondary,
+                       dismiss: { library.forgetSentMark(of: machine.id) }) {
+                Text(sent.started
+                     ? "Sent to “\(sent.to)”, where it has been started. This one is still here."
+                     : "Sent to “\(sent.to)”. Keep this one until it has been started there.")
+                    .font(.callout)
+            } actions: {}
+            .padding(.horizontal, Space.page)
+            .padding(.bottom, Space.small)
         }
     }
 }
