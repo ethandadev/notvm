@@ -14,6 +14,8 @@ enum Signatures {
         case detached(suffix: String, key: Key)
         /// Around the list, in the same file.
         case clearsigned(Key)
+        /// Around a list that is published at another address than the folder's own.
+        case clearsignedAt(URL, key: Key)
         /// Over the image itself, in a file named as the image with this put after it. The image is held to its list
         /// of checksums as well.
         case image(suffix: String, key: Key)
@@ -53,6 +55,9 @@ enum Signatures {
         case "dl.fedoraproject.org" where path.contains("/releases/45/"): return .clearsigned(fedora45)
         case "release.archboot.com": return .detached(suffix: ".sig", key: archboot)
         case "dl-cdn.alpinelinux.org": return .image(suffix: ".asc", key: alpine)
+        case "download.freebsd.org" where path.contains("/15.2/"):
+            return .clearsignedAt(URL(string: "https://www.freebsd.org/releases/15.2R/checksums/"
+                + "CHECKSUM.SHA256-FreeBSD-15.2-RELEASE-arm64-aarch64.asc")!, key: freebsd152)
         case "cdn.openbsd.org" where path.contains("/8.0/"): return .signify(file: "SHA256.sig", key: openbsd80, holding: "INSTALL.arm64")
         default: return nil
         }
@@ -113,6 +118,19 @@ enum Signatures {
         pdXSvmsysTStgIc4ffcaYugfAIEn7ZdgcYmTlbIphHmOmOgt89J+6Kf9X6mVRmumI3cZWetf2FEVfS9v24C2c8NRw3LESoDT0iiWsCHcsixC
         YqqvjzJBJ0TSEIVCZepOOBp8lfMl4YEZBVMzOx558LzbF2eR/XEsr3AX7Ga1jDu2N5WzIOa0YvJl1xcQxc0RZumaMlZ81dV/uu8G2+HTrJMZ
         K933ov3pbxaZ38/CbCA90SBk5xqVqtTNAHpIkdGj90v2lwARAQAB
+        """)
+
+    /// 8256 3B84 D062 0EDC 0DFB 8641 3897 F2E2 2E65 AD3F, Colin Percival, FreeBSD's release engineer, who signed
+    /// 15.2's checksums. Key and fingerprint from https://docs.freebsd.org/en/articles/pgpkeys/. A new release may
+    /// have a new signer.
+    static let freebsd152 = Key(packet: """
+        BGWMSrYBEACdWRqDn3B3SKO7IG0/fGHYtfs26f3Q5QeAcasy1fQLniwGQWn5rlILhbCDK/jdNoDm5Zxq20eqyffoDNObCjnHgg4tGANdi+Rm
+        Dy+7CDpE789H8dss9y7Pt5DlGGAXQQnthxush3EYS/Ctprd9UUL/lzOOLOU1aNtzB84tNrJBtcJmL7OYHfyTSNFxvedqJrrasejIQOLIt/DQ
+        89BPzz+vsKHz7FJPXh3fsVkzLA00DJYcfkgxyABfJNA7U6yMwd4DVSdx/SsvfIDMVXnuUXCXswo106WPZbYGlZPpq0wW6iibtTerJix+8Aeu
+        wXvl9O1p8yESK4ErkIxCnmghTSz+pdzjz/6xBRkdDM9VdZ0r+CzsaNXMpDOzFuKyjaiYBdgCLljbDnXIHFcqXenrZ7Xwkm09g/M4uVShpIUG
+        2RYa6tsHSQoGCp3f2RZv1znfViKQFbbL83QjtPA20AhseZSYbHp1FPhXyy9J0wkGL16Le99g6gdGeIRE82BZjBjKGDkoyDPq+oDRSFl8Ntzm
+        IKy+cfz00nViqcTF4bREXEawFGhlpO0XO9q8mijI9iFB6zaPBiSdJGBL5ML5qLTNCl8Zlf4m1TBvmRTqF/lzMHVXHidDoUhpSh/y3AFZ1KrY
+        c27ztJQywDJPJPWPbtY8YhFLFs377gfP8WldsZjzp8nvoQARAQAB
         """)
 
     /// OpenBSD 8.0's base key. From openbsd/src on GitHub, etc/signify/openbsd-80-base.pub, so not from the mirror
