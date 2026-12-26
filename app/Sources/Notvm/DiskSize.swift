@@ -80,6 +80,8 @@ struct DiskVolume: Equatable, Sendable {
     /// Whether a file takes room only as it is written to. APFS does that; HFS+ and ExFAT set all of it aside.
     var sparse: Bool
     var free: Int64?
+    /// The longest a file may be there: 4 GB less a byte on FAT32.
+    var largest: Int64?
 
     /// The volume `folder` is on, or will be on once it is made. What cannot be told reads as the startup disk would.
     static func holding(_ folder: URL) -> DiskVolume {
@@ -89,14 +91,15 @@ struct DiskVolume: Equatable, Sendable {
         }
         let values = try? there.resourceValues(forKeys: [
             .volumeSupportsSparseFilesKey, .volumeLocalizedNameKey, .volumeLocalizedFormatDescriptionKey,
-            .volumeAvailableCapacityKey,
+            .volumeAvailableCapacityKey, .volumeMaximumFileSizeKey,
         ])
         // `macFree` counts what the Mac could free up itself, and is 0 for any volume but the startup one.
         let free = [Health.macFree(at: there.path), values?.volumeAvailableCapacity.map(Int64.init)]
             .compactMap { $0 }.max()
         return DiskVolume(
             name: values?.volumeLocalizedName ?? "", format: values?.volumeLocalizedFormatDescription ?? "",
-            sparse: values?.volumeSupportsSparseFiles ?? true, free: free)
+            sparse: values?.volumeSupportsSparseFiles ?? true, free: free,
+            largest: values?.volumeMaximumFileSize.map(Int64.init))
     }
 
     /// Make the file at `url` `bytes` long. Without sparse files that takes time by the gigabyte, on HFS+ at once and on
@@ -125,6 +128,13 @@ struct DiskVolume: Equatable, Sendable {
 
     /// Why `bytes` more cannot be set aside here for a disk of `gigabytes`, or nil when they can.
     func refusal(_ gigabytes: Int, needing bytes: Int64? = nil) -> String? {
+        if let largest, Int64(clamping: gigabytes) << 30 > largest {
+            let most = (largest + 1) >> 30
+            return String(localized: """
+                A \(gigabytes) GB disk cannot be made on “\(name)”. This kind of drive (\(format)) holds no file larger \
+                than \(most) GB.
+                """)
+        }
         guard !sparse, let free, bytes ?? Int64(clamping: gigabytes) << 30 > free else { return nil }
         let has = max(0, free >> 30)
         return String(localized: """

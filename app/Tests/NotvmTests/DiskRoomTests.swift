@@ -219,3 +219,14 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     keep.library.problem = nil
     #expect(await keep.library.importMachine(from: file) != nil)
 }
+
+@MainActor @Test func aDriveThatHoldsNoFileThatLargeIsSaidSo() throws {
+    let keep = try Keep("room-fat")
+    let volume = DiskVolume(
+        name: "Stick", format: "MS-DOS (FAT32)", sparse: false, free: 200 << 30, largest: 4_294_967_295)
+    keep.library.volumeHolding = { _ in volume }
+    #expect(keep.library.create(name: "m", system: .linux, gigabytes: 16, installer: nil, model: nil) == nil)
+    let said = try #require(keep.library.problem)
+    for part in ["16 GB", "Stick", "FAT32", "4 GB"] { #expect(said.contains(part), "\(said)") }
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+}
