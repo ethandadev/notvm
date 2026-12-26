@@ -1,6 +1,7 @@
 //! Twelve small compute shaders of our own, translated, compiled and run: the numbers must be
 //! right. Each `.spv` in `tests/shaders` is `glslang -V` of the `.comp` beside it, but for
-//! `copies.spv`, which its comment says how to make. A thirteenth looks at such copies.
+//! `copies.spv`, which its comment says how to make. Another looks at such copies,
+//! and the rest at what was once wrong.
 
 mod common;
 
@@ -507,4 +508,16 @@ fn whole_structures_between_blocks_of_two_layouts() {
         &Run { data: vec![storage(0, vec![0; 128]), uniform(1, input)], ..Run::default() },
     );
     assert_eq!(as_floats(&out[0]), as_floats(&expected));
+}
+
+#[test]
+fn precise_operations_stay_apart() {
+    let Some(device) = common::device() else { return };
+    let a = 1.0001f32;
+    let out = run(
+        &device,
+        include_bytes!("shaders/precise.spv"),
+        &Run { data: vec![storage(0, vec![0; 4]), storage(1, floats(&[a, a * a]))], ..Run::default() },
+    );
+    assert_eq!(as_floats(&out[0]), [0.0]);
 }
