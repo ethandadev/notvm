@@ -316,12 +316,16 @@ struct TransferView: View {
     @ViewBuilder private var receiving: some View {
         Section {
             LabeledContent("Code") {
-                Text(verbatim: "\(transfer.code.prefix(3)) \(transfer.code.suffix(3))")
-                    .font(.largeTitle.monospacedDigit())
-                    .accessibilityLabel(transfer.code.map(String.init).joined(separator: " "))
-                    .textSelection(.enabled)
-                Button("New Code") { transfer.newCode() }
-                    .disabled(transfer.busy)
+                // In one row, centred: bare, the button is set at the top of the large digits.
+                HStack(spacing: Space.medium) {
+                    Text(verbatim: "\(transfer.code.prefix(3)) \(transfer.code.suffix(3))")
+                        .font(.largeTitle.monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel(transfer.code.map(String.init).joined(separator: " "))
+                        .textSelection(.enabled)
+                    Button("New Code") { transfer.newCode() }
+                        .disabled(transfer.busy)
+                }
             }
         } footer: {
             Text("Type this on the Mac that sends. Whoever types it can send a machine to this Mac.")
