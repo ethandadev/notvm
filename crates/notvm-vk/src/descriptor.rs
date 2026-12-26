@@ -167,6 +167,11 @@ fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Ve
         return Err(Error::Invalid("descriptor write of nothing"));
     }
     let mut element = write.element;
+    // The descriptors, and the dynamic ones, before the binding at `at`. Counted along, as a set
+    // may have very many bindings.
+    let mut before: u32 = bindings[..at].iter().map(|binding| binding.count).sum();
+    let dynamic_before = bindings[..at].iter().filter(|binding| binding.kind.is_dynamic());
+    let mut dynamic_before: u32 = dynamic_before.map(|binding| binding.count).sum();
     for value in write.values {
         let binding = loop {
             let binding = bindings.get(at).ok_or(Error::Invalid("descriptor write past the last binding"))?;
@@ -174,6 +179,10 @@ fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Ve
                 break binding;
             }
             element -= binding.count;
+            before += binding.count;
+            if binding.kind.is_dynamic() {
+                dynamic_before += binding.count;
+            }
             at += 1;
         };
         if binding.kind != kind {
@@ -193,9 +202,9 @@ fn check<'a, G: Gpu>(objects: &'a Objects<G>, write: &Write<'_, G>, out: &mut Ve
         let mut bytes = [0; DESCRIPTOR_SIZE as usize];
         bytes[..8].copy_from_slice(&address.to_le_bytes());
         bytes[8..].copy_from_slice(&size.to_le_bytes());
-        let place = set.layout.offset(binding.number, element).ok_or(Error::Invalid("descriptor"))?;
+        let place = (before + element) * DESCRIPTOR_SIZE;
         let slack = buffer.size - range.offset - size;
-        let dynamic = set.layout.dynamic_index(binding.number, element).map(|index| (index, slack));
+        let dynamic = binding.kind.is_dynamic().then_some((dynamic_before + element, slack));
         out.push(Checked { set, at: place, bytes, dynamic });
         element += 1;
     }
