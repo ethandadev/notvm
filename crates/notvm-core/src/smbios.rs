@@ -232,6 +232,8 @@ impl HardwareProfile {
                 _ => return Err(format!("line {}: unknown key {k:?}", n + 1)),
             }
         }
+        // The app names a machine's drive for its size in a line of its own, whatever the laptop.
+        self.use_oem_drive();
         Ok(())
     }
 }

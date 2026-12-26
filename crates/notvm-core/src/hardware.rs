@@ -13,7 +13,10 @@ pub const V1_0: u32 = 2;
 /// The NVMe drive offers Write Zeroes, and says that what is deallocated reads as zeros. A machine with an identity of
 /// its own also has the battery's `_BIX` (cycle count, wear) and the processors' `_CPC`.
 pub const V1_1: u32 = 3;
+/// A machine of an Arm laptop profile has that laptop's maker's drive, no Intel PCI ID and its network on USB. No other
+/// machine is shown anything new.
+pub const V1_2: u32 = 4;
 /// The newest revision this version knows.
-pub const CURRENT: u32 = V1_1;
+pub const CURRENT: u32 = V1_2;
 
-const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && CURRENT == V1_1);
+const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && CURRENT == V1_2);
