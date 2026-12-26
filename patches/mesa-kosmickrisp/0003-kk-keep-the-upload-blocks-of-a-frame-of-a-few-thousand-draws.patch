@@ -1,0 +1,21 @@
+kk: keep the upload blocks of a frame of a few thousand draws
+
+A pool kept 32 upload blocks of 128 KiB.  A frame of 2,000 draws with state
+changed at each fills more than that, so Metal heaps were made and destroyed
+every frame.  Keep 256, at most 32 MiB a pool.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.h b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+index 479e70e..efe486e 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_pool.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_pool.h
+@@ -15,7 +15,9 @@
+ #include "util/u_dynarray.h"
+ 
+ #define KK_CMD_BO_SIZE     (1024 * 128)
+-#define KK_CMD_POOL_BO_MAX 32
++/* Upload blocks a pool keeps for the next recording: 32 MiB. With 32 (4 MiB) a
++ * frame of a few thousand draws made and destroyed Metal heaps every time. */
++#define KK_CMD_POOL_BO_MAX 256
+ 
+ /* Recyclable command buffer BO, used for both push buffers and upload */
+ struct kk_cmd_bo {
