@@ -508,4 +508,70 @@ mod tests {
         }
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn every_hardware_with_every_number_of_monitors_is_told_apart_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("notvm-suspend-kinds-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let disk = dir.join("disk.img");
+        fs::write(&disk, "a disk").unwrap();
+        let one = Shape {
+            cpus: 1,
+            memory_mb: 1,
+            screen: (640, 480),
+            monitors: 1,
+            firmware: true,
+            tpm: false,
+            accelerated: false,
+            vulkan: true,
+            low_mb: 256,
+            second: None,
+        };
+        let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
+        // The header as 1.0.0 and 1.1.0 write it, field by field.
+        let mut header = Vec::new();
+        header.extend(1u32.to_le_bytes());
+        header.extend(1u64.to_le_bytes());
+        header.extend([640u32, 480].iter().flat_map(|v| v.to_le_bytes()));
+        header.extend([1, 0, 0, 1]);
+        header.extend(stamp(&disk).unwrap().iter().flat_map(|v| v.to_le_bytes()));
+        header.extend([0; 17]);
+        let low = 256u64.to_le_bytes();
+        let refused = |shape: &Shape| open(&disk, shape).err().expect("refused");
+        for (hardware, of_one) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6)] {
+            for monitors in 1..=4 {
+                let shape = Shape { monitors, ..one.clone() };
+                write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+                let bytes = fs::read(file_of(&disk)).unwrap();
+                // Several monitors are 7 whatever the hardware; 1.1.0 reads nothing above 5.
+                let version = if monitors > 1 { 7 } else { of_one };
+                let count = if monitors > 1 { monitors.to_le_bytes().to_vec() } else { Vec::new() };
+                let told = [&header[..], &count, &low].concat();
+                let start = [&MAGIC[..], &version.to_le_bytes(), &(told.len() as u64).to_le_bytes(), &told].concat();
+                assert_eq!(bytes[..start.len()], start, "hardware {hardware}, {monitors} monitors");
+                assert_eq!(low_memory(&disk), Some(256));
+                let mut back = vec![0; 1 << 20];
+                let saved = open(&disk, &shape).unwrap().unwrap();
+                assert_eq!(saved.restore(&Bus::default(), &mut [&mut back]).unwrap(), processors);
+                assert!(back.iter().all(|&b| b == 7));
+                for other in (1..=4).filter(|&m| m != monitors) {
+                    let why = refused(&Shape { monitors: other, ..one.clone() });
+                    assert!(why.contains(&format!("--monitors {monitors}")), "{why}");
+                }
+            }
+        }
+        // One layout under the other's number is not taken for it.
+        for (monitors, number) in [(1, 7u32), (2, 6)] {
+            let shape = Shape { monitors, ..one.clone() };
+            write(&disk, &shape, V1_2, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+            let mut bytes = fs::read(file_of(&disk)).unwrap();
+            bytes[8..12].copy_from_slice(&number.to_le_bytes());
+            fs::write(file_of(&disk), &bytes).unwrap();
+            refused(&shape);
+            bytes[8..12].copy_from_slice(&8u32.to_le_bytes());
+            fs::write(file_of(&disk), &bytes).unwrap();
+            assert!(refused(&shape).contains("another version"));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
