@@ -1397,8 +1397,12 @@ final class Library {
     /// Press the power button: the system in the machine shuts itself down. Asked for by the person, so it stays off.
     func shutDown(_ id: UUID) {
         restarts[id] = nil
+        noteShutDown(of: id)
         powerButton(self, id)
     }
+
+    /// What has been asked to shut down and is waited for (see `Library+ShutDown.swift`).
+    @ObservationIgnored var shutDownsAsked: [UUID: ShutDownAsked] = [:]
 
     /// What presses it; tests catch it.
     @ObservationIgnored var powerButton: @MainActor (Library, UUID) -> Void = {
@@ -1680,6 +1684,7 @@ final class Library {
         // With the schedule turned off there is nothing left to be failing.
         if !scheduledFailures.isEmpty, SnapshotSchedule.interval == .never { scheduledFailures = [:] }
         advanceRestarts()
+        advanceShutDowns()
         easeMachines()
         for id in running {
             // Only the machine's own process: the one this app started may be a supervisor around it.
