@@ -82,6 +82,15 @@ struct DebianAnswers: Equatable, Sendable {
     var keyboard: Keyboard = .us
     var timeZone = TimeZone.current.identifier
 
+    /// Time zone names a Mac may still use that Debian's `tzdata` has no more, with those they have now. The
+    /// installer sets no time zone at all for one it does not know.
+    private static let renamed = [
+        "America/Godthab": "America/Nuuk", "Antarctica/South_Pole": "Pacific/Auckland", "Asia/Calcutta": "Asia/Kolkata",
+        "Asia/Choibalsan": "Asia/Ulaanbaatar", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon",
+        "Europe/Kiev": "Europe/Kyiv", "Europe/Uzhgorod": "Europe/Kyiv", "Europe/Zaporozhye": "Europe/Kyiv",
+        "Pacific/Enderbury": "Pacific/Kanton", "Pacific/Ponape": "Pacific/Pohnpei", "Pacific/Truk": "Pacific/Chuuk",
+    ]
+
     /// The disk the machine was made with. The installer is given no other to erase.
     static let disk = "/dev/nvme0n1"
     /// The label of the drive the answers are on. Not the name alone: a stick of a person's may well carry that.
@@ -122,7 +131,7 @@ struct DebianAnswers: Equatable, Sendable {
             ("d-i", "passwd/username", "string", account.userName),
             ("d-i", "passwd/user-password-crypted", "password", account.passwordHash),
             ("d-i", "clock-setup/utc", "boolean", "true"),
-            ("d-i", "time/zone", "string", timeZone),
+            ("d-i", "time/zone", "string", Self.renamed[timeZone] ?? timeZone),
             ("d-i", "clock-setup/ntp", "boolean", "true"),
             // The new disk, whole. Nothing here says yes to taking apart what another system left, so a disk that had
             // something on it would stop at a question.

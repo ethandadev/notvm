@@ -122,6 +122,15 @@ struct UnattendedTests {
         #expect(Account.userName(from: "") == "")
     }
 
+    @Test func anOldTimeZoneNameIsSaidAsItIsNow() {
+        let account = Account(fullName: "A", userName: "a", password: "p")
+        for (mac, debian) in [("Asia/Calcutta", "Asia/Kolkata"), ("Europe/Zaporozhye", "Europe/Kyiv"),
+                              ("Europe/Berlin", "Europe/Berlin")] {
+            let answers = DebianAnswers(account: account, desktop: .xfce, timeZone: mac)
+            #expect(answers.preseed.contains("time/zone string \(debian)\n"))
+        }
+    }
+
     @Test func theKeyboardFollowsTheRegion() {
         #expect(DebianAnswers.Keyboard.of(region: "DE") == .de)
         #expect(DebianAnswers.Keyboard.of(region: "BR") == .us)
