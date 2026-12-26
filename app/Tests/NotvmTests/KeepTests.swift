@@ -202,6 +202,14 @@ final class Keep {
     #expect(!Library.saysFull(CocoaError(.fileWriteNoPermission)))
 }
 
+@MainActor @Test func aLogThatCannotBeMadeForWantOfRoomIsSaidSo() throws {
+    let keep = try Keep("nolog")
+    let id = UUID()
+    #expect(keep.library.cannotLog(id) { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        == "There is no room left for its log. Free up some space, then try again.")
+    #expect(keep.library.cannotLog(id) { _ in throw CocoaError(.fileWriteNoPermission) }.hasPrefix("Cannot write "))
+}
+
 @MainActor @Test func anExportAndImportCarryTheSecondDiskAndWhoTheMachineIs() async throws {
     let keep = try Keep("trip")
     try keep.fakeTool()

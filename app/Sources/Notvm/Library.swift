@@ -1865,6 +1865,18 @@ final class Library {
         return false
     }
 
+    /// Why the log of a machine could not be made: mostly that there is no room for it.
+    func cannotLog(_ id: UUID, writing: (URL) throws -> Void = { try Data([0]).write(to: $0) }) -> String {
+        let trial = machineLogs.appendingPathComponent(".\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: trial) }
+        do {
+            try writing(trial)
+        } catch where Self.saysFull(error) {
+            return String(localized: "There is no room left for its log. Free up some space, then try again.")
+        } catch {}
+        return String(localized: "Cannot write \(log(of: id).path).")
+    }
+
     /// Start a machine, or say why not as the problem. False if it was not started, which with no new problem is
     /// because it is started already or its disk is being worked on.
     @discardableResult
@@ -1891,7 +1903,7 @@ final class Library {
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
-            alert(cannot, String(localized: "Cannot write \(log(of: machine.id).path)."))
+            alert(cannot, cannotLog(machine.id))
             return false
         }
         let process = Process()
