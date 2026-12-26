@@ -68,6 +68,16 @@
     "%@ is not a machine exported by notvm." : {
 
     },
+    "%@ needs %lld GB on “%@”, which has %lld GB free. This kind of drive (%@) sets aside the whole disk at once. Free up room." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ needs %2$lld GB on “%3$@”, which has %4$lld GB free. This kind of drive (%5$@) sets aside the whole disk at once. Free up room."
+          }
+        }
+      }
+    },
     "%@ of %@" : {
       "localizations" : {
         "en" : {
@@ -270,6 +280,26 @@
     },
     "3D acceleration (experimental)" : {
 
+    },
+    "A %lld GB disk cannot be made on “%@”. This kind of drive (%@) holds no file larger than %lld GB." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A %1$lld GB disk cannot be made on “%2$@”. This kind of drive (%3$@) holds no file larger than %4$lld GB."
+          }
+        }
+      }
+    },
+    "A %lld GB disk does not fit on “%@”, which has %lld GB free. This kind of drive (%@) sets aside the whole disk at once. Pick a smaller size, or free up room." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "A %1$lld GB disk does not fit on “%2$@”, which has %3$lld GB free. This kind of drive (%4$@) sets aside the whole disk at once. Pick a smaller size, or free up room."
+          }
+        }
+      }
     },
     "A Dell XPS" : {
 
@@ -4094,6 +4124,9 @@
 
     },
     "“%@” did not shut down" : {
+
+    },
+    "“%@” has no room left." : {
 
     },
     "“%@” has no snapshots yet" : {
