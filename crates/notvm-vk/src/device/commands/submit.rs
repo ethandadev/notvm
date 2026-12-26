@@ -49,6 +49,10 @@ impl<G: Gpu> Device<G> {
                     buffer.state = State::Invalid;
                 }
             }
+            if !batch.waits.is_empty() {
+                // Metal lets submits overlap.
+                self.queue.order();
+            }
             let number = self.queue.submit(work)?;
             for stamp in stamps {
                 stamp.submitted(number);
@@ -67,5 +71,31 @@ impl<G: Gpu> Device<G> {
             fence.submitted(number);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use notvm_mtl::fake::{Call, Fake};
+
+    use super::*;
+
+    fn device() -> Device<Fake> {
+        Device::new(Fake::new()).unwrap()
+    }
+
+    fn submit(device: &Device<Fake>, waits: &[(&Semaphore, u64)], signals: &[(&Semaphore, u64)]) -> Result<()> {
+        device.submit(vec![Submit { waits, commands: Vec::new(), signals }], None)
+    }
+
+    #[test]
+    fn a_batch_that_waits_begins_after_all_before_it() {
+        let device = device();
+        let (binary, timeline) = (Semaphore::binary(), Semaphore::timeline(0));
+        submit(&device, &[], &[(&binary, 0), (&timeline, 1)]).unwrap();
+        assert!(!device.gpu().log().contains(&Call::Barrier));
+        submit(&device, &[(&binary, 0)], &[]).unwrap();
+        submit(&device, &[(&timeline, 1)], &[]).unwrap();
+        assert_eq!(device.gpu().log(), [Call::Barrier, Call::Barrier]);
     }
 }
