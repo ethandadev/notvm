@@ -577,6 +577,9 @@
     "Already downloading. Get an Installer shows how far it is." : {
 
     },
+    "Also fetch an x86-64 file system (about 1 GB)" : {
+
+    },
     "Also hide the serial numbers and MAC addresses notvm made up" : {
 
     },
@@ -844,6 +847,9 @@
     "Choose…" : {
 
     },
+    "Clear" : {
+
+    },
     "Clear View" : {
 
     },
@@ -857,6 +863,9 @@
 
     },
     "Closes the film" : {
+
+    },
+    "Closing this window leaves it going." : {
 
     },
     "Collect Diagnostics" : {
@@ -1206,6 +1215,9 @@
 
     },
     "Done" : {
+
+    },
+    "Done. x86-64 programs now run in this machine." : {
 
     },
     "Don’t Allow" : {
@@ -1788,6 +1800,12 @@
     "It can write to the drive “%@”. Eject that first." : {
 
     },
+    "It did not work." : {
+
+    },
+    "It did not work: %@" : {
+
+    },
     "It has a second disk, which both machines would write to. Shut it down, detach the second disk on its General tab, and start it again." : {
 
     },
@@ -1859,6 +1877,9 @@
 
     },
     "It was thrown away. The crash report says why it stopped." : {
+
+    },
+    "It works: an x86-64 program ran in this machine." : {
 
     },
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
@@ -2048,6 +2069,9 @@
 
     },
     "Looking at the files…" : {
+
+    },
+    "Looking at the machine…" : {
 
     },
     "Looking for a disk to start from…" : {
@@ -2892,7 +2916,13 @@
     "Removed “%@” from the list" : {
 
     },
+    "Removed." : {
+
+    },
     "Remove…" : {
+
+    },
+    "Removing…" : {
 
     },
     "Rename" : {
@@ -3029,6 +3059,12 @@
 
     },
     "Run at low priority (slower, keeps the Mac responsive)" : {
+
+    },
+    "Run x86-64 Linux programs in this machine" : {
+
+    },
+    "Run x86-64 Programs…" : {
 
     },
     "Running" : {
@@ -3202,13 +3238,22 @@
     "Server" : {
 
     },
+    "Set Up" : {
+
+    },
     "Set Up SSH…" : {
+
+    },
+    "Set the Linux machine up to run programs made for x86-64" : {
 
     },
     "Set up SSH" : {
 
     },
     "Set up SSH to “%@”?" : {
+
+    },
+    "Setting up. This can take a few minutes." : {
 
     },
     "Settings…" : {
@@ -3272,6 +3317,9 @@
 
     },
     "Show Me" : {
+
+    },
+    "Show What Would Be Done" : {
 
     },
     "Show What’s Underneath" : {
@@ -3525,6 +3573,9 @@
 
     },
     "Start the machine and follow its installer. This ticks once its disk holds a system." : {
+
+    },
+    "Start the machine first." : {
 
     },
     "Start the machine to have a line typed into it." : {
@@ -3921,6 +3972,9 @@
     "The machine may change the folder" : {
 
     },
+    "The machine needs an SSH server, sign-in with a key and sudo without a password. box64 is in Debian 13 and recent Ubuntu; FEX-Emu is for Ubuntu only." : {
+
+    },
     "The machine takes the device over while it runs: a security key, a serial adapter, or a Bluetooth or Wi-Fi stick plugged into the Mac. The Mac’s own Wi-Fi and Bluetooth cannot be handed over. macOS keeps some devices for itself." : {
 
     },
@@ -4075,6 +4129,9 @@
     "This is what an import that did not finish left behind. The room is free once the Trash is emptied." : {
 
     },
+    "This is what would be done. Nothing has been changed yet." : {
+
+    },
     "This is your Mac’s Wi-Fi. Running machines use the Mac’s connection and show it as wired Ethernet." : {
 
     },
@@ -4094,6 +4151,9 @@
 
     },
     "This throwaway machine, its disk and everything done in it will be deleted." : {
+
+    },
+    "This window is for a Linux machine with a network." : {
 
     },
     "Those taken before a restore, before making a disk bigger, or on a schedule. Snapshots you took yourself stay. This cannot be undone." : {
@@ -4129,6 +4189,9 @@
     "Trackpad as a touchpad" : {
 
     },
+    "Translator" : {
+
+    },
     "Trash…" : {
 
     },
@@ -4144,6 +4207,9 @@
     "Try Again for %@" : {
 
     },
+    "Try It" : {
+
+    },
     "Try It in a Throwaway Machine" : {
 
     },
@@ -4154,6 +4220,9 @@
 
     },
     "Trying %@" : {
+
+    },
+    "Trying an x86-64 program…" : {
 
     },
     "Turn on Capture network traffic first" : {
@@ -4271,6 +4340,9 @@
 
     },
     "Used by “%@”" : {
+
+    },
+    "User name in the machine" : {
 
     },
     "Uses this Mac’s connection, shown as Ethernet. Wi-Fi and Bluetooth are the Mac’s to manage." : {
@@ -4435,6 +4507,9 @@
     "Your own labels for the machine, such as work or testing. Press Return or type a comma to add one." : {
 
     },
+    "Your usual keys" : {
+
+    },
     "Zenbook" : {
 
     },
@@ -4583,10 +4658,19 @@
     "ssh command copied" : {
 
     },
+    "ssh key" : {
+
+    },
     "start the machine “%@”" : {
 
     },
     "up to %@" : {
+
+    },
+    "x86-64 Programs" : {
+
+    },
+    "x86-64 Programs: %@" : {
 
     },
     "you are." : {

@@ -44,6 +44,9 @@ struct NotvmApp: App {
 
         Window("Storage", id: "storage") { StoragePage().environment(library) }.defaultSize(width: 620, height: 640).restorationBehavior(.disabled)
 
+        WindowGroup("x86-64 Programs", id: "x86", for: UUID.self) { $id in X86SetupWindow(id: id).environment(library) }
+            .defaultSize(width: 620, height: 640).restorationBehavior(.disabled)
+
         SwiftUI.Settings { SettingsView().environment(library) }
         UpdateScene(library: library)
 
@@ -448,6 +451,9 @@ struct MachineCommands: Commands {
                 .help("Sign in to the machine over ssh, in Terminal")
                 .disabled(!running || selected?.sshCommand() == nil)
         }
+        Button("Run x86-64 Programs…") { if let selected { openWindow(id: "x86", value: selected.id) } }
+            .help("Set the Linux machine up to run programs made for x86-64")
+            .disabled(!(selected.map { X86Setup.isFor($0) } ?? false))
         ReportMachineButton(library: library, machine: selected?.id)
         Divider()
         Button("Remove…") {
