@@ -15,3 +15,4 @@ pub mod handles;
 pub mod driver;
 pub mod command;
 pub mod memory;
+pub mod ring;
