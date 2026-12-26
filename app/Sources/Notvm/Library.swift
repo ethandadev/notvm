@@ -162,6 +162,9 @@ final class Library {
     /// Views showing a picture: while there are any, pictures of the running machines are taken.
     private var watchers = 0
     private var picturing = false
+    /// Each machine's log as it was when its console was last read, and how many reads there have been, for tests.
+    @ObservationIgnored private var consoleLooks: [UUID: ConsoleLook] = [:]
+    @ObservationIgnored private(set) var consoleReads = 0
     /// The picture last read from each machine's file, and what the file held.
     @ObservationIgnored private var readPictures: [UUID: (file: Data, picture: NSImage)] = [:]
     private var ticks = 0
@@ -2348,6 +2351,13 @@ final class Library {
         readConsoles()
     }
 
+    /// Which log was read, and how far it had come.
+    struct ConsoleLook: Equatable {
+        let file: UInt64
+        let size: Int64
+        let seconds, nanoseconds: Int
+    }
+
     /// What each running machine has printed on its serial console.
     private func readConsoles() {
         for id in running { readConsole(id) }
@@ -2361,6 +2371,14 @@ final class Library {
     private func readConsole(_ id: UUID) {
         guard let file = try? FileHandle(forReadingFrom: log(of: id)) else { return }
         defer { try? file.close() }
+        // Most machines print nothing for hours, and the codes are slow to take out.
+        var now = stat()
+        guard fstat(file.fileDescriptor, &now) == 0 else { return }
+        let look = ConsoleLook(file: now.st_ino, size: now.st_size, seconds: now.st_mtimespec.tv_sec,
+                               nanoseconds: now.st_mtimespec.tv_nsec)
+        if consoles[id] != nil, consoleLooks[id] == look { return }
+        consoleLooks[id] = look
+        consoleReads += 1
         let size = (try? file.seekToEnd()) ?? 0
         try? file.seek(toOffset: size > 20_000 ? size - 20_000 : 0)
         let text = String(decoding: (try? file.readToEnd()) ?? Data(), as: UTF8.self)
