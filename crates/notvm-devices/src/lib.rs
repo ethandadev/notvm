@@ -17,6 +17,7 @@ pub mod image;
 pub mod import;
 pub mod irqline;
 pub mod libusb;
+pub mod light;
 pub mod msix;
 pub mod nvme;
 pub mod pci;
