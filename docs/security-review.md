@@ -17,9 +17,9 @@ section 1a with the commit for each. Where each stands on the main branch after 
     the fingerprint reader or Vulkan are left out, the profile still allows everything it does not deny, and the window
     path has not been run in a window.
   - 13: the share quota, on `--web-share` too, and the file and download limits are in; the app passes no quota.
-  - 16: the downloads are pinned or checked. The app checks the signature on the list of checksums of Debian, Ubuntu,
-    Fedora 45, Archboot and OpenBSD 8.0 (not in 1.0.0). For the others it is TLS plus the same server's list, with a
-    second host for FreeBSD, and Apple restore images have no checksum.
+  - 16: the downloads are pinned or checked. The app checks signatures over the lists of checksums of Debian, Ubuntu,
+    Fedora 45, Archboot, FreeBSD 15.2 and OpenBSD 8.0, and over Alpine's image (not in 1.0.0). Apple restore images
+    have no checksum or signature; expiry and revocation of keys are not looked at.
 - **Open, by design:** 2, the virgl and Venus renderer. OpenGL is parsed in the machine's own process; Vulkan runs in a
   render server of its own, in a sandbox. Isolating OpenGL as well is a design decision that has not been made.
 - **Open:** 14, the second half of 15 (the admission check), and the informational 18 to 21. Nothing in them needed a fix, or needs a design choice.
