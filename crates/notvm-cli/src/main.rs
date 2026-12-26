@@ -1103,7 +1103,8 @@ fn usage_of(command: &str) -> Option<&'static str> {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1).collect::<Vec<_>>();
     if let Some(text) = help_for(&arguments) {
-        println!("{text}");
+        // Not `println`, which panics where the reader, such as `head`, has gone.
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("{text}\n").as_bytes());
         return Ok(());
     }
     match arguments.first().map(String::as_str) {
