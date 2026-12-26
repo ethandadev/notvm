@@ -192,7 +192,7 @@ struct X86SetupPage: View {
                     ForEach(X86Setup.Engine.allCases) { Text(verbatim: $0.name).tag($0) }
                 }
                 if setup.engine == .fex {
-                    Toggle("Also fetch an x86-64 file system (about 1 GB)", isOn: $setup.rootFS)
+                    Toggle("Also fetch an x86-64 file system (a download of about 500 MB)", isOn: $setup.rootFS)
                 }
             } header: {
                 Text("Run x86-64 Linux programs in this machine")
