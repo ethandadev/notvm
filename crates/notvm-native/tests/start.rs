@@ -380,7 +380,7 @@ impl Compare<'_> {
                     _ => cpu.seg[CS].base.wrapping_add(cpu.rip + i) & u64::from(u32::MAX),
                 };
                 // Walks the tables only for the first byte and for one on a page not fetched from yet.
-                let Ok(at) = machine.memory.fetch_address(&cpu, linear) else { break };
+                let Some(at) = machine.memory.fetch_address(&cpu, linear) else { break };
                 got.push(machine.ram_mut().get(at as usize).copied().unwrap_or(0xff));
                 if let Ok(insn) = decode(&got, mode) {
                     decoded = format!("{} in {mode:?}: {insn:?}", insn.op.name());
