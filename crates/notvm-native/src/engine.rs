@@ -45,9 +45,9 @@ pub struct Counts {
 }
 
 /// How often a block start is entered before it is translated. Measured on loops of blocks of five
-/// instructions that are written again after a number of rounds, with registers only: translating one costs
-/// what translated code saves in some tens of entries, and 64 loses least whatever that number is. To be
-/// measured again when blocks lead straight to each other.
+/// instructions that are written again after a number of rounds. Where the rounds are few, translating is
+/// lost time: at 64 such code runs at no less than six tenths of the interpreter's speed, at 16 or fewer at
+/// down to four tenths. Code that stays gains many times over whatever the number is.
 const HOT: u32 = 64;
 /// The room for translated code.
 const AREA: usize = 32 << 20;
