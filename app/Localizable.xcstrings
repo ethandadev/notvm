@@ -349,6 +349,9 @@
     "A check asks GitHub for the newest release of notvm: one anonymous request, with nothing else sent. It happens by itself at most once a day, and nothing is installed without your say." : {
 
     },
+    "A code is used once: choose New Code on the other Mac and type that one." : {
+
+    },
     "A disk can only be made bigger." : {
 
     },
@@ -407,6 +410,9 @@
 
     },
     "A macOS machine needs a restore file (.ipsw). Choose one, or pick macOS under Install to download it." : {
+
+    },
+    "A machine arrived only in part." : {
 
     },
     "A machine called “%@” already exists. You can still use the name." : {
@@ -506,6 +512,9 @@
 
     },
     "A window on your Mac" : {
+
+    },
+    "A wrong code was typed. This is the new one." : {
 
     },
     "About notvm" : {
@@ -817,10 +826,16 @@
     "Choose a File…" : {
 
     },
+    "Choose a Mac" : {
+
+    },
     "Choose a disc or disk image to plug into “%@”." : {
 
     },
     "Choose a macOS restore file (.ipsw), or pick macOS under Install to download it." : {
+
+    },
+    "Choose a machine" : {
 
     },
     "Choose a restore image (.ipsw) in the next window. It needs 64 GB of disk." : {
@@ -859,6 +874,12 @@
     "Closes the film" : {
 
     },
+    "Code" : {
+
+    },
+    "Code shown there" : {
+
+    },
     "Collect Diagnostics" : {
 
     },
@@ -890,6 +911,9 @@
 
     },
     "Connected" : {
+
+    },
+    "Connecting…" : {
 
     },
     "Console" : {
@@ -1035,6 +1059,9 @@
     "Could not reach GitHub. %@ Check the internet connection, then try again." : {
 
     },
+    "Could not read or write a file: %@" : {
+
+    },
     "Could not read the list of machines at %@: %@ Changes will not be saved until notvm can read it. Check the file’s permissions, then open notvm again." : {
       "localizations" : {
         "en" : {
@@ -1142,6 +1169,9 @@
 
     },
     "Discard" : {
+
+    },
+    "Discard It" : {
 
     },
     "Discard Saved State…" : {
@@ -1791,6 +1821,12 @@
     "It has a second disk, which both machines would write to. Shut it down, detach the second disk on its General tab, and start it again." : {
 
     },
+    "It has arrived. Start it: the other Mac is told once it has run for half a minute." : {
+
+    },
+    "It has been started on the other Mac." : {
+
+    },
     "It is a template. Make a new machine from it, or turn off “Use as a template” to change it." : {
 
     },
@@ -2050,6 +2086,9 @@
     "Looking at the files…" : {
 
     },
+    "Looking for Macs…" : {
+
+    },
     "Looking for a disk to start from…" : {
 
     },
@@ -2293,6 +2332,9 @@
     "Never" : {
 
     },
+    "New Code" : {
+
+    },
     "New Machine" : {
 
     },
@@ -2453,6 +2495,9 @@
     "Nothing is taken out of the picture of the screen." : {
 
     },
+    "Nothing was sent." : {
+
+    },
     "Nothing yet" : {
 
     },
@@ -2475,6 +2520,9 @@
 
     },
     "On" : {
+
+    },
+    "On the other Mac, open this window in notvm and choose Receives One." : {
 
     },
     "Once a day at most, notvm would ask GitHub for its newest release. It is one anonymous request, and nothing else is sent. Nothing is installed without your say." : {
@@ -2835,6 +2883,15 @@
     "Ready when" : {
 
     },
+    "Receives One" : {
+
+    },
+    "Receiving a machine…" : {
+
+    },
+    "Receiving…" : {
+
+    },
     "Record the Screen of %@ with Sound…" : {
 
     },
@@ -3162,13 +3219,31 @@
     "Send Files…" : {
 
     },
+    "Send It" : {
+
+    },
+    "Send It Shut Down" : {
+
+    },
     "Send It to “%@”" : {
 
     },
     "Send files of this Mac into the machine" : {
 
     },
+    "Send it without all of it?" : {
+
+    },
+    "Send it without its saved state?" : {
+
+    },
     "Send the picture to another app or device" : {
+
+    },
+    "Send to Another Mac" : {
+
+    },
+    "Send to Another Mac…" : {
 
     },
     "Sending %lld files to Downloads" : {
@@ -3178,6 +3253,12 @@
 
     },
     "Sending “%@” to Downloads" : {
+
+    },
+    "Sending…" : {
+
+    },
+    "Sends a Machine" : {
 
     },
     "Sent Control-Alt-Delete" : {
@@ -3192,6 +3273,12 @@
           }
         }
       }
+    },
+    "Sent to “%@”, where it has been started. This one is still here." : {
+
+    },
+    "Sent to “%@”. Keep this one until it has been started there." : {
+
     },
     "Serial console (what the system inside printed)" : {
 
@@ -3404,6 +3491,9 @@
     "Shut the machine down, then start it again" : {
 
     },
+    "Shut “%@” down or suspend it first." : {
+
+    },
     "Shuts down at %@." : {
 
     },
@@ -3497,6 +3587,9 @@
     "Start %@" : {
 
     },
+    "Start Here Anyway" : {
+
+    },
     "Start Machine" : {
 
     },
@@ -3534,6 +3627,9 @@
 
     },
     "Start when notvm opens" : {
+
+    },
+    "Start “%@”" : {
 
     },
     "Start-up messages from the machine appear here; its screen is in its own window." : {
@@ -3794,6 +3890,12 @@
     "The clipboard holds too much to type." : {
 
     },
+    "The code did not match. Ask for the new code on the other Mac and type that." : {
+
+    },
+    "The connection was lost. Send again to go on from where it stopped." : {
+
+    },
     "The controller connected to this Mac works in the machine while its window is in front." : {
 
     },
@@ -3857,6 +3959,9 @@
     "The download’s signature does not hold, so it was not installed. %@" : {
 
     },
+    "The drive “%@” cannot hold a file as large as the disk." : {
+
+    },
     "The file already there was not changed." : {
 
     },
@@ -3901,6 +4006,12 @@
 
     },
     "The machine can write to it" : {
+
+    },
+    "The machine changed while it was being sent. Send it again." : {
+
+    },
+    "The machine could not be made of what arrived." : {
 
     },
     "The machine gets the character a key types on this Mac, rather than the key’s place." : {
@@ -3955,6 +4066,9 @@
     "The one the window is on" : {
 
     },
+    "The other Mac did not answer as notvm does." : {
+
+    },
     "The process that runs the machine can then open only the files the machine was given, so a machine that gets out of its virtual hardware still finds none of yours. Turn it off only for a machine that does not work with it on; dropping a file on the window needs it off." : {
 
     },
@@ -3969,6 +4083,16 @@
     },
     "The saved state is not included. The machine will start as if its power had been cut." : {
 
+    },
+    "The saved state of “%@” can only carry on on the same chip with the same notvm, and with nothing of the machine left behind, such as a shared folder or an installer. Sent to “%@”, it starts as if it had been shut down by cutting its power." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The saved state of “%1$@” can only carry on on the same chip with the same notvm, and with nothing of the machine left behind, such as a shared folder or an installer. Sent to “%2$@”, it starts as if it had been shut down by cutting its power."
+          }
+        }
+      }
     },
     "The screen as it was last seen" : {
 
@@ -4021,6 +4145,9 @@
     "There is no room left for its log. Free up some space, then try again." : {
 
     },
+    "There is not enough room for the machine." : {
+
+    },
     "There is not enough room on this Mac for this download." : {
 
     },
@@ -4034,6 +4161,9 @@
 
     },
     "ThinkPad X1 Carbon" : {
+
+    },
+    "This Mac" : {
 
     },
     "This Mac has no Wi-Fi to show." : {
@@ -4114,6 +4244,9 @@
     "Title" : {
 
     },
+    "To" : {
+
+    },
     "To start afresh, use Discard Saved State on the machine’s page" : {
 
     },
@@ -4121,6 +4254,9 @@
 
     },
     "Together they take up to %@. On this Mac’s file system a snapshot shares what the disk has not changed since, so they take less." : {
+
+    },
+    "Too many wrong codes. Close this window and open it again to go on." : {
 
     },
     "Took a snapshot of “%@”." : {
@@ -4181,6 +4317,9 @@
 
     },
     "Type the clipboard into the machine" : {
+
+    },
+    "Type this on the Mac that sends. Whoever types it can send a machine to this Mac." : {
 
     },
     "Type what this Mac’s keys show" : {
@@ -4318,6 +4457,15 @@
     "What a new machine gets. The New Machine sheet can change it for one machine, and a machine’s own page can change it later." : {
 
     },
+    "What arrived is not what was sent. Send it again; only the wrong parts go." : {
+
+    },
+    "What had arrived so far is not a folder." : {
+
+    },
+    "What had arrived so far is not a plain file." : {
+
+    },
     "What happened" : {
 
     },
@@ -4337,6 +4485,9 @@
 
     },
     "What the machine reports" : {
+
+    },
+    "What the other Mac sent" : {
 
     },
     "What you did, what you expected, and what happened instead" : {
@@ -4613,6 +4764,9 @@
     "“%@” did not shut down" : {
 
     },
+    "“%@” has it. The one here stays until it has been started there; this window hears of it while both stay open." : {
+
+    },
     "“%@” has no room left." : {
 
     },
@@ -4636,6 +4790,9 @@
 
     },
     "“%@” is attached already." : {
+
+    },
+    "“%@” is busy." : {
 
     },
     "“%@” is not responding" : {
@@ -4696,6 +4853,16 @@
     },
     "“%@” was not moved to the Trash, as it may be in use now." : {
 
+    },
+    "“%@” went to “%@”, and running both would be the same machine twice." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” went to “%2$@”, and running both would be the same machine twice."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
