@@ -95,6 +95,10 @@ struct NewMachineView: View {
                     if encrypted {
                         SecureField("Password", text: $password)
                         SecureField("Password again", text: $passwordAgain)
+                        // Here and not under the form, which is out of sight below with the disk encrypted.
+                        if let passwordRefusal {
+                            Label(passwordRefusal, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                        }
                         Toggle("Keep it in my Keychain", isOn: $remember)
                         WarningLabel(text: DiskPassword.warning).font(.caption)
                     }
@@ -138,7 +142,7 @@ struct NewMachineView: View {
                 Text("New Machine").font(.title3.bold())
             }
             if fetched == nil, existingDisk == nil { advanced }
-            if let blocker {
+            if let blocker, blocker != passwordRefusal {
                 Section {
                     Label(blocker, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
                 }
@@ -210,6 +214,10 @@ struct NewMachineView: View {
     /// Only for a disk notvm makes now: not one that is copied or downloaded for, nor a Mac's.
     private var mayEncrypt: Bool { fetched == nil && existingDisk == nil && system != .macos }
 
+    private var passwordRefusal: String? {
+        mayEncrypt && encrypted ? DiskPassword.refusal(password, again: passwordAgain) : nil
+    }
+
     /// A macOS machine of one's own image is made from a restore file, and cannot start without one.
     private var lacksRestoreImage: Bool {
         fetched == nil && system == .macos && installer?.pathExtension.lowercased() != "ipsw"
@@ -255,7 +263,7 @@ struct NewMachineView: View {
             case nil: return String(localized: "Look up the installer first.")
             }
         }
-        if mayEncrypt, encrypted, let why = DiskPassword.refusal(password, again: passwordAgain) { return why }
+        if let passwordRefusal { return passwordRefusal }
         if lacksRestoreImage {
             return String(localized: "A macOS machine needs a restore file (.ipsw). Choose one, or pick macOS under Install to download it.")
         }
