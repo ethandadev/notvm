@@ -112,6 +112,8 @@ pub(crate) struct Module<'a> {
     pub functions: HashMap<u32, Function<'a>>,
     pub glsl: HashSet<u32>,
     pub has_kill: bool,
+    /// Whether it asks about not-a-number or infinity, or names one.
+    pub special_floats: bool,
     defined: HashSet<u32>,
     bound: u32,
     specialization: HashMap<u32, u32>,
@@ -288,6 +290,9 @@ impl<'a> Module<'a> {
                 }
             }
         }
+        if matches!(self.ty(ty)?, Type::Float) {
+            self.special_floats |= value.is_some_and(|v| !f32::from_bits(v).is_finite());
+        }
         self.define(inst, id)?;
         self.constants.insert(id, Constant { ty, inst: *inst, value });
         self.constant_order.push(id);
@@ -369,6 +374,9 @@ impl<'a> Module<'a> {
             }
             let inst = Inst { op, at, args: &words[at + 1..at + count] };
             at += count;
+            // The tests for them, the comparisons that tell them apart, and GLSL.std.450's NMin to NClamp.
+            module.special_floats |= matches!(op, 156 | 157 | 180..=183 | 185 | 187 | 189 | 191)
+                || (op == 12 && inst.args.get(3).is_some_and(|n| (79..=81).contains(n)));
             match op {
                 // Debug information, and what changes nothing here.
                 0 | 2..=8 | 10 | 317 | 330 | 5632 | 5633 => {}

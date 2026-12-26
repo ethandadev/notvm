@@ -655,7 +655,10 @@ pub fn translate(words: &[u32], options: &Options<'_>) -> Result<Msl, Error> {
     }
 
     let interface = interface(&mut writer, &usage, &listed, stage, depth)?;
-    let mut source = String::from("#include <metal_stdlib>\nusing namespace metal;\n\n");
+    let mut source = String::from("#include <metal_stdlib>\n");
+    // Metal's compiler takes it that there is neither not-a-number nor infinity, unless told so.
+    let math = if module.special_floats { "safe" } else { "relaxed" };
+    let _ = write!(source, "#pragma METAL fp math_mode({math})\nusing namespace metal;\n\n");
     source.push_str(&writer.support_source());
     source.push_str(&writer.types.source);
     let _ = write!(source, "struct Globals {{\n{globals}}};\n{functions}");
