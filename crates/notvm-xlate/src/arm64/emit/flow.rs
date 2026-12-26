@@ -33,21 +33,30 @@ impl Emit {
     fn refuse_far(&mut self, to: Reg) -> Result {
         self.asm.field(Field::Sbfx, Size::X, T1, to, 0, 48)?;
         self.asm.logic(Logic::Eor, Size::X, T1, T1, to, Shift::Lsl, 0)?;
+        self.refuse_unless_zero(T1)
+    }
+
+    /// Leave before the instruction in hand if `value` is not zero, for the interpreter to do it. Nothing
+    /// of the guest's may have been changed by the instruction yet, and its flags must still be where they
+    /// were before it. NZCV stays.
+    pub(super) fn refuse_unless_zero(&mut self, value: Reg) -> Result {
         let out = self.asm.label();
-        self.asm.cbnz(Size::X, T1, out)?;
-        self.refusal = Some(Refusal { out, flags: self.places, rip: self.rip });
+        self.asm.cbnz(Size::X, value, out)?;
+        self.refusals.push(Refusal { out, flags: self.places, insn: self.index, rip: self.rip });
         Ok(())
     }
 
-    /// Where [`refuse_far`](Self::refuse_far) goes: the flags written out as they were.
-    pub(super) fn refusal_tail(&mut self) -> Result {
-        let Some(Refusal { out, flags, rip }) = self.refusal.take() else { return Ok(()) };
-        self.asm.bind(out)?;
-        self.places = flags;
-        self.save(Flags::ALL)?;
-        self.asm.mov_imm(Size::X, NEXT, rip)?;
-        self.asm.mov_imm(Size::X, T1, 1)?;
-        self.leave_with(T1)
+    /// Where the refusals go: the flags written out as they were.
+    pub(super) fn refusal_tails(&mut self) -> Result {
+        for Refusal { out, flags, insn, rip } in core::mem::take(&mut self.refusals) {
+            self.asm.bind(out)?;
+            self.places = flags;
+            self.save(Flags::ALL)?;
+            self.asm.mov_imm(Size::X, NEXT, rip)?;
+            self.asm.mov_imm(Size::X, T1, insn as u64 + 1)?;
+            self.leave_with(T1)?;
+        }
+        Ok(())
     }
 
     pub(super) fn jcc(&mut self, insn: &Insn) -> Result {

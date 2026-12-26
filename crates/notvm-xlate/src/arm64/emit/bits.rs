@@ -1,6 +1,6 @@
 //! Multiplication, the bit instructions, the scans and the count of ones.
 
-use notvm_x86::{Insn, Op, Operand};
+use notvm_x86::{Access, Insn, Op, Operand};
 
 use super::{size, width, Emit};
 use crate::arm64::asm::*;
@@ -146,7 +146,7 @@ impl Emit {
                     Op::Btr => (Atomic::Ldclr, T3),
                     _ => (Atomic::Ldeor, T3),
                 };
-                self.may_fault();
+                self.may_fault(bytes, Access::ReadForWrite);
                 self.asm.atomic(how, width(bytes), crate::arm64::asm::Order::Al, operand, T1, ADDR);
                 self.full_barrier();
             } else {

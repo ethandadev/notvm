@@ -7,9 +7,11 @@
 extern crate alloc;
 
 pub mod arm64;
+mod glue;
 pub mod ir;
 mod translate;
 mod x86;
 
-pub use ir::{Context, FlagState, Flags, Place, Site};
-pub use translate::{translate, translate_with, Block, Code, Order};
+pub use glue::{glue, Glue};
+pub use ir::{Context, FlagState, Flags, Jump, Place, Site, JUMPS};
+pub use translate::{translate, translate_for, translate_with, Block, Code, Link, Options, Order, Through};

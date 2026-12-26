@@ -8,17 +8,22 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use notvm_x86::{Insn, MemRef, Op, Operand};
+use notvm_x86::Operand;
 
 use super::asm::*;
 use super::regs::*;
 use crate::ir::{Context, Effect, FlagState, Flags, Place, Site};
-use crate::{Block, Order};
+use crate::{Block, Options, Order};
 
 mod alu;
 mod bits;
+mod dispatch;
+mod divide;
 mod flow;
+mod memory;
 mod shift;
+mod simd;
+mod string;
 mod transfer;
 
 use core::mem::offset_of;
@@ -28,9 +33,9 @@ use core::mem::offset_of;
 pub(crate) fn block(
     block: &Block,
     effects: &[Effect],
-    order: Order,
-    keep_flags: bool,
+    options: &Options,
 ) -> core::result::Result<(Vec<u32>, Vec<Site>), usize> {
+    let Options { order, keep_flags, .. } = *options;
     // What is looked at after each instruction: everything, at the end.
     let mut after = vec![Flags::ALL; effects.len()];
     let mut live = Flags::ALL;
@@ -51,9 +56,10 @@ pub(crate) fn block(
         effect: Effect::default(),
         index: 0,
         adsize: 8,
+        modifies: false,
         rip: block.start,
         next: block.start,
-        refusal: None,
+        refusals: Vec::new(),
     };
     e.asm.ldr(Width::X, SAVED, context(offset_of!(Context, flags))).map_err(|_| 0usize)?;
     let mut ended = false;
@@ -70,7 +76,7 @@ pub(crate) fn block(
     }
     let last = effects.len() - 1;
     e.leave_block(ended).map_err(|_| last)?;
-    e.refusal_tail().map_err(|_| last)?;
+    e.refusal_tails().map_err(|_| last)?;
     let sites = core::mem::take(&mut e.sites);
     let words = e.asm.finish().map_err(|_| last)?;
     Ok((words, sites))
@@ -113,65 +119,24 @@ pub(crate) struct Emit {
     index: usize,
     /// The address size of the instruction in hand.
     adsize: u8,
+    /// It writes back to memory what it read there, so the read faults where the write would.
+    modifies: bool,
     /// The instruction in hand, and the one after it.
     rip: u64,
     next: u64,
-    /// The way out of an instruction that will not be done, to be written after the block.
-    refusal: Option<Refusal>,
+    /// The ways out of instructions that will not be done, to be written after the block.
+    refusals: Vec<Refusal>,
 }
 
 /// A branch already made, and what was so there.
 struct Refusal {
     out: Label,
     flags: FlagState,
+    insn: usize,
     rip: u64,
 }
 
 impl Emit {
-    fn instruction(&mut self, insn: &Insn) -> Result {
-        use Op::*;
-        self.adsize = insn.adsize;
-        match insn.op {
-            Nop | Pause | Hint => Ok(()),
-            Simd => self.fence(insn),
-            Mov | Movnti => self.mov(insn),
-            Movzx => self.extend(insn, false),
-            Movsx | Movsxd => self.extend(insn, true),
-            Lea => self.lea(insn),
-            Xchg => self.exchange(insn),
-            Bswap => self.byte_swap(insn),
-            Cmovcc => self.conditional_move(insn),
-            Setcc => self.set_on(insn),
-            Cbw => self.widen_accumulator(insn),
-            Cwd => self.sign_into_rdx(insn),
-            Lahf => self.lahf(),
-            Sahf => self.sahf(),
-            Clc | Stc | Cmc => self.carry_flag(insn),
-            Cld | Std => self.direction_flag(insn),
-            Push => self.push(insn),
-            Pop => self.pop(insn),
-            Leave => self.leave(insn),
-            Add | Or | Adc | Sbb | And | Sub | Xor | Cmp | Test => self.binary(insn),
-            Inc | Dec | Neg | Not => self.unary(insn),
-            Xadd => self.exchange_add(insn),
-            Cmpxchg => self.compare_exchange(insn),
-            Shl | Shr | Sar | Rol | Ror | Rcl | Rcr => self.shift(insn),
-            Shld | Shrd => self.double_shift(insn),
-            Mul => self.multiply(insn, false),
-            Imul if insn.operands[1] == Operand::None => self.multiply(insn, true),
-            Imul => self.multiply_into(insn),
-            Bt | Bts | Btr | Btc => self.bit_test(insn),
-            Bsf | Tzcnt => self.bit_scan(insn, false),
-            Bsr | Lzcnt => self.bit_scan(insn, true),
-            Popcnt => self.population(insn),
-            Jcc => self.jcc(insn),
-            Jmp => self.jmp(insn),
-            Call => self.call(insn),
-            Ret => self.ret(insn),
-            _ => Err(Error::Form),
-        }
-    }
-
     fn leave_block(&mut self, ended: bool) -> Result {
         if !ended {
             self.asm.mov_imm(Size::X, NEXT, self.next)?;
@@ -438,133 +403,6 @@ impl Emit {
             Operand::Mem { at, size } => self.store(from, &at, size),
             _ => self.write_register(to, bytes, from),
         }
-    }
-
-    // Memory.
-
-    /// The next word may fault.
-    fn may_fault(&mut self) {
-        let word = self.asm.words().len() as u32;
-        self.sites.push(Site { word, insn: self.index as u32, rip: self.rip, flags: self.places });
-    }
-
-    /// The linear address of a memory operand, plus `extra` (a register shifted left), in x16.
-    fn linear(&mut self, at: &MemRef, adsize: u8, extra: Option<(Reg, u32)>) -> Result {
-        let size = size(adsize);
-        let next = if at.rip { self.next } else { 0 };
-        let mut disp = (at.disp as u64).wrapping_add(next);
-        let base = at.base.map(|n| GUEST[usize::from(n)]);
-        let index = at.index.map(|n| GUEST[usize::from(n)]);
-        let scale = u32::from(at.scale).trailing_zeros();
-        match (base, index) {
-            (Some(b), Some(i)) => self.asm.add_sub(AddSub::Add, size, ADDR, b, i, Shift::Lsl, scale)?,
-            (Some(b), None) => self.asm.mov(size, ADDR, b),
-            (None, Some(i)) => self.asm.add_sub(AddSub::Add, size, ADDR, ZR, i, Shift::Lsl, scale)?,
-            (None, None) => {
-                self.asm.mov_imm(size, ADDR, disp & mask(adsize))?;
-                disp = 0;
-            }
-        }
-        if disp & mask(adsize) != 0 {
-            let small = |v: u64| v <= 0xfff || v & 0xfff == 0 && v <= 0xff_f000;
-            let negated = disp.wrapping_neg() & mask(adsize);
-            if small(disp & mask(adsize)) {
-                self.asm.add_imm(size, ADDR, ADDR, (disp & mask(adsize)) as u32)?;
-            } else if small(negated) {
-                self.asm.sub_imm(size, ADDR, ADDR, negated as u32)?;
-            } else {
-                self.asm.mov_imm(size, ADDR2, disp & mask(adsize))?;
-                self.asm.add_sub(AddSub::Add, size, ADDR, ADDR, ADDR2, Shift::Lsl, 0)?;
-            }
-        }
-        if let Some((r, by)) = extra {
-            self.asm.add_sub(AddSub::Add, size, ADDR, ADDR, r, Shift::Lsl, by)?;
-        }
-        // FS and GS. The others have no base in 64-bit code.
-        if at.seg >= 4 {
-            let field = if at.seg == 4 { offset_of!(Context, fs_base) } else { offset_of!(Context, gs_base) };
-            self.asm.ldr(Width::X, ADDR2, context(field))?;
-            self.asm.add_sub(AddSub::Add, Size::X, ADDR, ADDR, ADDR2, Shift::Lsl, 0)?;
-        }
-        Ok(())
-    }
-
-    /// An address for a plain load or store: in the instruction itself where it can be.
-    fn address(&mut self, at: &MemRef, bytes: u8) -> core::result::Result<Addr, Error> {
-        let adsize = self.adsize;
-        if self.order == Order::Tso && adsize == 8 && at.seg < 4 && !at.rip {
-            let base = at.base.map(|n| GUEST[usize::from(n)]);
-            match (base, at.index) {
-                (Some(b), None) => {
-                    let scaled = at.disp % i64::from(bytes) == 0 && (0..=4095 * i64::from(bytes)).contains(&at.disp);
-                    if scaled || (-256..=255).contains(&at.disp) {
-                        return Ok(Addr::off(b, at.disp));
-                    }
-                }
-                (Some(b), Some(i)) if at.disp == 0 && (at.scale == bytes || at.scale == 1) => {
-                    let scaled = at.scale != 1;
-                    return Ok(Addr::reg(b, GUEST[usize::from(i)], Index::Lsl, scaled));
-                }
-                _ => {}
-            }
-        }
-        self.linear(at, adsize, None)?;
-        Ok(Addr::off(ADDR, 0))
-    }
-
-    /// Load `bytes`, zero-extended, into `d`.
-    fn load(&mut self, d: Reg, at: &MemRef, bytes: u8) -> Result {
-        let addr = self.address(at, bytes)?;
-        self.load_at(d, addr, bytes)
-    }
-
-    fn load_at(&mut self, d: Reg, addr: Addr, bytes: u8) -> Result {
-        match self.order {
-            Order::Tso => {
-                self.may_fault();
-                self.asm.ldr(width(bytes), d, addr)
-            }
-            Order::Acquire => {
-                self.may_fault();
-                self.asm.ldapr(width(bytes), d, ADDR);
-                Ok(())
-            }
-        }
-    }
-
-    fn store(&mut self, from: impl RegZr, at: &MemRef, bytes: u8) -> Result {
-        let addr = self.address(at, bytes)?;
-        self.store_at(from, addr, bytes)
-    }
-
-    fn store_at(&mut self, from: impl RegZr, addr: Addr, bytes: u8) -> Result {
-        match self.order {
-            Order::Tso => {
-                self.may_fault();
-                self.asm.str(width(bytes), from, addr)
-            }
-            Order::Acquire => {
-                self.may_fault();
-                self.asm.stlr(width(bytes), from, ADDR);
-                Ok(())
-            }
-        }
-    }
-
-    /// MFENCE, and what orders a locked instruction against everything else.
-    fn full_barrier(&mut self) {
-        self.asm.dmb(Barrier::Ish);
-    }
-
-    fn fence(&mut self, insn: &Insn) -> Result {
-        use notvm_x86::decode::sse::V;
-        match insn.vector.map(|v| v.op) {
-            Some(V::Mfence) => self.full_barrier(),
-            Some(V::Lfence) => self.asm.dmb(Barrier::Ishld),
-            Some(V::Sfence) => self.asm.dmb(Barrier::Ishst),
-            _ => return Err(Error::Form),
-        }
-        Ok(())
     }
 }
 

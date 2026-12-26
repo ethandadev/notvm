@@ -1,6 +1,6 @@
 //! Arithmetic and logic, with their flags; XADD and CMPXCHG.
 
-use notvm_x86::{Insn, MemRef, Op, Operand};
+use notvm_x86::{Access, Insn, MemRef, Op, Operand};
 
 use super::{mask, size, width, Emit};
 use crate::arm64::asm::*;
@@ -299,7 +299,7 @@ impl Emit {
     /// A locked instruction wants its address in a register; LSE does the rest.
     pub(super) fn atomic_at(&mut self, op: Atomic, at: &MemRef, operand: Reg, old: Reg, bytes: u8) -> Result {
         self.linear(at, self.adsize, None)?;
-        self.may_fault();
+        self.may_fault(bytes, Access::ReadForWrite);
         self.asm.atomic(op, width(bytes), crate::arm64::asm::Order::Al, operand, old, ADDR);
         self.full_barrier();
         Ok(())
@@ -363,11 +363,11 @@ impl Emit {
                 self.linear(at, self.adsize, None)?;
                 let again = self.asm.label();
                 self.asm.bind(again)?;
-                self.may_fault();
+                self.may_fault(bytes, Access::ReadForWrite);
                 self.asm.ldr(width(bytes), T1, Addr::off(ADDR, 0))?;
                 self.asm.add_sub(AddSub::Sub, s, T3, ZR, T1, Shift::Lsl, 0)?;
                 self.asm.mov(Size::X, T2, T1);
-                self.may_fault();
+                self.may_fault(bytes, Access::ReadForWrite);
                 self.asm.cas(width(bytes), crate::arm64::asm::Order::Al, T2, T3, ADDR);
                 self.asm.logic(Logic::Eor, s, T2, T2, T1, Shift::Lsl, 0)?;
                 self.asm.cbnz(s, T2, again)?;
@@ -440,7 +440,7 @@ impl Emit {
                 if self.order == crate::Order::Tso {
                     self.full_barrier();
                 }
-                self.may_fault();
+                self.may_fault(bytes, Access::ReadForWrite);
                 self.asm.cas(width(bytes), crate::arm64::asm::Order::Al, T1, new, ADDR);
                 self.full_barrier();
                 self.flagged(Op::Cmp, bytes, Some(accumulator), Rhs::Reg(T1), None, want)?;

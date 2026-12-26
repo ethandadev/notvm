@@ -1,11 +1,11 @@
 //! Running translated code on this Mac: a `MAP_JIT` area, the guest's data at its own address, and
-//! a stub that loads the guest's registers, calls the code and stores them.
+//! the glue, which loads the guest's registers, calls the code and stores them.
 
 use std::ffi::c_void;
 use std::mem::offset_of;
 
 use notvm_xlate::arm64::asm::*;
-use notvm_xlate::{Context, Site};
+use notvm_xlate::{glue, Context, Site};
 
 use super::{DATA, REGION};
 
@@ -14,8 +14,8 @@ extern "C" {
 }
 
 const AREA: usize = 1 << 20;
-/// Where the code goes, past the stub.
-const CODE_AT: usize = 512;
+/// Where the code goes, past the glue.
+const CODE_AT: usize = 1024;
 
 /// A [`Context`] and, past it, what a cut block leaves behind for its fault table to be read.
 #[repr(C)]
@@ -30,32 +30,8 @@ pub struct Entry {
 
 pub struct Host {
     area: *mut u32,
+    enter: usize,
     pub data: &'static mut [u8],
-}
-
-fn stub() -> Vec<u32> {
-    let mut a = Asm::new();
-    let kept = [(X29, X30), (X19, X20), (X21, X22), (X23, X24), (X25, X26), (X27, X28)];
-    a.stp(Size::X, X29, X30, PairAddr::pre(SP, -96)).unwrap();
-    for (n, (x, y)) in kept.into_iter().enumerate().skip(1) {
-        a.stp(Size::X, x, y, PairAddr::off(SP, 16 * n as i64)).unwrap();
-    }
-    a.mov(Size::X, X28, X0);
-    a.mov(Size::X, X17, X1);
-    let guest = [(X0, X1), (X2, X3), (X4, X5), (X6, X7), (X8, X9), (X10, X11), (X12, X13), (X14, X15)];
-    for (n, (x, y)) in guest.into_iter().enumerate() {
-        a.ldp(Size::X, x, y, PairAddr::off(X28, 16 * n as i64)).unwrap();
-    }
-    a.blr(X17);
-    for (n, (x, y)) in guest.into_iter().enumerate() {
-        a.stp(Size::X, x, y, PairAddr::off(X28, 16 * n as i64)).unwrap();
-    }
-    for (n, (x, y)) in kept.into_iter().enumerate().skip(1) {
-        a.ldp(Size::X, x, y, PairAddr::off(SP, 16 * n as i64)).unwrap();
-    }
-    a.ldp(Size::X, X29, X30, PairAddr::post(SP, 96)).unwrap();
-    a.ret(X30);
-    a.finish().unwrap()
 }
 
 /// The code with the word at `site` made a jump to a tail that keeps the registers the flags are in.
@@ -91,8 +67,10 @@ impl Host {
         assert_eq!(data as u64, DATA);
         // SAFETY: REGION bytes mapped above, never unmapped, and only this `Host` names them.
         let data = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), REGION) };
-        let mut host = Host { area, data };
-        host.place(0, &stub());
+        let glue = glue();
+        assert!(4 * glue.words.len() <= CODE_AT);
+        let mut host = Host { area, enter: glue.enter, data };
+        host.place(0, &glue.words);
         host
     }
 
@@ -110,10 +88,10 @@ impl Host {
 
     pub fn run(&mut self, words: &[u32], entry: &mut Entry) {
         self.place(CODE_AT, words);
-        // SAFETY: the stub and the code were just written there. The code is what the translator
+        // SAFETY: the glue and the code were just written there. The code is what the translator
         // made for a block whose memory operands lie in `data`, as the interpreter's run showed.
         unsafe {
-            let enter: extern "C" fn(*mut Entry, *const u32) = std::mem::transmute(self.area);
+            let enter: extern "C" fn(*mut Entry, *const u32) = std::mem::transmute(self.area.byte_add(self.enter));
             enter(entry, self.area.byte_add(CODE_AT));
         }
     }

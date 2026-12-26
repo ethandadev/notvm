@@ -522,7 +522,7 @@ fn refused_targets(host: &mut Host, order: Order) {
         e.context.gpr = cpu.gpr;
         e.context.flags = cpu.flags;
         host.run(&translated.words, &mut e);
-        assert_eq!(e.context.refused, 1, "{way:02x?}");
+        assert_eq!(e.context.refused, 2, "{way:02x?}");
         assert_eq!(e.context.rip, CODE + 3, "{way:02x?}");
         assert_eq!((e.context.gpr, e.context.flags), (reference.gpr, reference.flags), "{way:02x?}");
         assert_eq!(host.data, &mem.data[..], "{way:02x?}");

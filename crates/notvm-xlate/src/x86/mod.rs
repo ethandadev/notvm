@@ -4,6 +4,7 @@ use notvm_x86::decode::sse::V;
 use notvm_x86::{Insn, Op, Operand};
 
 use crate::ir::{Effect, Flags};
+use crate::Options;
 
 /// The flags condition `cc`, the low four bits of a Jcc's opcode, looks at.
 pub fn condition_reads(cc: u8) -> Flags {
@@ -47,8 +48,42 @@ fn plain_operand(o: Operand) -> bool {
     )
 }
 
+/// Whether the instruction reads its first operand from memory to write it back.
+pub fn modifies_memory(insn: &Insn) -> bool {
+    use Op::*;
+    let changes = matches!(
+        insn.op,
+        Add | Or
+            | Adc
+            | Sbb
+            | And
+            | Sub
+            | Xor
+            | Not
+            | Neg
+            | Inc
+            | Dec
+            | Shl
+            | Shr
+            | Sar
+            | Rol
+            | Ror
+            | Rcl
+            | Rcr
+            | Shld
+            | Shrd
+            | Bts
+            | Btr
+            | Btc
+            | Xchg
+            | Xadd
+            | Cmpxchg
+    );
+    changes && matches!(insn.operands[0], Operand::Mem { .. })
+}
+
 /// `None` for what is left to the interpreter.
-pub fn effect(insn: &Insn) -> Option<Effect> {
+pub fn effect(insn: &Insn, _options: &Options) -> Option<Effect> {
     use Op::*;
     let memory = insn.operands.iter().any(|o| matches!(o, Operand::Mem { .. }));
     let all = Flags::ALL;

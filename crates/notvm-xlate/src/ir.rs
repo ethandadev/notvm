@@ -10,6 +10,8 @@
 
 use core::ops::{BitAnd, BitOr, Sub};
 
+use notvm_x86::Access;
+
 /// A set of the six status flags, by their bits in RFLAGS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flags(pub u16);
@@ -119,6 +121,9 @@ impl FlagState {
 
 /// One word of the code that may fault, and how to give the guest the state from before its
 /// instruction. The guest's registers are in x0 to x15 and still as they were.
+///
+/// With [`Through::Rows`](crate::Through) the word is not the access but the one after the `BL` that a
+/// lookup without an answer makes: what x30 holds there, less where the code starts, over 4.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
     /// The word's number in [`Code::words`](crate::Code).
@@ -128,6 +133,26 @@ pub struct Site {
     /// Its RIP.
     pub rip: u64,
     pub flags: FlagState,
+    /// How many bytes the word reaches, and what for.
+    pub size: u8,
+    pub why: Access,
+}
+
+/// How many rows of [`Jump`] there are; an address's row is its low bits.
+pub const JUMPS: usize = 1 << 12;
+
+/// Where a linked block goes whose next address is only known when it runs, or is in another page. It may
+/// go to `code` if `rip` is that address and the row of `notvm_x86::rows` for it lets it be fetched and has
+/// the same `offset`: then the page is still the one the code was made from. Otherwise it leaves.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Jump {
+    pub rip: u64,
+    pub offset: u64,
+    /// The address of the block's first word; zero for no block.
+    pub code: u64,
+    /// To make 32 bytes of it.
+    pub unused: u64,
 }
 
 /// What translated code keeps outside registers. It gets a pointer to one in x28. It reads
@@ -141,9 +166,44 @@ pub struct Context {
     pub flags: u64,
     pub fs_base: u64,
     pub gs_base: u64,
-    /// Not zero when the code left before the last of its [`done`](crate::Code) instructions: a
-    /// CALL, JMP or RET that found its target not canonical. Nothing of that instruction is done:
+    /// Not zero when the code left before one of its instructions, whose number in the block plus one
+    /// this is: a CALL, JMP or RET that found its target not canonical, or a DIV that would raise #DE. Nothing of that instruction is done:
     /// registers, memory, the stack and the flags are as before it and `rip` names it, so that the
     /// interpreter does it and raises the fault. It must not be entered in translated code again.
     pub refused: u64,
+
+    // From here on only `Through::Rows` and `linked` code use it, and the glue.
+    /// How many more instructions may run. A linked block takes its `done` off at its start, and leaves
+    /// with nothing done, and nothing taken off, where that would go below zero. Code that leaves half way
+    /// has taken off all of the block: whoever entered it gives back what was not done.
+    pub left: i64,
+    /// The address of `notvm_x86::rows::ROWS` rows.
+    pub rows: u64,
+    /// The address of [`JUMPS`] rows of [`Jump`], for linked blocks.
+    pub jumps: u64,
+    /// The address of the 32 bits of `notvm_x86::Signals`, and which of them a linked block leaves for at
+    /// its start.
+    pub signals: u64,
+    pub mask: u64,
+    /// Where a lookup without an answer calls ([`Glue::miss`](crate::Glue)), and where code goes to leave
+    /// ([`Glue::leave`](crate::Glue)).
+    pub miss: u64,
+    pub leave: u64,
+    /// `extern "C" fn(context: *mut Context, site: u64, linear: u64) -> u64`, which the glue calls on a
+    /// miss, with x30 as the lookup left it. Zero: the row is filled, look again. Otherwise the code leaves
+    /// before the instruction.
+    pub helper: u64,
+    /// Not zero when the code left at a miss: the x30 of it, which finds the [`Site`]. Then `saved`,
+    /// `nzcv`, `result` and `operands` are what [`FlagState::rebuild`] takes, and `rip` and `flags` are not
+    /// written.
+    pub site: u64,
+    /// Not zero when a linked block left through a [`Link`](crate::Link) that leads nowhere yet: the
+    /// address of its word.
+    pub link: u64,
+    pub saved: u64,
+    pub nzcv: u64,
+    pub result: u64,
+    pub operands: u64,
+    /// The guest's XMM registers; in v0 to v15 while code runs.
+    pub xmm: [u128; 16],
 }

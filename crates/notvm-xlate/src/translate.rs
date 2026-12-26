@@ -26,6 +26,53 @@ pub enum Order {
     Acquire,
 }
 
+/// How the code reaches the guest's memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Through {
+    /// A guest's address is the processor's own, as in the VM the plan is about.
+    Address,
+    /// A guest's address is looked up in the rows of [`Context::rows`](crate::Context) before every access,
+    /// and what has no answer there calls [`Context::miss`](crate::Context). For running on the Mac itself.
+    ///
+    /// Not written yet: a block ends before its first instruction that touches memory.
+    Rows,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub order: Order,
+    pub through: Through,
+    /// The block counts its instructions off [`Context::left`](crate::Context) and looks at the signals at
+    /// its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
+    /// be made to go straight on. x30 is then its own to use.
+    ///
+    /// Not written yet: nothing is translated with it.
+    pub linked: bool,
+    /// The guest may use SSE as it is now: CR0 has neither EM nor TS, CR4 has OSFXSR. Without it no
+    /// instruction on an XMM register is translated.
+    pub sse: bool,
+    /// Every flag is written out after every instruction: only for measuring what dropping flags saves.
+    pub keep_flags: bool,
+}
+
+impl Options {
+    /// Not linked, addresses as they are, SSE on, flags dropped where nobody looks.
+    pub fn new(order: Order) -> Options {
+        Options { order, through: Through::Address, linked: false, sse: true, keep_flags: false }
+    }
+}
+
+/// Where a linked block goes on at an address known when it was translated. Until somebody changes it, the
+/// word leads to code that leaves with [`Context::link`](crate::Context) set to the word's own address; a
+/// `B` to the block at `to` may be written over it, and the first word put back when that block goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// The word's number in [`Code::words`].
+    pub word: u32,
+    /// The RIP it stands for.
+    pub to: u64,
+}
+
 /// Translated code.
 ///
 /// A near CALL, JMP or RET whose target turns out not to be canonical is not done: see
@@ -33,8 +80,8 @@ pub enum Order {
 /// ends the block before it.
 ///
 /// It is entered with a `BLR`, x28 pointing at a [`Context`](crate::Context), the guest's registers
-/// in x0 to x15, and returns with them there, the new RIP and RFLAGS in the context. It uses x16,
-/// x17, x19 to x27 and v16, keeps x30 and the stack pointer, and never touches x18.
+/// in x0 to x15 and v0 to v15, and returns with them there, the new RIP and RFLAGS in the context. It uses x16,
+/// x17, x19 to x27 and v16 to v31, keeps x30 and the stack pointer, and never touches x18.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     /// Runs anywhere: nothing in it depends on its own address.
@@ -43,6 +90,8 @@ pub struct Code {
     pub done: usize,
     /// The words that may fault, in order.
     pub faults: Vec<Site>,
+    /// Empty unless [`Options::linked`].
+    pub links: Vec<Link>,
 }
 
 /// Translate as much of the block as can be, from its first instruction.
@@ -53,12 +102,20 @@ pub fn translate(block: &Block, order: Order) -> Code {
 /// The same, choosing whether every flag is written out after every instruction. That is only for
 /// measuring what dropping flags saves.
 pub fn translate_with(block: &Block, order: Order, keep_flags: bool) -> Code {
-    if block.mode != Mode::Long64 {
+    translate_for(block, &Options { keep_flags, ..Options::new(order) })
+}
+
+/// Translate for whoever runs the code in the way `options` say.
+pub fn translate_for(block: &Block, options: &Options) -> Code {
+    if block.mode != Mode::Long64 || options.linked {
         return Code::default();
     }
     let mut effects = Vec::with_capacity(block.insns.len());
     for insn in block.insns {
-        let Some(effect) = x86::effect(insn) else { break };
+        let Some(effect) = x86::effect(insn, options) else { break };
+        if options.through == Through::Rows && effect.faults {
+            break;
+        }
         effects.push(effect);
         if effect.ends {
             break;
@@ -69,8 +126,8 @@ pub fn translate_with(block: &Block, order: Order, keep_flags: bool) -> Code {
         if effects.is_empty() {
             return Code::default();
         }
-        match emit::block(block, &effects, order, keep_flags) {
-            Ok((words, faults)) => return Code { words, done: effects.len(), faults },
+        match emit::block(block, &effects, options) {
+            Ok((words, faults)) => return Code { words, done: effects.len(), faults, links: Vec::new() },
             Err(at) => effects.truncate(at),
         }
     }
