@@ -62,3 +62,13 @@ private func names(_ query: String, running: Set<String> = []) -> [String] {
     #expect(library.machines.first?.name == "Work")
     #expect(!library.rename(UUID(), to: "Other"))
 }
+
+/// Without a process number a posed machine gives no answer, and is drawn as running.
+@MainActor
+@Test func theSnapshotsPauseTheMachineTheySayIsPaused() throws {
+    let keep = try Keep("posed-paused")
+    keep.library.stillLife = true
+    let id = UUID()
+    keep.library.pose(id, Samples.running(.windows, paused: true))
+    #expect(keep.library.statuses[id]?.paused == true)
+}

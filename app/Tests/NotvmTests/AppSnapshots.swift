@@ -722,7 +722,8 @@ enum Samples {
 
     @MainActor
     static func running(_ system: Machine.System, paused: Bool = false) -> Library.Pose {
-        .init(running: true, paused: paused, usage: usage(cpus: 4, memoryGB: 8),
+        // A paused one is told from a running one by what its process answers, and 0 is nobody's to answer.
+        .init(running: true, paused: paused, pid: paused ? .max : 0, usage: usage(cpus: 4, memoryGB: 8),
               since: Date.now.addingTimeInterval(-(3600 + 23 * 60 + 7)), picture: screen(system), console: bootConsole)
     }
 
