@@ -967,9 +967,10 @@ final class Library {
         picturing = true
         Task {
             for (id, disk, file) in wanted {
+                // One that comes too late to be shown is not left lying there either.
+                defer { DiskPassword.discardPicture(file, of: disk) }
                 guard await control(disk, "screenshot 960 \(file.path)", 2000) == "ok" else { continue }
                 showPicture(await Task.detached { try? Data(contentsOf: file) }.value, of: id)
-                DiskPassword.discardPicture(file, of: disk)
             }
             picturing = false
         }

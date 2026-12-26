@@ -225,6 +225,8 @@ extension Library {
         if locked { unopened.insert(id) }
         if status == 0 { opened(id) }
         toKeep[id] = nil
+        // One asked for just before the end, that nobody waited for.
+        if let machine { DiskPassword.discardPicture(picture(of: id), of: machine.disk) }
         // Only a resume that failed leaves a saved state that other settings would fit.
         var resume = false
         if failed, !locked, !thrownAway, let machine, machine.disposable != true,
