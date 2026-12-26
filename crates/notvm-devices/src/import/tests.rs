@@ -603,6 +603,24 @@ fn reads_qcow2_with_its_data_in_another_file() {
     refused(&dir.file("s.qcow2", &data_apart("s.qcow2").0), "comes back");
 }
 
+/// Nothing written yet: the other file is empty and every cluster is the backing file's, whose name is in the image.
+#[test]
+fn reads_qcow2_with_an_empty_data_file_over_a_base() {
+    let dir = Dir::new("apart-over");
+    let (base, under) = qcow(3);
+    dir.file("base.qcow2", &base);
+    let (mut q, _, _) = data_apart("d.data");
+    q[2 * Q..3 * Q].fill(0);
+    let name = b"base.qcow2";
+    put(&mut q, 8, &2048u64.to_be_bytes());
+    put(&mut q, 16, &(name.len() as u32).to_be_bytes());
+    put(&mut q, 2048, name);
+    dir.file("d.data", &[]);
+    let mut disk = under;
+    disk.resize(4 * Q, 0);
+    assert!(read_all(&dir.file("a.qcow2", &q)).unwrap() == disk);
+}
+
 /// A `COWD` file of 16 sectors, built byte by byte from VMware's layout: a header of four sectors, the grain directory
 /// in sector 4, its table from sector 5, and sectors 3 and 9 of the disk written after it.
 fn cowd_image() -> Vec<u8> {

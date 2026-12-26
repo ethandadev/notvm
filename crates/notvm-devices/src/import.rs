@@ -749,7 +749,8 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
     } else {
         None
     };
-    let length = match &data {
+    // Where clusters may be: in the other file, if there is one. The header and the names stay in this one.
+    let clusters_length = match &data {
         Some(data) => data.metadata()?.len(),
         None => length,
     };
@@ -763,7 +764,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
     Ok(Blocks {
         file,
         data,
-        length,
+        length: clusters_length,
         size,
         block,
         per_table,
