@@ -371,8 +371,8 @@ fn png(width: u32, height: u32, pixels: &[u32]) -> Vec<u8> {
     let line = 1 + 3 * width as usize;
     let mut raw = vec![0; line * height as usize];
     for (row, out) in pixels.chunks_exact(width as usize).zip(raw.chunks_exact_mut(line)) {
-        for (p, out) in row.iter().zip(out[1..].chunks_exact_mut(3)) {
-            out.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+        for (p, out) in row.iter().zip(out[1..].as_chunks_mut::<3>().0) {
+            *out = [(p >> 16) as u8, (p >> 8) as u8, *p as u8];
         }
     }
     // Each row as its difference from the one above (PNG's Up filter), which is mostly nothing on a desktop. From
