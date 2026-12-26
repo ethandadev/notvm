@@ -97,7 +97,8 @@ written under is `<file>.<process>.tmp`.
 
 With `--print-open`, a document the guest prints to the PDF printer is shown in Preview by the supervisor, which opens
 it only if it is a regular file in the prints folder, not over 64 MiB, whose first bytes are those of a PDF, JPEG or
-PNG, not more than once a second. Without `--print-open` nothing is opened. The sandboxed process cannot start Preview.
+PNG. The machine asks for that at most once in 5 seconds, and the supervisor does it at most once a second whatever
+the machine asks. Without `--print-open` nothing is opened. The sandboxed process cannot start Preview.
 
 ## A machine with a window
 
