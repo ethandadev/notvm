@@ -11,6 +11,7 @@ use crate::{
 use notvm_core::boot;
 use notvm_core::bus::Bus;
 use notvm_core::fb::Framebuffer;
+use notvm_core::laptops;
 use notvm_core::machine::{Boot, Machine};
 use notvm_core::mem;
 use notvm_core::smbios::Draw;
@@ -409,13 +410,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         nvme.set_hardware(args.profile.hardware);
         host.add(boot::PCIE_NVME2_DEV as u8, Box::new(nvme));
     }
+    // An Arm laptop has no Intel device: its host bridge, USB and audio say Qualcomm, and it has no display function.
+    let arm = args.profile.laptop.filter(|_| args.profile.is_arm_hardware()).map(|l| l.pci_vendor);
     if args.own.is_some_and(|own| own.chipset) {
-        host.add(0, Box::new(Quiet::host_bridge()));
+        host.add(0, Box::new(arm.map_or_else(Quiet::host_bridge, Quiet::arm_host_bridge)));
         // Where Intel has it, and where the card this leaves out would be: only with `--stealth`, which moves the
         // network to USB. Without, the Intel network card is in that place, and the guest would lose its network.
         // With `--gpu` the guest has an adapter that works, and a second one that does nothing would be one more
         // thing to explain.
-        if args.stealth.is_some() && !args.gpu && (!args.net || args.usb_nic) {
+        if args.stealth.is_some() && arm.is_none() && !args.gpu && (!args.net || args.usb_nic) {
             host.add(boot::PCIE_NIC_DEV as u8, Box::new(Quiet::display()));
         }
     }
@@ -592,7 +595,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if args.own.is_some_and(|own| own.chipset) {
             // The part this one mimics by default is what VirtualBox and VMware present.
-            xhci.config().set_ids(0x8086, 0x51ed, 0x17aa, 0x2315);
+            match arm {
+                Some(maker) => xhci.config().set_ids(laptops::QUALCOMM, laptops::PCI_XHCI, maker, 0x0001),
+                None => xhci.config().set_ids(0x8086, 0x51ed, 0x17aa, 0x2315),
+            }
         }
         host.add(boot::PCIE_XHCI_DEV as u8, Box::new(xhci));
         window_input = UsbInput(Some(input.clone()), typing);
@@ -618,7 +624,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         beeper = Some(audio.beeper());
         if args.own.is_some_and(|own| own.chipset) {
             // The default is QEMU's.
-            audio.config().set_ids(0x8086, 0x51ca, 0x17aa, 0x2315);
+            match arm {
+                Some(maker) => audio.config().set_ids(laptops::QUALCOMM, laptops::PCI_AUDIO, maker, 0x0001),
+                None => audio.config().set_ids(0x8086, 0x51ca, 0x17aa, 0x2315),
+            }
         }
         host.add(boot::PCIE_AUDIO_DEV as u8, Box::new(audio));
     }

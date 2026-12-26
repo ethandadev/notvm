@@ -272,6 +272,7 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         a.profile.set_hardware(own.hardware);
         a.stealth = stealthy.then_some(own.seed);
     }
+    let nic_named = arguments.iter().any(|a| a == "--nic");
     let mut it = arguments.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| refuse(&k));
@@ -287,6 +288,10 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         }
     }
     laptop_defaults(&mut a);
+    // An Arm laptop has no Intel network card: its network is on USB, unless a card was asked for by name.
+    if a.profile.is_arm_hardware() && !nic_named {
+        a.usb_nic = a.usb;
+    }
     if a.stealth.is_some() {
         // Each of these is a device that says what it is. The display adapter is let through when it is asked for:
         // 3D needs it, and it cannot be disguised, so the one line below says so.

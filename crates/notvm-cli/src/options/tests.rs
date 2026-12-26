@@ -103,6 +103,33 @@ fn the_hardware_a_machine_is_shown_is_the_revision_beside_its_disk() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn a_new_machine_of_an_arm_laptop_has_its_network_on_usb_unless_a_card_is_named() {
+    let dir = std::env::temp_dir().join(format!("notvm-arm-nic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let preset = dir.join("laptop.profile");
+    std::fs::write(&preset, "preset = \"dell-xps-13-9345\"\n").unwrap();
+    let machine = |name: &str, hardware: u32, more: &[&str]| {
+        let disk = dir.join(name);
+        std::fs::write(&disk, "data").unwrap();
+        let identity = format!("00000000000000ab\ndefault\nhardware {hardware}\n");
+        std::fs::write(dir.join(format!("{name}.identity")), identity).unwrap();
+        let mut line = vec!["--kernel", "k", "--disk", disk.to_str().unwrap()];
+        line.extend_from_slice(more);
+        parse_args(line.into_iter().map(String::from).collect())
+    };
+    let laptop = ["--profile", preset.to_str().unwrap()];
+    assert!(machine("new.img", 4, &laptop).usb_nic);
+    assert!(!machine("old.img", 3, &laptop).usb_nic, "a machine that exists keeps its card");
+    assert!(!machine("usual.img", 4, &[]).usb_nic);
+    let named = [&laptop[..], &["--nic", "intel"]].concat();
+    assert!(!machine("named.img", 4, &named).usb_nic);
+    let bare = [&laptop[..], &["--no-usb"]].concat();
+    assert!(!machine("bare.img", 4, &bare).usb_nic, "without USB the card is the only network");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn bridged(more: &[&str]) -> Args {
     let line: Vec<String> = ["--kernel", "k", "--bridge", "en0"].iter().chain(more).map(|s| s.to_string()).collect();
     parse_args(line)
