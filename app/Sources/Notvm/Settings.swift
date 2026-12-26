@@ -32,7 +32,9 @@ enum Settings {
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
     static var newMemory: Int { chosen(memory, or: Machine.defaultMemoryGB, in: 2...max(2, Machine.mostMemoryGB)) }
-    static var newDisk: Int { chosen(disk, or: 64, in: 16...1024) }
+    static var newDisk: Int { newDisk(in: .standard) }
+    /// 500 GB is what every machine had in truth before the size picked was the size given, and takes no room.
+    static func newDisk(in defaults: UserDefaults) -> Int { chosen(disk, or: 500, in: 16...1024, from: defaults) }
     /// What a new machine passing for `model` gets: an Arm laptop's own number of cores and memory, cut to what this
     /// Mac has, unless a number was chosen in the settings. Any other laptop gets what suits this Mac, as always.
     static func newSize(for model: String?) -> (cpus: Int, memoryGB: Int) {
@@ -66,8 +68,10 @@ enum Settings {
         for key in resettable { defaults.removeObject(forKey: key) }
     }
 
-    private static func chosen(_ key: String, or usual: Int, in range: ClosedRange<Int>) -> Int {
-        let value = UserDefaults.standard.integer(forKey: key)
+    private static func chosen(
+        _ key: String, or usual: Int, in range: ClosedRange<Int>, from defaults: UserDefaults = .standard
+    ) -> Int {
+        let value = defaults.integer(forKey: key)
         // Zero is what a setting never made reads as.
         return value == 0 ? usual : min(max(value, range.lowerBound), range.upperBound)
     }
