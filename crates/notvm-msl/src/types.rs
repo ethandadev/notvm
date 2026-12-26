@@ -76,6 +76,8 @@ pub(crate) enum Parts {
 #[derive(Default)]
 pub(crate) struct Types {
     pub source: String,
+    /// The bytes `source` may reach.
+    pub most: usize,
     named: HashSet<u32>,
     helpers: HashMap<(Shape, Space, bool), String>,
     conversions: HashMap<(u32, u32), String>,
@@ -204,6 +206,15 @@ impl Types {
         let offset = module.member_number(id, i, 35).ok_or(missing("a member of a block with no Offset"))?;
         if offset > 1 << 28 {
             return Err(Error::Limit("a member offset"));
+        }
+        // Only a matrix, or an array of them, has a use for these. Keeping them for another type
+        // would write its functions once for every value they take.
+        let mut inner = ty;
+        while let &(Type::Array { elem, .. } | Type::RuntimeArray { elem }) = module.ty(inner)? {
+            inner = elem;
+        }
+        if !matches!(module.ty(inner)?, Type::Matrix { .. }) {
+            return Ok((offset, Shape::of(ty)));
         }
         let shape = Shape {
             matrix_stride: module.member_number(id, i, 7).unwrap_or(0),
@@ -343,6 +354,9 @@ impl Types {
                 self.source,
                 "static {ty} {name}({word} uchar* p) {{\n    {ty} r = {{}};\n{body}    return r;\n}}"
             );
+        }
+        if self.source.len() > self.most {
+            return Err(Error::Limit("the size of the output"));
         }
         self.helpers.insert((shape, space, store), name.clone());
         Ok(name)
