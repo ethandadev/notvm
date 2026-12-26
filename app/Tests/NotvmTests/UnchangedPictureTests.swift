@@ -35,3 +35,15 @@ private func file(_ shade: UInt8) -> Data {
     library.showPicture(file(200), of: machine.id)
     #expect(library.pictures[machine.id]?.size.width == 4)
 }
+
+@MainActor
+@Test func theDockIconIsNotDrawnAgainForAScreenOnWhichNothingMoved() {
+    let dock = DockPicture()
+    let (one, other) = (UUID(), UUID())
+    #expect(dock.take(file(40), of: one))
+    #expect(!dock.take(file(40), of: one))
+    #expect(dock.take(file(200), of: one))
+    // Another machine's screen may look the same, as when both are at the same prompt.
+    #expect(dock.take(file(200), of: other))
+    #expect(!dock.take(Data("no picture".utf8), of: other))
+}
