@@ -190,7 +190,9 @@ extension Library {
         }
         // "./" so that a name that starts with a dash is a file for tar, never an option of it. -L so that a disk that
         // is a link goes in as what it points at, which an import can open.
-        var arguments = ["-c", "-L", "-f", made.path, "-C", staging.path, "./" + Self.exportedSettings]
+        // The picture and then the settings, at the front, where a preview is read from without unpacking the disks.
+        var arguments = ["-c", "-L", "-f", made.path, "-C", staging.path]
+            + exportedPicture(of: machine, in: staging) + ["./" + Self.exportedSettings]
         for part in [disk, second].compactMap({ $0 }) {
             arguments += ["-C", part.deletingLastPathComponent().path, "./" + part.lastPathComponent]
             arguments += beside(part).map { "./" + $0 }

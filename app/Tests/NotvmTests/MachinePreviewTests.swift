@@ -50,3 +50,17 @@ private let picture = Data(repeating: 9, count: 3000)
         #expect(MachinePreview.read(junk) == nil)
     }
 }
+
+@Test @MainActor func anExportCanBePreviewedAndShowsNoScreenOfAnEncryptedDisk() async throws {
+    let keep = try Keep("preview")
+    for (file, shown) in [("plain.img", true), ("secret.nenc", false)] {
+        let machine = Machine(name: file, system: .linux, disk: try keep.file(file).path)
+        try keep.add(machine)
+        try picture.write(to: keep.library.picture(of: machine.id))
+        let export = keep.folder.appendingPathComponent(file + ".notvm")
+        #expect(await keep.library.export(machine, to: export))
+        let preview = try #require(MachinePreview.read(export))
+        #expect(preview.name == file && preview.system == "Linux")
+        #expect(preview.picture == (shown ? picture : nil))
+    }
+}
