@@ -26,3 +26,9 @@ libusb is loaded as a separate library, so it can be replaced with another build
 
 The website's glass effect (site/glass.js) is adapted from nikdelvin/liquid-glass,
 Copyright (c) 2025 Nikita Stadnik, MIT licence. The full notice is at the top of that file.
+
+The files in `crates/notvm-venus/src/generated/` are written by `tools/venus-gen/venus-gen.py` from the Vulkan registry
+`vk.xml`, Copyright The Khronos Group Inc., Apache-2.0 or MIT (https://github.com/KhronosGroup/Vulkan-Docs), and from
+`VK_EXT_command_serialization.xml` and `VK_MESA_venus_protocol.xml` of venus-protocol, Copyright Google LLC, Apache-2.0
+or MIT (https://gitlab.freedesktop.org/virgl/venus-protocol). The wire layout is venus-protocol's (MIT); the code is our
+own.
