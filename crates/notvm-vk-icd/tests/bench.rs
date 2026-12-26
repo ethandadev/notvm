@@ -594,6 +594,43 @@ fn what_is_not_offered_is_refused() {
 }
 
 #[test]
+fn what_an_object_would_need_is_answered_without_it() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    let dirty = || {
+        let needs = vk::MemoryRequirements { size: 0xdead, alignment: 0xbeef, memory_type_bits: 0xffff };
+        vk::MemoryRequirements2::default().memory_requirements(needs)
+    };
+    let zero = |needs: vk::MemoryRequirements| (needs.size, needs.alignment, needs.memory_type_bits) == (0, 0, 0);
+    // SAFETY: good structures and handles.
+    unsafe {
+        let good = vk::BufferCreateInfo::default().size(100).usage(vk::BufferUsageFlags::VERTEX_BUFFER);
+        let sparse = good.flags(vk::BufferCreateFlags::SPARSE_BINDING);
+        let mut out = dirty();
+        let info = vk::DeviceBufferMemoryRequirements::default().create_info(&good);
+        device.get_device_buffer_memory_requirements(&info, &mut out);
+        assert!(out.memory_requirements.size >= 100 && out.memory_requirements.memory_type_bits == 1);
+        let mut out = dirty();
+        let info = vk::DeviceBufferMemoryRequirements::default().create_info(&sparse);
+        device.get_device_buffer_memory_requirements(&info, &mut out);
+        assert!(zero(out.memory_requirements));
+
+        let mut out = dirty();
+        let good = Driver::image_info();
+        let info = vk::DeviceImageMemoryRequirements::default().create_info(&good);
+        device.get_device_image_memory_requirements(&info, &mut out);
+        assert!(out.memory_requirements.size >= u64::from(WIDTH * HEIGHT * 4));
+        assert_eq!(device.get_device_image_sparse_memory_requirements_len(&info), 0);
+        let mut out = dirty();
+        let levels = Driver::image_info().mip_levels(2);
+        let info = vk::DeviceImageMemoryRequirements::default().create_info(&levels);
+        device.get_device_image_memory_requirements(&info, &mut out);
+        assert!(zero(out.memory_requirements));
+    }
+    driver.end();
+}
+
+#[test]
 fn a_name_is_not_an_extension() {
     let entry = entry();
     let names: [&CStr; 1] = [c"VK_KHR_surface"];

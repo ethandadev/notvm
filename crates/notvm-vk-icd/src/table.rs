@@ -241,7 +241,7 @@ commands! {
     Device PFN_vkCmdSetRasterizerDiscardEnable "vkCmdSetRasterizerDiscardEnable" refused::cmd_set_rasterizer_discard_enable,
     Device PFN_vkCmdSetDepthBiasEnable "vkCmdSetDepthBiasEnable" refused::cmd_set_depth_bias_enable,
     Device PFN_vkCmdSetPrimitiveRestartEnable "vkCmdSetPrimitiveRestartEnable" refused::cmd_set_primitive_restart_enable,
-    Device PFN_vkGetDeviceBufferMemoryRequirements "vkGetDeviceBufferMemoryRequirements" refused::get_device_buffer_memory_requirements,
-    Device PFN_vkGetDeviceImageMemoryRequirements "vkGetDeviceImageMemoryRequirements" refused::get_device_image_memory_requirements,
-    Device PFN_vkGetDeviceImageSparseMemoryRequirements "vkGetDeviceImageSparseMemoryRequirements" refused::get_device_image_sparse_memory_requirements,
+    Device PFN_vkGetDeviceBufferMemoryRequirements "vkGetDeviceBufferMemoryRequirements" device::get_device_buffer_memory_requirements,
+    Device PFN_vkGetDeviceImageMemoryRequirements "vkGetDeviceImageMemoryRequirements" device::get_device_image_memory_requirements,
+    Device PFN_vkGetDeviceImageSparseMemoryRequirements "vkGetDeviceImageSparseMemoryRequirements" device::get_device_image_sparse_memory_requirements,
 }
