@@ -417,8 +417,10 @@ fn interface(
             return Err(Error::Unsupported("an output of a compute shader".into()));
         }
         let used = usage.globals.contains(&id);
+        // An initialiser is a write of the whole variable.
         let written = |member: Option<u32>| {
-            usage.written.contains(&(id, None))
+            global.init.is_some()
+                || usage.written.contains(&(id, None))
                 || match member {
                     Some(_) => usage.written.contains(&(id, member)),
                     None => usage.written.iter().any(|w| w.0 == id),
