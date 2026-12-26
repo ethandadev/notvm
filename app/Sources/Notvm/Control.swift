@@ -14,6 +14,8 @@ enum Control {
     struct Status: Equatable, Sendable {
         var pid: Int32
         var paused: Bool
+        /// Whether its sound is off. Nil for a notvm that cannot turn it off.
+        var muted: Bool?
 
         /// From the answer to `status`: `running <process> <disk>`, or `paused` in place of `running`.
         init?(_ answer: String) {
@@ -56,7 +58,15 @@ enum Control {
     }
 
     static func status(_ disk: String, within milliseconds: Int32 = 200) -> Status? {
-        ask(disk, "status", within: milliseconds).flatMap(Status.init)
+        guard var status = ask(disk, "status", within: milliseconds).flatMap(Status.init) else { return nil }
+        status.muted = ask(disk, "mute", within: milliseconds).flatMap(muted(in:))
+        return status
+    }
+
+    /// From the answer to `mute`: `muted yes` or `muted no`. Nil for any other, as from an earlier notvm or a machine
+    /// with no sound card.
+    static func muted(in answer: String) -> Bool? {
+        answer == "muted yes" ? true : answer == "muted no" ? false : nil
     }
 
     /// Where the sockets may be, in the order notvm looks (`directory` in `crates/notvm-cli/src/control.rs`): /tmp, whose
