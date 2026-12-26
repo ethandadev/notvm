@@ -1,15 +1,18 @@
 //! Shader modules, set and pipeline layouts, pipeline caches and graphics pipelines.
 
 use std::ffi::{c_void, CStr};
+use std::sync::Arc;
 
-use ash::vk;
+use ash::vk::{self, Handle};
 use notvm_vk::{
-    Binding, ColorTarget, Cull, DescriptorKind, Format, PipelineDesc, Rect, StageDesc, Topology, VertexAttribute,
-    VertexBinding, Viewport,
+    Binding, Blend, BlendOp, BlendPart, ColorTarget, Compare, Cull, DepthDesc, DepthTarget, DescriptorKind, Factor,
+    Format, PipelineDesc, Rect, StageDesc, Topology, VertexAttribute, VertexBinding, Viewport,
 };
 
 use crate::device::{device, Device};
 use crate::handle::*;
+use crate::render_pass::Pass;
+use crate::sampler::compare;
 use crate::Gpu;
 
 /// # Safety
@@ -49,13 +52,16 @@ pub unsafe extern "system" fn destroy_shader_module(
     });
 }
 
-/// The core's kind of a descriptor, for the kinds that work: buffers.
+/// The core's kind of a descriptor, for the kinds the core has a value for.
 pub fn kind(of: vk::DescriptorType) -> Option<DescriptorKind> {
     Some(match of {
         vk::DescriptorType::UNIFORM_BUFFER => DescriptorKind::UniformBuffer,
         vk::DescriptorType::STORAGE_BUFFER => DescriptorKind::StorageBuffer,
         vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC => DescriptorKind::UniformBufferDynamic,
         vk::DescriptorType::STORAGE_BUFFER_DYNAMIC => DescriptorKind::StorageBufferDynamic,
+        vk::DescriptorType::SAMPLER => DescriptorKind::Sampler,
+        vk::DescriptorType::SAMPLED_IMAGE => DescriptorKind::SampledImage,
+        vk::DescriptorType::COMBINED_IMAGE_SAMPLER => DescriptorKind::CombinedImageSampler,
         _ => return None,
     })
 }
@@ -78,6 +84,11 @@ unsafe fn bindings(info: &vk::DescriptorSetLayoutCreateInfo<'_>) -> VkResult<Vec
     bindings
         .iter()
         .map(|binding| {
+            // Samplers that are part of a layout are not offered.
+            let samples = [vk::DescriptorType::SAMPLER, vk::DescriptorType::COMBINED_IMAGE_SAMPLER];
+            if samples.contains(&binding.descriptor_type) && !binding.p_immutable_samplers.is_null() {
+                return Err(REFUSED);
+            }
             // A binding of no descriptors only keeps its number, whatever its type says.
             let kind = match kind(binding.descriptor_type) {
                 Some(kind) => kind,
@@ -313,6 +324,90 @@ fn topology(of: vk::PrimitiveTopology) -> VkResult<Topology> {
     })
 }
 
+fn factor(of: vk::BlendFactor) -> VkResult<Factor> {
+    use vk::BlendFactor as F;
+    // The factors of a second source are not offered.
+    Ok(match of {
+        F::ZERO => Factor::Zero,
+        F::ONE => Factor::One,
+        F::SRC_COLOR => Factor::SourceColor,
+        F::ONE_MINUS_SRC_COLOR => Factor::OneMinusSourceColor,
+        F::DST_COLOR => Factor::DestinationColor,
+        F::ONE_MINUS_DST_COLOR => Factor::OneMinusDestinationColor,
+        F::SRC_ALPHA => Factor::SourceAlpha,
+        F::ONE_MINUS_SRC_ALPHA => Factor::OneMinusSourceAlpha,
+        F::DST_ALPHA => Factor::DestinationAlpha,
+        F::ONE_MINUS_DST_ALPHA => Factor::OneMinusDestinationAlpha,
+        F::CONSTANT_COLOR => Factor::BlendColor,
+        F::ONE_MINUS_CONSTANT_COLOR => Factor::OneMinusBlendColor,
+        F::CONSTANT_ALPHA => Factor::BlendAlpha,
+        F::ONE_MINUS_CONSTANT_ALPHA => Factor::OneMinusBlendAlpha,
+        F::SRC_ALPHA_SATURATE => Factor::SourceAlphaSaturated,
+        _ => return Err(REFUSED),
+    })
+}
+
+fn blend_part(op: vk::BlendOp, source: vk::BlendFactor, destination: vk::BlendFactor) -> VkResult<BlendPart> {
+    let op = match op {
+        vk::BlendOp::ADD => BlendOp::Add,
+        vk::BlendOp::SUBTRACT => BlendOp::Subtract,
+        vk::BlendOp::REVERSE_SUBTRACT => BlendOp::ReverseSubtract,
+        vk::BlendOp::MIN => BlendOp::Min,
+        vk::BlendOp::MAX => BlendOp::Max,
+        _ => return Err(REFUSED),
+    };
+    // The smaller and the larger take no factors, so whatever stands there is not read.
+    if matches!(op, BlendOp::Min | BlendOp::Max) {
+        return Ok(BlendPart { op, source: Factor::One, destination: Factor::One });
+    }
+    Ok(BlendPart { op, source: factor(source)?, destination: factor(destination)? })
+}
+
+fn color_target(format: vk::Format, of: &vk::PipelineColorBlendAttachmentState) -> VkResult<ColorTarget> {
+    let format = u32::try_from(format.as_raw()).ok().and_then(Format::from_vulkan).ok_or(REFUSED)?;
+    let blend = if of.blend_enable == vk::FALSE {
+        None
+    } else {
+        Some(Blend {
+            color: blend_part(of.color_blend_op, of.src_color_blend_factor, of.dst_color_blend_factor)?,
+            alpha: blend_part(of.alpha_blend_op, of.src_alpha_blend_factor, of.dst_alpha_blend_factor)?,
+        })
+    };
+    Ok(ColorTarget { format, write_mask: (of.color_write_mask.as_raw() & 0xf) as u8, blend })
+}
+
+/// Whether a blend reads the constant colour.
+fn constant(blend: &Blend) -> bool {
+    use Factor::{BlendAlpha, BlendColor, OneMinusBlendAlpha, OneMinusBlendColor};
+    let parts = [blend.color, blend.alpha];
+    let factors = parts.iter().flat_map(|part| [part.source, part.destination]);
+    factors.into_iter().any(|one| matches!(one, BlendColor | OneMinusBlendColor | BlendAlpha | OneMinusBlendAlpha))
+}
+
+/// What a pipeline does with a depth attachment of this format; `None` when there is none.
+/// Stencils and depth bounds are refused.
+fn depth_target(
+    format: vk::Format,
+    state: Option<&vk::PipelineDepthStencilStateCreateInfo<'_>>,
+) -> VkResult<Option<DepthTarget>> {
+    if format == vk::Format::UNDEFINED {
+        return Ok(None);
+    }
+    if state.is_some_and(|state| state.depth_bounds_test_enable != vk::FALSE || state.stencil_test_enable != vk::FALSE)
+    {
+        return Err(REFUSED);
+    }
+    let format = u32::try_from(format.as_raw()).ok().and_then(Format::from_vulkan);
+    let format = format.filter(|format| format.is_depth()).ok_or(REFUSED)?;
+    let test = match state.filter(|state| state.depth_test_enable != vk::FALSE) {
+        Some(state) => {
+            DepthDesc { compare: compare(state.depth_compare_op)?, write: state.depth_write_enable != vk::FALSE }
+        }
+        None => DepthDesc { compare: Compare::Always, write: false },
+    };
+    Ok(Some(DepthTarget { format, test }))
+}
+
 pub fn viewport(of: &vk::Viewport) -> Viewport {
     Viewport { x: of.x, y: of.y, width: of.width, height: of.height, near: of.min_depth, far: of.max_depth }
 }
@@ -326,11 +421,13 @@ pub fn rect(of: &vk::Rect2D) -> Option<Rect> {
 /// The core's description of a graphics pipeline, or why there is none: whatever it has no value
 /// for is refused here.
 ///
+/// `pass` is the render pass the pipeline is for, if it is for one.
+///
 /// # Safety
 /// `info` is good.
-unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<PipelineDesc<Gpu>> {
+unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>, pass: Option<&Pass>) -> VkResult<PipelineDesc<Gpu>> {
     // SAFETY, for every block below: the caller's promise, that a pointer of `info` is null or good.
-    if info.flags.contains(vk::PipelineCreateFlags::LIBRARY_KHR) || info.render_pass != vk::RenderPass::null() {
+    if info.flags.contains(vk::PipelineCreateFlags::LIBRARY_KHR) || info.render_pass.is_null() != pass.is_none() {
         return Err(REFUSED);
     }
     let (mut vertex, mut fragment) = (None, None);
@@ -351,7 +448,7 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<Pip
         Some(state) => unsafe { array(state.p_dynamic_states, state.dynamic_state_count) }.ok_or(BAD)?,
         None => &[],
     };
-    let known = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let known = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR, vk::DynamicState::BLEND_CONSTANTS];
     if dynamic.iter().any(|state| !known.contains(state)) {
         return Err(REFUSED);
     }
@@ -422,32 +519,39 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<Pip
             return Err(REFUSED);
         }
     }
-    // SAFETY: see above.
-    if let Some(depth) = unsafe { info.p_depth_stencil_state.as_ref() } {
-        let off = depth.depth_test_enable == vk::FALSE
-            && depth.depth_write_enable == vk::FALSE
-            && depth.depth_bounds_test_enable == vk::FALSE
-            && depth.stencil_test_enable == vk::FALSE;
-        if !off {
-            return Err(REFUSED);
-        }
-    }
-
+    // The formats are the subpass's, or those of the rendering it is for.
     // SAFETY: see above.
     let rendering = unsafe { find::<vk::PipelineRenderingCreateInfo<'_>>(info.p_next) };
-    let formats: &[vk::Format] = match rendering {
-        Some(rendering) => {
-            let depth = [rendering.depth_attachment_format, rendering.stencil_attachment_format];
-            if rendering.view_mask != 0 || depth != [vk::Format::UNDEFINED; 2] {
+    let of_pass;
+    let (formats, depth_format): (&[vk::Format], vk::Format) = match (pass, rendering) {
+        (Some(pass), _) => {
+            of_pass = pass.formats(info.subpass).ok_or(BAD)?;
+            (&of_pass.0, of_pass.1)
+        }
+        (None, Some(rendering)) => {
+            if rendering.view_mask != 0 || rendering.stencil_attachment_format != vk::Format::UNDEFINED {
                 return Err(REFUSED);
             }
             // SAFETY: see above.
-            unsafe { array(rendering.p_color_attachment_formats, rendering.color_attachment_count) }.ok_or(BAD)?
+            let colors =
+                unsafe { array(rendering.p_color_attachment_formats, rendering.color_attachment_count) }.ok_or(BAD)?;
+            (colors, rendering.depth_attachment_format)
         }
-        None => &[],
+        (None, None) => (&[], vk::Format::UNDEFINED),
     };
-    // SAFETY: see above.
-    let blends = match unsafe { info.p_color_blend_state.as_ref() } {
+    // Without an attachment for it, Vulkan lets the pointer to a state be anything: it is not read.
+    let depth_state = match depth_format {
+        vk::Format::UNDEFINED => None,
+        // SAFETY: see above.
+        _ => unsafe { info.p_depth_stencil_state.as_ref() },
+    };
+    let depth = depth_target(depth_format, depth_state)?;
+    let blend_state = match formats {
+        [] => None,
+        // SAFETY: see above.
+        _ => unsafe { info.p_color_blend_state.as_ref() },
+    };
+    let blends = match blend_state {
         Some(blend) => {
             if blend.logic_op_enable != vk::FALSE {
                 return Err(REFUSED);
@@ -457,17 +561,16 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<Pip
         }
         None => &[],
     };
-    if blends.len() != formats.len() || blends.iter().any(|blend| blend.blend_enable != vk::FALSE) {
+    // A subpass may have left its empty slots at the end out of the formats.
+    if blends.len() < formats.len() || (pass.is_none() && blends.len() != formats.len()) {
         return Err(REFUSED);
     }
-    let colors = formats
-        .iter()
-        .zip(blends)
-        .map(|(format, blend)| {
-            let format = u32::try_from(format.as_raw()).ok().and_then(Format::from_vulkan).ok_or(REFUSED)?;
-            Ok(ColorTarget { format, write_mask: (blend.color_write_mask.as_raw() & 0xf) as u8, blend: None })
-        })
-        .collect::<VkResult<_>>()?;
+    let colors =
+        formats.iter().zip(blends).map(|(&format, blend)| color_target(format, blend)).collect::<VkResult<Vec<_>>>()?;
+    let reads_constant = colors.iter().any(|one| one.blend.as_ref().is_some_and(constant));
+    let blend_color = (reads_constant && !dynamic.contains(&vk::DynamicState::BLEND_CONSTANTS))
+        .then(|| blend_state.map(|state| state.blend_constants))
+        .flatten();
 
     // What is not set by a command is in the pipeline, and there is one of each.
     // SAFETY: see above.
@@ -497,8 +600,8 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<Pip
         cull,
         front_counter_clockwise: raster.front_face == vk::FrontFace::COUNTER_CLOCKWISE,
         colors,
-        depth: None,
-        blend_color: None,
+        depth,
+        blend_color,
         viewport: fixed_viewport,
         scissor: fixed_scissor,
     })
@@ -507,8 +610,12 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<Pip
 /// # Safety
 /// `info` is good.
 unsafe fn pipeline(device: &Device, info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<vk::Pipeline> {
+    let pass = match info.render_pass.is_null() {
+        true => None,
+        false => Some(Arc::clone(device.front().render_passes.get(id(info.render_pass)).map_err(code)?)),
+    };
     // SAFETY: the caller's promise.
-    let desc = unsafe { description(info) }?;
+    let desc = unsafe { description(info, pass.as_deref()) }?;
     Ok(handle(device.core.create_pipeline(&desc).map_err(code)?))
 }
 
@@ -599,4 +706,48 @@ pub unsafe extern "system" fn destroy_pipeline(
         let device = unsafe { device(handle) }.ok()?;
         device.core.destroy_pipeline(id(pipeline)).ok()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_is_taken_only_where_there_is_a_depth_attachment() {
+        let state = vk::PipelineDepthStencilStateCreateInfo::default()
+            .depth_test_enable(true)
+            .depth_write_enable(true)
+            .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
+        assert_eq!(depth_target(vk::Format::UNDEFINED, Some(&state)), Ok(None));
+        let ignored = state.stencil_test_enable(true).depth_bounds_test_enable(true);
+        assert_eq!(depth_target(vk::Format::UNDEFINED, Some(&ignored)), Ok(None));
+        let on = depth_target(vk::Format::D16_UNORM, Some(&state)).unwrap().unwrap();
+        assert_eq!((on.format, on.test), (Format::D16Unorm, DepthDesc { compare: Compare::LessEqual, write: true }));
+        let off = depth_target(vk::Format::D32_SFLOAT, Some(&state.depth_test_enable(false))).unwrap().unwrap();
+        assert_eq!(off.test, DepthDesc { compare: Compare::Always, write: false });
+        assert_eq!(depth_target(vk::Format::D32_SFLOAT, Some(&state.stencil_test_enable(true))), Err(REFUSED));
+        assert_eq!(depth_target(vk::Format::B8G8R8A8_UNORM, None), Err(REFUSED));
+    }
+
+    #[test]
+    fn blending_in_the_words_of_the_core() {
+        use vk::{BlendFactor as F, BlendOp as Op};
+        let state = vk::PipelineColorBlendAttachmentState::default()
+            .color_write_mask(vk::ColorComponentFlags::RGBA)
+            .src_color_blend_factor(F::SRC_ALPHA)
+            .dst_color_blend_factor(F::ONE_MINUS_SRC_ALPHA)
+            .alpha_blend_op(Op::MAX)
+            .src_alpha_blend_factor(F::SRC1_ALPHA);
+        let format = vk::Format::B8G8R8A8_UNORM;
+        assert_eq!(color_target(format, &state).unwrap().blend, None);
+        let target = color_target(format, &state.blend_enable(true)).unwrap();
+        let blend = target.blend.unwrap();
+        assert_eq!((blend.color.source, blend.color.destination), (Factor::SourceAlpha, Factor::OneMinusSourceAlpha));
+        assert_eq!((blend.alpha.op, blend.alpha.source, target.write_mask), (BlendOp::Max, Factor::One, 0xf));
+        assert!(!constant(&blend));
+        let second = state.blend_enable(true).src_color_blend_factor(F::SRC1_COLOR);
+        assert_eq!(color_target(format, &second), Err(REFUSED));
+        let constants = state.blend_enable(true).src_color_blend_factor(F::CONSTANT_ALPHA);
+        assert!(constant(&color_target(format, &constants).unwrap().blend.unwrap()));
+    }
 }

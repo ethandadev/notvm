@@ -1,7 +1,7 @@
 //! Descriptor pools and sets. Which sets are of which pool is kept here.
 
 use ash::vk::{self, Handle};
-use notvm_vk::{Id, PoolDesc, Range, Value, Write};
+use notvm_vk::{DescriptorKind, Id, PoolDesc, Range, Value, Write};
 
 use crate::device::{device, Device};
 use crate::handle::*;
@@ -125,17 +125,27 @@ pub unsafe extern "system" fn free_descriptor_sets(
     })
 }
 
-/// The buffers a write names; `None` when it asks for what the core has no value for.
+/// What a write names; `None` when it asks for what the core has no value for.
 ///
 /// # Safety
 /// `write` is good.
 unsafe fn values(write: &vk::WriteDescriptorSet<'_>) -> Option<Vec<Value<Gpu>>> {
-    kind(write.descriptor_type)?;
+    let kind = kind(write.descriptor_type)?;
+    if kind.is_buffer() {
+        // SAFETY: the caller's promise.
+        let infos = unsafe { array(write.p_buffer_info, write.descriptor_count) }?;
+        let value = |info: &vk::DescriptorBufferInfo| {
+            let size = (info.range != vk::WHOLE_SIZE).then_some(info.range);
+            Value::Buffer { buffer: id(info.buffer), range: Range { offset: info.offset, size } }
+        };
+        return Some(infos.iter().map(value).collect());
+    }
     // SAFETY: the caller's promise.
-    let infos = unsafe { array(write.p_buffer_info, write.descriptor_count) }?;
-    let value = |info: &vk::DescriptorBufferInfo| {
-        let size = (info.range != vk::WHOLE_SIZE).then_some(info.range);
-        Value::Buffer { buffer: id(info.buffer), range: Range { offset: info.offset, size } }
+    let infos = unsafe { array(write.p_image_info, write.descriptor_count) }?;
+    let value = |info: &vk::DescriptorImageInfo| match kind {
+        DescriptorKind::Sampler => Value::Sampler { sampler: id(info.sampler) },
+        DescriptorKind::SampledImage => Value::Image { view: id(info.image_view) },
+        _ => Value::ImageAndSampler { view: id(info.image_view), sampler: id(info.sampler) },
     };
     Some(infos.iter().map(value).collect())
 }
@@ -184,4 +194,27 @@ pub unsafe extern "system" fn update_descriptor_sets(
         }
         Some(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_names_buffers_or_pictures_by_its_type() {
+        let images = [vk::DescriptorImageInfo::default()
+            .image_view(vk::ImageView::from_raw(5))
+            .sampler(vk::Sampler::from_raw(6))];
+        let write = |kind| vk::WriteDescriptorSet::default().image_info(&images).descriptor_type(kind);
+        // SAFETY: the slice lives longer than the calls.
+        let values = |kind| unsafe { values(&write(kind)) };
+        let (picture, filter) = (Id::from_bits(5), Id::from_bits(6));
+        let both = values(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).unwrap();
+        assert!(matches!(both[..], [Value::ImageAndSampler { view, sampler }] if view == picture && sampler == filter));
+        let view = values(vk::DescriptorType::SAMPLED_IMAGE).unwrap();
+        assert!(matches!(view[..], [Value::Image { view }] if view == picture));
+        let sampler = values(vk::DescriptorType::SAMPLER).unwrap();
+        assert!(matches!(sampler[..], [Value::Sampler { sampler }] if sampler == Id::from_bits(6)));
+        assert!(values(vk::DescriptorType::STORAGE_IMAGE).is_none());
+    }
 }

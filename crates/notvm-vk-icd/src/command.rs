@@ -4,11 +4,13 @@
 use std::collections::HashSet;
 
 use ash::vk::{self, Handle};
-use notvm_vk::{Attachment, Cmd, CommandBuffer, Id, Load, Rows};
+use notvm_mtl::api::Part;
+use notvm_vk::{Attachment, BufferDesc, Cmd, CommandBuffer, DepthAttachment, DepthLoad, Id, Load, Rows};
 
 use crate::device::{device, Device};
 use crate::handle::*;
 use crate::pipeline::rect;
+use crate::render_pass::Active;
 use crate::Gpu;
 
 pub(crate) type Set = Id<notvm_vk::descriptor::Set<Gpu>>;
@@ -39,13 +41,16 @@ pub struct Commands {
     // What C's arrays are turned into, kept so that recording does not allocate.
     pub buffers: Vec<BoundBuffer>,
     pub sets: Vec<Set>,
-    attachments: Vec<Attachment<Gpu>>,
+    pub attachments: Vec<Attachment<Gpu>>,
+    /// The render pass that is being recorded.
+    pub pass: Option<Active>,
 }
 
 impl Commands {
     fn reset(&mut self) {
         self.core = CommandBuffer::default();
         self.failed = None;
+        self.pass = None;
     }
 }
 
@@ -173,6 +178,7 @@ pub unsafe extern "system" fn allocate_command_buffers(
                 buffers: Vec::new(),
                 sets: Vec::new(),
                 attachments: Vec::new(),
+                pass: None,
             });
             pool.buffers.insert(commands as usize);
             // SAFETY: inside the caller's handles.
@@ -220,6 +226,7 @@ pub unsafe extern "system" fn begin_command_buffer(
         let device = unsafe { &*commands.device };
         let once = info.flags.contains(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
         commands.failed = None;
+        commands.pass = None;
         device.core.begin(&mut commands.core, once).map_err(code)
     })
 }
@@ -273,6 +280,21 @@ fn attachment(of: &vk::RenderingAttachmentInfo<'_>) -> Option<Attachment<Gpu>> {
     Some(Attachment { view: id(of.image_view), load, store })
 }
 
+fn depth_attachment(of: &vk::RenderingAttachmentInfo<'_>) -> Option<DepthAttachment<Gpu>> {
+    if of.resolve_mode != vk::ResolveModeFlags::NONE {
+        return None;
+    }
+    let load = match of.load_op {
+        vk::AttachmentLoadOp::LOAD => DepthLoad::Load,
+        // SAFETY: a depth attachment is cleared to a depth.
+        vk::AttachmentLoadOp::CLEAR => DepthLoad::Clear(unsafe { of.clear_value.depth_stencil.depth }),
+        vk::AttachmentLoadOp::DONT_CARE => DepthLoad::DontCare,
+        _ => return None,
+    };
+    let store = of.store_op != vk::AttachmentStoreOp::DONT_CARE;
+    Some(DepthAttachment { view: id(of.image_view), load, store })
+}
+
 pub unsafe extern "system" fn cmd_begin_rendering(handle: vk::CommandBuffer, info: *const vk::RenderingInfo<'_>) {
     // SAFETY: the caller's promise.
     unsafe {
@@ -284,7 +306,6 @@ pub unsafe extern "system" fn cmd_begin_rendering(handle: vk::CommandBuffer, inf
             let plain = info.flags.is_empty()
                 && info.layer_count == 1
                 && info.view_mask == 0
-                && unused(info.p_depth_attachment)
                 && unused(info.p_stencil_attachment);
             if !plain {
                 return None;
@@ -293,10 +314,12 @@ pub unsafe extern "system" fn cmd_begin_rendering(handle: vk::CommandBuffer, inf
             for one in colors {
                 commands.attachments.push(attachment(one)?);
             }
+            let depth = match info.p_depth_attachment.as_ref() {
+                Some(one) if !one.image_view.is_null() => Some(depth_attachment(one)?),
+                _ => None,
+            };
             let area = rect(&info.render_area)?;
-            device
-                .core
-                .push(&mut commands.core, Cmd::BeginRendering { area, colors: &commands.attachments, depth: None });
+            device.core.push(&mut commands.core, Cmd::BeginRendering { area, colors: &commands.attachments, depth });
             Some(())
         });
     }
@@ -312,7 +335,15 @@ pub unsafe extern "system" fn cmd_end_rendering(handle: vk::CommandBuffer) {
     }
 }
 
-/// Every barrier is the one the core has: all before, then all after.
+/// Every barrier is the one the core has: all before, then all after. Inside a render pass there is
+/// nothing for one to do: what a subpass may wait for there is its own attachments, which Metal
+/// keeps in order.
+fn barrier(commands: &mut Commands, device: &Device) {
+    if commands.pass.is_none() {
+        device.core.push(&mut commands.core, Cmd::Barrier);
+    }
+}
+
 pub unsafe extern "system" fn cmd_pipeline_barrier(
     handle: vk::CommandBuffer,
     _source: vk::PipelineStageFlags,
@@ -328,7 +359,27 @@ pub unsafe extern "system" fn cmd_pipeline_barrier(
     // SAFETY: the caller's promise.
     unsafe {
         record(handle, |commands, device| {
-            device.core.push(&mut commands.core, Cmd::Barrier);
+            barrier(commands, device);
+            Some(())
+        });
+    }
+}
+
+pub unsafe extern "system" fn cmd_pipeline_barrier2(handle: vk::CommandBuffer, _info: *const vk::DependencyInfo<'_>) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        record(handle, |commands, device| {
+            barrier(commands, device);
+            Some(())
+        });
+    }
+}
+
+pub unsafe extern "system" fn cmd_set_blend_constants(handle: vk::CommandBuffer, constants: *const [f32; 4]) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        record(handle, |commands, device| {
+            device.core.push(&mut commands.core, Cmd::SetBlendColor(*constants.as_ref()?));
             Some(())
         });
     }
@@ -361,6 +412,56 @@ pub unsafe extern "system" fn cmd_copy_buffer(
     }
 }
 
+/// The bytes of one buffer of a repeated word, and how many words there may be at once.
+const FILL_CHUNK: u64 = 1 << 16;
+const FILL_WORDS: usize = 64;
+
+/// A buffer of [`FILL_CHUNK`] bytes that all say `word`, made the first time it is asked for.
+fn filled(device: &Device, word: u32) -> Option<notvm_vk::Id<notvm_vk::objects::Buffer<Gpu>>> {
+    let mut front = device.front();
+    if let Some(&buffer) = front.fills.get(&word) {
+        return Some(buffer);
+    }
+    if front.fills.len() >= FILL_WORDS {
+        return None;
+    }
+    let core = &device.core;
+    let buffer = core.create_buffer(&BufferDesc { size: FILL_CHUNK }).ok()?;
+    let memory = core.allocate(core.buffer_requirements(buffer).ok()?.size).ok()?;
+    core.write_memory(memory, 0, &word.to_le_bytes().repeat(FILL_CHUNK as usize / 4)).ok()?;
+    core.bind_buffer(buffer, memory, 0).ok()?;
+    front.fills.insert(word, buffer);
+    Some(buffer)
+}
+
+/// The core has no fill: the word is copied from a buffer that holds nothing else.
+pub unsafe extern "system" fn cmd_fill_buffer(
+    handle: vk::CommandBuffer,
+    to: vk::Buffer,
+    offset: vk::DeviceSize,
+    size: vk::DeviceSize,
+    word: u32,
+) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        record(handle, |commands, device| {
+            let all = *device.front().buffer_sizes.get(&to.as_raw())?;
+            let size = if size == vk::WHOLE_SIZE { all.checked_sub(offset)? & !3 } else { size };
+            let end = offset.checked_add(size).filter(|&end| end <= all)?;
+            if !offset.is_multiple_of(4) || !size.is_multiple_of(4) {
+                return None;
+            }
+            let from = filled(device, word)?;
+            for at in (offset..end).step_by(FILL_CHUNK as usize) {
+                let size = (end - at).min(FILL_CHUNK);
+                let command = Cmd::CopyBuffer { from, from_offset: 0, to: id(to), to_offset: at, size };
+                device.core.push(&mut commands.core, command);
+            }
+            Some(())
+        });
+    }
+}
+
 pub unsafe extern "system" fn cmd_copy_buffer2(handle: vk::CommandBuffer, info: *const vk::CopyBufferInfo2<'_>) {
     // SAFETY: the caller's promise.
     unsafe {
@@ -375,25 +476,77 @@ pub unsafe extern "system" fn cmd_copy_buffer2(handle: vk::CommandBuffer, info: 
     }
 }
 
-/// The rows of a buffer and the rectangle of an image, for the one level and layer there is.
+/// A rectangle of one level of one layer, of colour or of depth.
+fn part(layers: vk::ImageSubresourceLayers, at: vk::Offset3D, extent: vk::Extent3D) -> Option<Part> {
+    let aspect = [vk::ImageAspectFlags::COLOR, vk::ImageAspectFlags::DEPTH];
+    let one = aspect.contains(&layers.aspect_mask) && layers.layer_count == 1 && at.z == 0 && extent.depth == 1;
+    let area = rect(&vk::Rect2D {
+        offset: vk::Offset2D { x: at.x, y: at.y },
+        extent: vk::Extent2D { width: extent.width, height: extent.height },
+    })?;
+    one.then_some(Part { level: layers.mip_level, layer: layers.base_array_layer, area })
+}
+
+/// The rows of a buffer and the part of an image.
 fn region(
     offset: u64,
     row_length: u32,
     layers: vk::ImageSubresourceLayers,
     at: vk::Offset3D,
     extent: vk::Extent3D,
-) -> Option<(Rows, notvm_vk::Rect)> {
-    let whole = layers.aspect_mask == vk::ImageAspectFlags::COLOR
-        && layers.mip_level == 0
-        && layers.base_array_layer == 0
-        && layers.layer_count == 1
-        && at.z == 0
-        && extent.depth == 1;
-    let area = rect(&vk::Rect2D {
-        offset: vk::Offset2D { x: at.x, y: at.y },
-        extent: vk::Extent2D { width: extent.width, height: extent.height },
-    })?;
-    whole.then_some((Rows { offset, row_length }, area))
+) -> Option<(Rows, Part)> {
+    Some((Rows { offset, row_length }, part(layers, at, extent)?))
+}
+
+/// The two parts of a copy between images.
+fn parts(
+    from: (vk::ImageSubresourceLayers, vk::Offset3D),
+    to: (vk::ImageSubresourceLayers, vk::Offset3D),
+    extent: vk::Extent3D,
+) -> Option<(Part, Part)> {
+    if from.0.aspect_mask != to.0.aspect_mask {
+        return None;
+    }
+    Some((part(from.0, from.1, extent)?, part(to.0, to.1, extent)?))
+}
+
+pub unsafe extern "system" fn cmd_copy_image(
+    handle: vk::CommandBuffer,
+    from: vk::Image,
+    _from_layout: vk::ImageLayout,
+    to: vk::Image,
+    _to_layout: vk::ImageLayout,
+    count: u32,
+    regions: *const vk::ImageCopy,
+) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        record(handle, |commands, device| {
+            for one in array(regions, count)? {
+                let source = (one.src_subresource, one.src_offset);
+                let (from_part, to_part) = parts(source, (one.dst_subresource, one.dst_offset), one.extent)?;
+                let command = Cmd::CopyImage { from: id(from), from_part, to: id(to), to_part };
+                device.core.push(&mut commands.core, command);
+            }
+            Some(())
+        });
+    }
+}
+
+pub unsafe extern "system" fn cmd_copy_image2(handle: vk::CommandBuffer, info: *const vk::CopyImageInfo2<'_>) {
+    // SAFETY: the caller's promise.
+    unsafe {
+        record(handle, |commands, device| {
+            let info = info.as_ref()?;
+            for one in array(info.p_regions, info.region_count)? {
+                let source = (one.src_subresource, one.src_offset);
+                let (from_part, to_part) = parts(source, (one.dst_subresource, one.dst_offset), one.extent)?;
+                let (from, to) = (id(info.src_image), id(info.dst_image));
+                device.core.push(&mut commands.core, Cmd::CopyImage { from, from_part, to, to_part });
+            }
+            Some(())
+        });
+    }
 }
 
 pub unsafe extern "system" fn cmd_copy_image_to_buffer(
@@ -408,14 +561,14 @@ pub unsafe extern "system" fn cmd_copy_image_to_buffer(
     unsafe {
         record(handle, |commands, device| {
             for one in array(regions, count)? {
-                let (copy, area) = region(
+                let (copy, part) = region(
                     one.buffer_offset,
                     one.buffer_row_length,
                     one.image_subresource,
                     one.image_offset,
                     one.image_extent,
                 )?;
-                let command = Cmd::CopyImageToBuffer { image: id(image), part: area.into(), buffer: id(buffer), copy };
+                let command = Cmd::CopyImageToBuffer { image: id(image), part, buffer: id(buffer), copy };
                 device.core.push(&mut commands.core, command);
             }
             Some(())
@@ -435,14 +588,14 @@ pub unsafe extern "system" fn cmd_copy_buffer_to_image(
     unsafe {
         record(handle, |commands, device| {
             for one in array(regions, count)? {
-                let (copy, area) = region(
+                let (copy, part) = region(
                     one.buffer_offset,
                     one.buffer_row_length,
                     one.image_subresource,
                     one.image_offset,
                     one.image_extent,
                 )?;
-                let command = Cmd::CopyBufferToImage { buffer: id(buffer), copy, image: id(image), part: area.into() };
+                let command = Cmd::CopyBufferToImage { buffer: id(buffer), copy, image: id(image), part };
                 device.core.push(&mut commands.core, command);
             }
             Some(())
@@ -459,19 +612,15 @@ pub unsafe extern "system" fn cmd_copy_image_to_buffer2(
         record(handle, |commands, device| {
             let info = info.as_ref()?;
             for one in array(info.p_regions, info.region_count)? {
-                let (copy, area) = region(
+                let (copy, part) = region(
                     one.buffer_offset,
                     one.buffer_row_length,
                     one.image_subresource,
                     one.image_offset,
                     one.image_extent,
                 )?;
-                let command = Cmd::CopyImageToBuffer {
-                    image: id(info.src_image),
-                    part: area.into(),
-                    buffer: id(info.dst_buffer),
-                    copy,
-                };
+                let command =
+                    Cmd::CopyImageToBuffer { image: id(info.src_image), part, buffer: id(info.dst_buffer), copy };
                 device.core.push(&mut commands.core, command);
             }
             Some(())
@@ -488,19 +637,15 @@ pub unsafe extern "system" fn cmd_copy_buffer_to_image2(
         record(handle, |commands, device| {
             let info = info.as_ref()?;
             for one in array(info.p_regions, info.region_count)? {
-                let (copy, area) = region(
+                let (copy, part) = region(
                     one.buffer_offset,
                     one.buffer_row_length,
                     one.image_subresource,
                     one.image_offset,
                     one.image_extent,
                 )?;
-                let command = Cmd::CopyBufferToImage {
-                    buffer: id(info.src_buffer),
-                    copy,
-                    image: id(info.dst_image),
-                    part: area.into(),
-                };
+                let command =
+                    Cmd::CopyBufferToImage { buffer: id(info.src_buffer), copy, image: id(info.dst_image), part };
                 device.core.push(&mut commands.core, command);
             }
             Some(())
@@ -513,6 +658,24 @@ mod tests {
     use ash::vk::Handle;
 
     use super::*;
+
+    #[test]
+    fn a_copy_between_images_takes_two_parts_of_one_aspect() {
+        let layers = |aspect_mask, mip_level| vk::ImageSubresourceLayers {
+            aspect_mask,
+            mip_level,
+            base_array_layer: 3,
+            layer_count: 1,
+        };
+        let extent = vk::Extent3D { width: 2, height: 3, depth: 1 };
+        let at = vk::Offset3D { x: 4, y: 5, z: 0 };
+        let color = layers(vk::ImageAspectFlags::COLOR, 1);
+        let (from, to) = parts((color, at), (color, vk::Offset3D::default()), extent).unwrap();
+        assert_eq!((from.level, from.layer, from.area.x, from.area.y), (1, 3, 4, 5));
+        assert_eq!((to.area.x, to.area.width, to.area.height), (0, 2, 3));
+        assert!(parts((color, at), (layers(vk::ImageAspectFlags::DEPTH, 1), at), extent).is_none());
+        assert!(part(color, vk::Offset3D { x: -1, ..at }, extent).is_none());
+    }
 
     #[test]
     fn only_dont_care_lets_an_attachment_be_thrown_away() {

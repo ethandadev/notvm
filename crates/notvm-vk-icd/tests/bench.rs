@@ -167,11 +167,15 @@ impl Parts {
             Change::Depth => depth.depth_test_enable = vk::TRUE,
             Change::Samples => samples.rasterization_samples = vk::SampleCountFlags::TYPE_4,
             Change::Lines => raster.polygon_mode = vk::PolygonMode::LINE,
+            Change::NoDepth | Change::NoColor => {}
         }
         let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
         let formats = [FORMAT];
         let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
-        let info = [vk::GraphicsPipelineCreateInfo::default()
+        if let Change::NoColor = change {
+            rendering = vk::PipelineRenderingCreateInfo::default().depth_attachment_format(vk::Format::D32_SFLOAT);
+        }
+        let mut info = [vk::GraphicsPipelineCreateInfo::default()
             .stages(&stages)
             .vertex_input_state(&input)
             .input_assembly_state(&assembly)
@@ -182,7 +186,13 @@ impl Parts {
             .color_blend_state(&blend)
             .layout(self.layout)
             .push_next(&mut rendering)];
-        // SAFETY: a good structure.
+        // A state whose attachment is not there may be left pointing at nothing.
+        match change {
+            Change::NoDepth => info[0].p_depth_stencil_state = std::ptr::dangling(),
+            Change::NoColor => info[0].p_color_blend_state = std::ptr::dangling(),
+            _ => {}
+        }
+        // SAFETY: a good structure, but for what is not to be read.
         let made = unsafe { driver.device.create_graphics_pipelines(vk::PipelineCache::null(), &info, None) };
         match made {
             Ok(pipelines) => Ok(pipelines[0]),
@@ -201,6 +211,8 @@ enum Change {
     Depth,
     Samples,
     Lines,
+    NoDepth,
+    NoColor,
 }
 
 /// The first word of a dispatchable object, where the loader puts its table.
@@ -368,6 +380,226 @@ fn two_semaphores_between_two_submits() {
 }
 
 #[test]
+fn a_render_pass_is_recorded_and_its_pipeline_made() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    let (pool, commands) = driver.commands();
+    // SAFETY: good structures and handles.
+    unsafe {
+        let image = device.create_image(&Driver::image_info(), None).unwrap();
+        let memory = driver.memory(device.get_image_memory_requirements(image));
+        device.bind_image_memory(image, memory, 0).unwrap();
+        let range =
+            vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+        let info = vk::ImageViewCreateInfo::default()
+            .image(image)
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(FORMAT)
+            .subresource_range(range);
+        let view = device.create_image_view(&info, None).unwrap();
+
+        let attachments = [vk::AttachmentDescription::default()
+            .format(FORMAT)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .load_op(vk::AttachmentLoadOp::CLEAR)
+            .store_op(vk::AttachmentStoreOp::STORE)];
+        let colors = [vk::AttachmentReference { attachment: 0, layout: vk::ImageLayout::GENERAL }];
+        let subpass = vk::SubpassDescription::default().color_attachments(&colors);
+        let subpasses = [subpass, subpass];
+        let info = vk::RenderPassCreateInfo::default().attachments(&attachments).subpasses(&subpasses);
+        let pass = device.create_render_pass(&info, None).unwrap();
+        let views = [view];
+        let info = vk::FramebufferCreateInfo::default()
+            .render_pass(pass)
+            .attachments(&views)
+            .width(WIDTH)
+            .height(HEIGHT)
+            .layers(1);
+        let framebuffer = device.create_framebuffer(&info, None).unwrap();
+
+        let clears = [vk::ClearValue { color: vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 1.0] } }];
+        let begin = vk::RenderPassBeginInfo::default()
+            .render_pass(pass)
+            .framebuffer(framebuffer)
+            .render_area(AREA)
+            .clear_values(&clears);
+        let info = vk::CommandBufferBeginInfo::default();
+        let inline = vk::SubpassContents::INLINE;
+        device.begin_command_buffer(commands, &info).unwrap();
+        device.cmd_begin_render_pass(commands, &begin, inline);
+        // A barrier inside a pass is nothing to the core, which would refuse one.
+        let all = vk::PipelineStageFlags::ALL_COMMANDS;
+        device.cmd_pipeline_barrier(commands, all, all, vk::DependencyFlags::BY_REGION, &[], &[], &[]);
+        device.cmd_next_subpass(commands, inline);
+        device.cmd_end_render_pass(commands);
+        device.end_command_buffer(commands).unwrap();
+        let buffers = [vk::CommandBufferSubmitInfo::default().command_buffer(commands)];
+        let submit = [vk::SubmitInfo2::default().command_buffer_infos(&buffers)];
+        device.queue_submit2(driver.queue, &submit, vk::Fence::null()).unwrap();
+
+        // Ending before the last subpass spoils the buffer.
+        device.begin_command_buffer(commands, &info).unwrap();
+        device.cmd_begin_render_pass(commands, &begin, inline);
+        device.cmd_end_render_pass(commands);
+        assert!(device.end_command_buffer(commands).is_err());
+
+        device.destroy_framebuffer(framebuffer, None);
+        device.destroy_render_pass(pass, None);
+        device.destroy_image_view(view, None);
+        device.destroy_image(image, None);
+        device.free_memory(memory, None);
+        device.destroy_command_pool(pool, None);
+    }
+    driver.end();
+}
+
+#[test]
+fn a_timeline_is_waited_for_signaled_and_read() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    // SAFETY: good structures and handles.
+    unsafe {
+        let mut kind =
+            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE).initial_value(3);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
+        let timeline = device.create_semaphore(&info, None).unwrap();
+        let semaphores = [timeline];
+        assert_eq!(device.get_semaphore_counter_value(timeline), Ok(3));
+        let wait = |value: u64| {
+            let values = [value];
+            let info = vk::SemaphoreWaitInfo::default().semaphores(&semaphores).values(&values);
+            device.wait_semaphores(&info, 0)
+        };
+        assert_eq!(wait(3), Ok(()));
+        assert_eq!(wait(4), Err(vk::Result::TIMEOUT));
+        device.signal_semaphore(&vk::SemaphoreSignalInfo::default().semaphore(timeline).value(5)).unwrap();
+        assert_eq!(wait(5), Ok(()));
+
+        // By the old submit, with the values in its chain, and by the new one.
+        let (waits, signals) = ([5], [6]);
+        let mut values =
+            vk::TimelineSemaphoreSubmitInfo::default().wait_semaphore_values(&waits).signal_semaphore_values(&signals);
+        let stages = [vk::PipelineStageFlags::ALL_COMMANDS];
+        let submit = [vk::SubmitInfo::default()
+            .wait_semaphores(&semaphores)
+            .wait_dst_stage_mask(&stages)
+            .signal_semaphores(&semaphores)
+            .push_next(&mut values)];
+        device.queue_submit(driver.queue, &submit, vk::Fence::null()).unwrap();
+        let waits = [vk::SemaphoreSubmitInfo::default().semaphore(timeline).value(6)];
+        let signals = [vk::SemaphoreSubmitInfo::default().semaphore(timeline).value(9)];
+        let submit = [vk::SubmitInfo2::default().wait_semaphore_infos(&waits).signal_semaphore_infos(&signals)];
+        device.queue_submit2(driver.queue, &submit, vk::Fence::null()).unwrap();
+        assert_eq!(device.get_semaphore_counter_value(timeline), Ok(9));
+        device.destroy_semaphore(timeline, None);
+    }
+    driver.end();
+}
+
+/// Before, the first submit sat in `vkQueueSubmit` and lost the device after ten seconds.
+#[test]
+fn a_submit_that_waits_for_the_host_returns_and_is_made_by_the_signal() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    // SAFETY: good structures and handles.
+    unsafe {
+        let mut kind = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
+        let timeline = device.create_semaphore(&info, None).unwrap();
+        let fences = [(); 2].map(|()| device.create_fence(&vk::FenceCreateInfo::default(), None).unwrap());
+        let at = |value: u64| [vk::SemaphoreSubmitInfo::default().semaphore(timeline).value(value)];
+        let (one, two, three) = (at(1), at(2), at(3));
+        let submit = [vk::SubmitInfo2::default().wait_semaphore_infos(&one).signal_semaphore_infos(&two)];
+        device.queue_submit2(driver.queue, &submit, fences[0]).unwrap();
+        // It waits for nothing, and still keeps its place behind the first.
+        let submit = [vk::SubmitInfo2::default().signal_semaphore_infos(&three)];
+        device.queue_submit2(driver.queue, &submit, fences[1]).unwrap();
+        assert_eq!(device.get_semaphore_counter_value(timeline), Ok(0));
+        assert_eq!(device.get_fence_status(fences[0]), Ok(false));
+        assert_eq!(device.get_fence_status(fences[1]), Ok(false));
+
+        device.signal_semaphore(&vk::SemaphoreSignalInfo::default().semaphore(timeline).value(1)).unwrap();
+        device.wait_for_fences(&fences, true, u64::MAX).unwrap();
+        assert_eq!(device.get_semaphore_counter_value(timeline), Ok(3));
+        device.queue_wait_idle(driver.queue).unwrap();
+        for fence in fences {
+            device.destroy_fence(fence, None);
+        }
+        device.destroy_semaphore(timeline, None);
+    }
+    driver.end();
+}
+
+#[test]
+fn a_sync_file_of_minus_one_is_taken_and_given() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    let instance = &driver.instance;
+    let semaphores_fd = ash::khr::external_semaphore_fd::Device::new(instance, device);
+    let fences_fd = ash::khr::external_fence_fd::Device::new(instance, device);
+    // SAFETY: good structures and handles.
+    unsafe {
+        let kind = vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD;
+        let info = vk::PhysicalDeviceExternalSemaphoreInfo::default().handle_type(kind);
+        let mut properties = vk::ExternalSemaphoreProperties::default();
+        instance.get_physical_device_external_semaphore_properties(driver.physical, &info, &mut properties);
+        assert!(properties.external_semaphore_features.contains(vk::ExternalSemaphoreFeatureFlags::IMPORTABLE));
+
+        let semaphore = device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).unwrap();
+        let import = vk::ImportSemaphoreFdInfoKHR::default().semaphore(semaphore).handle_type(kind).fd(-1);
+        semaphores_fd.import_semaphore_fd(&import).unwrap();
+        let get = vk::SemaphoreGetFdInfoKHR::default().semaphore(semaphore).handle_type(kind);
+        assert_eq!(semaphores_fd.get_semaphore_fd(&get), Ok(-1));
+        assert!(semaphores_fd.import_semaphore_fd(&import.fd(0)).is_err());
+
+        let kind = vk::ExternalFenceHandleTypeFlags::SYNC_FD;
+        let fence = device.create_fence(&vk::FenceCreateInfo::default(), None).unwrap();
+        let import = vk::ImportFenceFdInfoKHR::default().fence(fence).handle_type(kind).fd(-1);
+        fences_fd.import_fence_fd(&import).unwrap();
+        assert_eq!(device.wait_for_fences(&[fence], true, u64::MAX), Ok(()));
+        let get = vk::FenceGetFdInfoKHR::default().fence(fence).handle_type(kind);
+        assert_eq!(fences_fd.get_fence_fd(&get), Ok(-1));
+        // Giving it away left the fence unsignaled.
+        assert_eq!(device.get_fence_status(fence), Ok(false));
+        device.destroy_fence(fence, None);
+        device.destroy_semaphore(semaphore, None);
+    }
+    driver.end();
+}
+
+#[test]
+fn a_buffer_is_filled_with_a_word() {
+    let driver = Driver::new();
+    let device = &driver.device;
+    let (pool, commands) = driver.commands();
+    let (buffer, memory, address) = driver.buffer(64);
+    // SAFETY: good structures and handles; the memory is mapped and 64 bytes long.
+    unsafe {
+        let info = vk::CommandBufferBeginInfo::default();
+        device.begin_command_buffer(commands, &info).unwrap();
+        device.cmd_fill_buffer(commands, buffer, 0, vk::WHOLE_SIZE, 7);
+        device.cmd_fill_buffer(commands, buffer, 8, 4, 0x0102_0304);
+        device.end_command_buffer(commands).unwrap();
+        let buffers = [commands];
+        let submit = [vk::SubmitInfo::default().command_buffers(&buffers)];
+        device.queue_submit(driver.queue, &submit, vk::Fence::null()).unwrap();
+        device.device_wait_idle().unwrap();
+        let words = std::slice::from_raw_parts(address.cast::<u32>(), 16);
+        assert_eq!(&words[..4], &[7, 7, 0x0102_0304, 7]);
+        assert_eq!(words[15], 7);
+
+        // Past the end.
+        device.begin_command_buffer(commands, &info).unwrap();
+        device.cmd_fill_buffer(commands, buffer, 60, 8, 0);
+        assert!(device.end_command_buffer(commands).is_err());
+        device.destroy_buffer(buffer, None);
+        device.free_memory(memory, None);
+        device.destroy_command_pool(pool, None);
+    }
+    driver.end();
+}
+
+#[test]
 fn destroyed_handles_name_nothing() {
     let driver = Driver::new();
     let device = &driver.device;
@@ -492,16 +724,17 @@ fn what_is_offered_is_little() {
         let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut eleven).push_next(&mut thirteen);
         instance.get_physical_device_features2(driver.physical, &mut features);
         assert_eq!(features.features.geometry_shader, vk::FALSE);
-        assert_eq!((eleven.multiview, thirteen.synchronization2, thirteen.dynamic_rendering), (0, 0, 1));
+        assert_eq!((eleven.multiview, thirteen.synchronization2, thirteen.dynamic_rendering), (0, 1, 1));
 
-        assert!(instance.enumerate_device_extension_properties(driver.physical).unwrap().is_empty());
+        assert_eq!(instance.enumerate_device_extension_properties(driver.physical).unwrap().len(), 2);
         let families = instance.get_physical_device_queue_family_properties(driver.physical);
         assert_eq!(families.len(), 1);
         let bgra = instance.get_physical_device_format_properties(driver.physical, FORMAT);
         assert!(bgra.optimal_tiling_features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT));
-        assert!(!bgra.optimal_tiling_features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND));
+        assert!(bgra.optimal_tiling_features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND));
         let depth = instance.get_physical_device_format_properties(driver.physical, vk::Format::D32_SFLOAT);
-        assert!(depth.optimal_tiling_features.is_empty());
+        assert!(depth.optimal_tiling_features.contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT));
+        assert!(!depth.optimal_tiling_features.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE));
 
         // Asked with no room, the count; with too little, `VK_INCOMPLETE`.
         let table = instance.fp_v1_0();
@@ -528,8 +761,8 @@ fn what_is_not_offered_is_refused() {
         let geometry = vk::PhysicalDeviceFeatures::default().geometry_shader(true);
         let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_features(&geometry);
         assert_eq!(driver.instance.create_device(driver.physical, &info, None).err(), refused.err());
-        let mut timeline = vk::PhysicalDeviceTimelineSemaphoreFeatures::default().timeline_semaphore(true);
-        let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).push_next(&mut timeline);
+        let mut twelve = vk::PhysicalDeviceVulkan12Features::default().descriptor_indexing(true);
+        let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).push_next(&mut twelve);
         assert_eq!(driver.instance.create_device(driver.physical, &info, None).err(), refused.err());
         let extensions = [c"VK_KHR_swapchain".as_ptr()];
         let info = vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&extensions);
@@ -537,28 +770,25 @@ fn what_is_not_offered_is_refused() {
         assert_eq!(answer, Some(vk::Result::ERROR_EXTENSION_NOT_PRESENT));
 
         let parts = Parts::new(&driver);
-        for change in [Change::Blend, Change::Depth, Change::Samples, Change::Lines] {
+        // Without a depth attachment the depth state says nothing.
+        parts.pipeline(&driver, Change::Depth).unwrap();
+        parts.pipeline(&driver, Change::Blend).unwrap();
+        parts.pipeline(&driver, Change::NoDepth).unwrap();
+        parts.pipeline(&driver, Change::NoColor).unwrap();
+        for change in [Change::Samples, Change::Lines] {
             assert_eq!(parts.pipeline(&driver, change).map(drop), refused, "{change:?}");
         }
-        let depth = Driver::image_info().format(vk::Format::D32_SFLOAT).usage(vk::ImageUsageFlags::TRANSFER_DST);
-        let answer = device.create_image(&depth, None).map(drop);
-        assert_eq!(answer, Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED));
-        let levels = Driver::image_info().mip_levels(2);
-        assert_eq!(device.create_image(&levels, None).map(drop), refused);
-        let linear = Driver::image_info().tiling(vk::ImageTiling::LINEAR);
-        assert_eq!(device.create_image(&linear, None).map(drop), refused);
-        assert_eq!(device.create_sampler(&vk::SamplerCreateInfo::default(), None).map(drop), refused);
+        device.create_sampler(&vk::SamplerCreateInfo::default(), None).unwrap();
+        let edge = vk::SamplerAddressMode::CLAMP_TO_EDGE;
+        let pixels = vk::SamplerCreateInfo::default()
+            .address_mode_u(edge)
+            .address_mode_v(edge)
+            .address_mode_w(edge)
+            .unnormalized_coordinates(true);
+        device.create_sampler(&pixels, None).unwrap();
+        let linear_levels = Driver::image_info().tiling(vk::ImageTiling::LINEAR).mip_levels(2);
+        assert_eq!(device.create_image(&linear_levels, None).map(drop), refused);
         assert_eq!(device.create_query_pool(&vk::QueryPoolCreateInfo::default(), None).map(drop), refused);
-        assert_eq!(device.create_render_pass(&vk::RenderPassCreateInfo::default(), None).map(drop), refused);
-        let mut kind = vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
-        let info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
-        assert_eq!(device.create_semaphore(&info, None).map(drop), refused);
-        let bindings = [vk::DescriptorSetLayoutBinding::default()
-            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(1)];
-        let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        assert_eq!(device.create_descriptor_set_layout(&info, None).map(drop), refused);
-
         // A command of a kind that is not there makes the end fail, and nothing can be submitted.
         let (pool, commands) = driver.commands();
         let begin = vk::CommandBufferBeginInfo::default();
@@ -573,7 +803,7 @@ fn what_is_not_offered_is_refused() {
         device.end_command_buffer(commands).unwrap();
         device.queue_submit(driver.queue, &submit, vk::Fence::null()).unwrap();
 
-        // A set that was asked to hold what is not offered spoils the buffer that binds it.
+        // A set that was asked to hold what cannot be written spoils the buffer that binds it.
         let sizes =
             [vk::DescriptorPoolSize::default().ty(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC).descriptor_count(1)];
         let info = vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes);
@@ -625,8 +855,8 @@ fn what_an_object_would_need_is_answered_without_it() {
         assert!(out.memory_requirements.size >= u64::from(WIDTH * HEIGHT * 4));
         assert_eq!(device.get_device_image_sparse_memory_requirements_len(&info), 0);
         let mut out = dirty();
-        let levels = Driver::image_info().mip_levels(2);
-        let info = vk::DeviceImageMemoryRequirements::default().create_info(&levels);
+        let samples = Driver::image_info().samples(vk::SampleCountFlags::TYPE_4);
+        let info = vk::DeviceImageMemoryRequirements::default().create_info(&samples);
         device.get_device_image_memory_requirements(&info, &mut out);
         assert!(zero(out.memory_requirements));
     }

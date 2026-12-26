@@ -9,11 +9,15 @@ mod command;
 mod descriptor;
 mod device;
 mod draw;
+mod external;
 mod handle;
+mod image;
 mod instance;
 mod physical;
 mod pipeline;
 mod refused;
+mod render_pass;
+mod sampler;
 mod sync;
 mod table;
 

@@ -95,8 +95,9 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
 /// The program that draws, on the one driver the loader was given. It says what it saw in lines.
 fn child(options: &Options, directory: &Path) -> Result<(), String> {
     let entry = loader::open()?;
-    let scene = Scene::new(&entry)?;
+    let mut scene = Scene::new(&entry)?;
     println!("device {} {} {}", scene.driver_version, scene.api_version, scene.device_name);
+    scene.prepare(&options.rows)?;
     for &row in &options.rows {
         let loops = options.loops.unwrap_or(row.loops());
         let (records, wholes) = scene.time(row, loops)?;
@@ -451,7 +452,7 @@ mod tests {
         let names: Vec<_> = Row::ALL.iter().map(|row| row.name()).collect();
         let wanted = ["empty", "triangle", "draws_2000", "draws_10000", "draws_10000_plain", "passes_100"];
         assert_eq!(names, wanted);
-        for row in Row::ALL {
+        for row in Row::ALL.into_iter().chain(Row::EXTRA) {
             assert_eq!(Row::from_name(&row.name()), Some(row));
         }
     }

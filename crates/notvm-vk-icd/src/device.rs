@@ -1,20 +1,24 @@
-//! The device and its queue, memory, buffers, images and views.
+//! The device and its queue, memory and buffers.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ash::vk;
+use ash::vk::{self, Handle};
 use notvm_vk::sync::{Fence, Semaphore};
-use notvm_vk::{BufferDesc, Device as Core, Format, ImageDesc, Table, ViewDesc};
+use notvm_vk::{BufferDesc, Device as Core, Table};
 
 use crate::command::CommandPool;
 use crate::handle::*;
+use crate::image::image_desc;
 use crate::instance::Physical;
+use crate::render_pass::{Framebuffer, Pass};
+use crate::sync::Waiting;
 use crate::Gpu;
 
 pub struct Device {
     pub core: Core<Gpu>,
     front: Mutex<Front>,
+    waiting: Mutex<Waiting>,
     queue: *mut Dispatch<Queue>,
 }
 
@@ -27,6 +31,8 @@ pub struct Queue {
 pub struct Front {
     pub fences: Table<Arc<Fence>>,
     pub semaphores: Table<Arc<Semaphore>>,
+    pub render_passes: Table<Arc<Pass>>,
+    pub framebuffers: Table<Arc<Framebuffer>>,
     /// By a number that is never used twice.
     pub command_pools: HashMap<u64, CommandPool>,
     pub last_command_pool: u64,
@@ -34,6 +40,10 @@ pub struct Front {
     pub pool_sets: HashMap<u64, HashSet<u64>>,
     /// Sets that were asked to hold what the core has no value for. Binding one fails.
     pub bad_sets: HashSet<u64>,
+    /// The size of each buffer, by its handle, for `VK_WHOLE_SIZE`.
+    pub buffer_sizes: HashMap<u64, u64>,
+    /// Buffers of one word repeated, by the word: what `vkCmdFillBuffer` copies from.
+    pub fills: HashMap<u32, notvm_vk::Id<notvm_vk::objects::Buffer<Gpu>>>,
     /// Pipeline caches hold nothing.
     pub caches: Table<()>,
 }
@@ -41,6 +51,11 @@ pub struct Front {
 impl Device {
     pub fn front(&self) -> MutexGuard<'_, Front> {
         self.front.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Taken before `front`, never while it is held.
+    pub fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -133,7 +148,8 @@ feature_structures! {
     PhysicalDeviceZeroInitializeWorkgroupMemoryFeatures: shader_zero_initialize_workgroup_memory,
 }
 
-/// Refuses every feature but `dynamicRendering`. Other structures are skipped.
+/// Refuses every feature but `dynamicRendering`, `synchronization2` and `timelineSemaphore`.
+/// Other structures are skipped.
 ///
 /// # Safety
 /// `info` is a good `VkDeviceCreateInfo`.
@@ -150,11 +166,18 @@ unsafe fn check_features(info: &vk::DeviceCreateInfo<'_>) -> VkResult {
         wrong |= find::<vk::PhysicalDeviceFeatures2<'_>>(info.p_next).is_some_and(|two| plain(&two.features));
         for one in chain(info.p_next) {
             let allowed = match (*one).s_type {
+                vk::StructureType::PHYSICAL_DEVICE_VULKAN_1_2_FEATURES => {
+                    let features = &*one.cast::<vk::PhysicalDeviceVulkan12Features<'_>>();
+                    usize::from(features.timeline_semaphore != vk::FALSE)
+                }
                 vk::StructureType::PHYSICAL_DEVICE_VULKAN_1_3_FEATURES => {
                     let features = &*one.cast::<vk::PhysicalDeviceVulkan13Features<'_>>();
                     usize::from(features.dynamic_rendering != vk::FALSE)
+                        + usize::from(features.synchronization2 != vk::FALSE)
                 }
-                vk::StructureType::PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES => 1,
+                vk::StructureType::PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES
+                | vk::StructureType::PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES
+                | vk::StructureType::PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES => 1,
                 _ => 0,
             };
             wrong |= asked(one).is_some_and(|flags| on(flags) > allowed);
@@ -179,8 +202,14 @@ pub unsafe extern "system" fn create_device(
         let (info, out) = unsafe { (info.as_ref().ok_or(BAD)?, out.as_mut().ok_or(BAD)?) };
         // SAFETY: the caller's promise.
         unsafe { object::<Physical>(physical) }.ok_or(vk::Result::ERROR_INITIALIZATION_FAILED)?;
-        if info.enabled_extension_count != 0 {
-            return Err(vk::Result::ERROR_EXTENSION_NOT_PRESENT);
+        // SAFETY: the caller's promise.
+        let names = unsafe { array(info.pp_enabled_extension_names, info.enabled_extension_count) }.ok_or(BAD)?;
+        for &name in names {
+            // SAFETY: the caller's promise: each is a C string.
+            let name = (!name.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(name) }).ok_or(BAD)?;
+            if !crate::external::EXTENSIONS.contains(&name) {
+                return Err(vk::Result::ERROR_EXTENSION_NOT_PRESENT);
+            }
         }
         // SAFETY: the caller's promise.
         unsafe { check_features(info) }?;
@@ -192,7 +221,7 @@ pub unsafe extern "system" fn create_device(
         let gpu = crate::open().map_err(|_| vk::Result::ERROR_INITIALIZATION_FAILED)?;
         let core = Core::new(gpu).map_err(code)?;
         let queue = make(Queue { device: std::ptr::null() });
-        let device = make(Device { core, front: Mutex::default(), queue });
+        let device = make(Device { core, front: Mutex::default(), waiting: Mutex::default(), queue });
         // SAFETY: both were just made, and nobody else has them.
         unsafe { (*queue).body.device = &(*device).body };
         *out = dispatchable(device);
@@ -249,7 +278,7 @@ pub unsafe extern "system" fn get_device_queue2(
 /// The device is null or one of ours.
 pub unsafe extern "system" fn device_wait_idle(handle: vk::Device) -> vk::Result {
     // SAFETY: the caller's promise.
-    result(|| unsafe { device(handle) }?.core.wait_idle().map_err(code))
+    result(|| crate::sync::wait_idle(unsafe { device(handle) }?))
 }
 
 // Memory.
@@ -352,7 +381,7 @@ pub unsafe extern "system" fn get_device_memory_commitment(
 ///
 /// # Safety
 /// `out` is null or a good structure.
-unsafe fn requirements2(out: *mut vk::MemoryRequirements2<'_>, requirements: vk::MemoryRequirements) {
+pub(crate) unsafe fn requirements2(out: *mut vk::MemoryRequirements2<'_>, requirements: vk::MemoryRequirements) {
     // SAFETY: the caller's promise.
     unsafe {
         let Some(out) = out.as_mut() else { return };
@@ -367,7 +396,7 @@ unsafe fn requirements2(out: *mut vk::MemoryRequirements2<'_>, requirements: vk:
     }
 }
 
-fn requirements(of: notvm_vk::Requirements) -> vk::MemoryRequirements {
+pub(crate) fn requirements(of: notvm_vk::Requirements) -> vk::MemoryRequirements {
     vk::MemoryRequirements { size: of.size, alignment: of.align, memory_type_bits: 1 }
 }
 
@@ -401,6 +430,7 @@ pub unsafe extern "system" fn create_buffer(
         // SAFETY: the caller's chain.
         let desc = unsafe { buffer_desc(info) }?;
         *out = handle(device.core.create_buffer(&desc).map_err(code)?);
+        device.front().buffer_sizes.insert(out.as_raw(), desc.size);
         Ok(())
     })
 }
@@ -415,6 +445,7 @@ pub unsafe extern "system" fn destroy_buffer(
     quietly(|| {
         // SAFETY: the caller's promise.
         let device = unsafe { device(handle) }.ok()?;
+        device.front().buffer_sizes.remove(&buffer.as_raw());
         device.core.destroy_buffer(id(buffer)).ok()
     });
 }
@@ -479,230 +510,6 @@ pub unsafe extern "system" fn bind_buffer_memory2(
         }
         Ok(())
     })
-}
-
-// Images.
-
-/// The core's description of an image, or why there is none.
-///
-/// # Safety
-/// The chain of `info` is good.
-unsafe fn image_desc(info: &vk::ImageCreateInfo<'_>) -> VkResult<ImageDesc> {
-    let format = u32::try_from(info.format.as_raw()).ok().and_then(Format::from_vulkan);
-    let format = format.filter(|&format| crate::physical::drawable(format));
-    let format = format.ok_or(vk::Result::ERROR_FORMAT_NOT_SUPPORTED)?;
-    // SAFETY: the caller's promise.
-    let external = unsafe { find::<vk::ExternalMemoryImageCreateInfo<'_>>(info.p_next) };
-    let plain = info.image_type == vk::ImageType::TYPE_2D
-        && info.extent.depth == 1
-        && info.mip_levels == 1
-        && info.array_layers == 1
-        && info.samples == vk::SampleCountFlags::TYPE_1
-        && info.tiling == vk::ImageTiling::OPTIMAL
-        && info.flags.is_empty()
-        && crate::physical::IMAGE_USAGE.contains(info.usage)
-        && !external.is_some_and(|external| !external.handle_types.is_empty());
-    if !plain {
-        return Err(REFUSED);
-    }
-    Ok(ImageDesc {
-        target: info.usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT),
-        ..ImageDesc::new(format, info.extent.width, info.extent.height)
-    })
-}
-
-/// # Safety
-/// The pointers are as Vulkan says.
-pub unsafe extern "system" fn create_image(
-    handle_: vk::Device,
-    info: *const vk::ImageCreateInfo<'_>,
-    _allocator: *const vk::AllocationCallbacks<'_>,
-    out: *mut vk::Image,
-) -> vk::Result {
-    result(|| {
-        // SAFETY: the caller's promise.
-        let (device, info, out) = unsafe { (device(handle_)?, info.as_ref().ok_or(BAD)?, out.as_mut().ok_or(BAD)?) };
-        *out = vk::Image::null();
-        // SAFETY: the caller's promise.
-        let desc = unsafe { image_desc(info) }?;
-        *out = handle(device.core.create_image(&desc).map_err(code)?);
-        Ok(())
-    })
-}
-
-/// # Safety
-/// The device is null or one of ours.
-pub unsafe extern "system" fn destroy_image(
-    handle: vk::Device,
-    image: vk::Image,
-    _allocator: *const vk::AllocationCallbacks<'_>,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        let device = unsafe { device(handle) }.ok()?;
-        device.core.destroy_image(id(image)).ok()
-    });
-}
-
-/// # Safety
-/// The pointers are as Vulkan says.
-pub unsafe extern "system" fn get_image_memory_requirements(
-    handle: vk::Device,
-    image: vk::Image,
-    out: *mut vk::MemoryRequirements,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        let (device, out) = unsafe { (device(handle).ok()?, out.as_mut()?) };
-        *out = Default::default();
-        *out = requirements(device.core.image_requirements(id(image)).ok()?);
-        Some(())
-    });
-}
-
-/// # Safety
-/// The pointers are as Vulkan says.
-pub unsafe extern "system" fn get_image_memory_requirements2(
-    handle: vk::Device,
-    info: *const vk::ImageMemoryRequirementsInfo2<'_>,
-    out: *mut vk::MemoryRequirements2<'_>,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        let (device, info) = unsafe { (device(handle).ok()?, info.as_ref()?) };
-        let of = device.core.image_requirements(id(info.image)).ok();
-        // SAFETY: the caller's promise.
-        unsafe { requirements2(out, of.map(requirements).unwrap_or_default()) };
-        Some(())
-    });
-}
-
-/// # Safety
-/// The device is null or one of ours.
-pub unsafe extern "system" fn bind_image_memory(
-    handle: vk::Device,
-    image: vk::Image,
-    memory: vk::DeviceMemory,
-    offset: vk::DeviceSize,
-) -> vk::Result {
-    // SAFETY: the caller's promise.
-    result(|| unsafe { device(handle) }?.core.bind_image(id(image), id(memory), offset).map_err(code))
-}
-
-/// # Safety
-/// The pointers are as Vulkan says.
-pub unsafe extern "system" fn bind_image_memory2(
-    handle: vk::Device,
-    count: u32,
-    binds: *const vk::BindImageMemoryInfo<'_>,
-) -> vk::Result {
-    result(|| {
-        // SAFETY: the caller's promise.
-        let (device, binds) = unsafe { (device(handle)?, array(binds, count).ok_or(BAD)?) };
-        for bind in binds {
-            device.core.bind_image(id(bind.image), id(bind.memory), bind.memory_offset).map_err(code)?;
-        }
-        Ok(())
-    })
-}
-
-/// Only an image with its rows in order has a layout, and there is none.
-///
-/// # Safety
-/// The pointers are as Vulkan says.
-pub unsafe extern "system" fn get_image_subresource_layout(
-    _device: vk::Device,
-    _image: vk::Image,
-    _subresource: *const vk::ImageSubresource,
-    out: *mut vk::SubresourceLayout,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        *unsafe { out.as_mut() }? = Default::default();
-        Some(())
-    });
-}
-
-/// A component mapping that changes nothing.
-fn identity(mapping: vk::ComponentMapping) -> bool {
-    use vk::ComponentSwizzle as S;
-    let parts = [(mapping.r, S::R), (mapping.g, S::G), (mapping.b, S::B), (mapping.a, S::A)];
-    parts.iter().all(|&(part, own)| part == S::IDENTITY || part == own)
-}
-
-/// # Safety
-/// The pointers are as Vulkan says.
-pub unsafe extern "system" fn create_image_view(
-    handle_: vk::Device,
-    info: *const vk::ImageViewCreateInfo<'_>,
-    _allocator: *const vk::AllocationCallbacks<'_>,
-    out: *mut vk::ImageView,
-) -> vk::Result {
-    result(|| {
-        // SAFETY: the caller's promise.
-        let (device, info, out) = unsafe { (device(handle_)?, info.as_ref().ok_or(BAD)?, out.as_mut().ok_or(BAD)?) };
-        *out = vk::ImageView::null();
-        let range = info.subresource_range;
-        let one = |count: u32, all: u32| count == 1 || count == all;
-        let whole = info.view_type == vk::ImageViewType::TYPE_2D
-            && range.aspect_mask == vk::ImageAspectFlags::COLOR
-            && range.base_mip_level == 0
-            && one(range.level_count, vk::REMAINING_MIP_LEVELS)
-            && range.base_array_layer == 0
-            && one(range.layer_count, vk::REMAINING_ARRAY_LAYERS)
-            && identity(info.components)
-            && info.flags.is_empty();
-        let format = u32::try_from(info.format.as_raw()).ok().and_then(Format::from_vulkan);
-        let (true, Some(format)) = (whole, format) else { return Err(REFUSED) };
-        *out = handle(device.core.create_view(id(info.image), &ViewDesc::whole(format)).map_err(code)?);
-        Ok(())
-    })
-}
-
-/// # Safety
-/// The device is null or one of ours.
-pub unsafe extern "system" fn destroy_image_view(
-    handle: vk::Device,
-    view: vk::ImageView,
-    _allocator: *const vk::AllocationCallbacks<'_>,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        let device = unsafe { device(handle) }.ok()?;
-        device.core.destroy_view(id(view)).ok()
-    });
-}
-
-/// Sparse memory is not offered, so an image needs none of it.
-///
-/// # Safety
-/// `count` is null or good for a write.
-pub unsafe extern "system" fn get_image_sparse_memory_requirements(
-    _device: vk::Device,
-    _image: vk::Image,
-    count: *mut u32,
-    _out: *mut vk::SparseImageMemoryRequirements,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        *unsafe { count.as_mut() }? = 0;
-        Some(())
-    });
-}
-
-/// # Safety
-/// As [`get_image_sparse_memory_requirements`].
-pub unsafe extern "system" fn get_image_sparse_memory_requirements2(
-    _device: vk::Device,
-    _info: *const vk::ImageSparseMemoryRequirementsInfo2<'_>,
-    count: *mut u32,
-    _out: *mut vk::SparseImageMemoryRequirements2<'_>,
-) {
-    quietly(|| {
-        // SAFETY: the caller's promise.
-        *unsafe { count.as_mut() }? = 0;
-        Some(())
-    });
 }
 
 // What an object would need, asked without making it. The core is asked by making one and taking it

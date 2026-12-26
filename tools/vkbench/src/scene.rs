@@ -1,9 +1,13 @@
-//! The frames, on one driver: what `g0bench.c` asks of it, and nothing more.
+//! The frames, on one driver: what `g0bench.c` asks of it, and in [`extra`] the rows beyond that.
+
+mod extra;
 
 use std::io::Cursor;
 use std::time::Instant;
 
 use ash::vk;
+
+use extra::{Cube, Pass};
 
 /// The size of the picture that every row draws.
 pub const WIDTH: u32 = 1280;
@@ -31,11 +35,17 @@ pub enum Row {
     Plain(u32),
     /// Render passes of one draw each.
     Passes(u32),
+    /// [`Self::Draws`] inside a `VkRenderPass`, with pipelines made for it. Not of the default list.
+    RenderPass(u32),
+    /// Two textured cubes that run into each other, with depth. Not of the default list.
+    Cube,
 }
 
 impl Row {
     pub const ALL: [Self; 6] =
         [Self::Empty, Self::Triangle, Self::Draws(2000), Self::Draws(10000), Self::Plain(10000), Self::Passes(100)];
+    /// Drawn only when `--rows` names them, so that the figures of the others stay comparable.
+    pub const EXTRA: [Self; 2] = [Self::RenderPass(2000), Self::Cube];
 
     /// The name in the JSON and after `--rows`.
     pub fn name(self) -> String {
@@ -45,18 +55,21 @@ impl Row {
             Self::Draws(draws) => format!("draws_{draws}"),
             Self::Plain(draws) => format!("draws_{draws}_plain"),
             Self::Passes(passes) => format!("passes_{passes}"),
+            Self::RenderPass(draws) => format!("render_pass_{draws}"),
+            Self::Cube => "cube".into(),
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|row| row.name() == name)
+        Self::ALL.into_iter().chain(Self::EXTRA).find(|row| row.name() == name)
     }
 
     /// Timed frames, when nothing else is asked.
     pub fn loops(self) -> usize {
         match self {
             Self::Empty | Self::Triangle => 1500,
-            Self::Draws(2000) => 300,
+            Self::Draws(2000) | Self::RenderPass(2000) => 300,
+            Self::Cube => 600,
             _ => 60,
         }
     }
@@ -102,6 +115,9 @@ pub struct Scene {
     pub device_name: String,
     pub driver_version: u32,
     pub api_version: u32,
+    memory_types: vk::PhysicalDeviceMemoryProperties,
+    pass: Option<Pass>,
+    cube: Option<Cube>,
 }
 
 const MATRIX: [f32; 16] = [0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
@@ -187,13 +203,21 @@ impl Scene {
                 modules.push(check("vkCreateShaderModule", device.create_shader_module(&info, None))?);
             }
             let pipelines = [
-                pipeline(&device, layout, modules[0], modules[1], vk::ColorComponentFlags::RGBA)?,
+                pipeline(
+                    &device,
+                    layout,
+                    modules[0],
+                    modules[1],
+                    vk::ColorComponentFlags::RGBA,
+                    vk::RenderPass::null(),
+                )?,
                 pipeline(
                     &device,
                     layout,
                     modules[0],
                     modules[2],
                     vk::ColorComponentFlags::R | vk::ColorComponentFlags::G | vk::ColorComponentFlags::B,
+                    vk::RenderPass::null(),
                 )?,
             ];
 
@@ -253,6 +277,9 @@ impl Scene {
                 device_name,
                 driver_version: properties.driver_version,
                 api_version: properties.api_version,
+                memory_types,
+                pass: None,
+                cube: None,
             };
             scene.prepare_image()?;
             Ok(scene)
@@ -309,12 +336,21 @@ impl Scene {
     pub fn record(&self, row: Row) -> Result<(), String> {
         self.begin()?;
         let (device, commands) = (&self.device, self.commands);
+        if row == Row::Cube {
+            self.record_cube()?;
+            return self.end();
+        }
+        let pass = match row {
+            Row::RenderPass(_) => Some(self.pass.as_ref().ok_or("the render pass was not prepared")?),
+            _ => None,
+        };
+        let pipelines = pass.map_or(&self.pipelines, |pass| &pass.pipelines);
         // SAFETY: recording; everything named lives as long as `self`, and every offset is inside
         // its buffer.
         unsafe {
             if row != Row::Empty {
                 let mut matrix = MATRIX;
-                device.cmd_bind_pipeline(commands, vk::PipelineBindPoint::GRAPHICS, self.pipelines[0]);
+                device.cmd_bind_pipeline(commands, vk::PipelineBindPoint::GRAPHICS, pipelines[0]);
                 device.cmd_bind_vertex_buffers(commands, 0, &[self.vertices.buffer], &[0]);
                 self.bind_set(0);
                 self.push(&matrix);
@@ -336,15 +372,18 @@ impl Scene {
                     }
                 } else {
                     let (draws, changing) = match row {
-                        Row::Draws(draws) => (draws, true),
+                        Row::Draws(draws) | Row::RenderPass(draws) => (draws, true),
                         Row::Plain(draws) => (draws, false),
                         _ => (1, false),
                     };
-                    self.begin_rendering(vk::AttachmentLoadOp::CLEAR);
+                    match pass {
+                        Some(pass) => self.begin_pass(pass.pass, pass.framebuffer, 1),
+                        None => self.begin_rendering(vk::AttachmentLoadOp::CLEAR),
+                    }
                     for i in 0..draws {
                         if changing {
                             if i % 10 == 0 {
-                                let pipeline = self.pipelines[((i / 10) & 1) as usize];
+                                let pipeline = pipelines[((i / 10) & 1) as usize];
                                 device.cmd_bind_pipeline(commands, vk::PipelineBindPoint::GRAPHICS, pipeline);
                             }
                             let offset = u64::from(i & 15) * 48;
@@ -355,7 +394,10 @@ impl Scene {
                         }
                         device.cmd_draw(commands, 3, 1, 0, 0);
                     }
-                    device.cmd_end_rendering(commands);
+                    match pass {
+                        Some(_) => device.cmd_end_render_pass(commands),
+                        None => device.cmd_end_rendering(commands),
+                    }
                 }
             }
         }
@@ -445,6 +487,12 @@ impl Drop for Scene {
         // SAFETY: nothing is in use once the device is idle, and each handle is destroyed once.
         unsafe {
             let _ = device.device_wait_idle();
+            if let Some(pass) = &self.pass {
+                pass.destroy(device);
+            }
+            if let Some(cube) = &self.cube {
+                cube.destroy(device);
+            }
             device.free_command_buffers(self.command_pool, &[self.commands]);
             device.destroy_command_pool(self.command_pool, None);
             device.destroy_descriptor_pool(self.descriptor_pool, None);
@@ -528,6 +576,7 @@ unsafe fn pipeline(
     vertex: vk::ShaderModule,
     fragment: vk::ShaderModule,
     mask: vk::ColorComponentFlags,
+    pass: vk::RenderPass,
 ) -> Result<vk::Pipeline, String> {
     let stage = |stage, module| vk::PipelineShaderStageCreateInfo::default().stage(stage).module(module).name(c"main");
     let stages = [stage(vk::ShaderStageFlags::VERTEX, vertex), stage(vk::ShaderStageFlags::FRAGMENT, fragment)];
@@ -547,7 +596,7 @@ unsafe fn pipeline(
     let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments);
     let formats = [FORMAT];
     let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
-    let info = [vk::GraphicsPipelineCreateInfo::default()
+    let info = vk::GraphicsPipelineCreateInfo::default()
         .stages(&stages)
         .vertex_input_state(&input)
         .input_assembly_state(&assembly)
@@ -555,8 +604,9 @@ unsafe fn pipeline(
         .rasterization_state(&raster)
         .multisample_state(&samples)
         .color_blend_state(&blend)
-        .layout(layout)
-        .push_next(&mut rendering)];
+        .layout(layout);
+    // For a render pass, or for a rendering with these formats.
+    let info = [if pass == vk::RenderPass::null() { info.push_next(&mut rendering) } else { info.render_pass(pass) }];
     // SAFETY: the caller's promise; everything `info` points at lives until here.
     let made = unsafe { device.create_graphics_pipelines(vk::PipelineCache::null(), &info, None) };
     made.map(|pipelines| pipelines[0])
