@@ -9,14 +9,34 @@ use crate::Error;
 pub const MAX_OBJECTS: usize = 1 << 18;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The kinds of handle, named as Vulkan names them.
 pub enum Kind {
+    Instance,
+    PhysicalDevice,
     Device,
-    Buffer,
-    CommandPool,
+    Queue,
+    Semaphore,
     CommandBuffer,
-    Pipeline,
+    Fence,
+    DeviceMemory,
+    Buffer,
+    Image,
+    Event,
+    QueryPool,
+    BufferView,
+    ImageView,
+    ShaderModule,
+    PipelineCache,
     PipelineLayout,
+    Pipeline,
+    RenderPass,
+    DescriptorSetLayout,
+    Sampler,
     DescriptorSet,
+    DescriptorPool,
+    Framebuffer,
+    CommandPool,
+    SamplerYcbcrConversion,
 }
 
 /// Where a command buffer is between `vkBeginCommandBuffer` and `vkEndCommandBuffer`.

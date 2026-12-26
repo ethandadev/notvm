@@ -12,11 +12,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod codec;
 pub mod command;
 mod context;
 pub mod driver;
 pub mod encode;
 mod error;
+pub mod generated;
 pub mod handles;
 pub mod memory;
 pub mod ring;

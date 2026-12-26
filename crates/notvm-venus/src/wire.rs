@@ -8,11 +8,26 @@ use crate::Error;
 #[derive(Clone, Debug)]
 pub struct Reader<'a> {
     bytes: &'a [u8],
+    /// Structures that the command being read has asked room for.
+    spent: u64,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes }
+        Self { bytes, spent: 0 }
+    }
+
+    /// Starts the count of a new command.
+    pub fn next_command(&mut self) {
+        self.spent = 0;
+    }
+
+    pub(crate) fn spend(&mut self, count: u64) -> Result<(), Error> {
+        self.spent = self.spent.saturating_add(count);
+        if self.spent > crate::codec::MAX_ELEMENTS {
+            return Err(Error::Limit("elements"));
+        }
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
