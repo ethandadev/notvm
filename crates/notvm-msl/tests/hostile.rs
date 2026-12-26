@@ -343,6 +343,18 @@ fn an_output_with_only_an_initialiser_is_written() {
 }
 
 #[test]
+fn debug_information_in_a_function_is_passed_over() {
+    // The words of "NonSemantic.Shader.DebugInfo.100".
+    let mut import = vec![30];
+    let name = b"NonSemantic.Shader.DebugInfo.100\0\0\0\0";
+    import.extend(name.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)));
+    let mut words = module(5, &[], &[], &[(12, vec![2, 31, 30, 1])]);
+    // The import belongs before the memory model, which follows the header and `OpCapability`.
+    words.splice(7..7, assemble(&[(11, import)]).split_off(5));
+    hand(&words, Stage::Compute, &no_resources()).unwrap();
+}
+
+#[test]
 fn spoiled_shaders_are_refused_or_translated_in_proportion() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
     let seconds = number("NOTVM_HOSTILE_SECONDS");
