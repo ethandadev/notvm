@@ -293,8 +293,8 @@ extension View {
         modifier(WelcomeGlass(shape: shape, interactive: interactive))
     }
 
-    /// One of the welcome's button styles, or a drawn stand-in for it in a picture of the welcome.
-    func welcomeButton(_ kind: WelcomeButtonKind) -> some View { modifier(WelcomeButton(kind: kind)) }
+    /// Liquid Glass or a plain style for a button that stands alone, or a drawn stand-in for it in a picture of the app.
+    func actionButton(_ kind: ActionButtonKind) -> some View { modifier(WelcomeButton(kind: kind)) }
 }
 
 private struct WelcomeGlass<S: Shape>: ViewModifier {
@@ -317,10 +317,10 @@ private struct WelcomeGlass<S: Shape>: ViewModifier {
     }
 }
 
-enum WelcomeButtonKind { case glass, prominent, plain, link }
+enum ActionButtonKind { case glass, prominent, plain, link }
 
 private struct WelcomeButton: ViewModifier {
-    let kind: WelcomeButtonKind
+    let kind: ActionButtonKind
     @Environment(\.stillFrame) private var stillFrame
 
     func body(content: Content) -> some View {
@@ -337,9 +337,9 @@ private struct WelcomeButton: ViewModifier {
     }
 }
 
-/// What a button looks like in a picture of the welcome: its label where it would be, on roughly its own shape.
+/// What a button looks like in a picture of the app: its label where it would be, on roughly its own shape.
 private struct StandInButtonStyle: ButtonStyle {
-    let kind: WelcomeButtonKind
+    let kind: ActionButtonKind
     @Environment(\.controlSize) private var size
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
