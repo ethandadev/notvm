@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -110,6 +110,7 @@ struct Inner {
     udp: Mutex<HashMap<UdpKey, Arc<UdpSocket>>>,
     /// Datagrams from the guest still waiting for some of their fragments.
     fragments: Mutex<Reassembly>,
+    fragment_id: AtomicU32,
     /// Where every frame in either direction is recorded, if anywhere.
     capture: Mutex<Option<Pcap>>,
     /// Speed limits towards the guest and from it.
@@ -433,6 +434,7 @@ impl Nat {
             tcp: Mutex::new(HashMap::new()),
             udp: Mutex::new(HashMap::new()),
             fragments: Default::default(),
+            fragment_id: Default::default(),
             capture: Mutex::new(None),
             down: OnceLock::new(),
             up: OnceLock::new(),
@@ -735,6 +737,10 @@ impl Nat {
     }
 
     fn send_ip(&self, src: Ipv4Addr, proto: u8, l4: &[u8]) {
+        // More than a packet can say the length of.
+        if l4.len() > 65535 - 20 {
+            return;
+        }
         let lan = self.lan();
         let mut packet = ipv4_packet(src, lan.guest, proto, l4);
         // A network of the guest's own has the internet behind it, and every router on the way takes one off.
@@ -744,7 +750,17 @@ impl Nat {
             let sum = checksum(&packet[..20], 0);
             packet[10..12].copy_from_slice(&sum.to_be_bytes());
         }
-        self.send_frame(ETH_IPV4, &packet);
+        if packet.len() <= MTU {
+            return self.send_frame(ETH_IPV4, &packet);
+        }
+        for fragment in ipv4_fragments(&packet, self.fragment_id() as u16) {
+            self.send_frame(ETH_IPV4, &fragment);
+        }
+    }
+
+    /// A number of its own for the next datagram that goes to the guest in pieces.
+    fn fragment_id(&self) -> u32 {
+        self.0.fragment_id.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Take one Ethernet frame transmitted by the guest. This never waits: it is called by the guest's processors,
@@ -2088,8 +2104,15 @@ mod tests {
             nat.handle(&f);
             while rx.try_recv().is_ok() {}
         }
-        // The largest ping the network card passes on.
-        let mut ping = vec![0xff; 256 << 10];
+        // A frame longer than any IP packet has no answer.
+        let mut long = guest_ip_frame(GW_IP, PROTO_ICMP, &[]);
+        long[16..18].copy_from_slice(&[0, 0]);
+        long.extend_from_slice(&[8, 0]);
+        long.resize(256 << 10, 0xff);
+        nat.handle(&long);
+        assert!(rx.try_recv().is_err());
+        // The longest ping there is.
+        let mut ping = vec![0xff; 65535 - 20];
         (ping[0], ping[1]) = (8, 0);
         let mut f = guest_ip_frame(GW_IP, PROTO_ICMP, &[]);
         f[16..18].copy_from_slice(&[0, 0]);

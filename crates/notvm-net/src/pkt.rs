@@ -167,6 +167,28 @@ pub fn parse_ipv4(frame: &[u8]) -> Option<Ipv4<'_>> {
     })
 }
 
+/// An IPv4 packet made by [`ipv4_packet`] that is longer than [`MTU`], as fragments that are not.
+pub fn ipv4_fragments(packet: &[u8], id: u16) -> Vec<Vec<u8>> {
+    let size = (MTU - 20) & !7;
+    let chunks = packet[20..].chunks(size);
+    let last = chunks.len() - 1;
+    chunks
+        .enumerate()
+        .map(|(i, part)| {
+            let mut p = packet[..20].to_vec();
+            p[2..4].copy_from_slice(&((20 + part.len()) as u16).to_be_bytes());
+            p[4..6].copy_from_slice(&id.to_be_bytes());
+            let more = if i < last { 0x2000 } else { 0 };
+            p[6..8].copy_from_slice(&(more | (i * size / 8) as u16).to_be_bytes());
+            p[10..12].fill(0);
+            let sum = checksum(&p, 0);
+            p[10..12].copy_from_slice(&sum.to_be_bytes());
+            p.extend_from_slice(part);
+            p
+        })
+        .collect()
+}
+
 /// IPv6 packet (fixed header + `l4`, no extension headers).
 pub fn ipv6_packet(src: Ipv6Addr, dst: Ipv6Addr, next: u8, hop_limit: u8, l4: &[u8]) -> Vec<u8> {
     let mut p = vec![0u8; 40];
