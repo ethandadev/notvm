@@ -661,6 +661,16 @@ fn what_is_chained_to_an_answer_is_written() {
 }
 
 #[test]
+fn the_device_finds_its_own_finder() {
+    let driver = Driver::new();
+    let get = driver.instance.fp_v1_0().get_device_proc_addr;
+    // SAFETY: a living device and a C string.
+    let found = unsafe { get(driver.device.handle(), c"vkGetDeviceProcAddr".as_ptr()) };
+    assert!(found.is_some());
+    driver.end();
+}
+
+#[test]
 fn a_name_is_not_an_extension() {
     let entry = entry();
     let names: [&CStr; 1] = [c"VK_KHR_surface"];

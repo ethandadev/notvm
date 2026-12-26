@@ -42,7 +42,7 @@ commands! {
     Instance PFN_vkGetPhysicalDeviceProperties "vkGetPhysicalDeviceProperties" physical::get_physical_device_properties,
     Instance PFN_vkGetPhysicalDeviceQueueFamilyProperties "vkGetPhysicalDeviceQueueFamilyProperties" physical::get_physical_device_queue_family_properties,
     Instance PFN_vkGetPhysicalDeviceMemoryProperties "vkGetPhysicalDeviceMemoryProperties" physical::get_physical_device_memory_properties,
-    Instance PFN_vkGetDeviceProcAddr "vkGetDeviceProcAddr" crate::get_device_proc_addr,
+    Device PFN_vkGetDeviceProcAddr "vkGetDeviceProcAddr" crate::get_device_proc_addr,
     Instance PFN_vkCreateDevice "vkCreateDevice" device::create_device,
     Instance PFN_vkEnumerateDeviceExtensionProperties "vkEnumerateDeviceExtensionProperties" physical::enumerate_device_extension_properties,
     Instance PFN_vkEnumerateDeviceLayerProperties "vkEnumerateDeviceLayerProperties" physical::enumerate_device_layer_properties,
