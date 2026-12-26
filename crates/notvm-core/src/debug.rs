@@ -35,6 +35,97 @@ pub const SYSTEM: [(&str, u16); 13] = [
     ("tpidr_el1", HV_SYS_REG_TPIDR_EL1),
 ];
 
+/// The first breakpoint and watchpoint registers, by the hypervisor's numbers; those of register `n` are `8 * n` on.
+const DBGBVR0: u16 = 0x8004;
+const DBGBCR0: u16 = 0x8005;
+const DBGWVR0: u16 = 0x8006;
+const DBGWCR0: u16 = 0x8007;
+/// MDSCR_EL1.MDE: breakpoints and watchpoints raise exceptions.
+const MDE: u64 = 1 << 15;
+/// In both kinds of control register: enabled, at EL1 and EL0.
+const ENABLED: u64 = 0b111;
+
+/// What a hardware breakpoint or watchpoint stops at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Execute,
+    Write,
+    Read,
+    /// Either of reading and writing.
+    Any,
+}
+
+/// A breakpoint or watchpoint the processor holds itself, at a virtual address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Point {
+    access: Access,
+    address: u64,
+    len: u64,
+}
+
+impl Point {
+    /// The value and control registers it takes, or None if the processor cannot be told of it. A breakpoint is of
+    /// one instruction. A watchpoint takes one pair for a range that is a power of two of at least 16 bytes and
+    /// aligned to its size, and otherwise one for each doubleword it touches, up to 64 bytes.
+    fn registers(&self) -> Option<Vec<(u64, u64)>> {
+        let Point { access, address, len } = *self;
+        let end = address.checked_add(len)?;
+        let kind = match access {
+            Access::Execute => return (address % 4 == 0).then(|| vec![(address, ENABLED | 0xf << 5)]),
+            Access::Read => 1,
+            Access::Write => 2,
+            Access::Any => 3,
+        };
+        let control = ENABLED | kind << 3;
+        if len.is_power_of_two() && (16..=1 << 31).contains(&len) && address % len == 0 {
+            return Some(vec![(address, control | 0xff << 5 | u64::from(len.trailing_zeros()) << 24)]);
+        }
+        if len == 0 || len > 64 {
+            return None;
+        }
+        let pairs = (address & !7..end).step_by(8).map(|at| {
+            let bytes = (0..8).filter(|i| (address..end).contains(&(at + i))).fold(0u64, |all, i| all | 1 << i);
+            (at, control | bytes << 5)
+        });
+        Some(pairs.collect())
+    }
+
+    /// Whether an access that faulted at `address` can have been to it. The address is of the access, which may
+    /// begin before what is watched.
+    fn near(&self, address: u64) -> bool {
+        address < self.address.saturating_add(self.len).saturating_add(7) && self.address < address.saturating_add(16)
+    }
+}
+
+/// What the debug registers held before the debugger's points were put in them.
+struct Own {
+    breakpoints: Vec<(u64, u64)>,
+    watchpoints: Vec<(u64, u64)>,
+    mdscr: u64,
+}
+
+/// How many pairs of breakpoint registers and of watchpoint registers ID_AA64DFR0_EL1 says there are.
+fn counts(dfr0: u64) -> (usize, usize) {
+    let field = |at: u64| ((dfr0 >> at) & 0xf) as usize + 1;
+    (field(12), field(20))
+}
+
+/// Read `count` pairs of registers from the pair `first` on.
+fn pairs(vcpu: &Vcpu, first: (u16, u16), count: usize) -> Vec<(u64, u64)> {
+    let get = |reg| vcpu.get_sys_reg(reg).unwrap_or(0);
+    (0..count as u16).map(|n| (get(first.0 + 8 * n), get(first.1 + 8 * n))).collect()
+}
+
+/// Write `count` pairs of registers from the pair `first` on: what is in `values`, and off for the rest.
+fn set_pairs(vcpu: &Vcpu, first: (u16, u16), count: usize, values: &[(u64, u64)]) -> Result<(), notvm_hv::HvError> {
+    for n in 0..count {
+        let (value, control) = values.get(n).copied().unwrap_or_default();
+        vcpu.set_sys_reg(first.0 + 8 * n as u16, value)?;
+        vcpu.set_sys_reg(first.1 + 8 * n as u16, control)?;
+    }
+    Ok(())
+}
+
 /// PSTATE bits.
 const SS: u64 = 1 << 21;
 const PAN: u64 = 1 << 22;
@@ -154,6 +245,8 @@ pub enum Why {
     Breakpoint,
     /// The processor the debugger stepped has done its instruction.
     Step,
+    /// A processor is about to touch what one of the debugger's watchpoints, of this kind, is on.
+    Watchpoint(Access, u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +286,8 @@ struct Cpu {
     /// Whether its debug exceptions come to us.
     trapping: bool,
     armed: Option<Armed>,
+    /// Set while its debug registers hold the debugger's points.
+    own: Option<Own>,
 }
 
 struct Breakpoint {
@@ -215,6 +310,10 @@ struct State {
     cpus: Vec<Cpu>,
     /// By the address the debugger gave.
     breakpoints: BTreeMap<u64, Breakpoint>,
+    /// The hardware's ones.
+    points: Vec<Point>,
+    /// How many register pairs for breakpoints and for watchpoints a processor has.
+    registers: (usize, usize),
 }
 
 pub struct Debugger {
@@ -239,6 +338,9 @@ impl Debugger {
             stop: halted.then_some(Stop { cpu: 0, why: Why::Interrupted }),
             cpus: (0..cpus).map(|_| Cpu::default()).collect(),
             breakpoints: BTreeMap::new(),
+            points: Vec::new(),
+            // What the architecture promises, until a processor says.
+            registers: (2, 2),
         };
         Debugger { state: Mutex::new(state), changed: Condvar::new(), ram }
     }
@@ -476,7 +578,45 @@ impl Debugger {
         true
     }
 
+    /// How many watchpoint register pairs a processor has.
+    pub fn watchpoint_registers(&self) -> usize {
+        self.lock().registers.1
+    }
+
+    /// Stop at `access` to the `len` bytes at the virtual address `address`, by the processor's own registers. Every
+    /// processor has them from the next time it runs.
+    pub fn insert_hardware(&self, access: Access, address: u64, len: u64) -> Result<(), String> {
+        let mut s = self.lock();
+        let point = Point { access, address, len: if access == Access::Execute { 4 } else { len } };
+        if s.points.contains(&point) {
+            return Ok(());
+        }
+        let wanted = point.registers().ok_or("the processor cannot stop at that")?.len();
+        let execute = access == Access::Execute;
+        let used: usize = s
+            .points
+            .iter()
+            .filter(|p| (p.access == Access::Execute) == execute)
+            .filter_map(|p| Some(p.registers()?.len()))
+            .sum();
+        if used + wanted > if execute { s.registers.0 } else { s.registers.1 } {
+            return Err("the processor has no more such registers".into());
+        }
+        s.points.push(point);
+        Ok(())
+    }
+
+    /// Take out what [`Debugger::insert_hardware`] put in. False if there was none.
+    pub fn remove_hardware(&self, access: Access, address: u64, len: u64) -> bool {
+        let mut s = self.lock();
+        let point = Point { access, address, len: if access == Access::Execute { 4 } else { len } };
+        let before = s.points.len();
+        s.points.retain(|p| *p != point);
+        s.points.len() != before
+    }
+
     pub fn remove_all(&self) {
+        self.lock().points.clear();
         let all = std::mem::take(&mut self.lock().breakpoints);
         for b in all.values() {
             self.put(b.physical, &b.original);
@@ -490,7 +630,13 @@ impl Debugger {
     pub fn service(&self, vcpu: &Vcpu, idx: usize) -> bool {
         let mut s = self.lock();
         let (attached, halted, step) = (s.attached, s.halted, s.step);
-        let cpu = &mut s.cpus[idx];
+        if !s.cpus[idx].online {
+            if let Ok(dfr0) = vcpu.get_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1) {
+                s.registers = counts(dfr0);
+            }
+        }
+        let State { cpus, points, registers, .. } = &mut *s;
+        let cpu = &mut cpus[idx];
         let mut changed = !cpu.online;
         cpu.online = true;
         if cpu.trapping != attached {
@@ -511,7 +657,14 @@ impl Debugger {
             if let Some(armed) = cpu.armed.take() {
                 disarm(vcpu, armed);
             }
-        } else if cpu.armed.is_none() {
+        }
+        // Before a step is set up, which keeps what MDSCR_EL1 held.
+        if cpu.armed.is_none() {
+            if let Err(e) = program(vcpu, cpu, points, *registers) {
+                eprintln!("notvm: cpu{idx}: {e}");
+            }
+        }
+        if stepping && cpu.armed.is_none() {
             cpu.armed = Some(arm(vcpu, &self.ram));
         }
         let hold = halted || step.is_some_and(|s| s != idx);
@@ -575,6 +728,13 @@ impl Debugger {
         if let Some(armed) = armed {
             disarm(vcpu, armed);
         }
+        // While its debug registers are ours, the guest has nothing in them.
+        if s.cpus[idx].own.is_some() {
+            let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
+            if let Some(why) = hit(&s.points, class, pc, address) {
+                return self.report(&mut s, Stop { cpu: idx, why });
+            }
+        }
         let ours = match class {
             // A software step: ours if we were stepping.
             0x32 | 0x33 => stepped,
@@ -608,6 +768,53 @@ impl Debugger {
         }
         inject(vcpu, syndrome, address);
         stepped && self.report(&mut s, Stop { cpu: idx, why: Why::Step })
+    }
+}
+
+/// Put the debugger's points in a processor's registers, or what it had there back once there are none. They are
+/// written every time it is about to run, so that nothing that resets them meanwhile is left standing.
+fn program(vcpu: &Vcpu, cpu: &mut Cpu, points: &[Point], registers: (usize, usize)) -> Result<(), notvm_hv::HvError> {
+    let (breakpoints, watchpoints) = ((DBGBVR0, DBGBCR0), (DBGWVR0, DBGWCR0));
+    if points.is_empty() {
+        let Some(own) = cpu.own.take() else { return Ok(()) };
+        set_pairs(vcpu, breakpoints, own.breakpoints.len(), &own.breakpoints)?;
+        set_pairs(vcpu, watchpoints, own.watchpoints.len(), &own.watchpoints)?;
+        vcpu.set_sys_reg(HV_SYS_REG_MDSCR_EL1, own.mdscr)?;
+        return vcpu.set_trap_debug_reg_accesses(false);
+    }
+    if cpu.own.is_none() {
+        vcpu.set_trap_debug_reg_accesses(true)?;
+        cpu.own = Some(Own {
+            breakpoints: pairs(vcpu, breakpoints, registers.0),
+            watchpoints: pairs(vcpu, watchpoints, registers.1),
+            mdscr: vcpu.get_sys_reg(HV_SYS_REG_MDSCR_EL1)?,
+        });
+    }
+    let of = |execute: bool| -> Vec<(u64, u64)> {
+        let wanted = points.iter().filter(|p| (p.access == Access::Execute) == execute);
+        wanted.filter_map(Point::registers).flatten().collect()
+    };
+    set_pairs(vcpu, breakpoints, registers.0, &of(true))?;
+    set_pairs(vcpu, watchpoints, registers.1, &of(false))?;
+    let mdscr = vcpu.get_sys_reg(HV_SYS_REG_MDSCR_EL1)?;
+    vcpu.set_sys_reg(HV_SYS_REG_MDSCR_EL1, mdscr | MDE)
+}
+
+/// Which of the debugger's points a debug exception of `class` is for: at `pc`, or for data at `address`.
+fn hit(points: &[Point], class: u64, pc: u64, address: u64) -> Option<Why> {
+    match class {
+        0x30 | 0x31 => {
+            let ours = points.iter().any(|p| p.access == Access::Execute && p.address == pc);
+            ours.then_some(Why::Breakpoint)
+        }
+        0x34 | 0x35 => {
+            let watched = || points.iter().filter(|p| p.access != Access::Execute);
+            let point = watched().find(|p| p.near(address)).or_else(|| watched().next())?;
+            // The debugger finds its watchpoint by an address within it.
+            let within = (point.address..point.address + point.len).contains(&address);
+            Some(Why::Watchpoint(point.access, if within { address } else { point.address }))
+        }
+        _ => None,
     }
 }
 
@@ -835,6 +1042,56 @@ mod tests {
         // A hardware breakpoint from EL1 becomes one "from the current level".
         assert_eq!(entry(0x30 << 26, 0x5, 1 << 23).0, 0x31 << 26);
         assert_eq!(entry(0x32 << 26, 0x4, 1 << 23), (0x33 << 26, 0x000, 0x3c5));
+    }
+
+    #[test]
+    fn hardware_points_as_the_registers_have_them() {
+        let pairs = |access, address, len| Point { access, address, len }.registers();
+        assert_eq!(pairs(Access::Execute, 0x1000, 4), Some(vec![(0x1000, 0x1e7)]));
+        assert_eq!(pairs(Access::Execute, 0x1002, 4), None);
+        // Four bytes written, in the upper half of a doubleword.
+        assert_eq!(pairs(Access::Write, 0x2004, 4), Some(vec![(0x2000, 0xf0 << 5 | 2 << 3 | 7)]));
+        assert_eq!(pairs(Access::Read, 0x2001, 1), Some(vec![(0x2000, 0x02 << 5 | 1 << 3 | 7)]));
+        // Across two doublewords.
+        let both = vec![(0x2000, 0xc0 << 5 | 3 << 3 | 7), (0x2008, 0x03 << 5 | 3 << 3 | 7)];
+        assert_eq!(pairs(Access::Any, 0x2006, 4), Some(both));
+        // A large aligned range is one pair, with its size as a mask.
+        assert_eq!(pairs(Access::Write, 0x4000, 4096), Some(vec![(0x4000, 12 << 24 | 0xff << 5 | 2 << 3 | 7)]));
+        assert_eq!(pairs(Access::Write, 0x4001, 4096), None);
+        assert_eq!(pairs(Access::Write, 0x4000, 0), None);
+        assert_eq!(pairs(Access::Write, u64::MAX - 2, 8), None);
+    }
+
+    #[test]
+    fn hardware_points_are_as_many_as_there_are_registers() {
+        let d = Debugger::new(1, ram(), false);
+        d.insert_hardware(Access::Execute, 0x1000, 4).unwrap();
+        d.insert_hardware(Access::Execute, 0x2000, 4).unwrap();
+        d.insert_hardware(Access::Execute, 0x2000, 4).unwrap();
+        assert!(d.insert_hardware(Access::Execute, 0x3000, 4).is_err());
+        // Watchpoints have their own, and this one needs two.
+        d.insert_hardware(Access::Write, 0x2006, 4).unwrap();
+        assert!(d.insert_hardware(Access::Read, 0x3000, 1).is_err());
+        assert!(d.remove_hardware(Access::Write, 0x2006, 4));
+        assert!(!d.remove_hardware(Access::Write, 0x2006, 4));
+        d.insert_hardware(Access::Read, 0x3000, 1).unwrap();
+        d.remove_all();
+        assert!(!d.remove_hardware(Access::Execute, 0x1000, 4));
+        assert_eq!(counts(5 << 12 | 3 << 20), (6, 4));
+    }
+
+    #[test]
+    fn a_debug_exception_is_told_to_its_point() {
+        let point = |access, address, len| Point { access, address, len };
+        let points =
+            [point(Access::Execute, 0x1000, 4), point(Access::Write, 0x2000, 4), point(Access::Read, 0x3000, 8)];
+        assert_eq!(hit(&points, 0x30, 0x1000, 0), Some(Why::Breakpoint));
+        assert_eq!(hit(&points, 0x30, 0x1004, 0), None);
+        assert_eq!(hit(&points, 0x34, 0, 0x3004), Some(Why::Watchpoint(Access::Read, 0x3004)));
+        // A wider store that began below what is watched.
+        assert_eq!(hit(&points, 0x34, 0, 0x1ff8), Some(Why::Watchpoint(Access::Write, 0x2000)));
+        assert_eq!(hit(&points[..1], 0x34, 0, 0x2000), None);
+        assert_eq!(hit(&points, 0x3c, 0x1000, 0), None);
     }
 
     #[test]
