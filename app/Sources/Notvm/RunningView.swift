@@ -111,6 +111,7 @@ struct UsageLine: View {
             .help(words)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(words)
+            .accessibilityAddTraits(.isStaticText)
         }
     }
 

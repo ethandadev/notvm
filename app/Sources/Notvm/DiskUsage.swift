@@ -56,6 +56,7 @@ struct DiskUsageSection: View {
                         .monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isStaticText)
             }
             if usage.snapshotCount > 0 {
                 LabeledContent("Snapshots (\(usage.snapshotCount))") {
