@@ -13,7 +13,11 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
+pub mod blocks;
 pub mod decode;
+pub mod engine;
 pub mod f80;
 pub mod flags;
 pub mod insn;
@@ -24,8 +28,10 @@ pub mod sys;
 
 mod cpuid;
 
+pub use blocks::Blocks;
 pub use decode::{decode, Short};
+pub use engine::{Engine, Exit, Signals, Stepper};
 pub use insn::{Insn, MemRef, Op, Operand};
-pub use interp::{deliver, step, Event, Stop, X87};
+pub use interp::{deliver, execute, step, Event, Stop, X87};
 pub use mmu::{Invalidate, Mmu, Physical};
 pub use state::{Access, Cpu, Fault, Memory, Mode, Ports, Segment};

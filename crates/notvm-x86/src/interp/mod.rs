@@ -60,6 +60,12 @@ pub(crate) struct Step<'a> {
 pub fn step(cpu: &mut Cpu, mem: &mut dyn Memory, ports: &mut dyn Ports) -> Result<(), Stop> {
     let mode = cpu.mode();
     let insn = fetch(cpu, mem, mode)?;
+    execute(cpu, mem, ports, insn, mode)
+}
+
+/// Run an instruction already decoded from the bytes at RIP in `mode`, the mode the processor is in.
+/// The checks that fetching makes (paging, the limit of CS) are the caller's.
+pub fn execute(cpu: &mut Cpu, mem: &mut dyn Memory, ports: &mut dyn Ports, insn: Insn, mode: Mode) -> Result<(), Stop> {
     let next = cpu.rip.wrapping_add(u64::from(insn.len)) & code_mask(mode);
     match insn.op {
         Op::Invalid | Op::Absent | Op::Ud1 | Op::Ud2 => return Err(Fault::Ud.into()),
