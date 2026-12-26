@@ -176,10 +176,11 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 31] = [
+pub const VERBS: [&str; 32] = [
     "status",
     "ports",
     "helper",
+    "mute",
     "shutdown",
     "stop",
     "pause",
@@ -448,6 +449,9 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
         };
         return writeln!(out, "helper {state}");
     }
+    if let Some(reply) = sound(line, notvm_core::sound::has_card()) {
+        return writeln!(out, "{reply}");
+    }
     let request = parse(line);
     match &request {
         // The app asks for the picture every other second while it shows it, which would push all else out of the log.
@@ -469,6 +473,28 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
         },
         None => writeln!(out, "unknown request"),
     }
+}
+
+/// The answer to `mute` and `mute on|off`, or None for any other request. `status` itself stays the one line that
+/// the app and `ps` read; `notvm ctl <disk> status` asks `mute` as well.
+fn sound(line: &str, card: bool) -> Option<&'static str> {
+    let set = match line {
+        "mute" => None,
+        "mute on" => Some(true),
+        "mute off" => Some(false),
+        _ => return None,
+    };
+    if !card {
+        return Some("this machine has no sound card");
+    }
+    Some(match set {
+        Some(muted) => {
+            notvm_devices::hda::set_muted(muted);
+            "ok"
+        }
+        None if notvm_devices::hda::muted() => "muted yes",
+        None => "muted no",
+    })
 }
 
 /// The answer to `ports`: the word, then each forward as `<port on the Mac>:<port in the guest>`, apart by spaces.
@@ -541,6 +567,7 @@ pub fn list() -> ! {
 pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resume|suspend
        notvm ctl <disk> ports                                (the ports forwarded to the guest, one to a line)
        notvm ctl <disk> helper                               (whether the helper script in the guest is running)
+       notvm ctl <disk> mute [on|off]                        (silence on the Mac; the guest is not told)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
        notvm ctl <disk> usb-stick [--writable] <file or folder>... | usb-stick eject
@@ -603,7 +630,8 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = matches!(line.as_str(), "status" | "ports" | "helper") || parse(&line).is_some();
+    let known = matches!(line.as_str(), "status" | "ports" | "helper") || sound(&line, false).is_some();
+    let known = known || parse(&line).is_some();
     (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
 }
 
@@ -626,7 +654,16 @@ pub fn command(args: &[String]) -> ! {
         }
         Ok(answer) => {
             println!("{answer}");
-            let done = answer == "ok" || ["running ", "paused ", "helper "].iter().any(|a| answer.starts_with(a));
+            let done =
+                answer == "ok" || ["running ", "paused ", "helper ", "muted "].iter().any(|a| answer.starts_with(a));
+            // A machine with no sound card, or one started by an earlier notvm, has no such line.
+            if request == "status" && done {
+                if let Ok(muted) = socket_of(Path::new(disk)).and_then(|socket| ask(&socket, "mute")) {
+                    if muted.starts_with("muted ") {
+                        println!("{muted}");
+                    }
+                }
+            }
             std::process::exit(if done { 0 } else { 1 });
         }
         Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
@@ -659,6 +696,21 @@ mod tests {
         assert_eq!(read_ports("ports 70000:22"), None);
         assert_eq!(line_for(&["ports".to_string()]).as_deref(), Some("ports"));
         assert_eq!(line_for(&["ports".to_string(), "x".to_string()]), None);
+    }
+
+    #[test]
+    fn mute_is_asked_and_set() {
+        let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(words(&["mute", "on"]).as_deref(), Some("mute on"));
+        assert_eq!(words(&["mute", "off"]).as_deref(), Some("mute off"));
+        assert_eq!(words(&["mute"]).as_deref(), Some("mute"));
+        assert_eq!(words(&["mute", "maybe"]), None);
+        assert_eq!(sound("mute on", false), Some("this machine has no sound card"));
+        assert_eq!(sound("status", true), None);
+        assert_eq!(sound("mute on", true), Some("ok"));
+        assert_eq!(sound("mute", true), Some("muted yes"));
+        assert_eq!(sound("mute off", true), Some("ok"));
+        assert_eq!(sound("mute", true), Some("muted no"));
     }
 
     #[test]
