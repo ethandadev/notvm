@@ -294,7 +294,7 @@ extension View {
     }
 
     /// Liquid Glass or a plain style for a button that stands alone, or a drawn stand-in for it in a picture of the app.
-    func actionButton(_ kind: ActionButtonKind) -> some View { modifier(WelcomeButton(kind: kind)) }
+    func actionButton(_ kind: ActionButtonKind) -> some View { modifier(ActionButton(kind: kind)) }
 }
 
 private struct WelcomeGlass<S: Shape>: ViewModifier {
@@ -319,7 +319,7 @@ private struct WelcomeGlass<S: Shape>: ViewModifier {
 
 enum ActionButtonKind { case glass, prominent, plain, link }
 
-private struct WelcomeButton: ViewModifier {
+private struct ActionButton: ViewModifier {
     let kind: ActionButtonKind
     @Environment(\.stillFrame) private var stillFrame
 
