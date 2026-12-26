@@ -1,5 +1,29 @@
 import SwiftUI
 
+/// A disk size as plus and minus reach it: the sizes drives are sold in, and the small ones below them. In steps of 16
+/// from 500 GB, neither 250 nor 1000 could be reached.
+struct DiskChoice: Strideable {
+    static let sizes = [16, 32, 64, 128, 250, 500, 1000]
+    static let all = DiskChoice(gigabytes: 16)...DiskChoice(gigabytes: 1000)
+    var gigabytes: Int
+
+    static func < (one: DiskChoice, other: DiskChoice) -> Bool { one.gigabytes < other.gigabytes }
+
+    /// From a size that is none of these, such as what is left on a drive, the first step is to the next one that way.
+    func advanced(by steps: Int) -> DiskChoice {
+        var size = gigabytes
+        for _ in 0..<abs(steps) {
+            size = (steps > 0 ? Self.sizes.first { $0 > size } : Self.sizes.last { $0 < size }) ?? size
+        }
+        return DiskChoice(gigabytes: size)
+    }
+
+    func distance(to other: DiskChoice) -> Int {
+        let between = Self.sizes.filter { $0 > min(gigabytes, other.gigabytes) && $0 <= max(gigabytes, other.gigabytes) }
+        return other < self ? -between.count : between.count
+    }
+}
+
 /// Makes a machine with an empty disk, to install a system on from an image.
 struct NewMachineView: View {
     @Environment(Library.self) private var library
@@ -49,8 +73,9 @@ struct NewMachineView: View {
                     WarningLabel(text: String(localized: "A machine called “\(name.trimmingCharacters(in: .whitespaces))” already exists. You can still use the name."))
                         .font(.caption)
                 }
-                ValueStepper(title: "Disk size", shown: "\(gigabytes) GB", value: $gigabytes, range: 16...1024,
-                             step: 16)
+                ValueStepper(title: "Disk size", shown: "\(gigabytes) GB",
+                             value: Binding { DiskChoice(gigabytes: gigabytes) } set: { gigabytes = $0.gigabytes },
+                             range: DiskChoice.all)
                 Text("The disk takes up space on the Mac only as the machine fills it.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let fetched {

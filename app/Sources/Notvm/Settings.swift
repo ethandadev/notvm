@@ -200,8 +200,9 @@ struct SettingsView: View {
                          range: 1...ProcessInfo.processInfo.processorCount)
             ValueStepper(title: "Memory", shown: "\(Settings.newMemory) GB", value: shown($memory, Settings.newMemory),
                          range: 2...max(2, Machine.mostMemoryGB), step: 2)
-            ValueStepper(title: "Disk size", shown: "\(Settings.newDisk) GB", value: shown($disk, Settings.newDisk),
-                         range: 16...1024, step: 16)
+            ValueStepper(title: "Disk size", shown: "\(Settings.newDisk) GB",
+                         value: choice(shown($disk, Settings.newDisk)),
+                         range: DiskChoice.all)
         } header: {
             Text("Size")
         } footer: {
@@ -253,5 +254,9 @@ struct SettingsView: View {
     /// The stored number, read as what a new machine would get while none has been chosen.
     private func shown(_ stored: Binding<Int>, _ value: Int) -> Binding<Int> {
         Binding { stored.wrappedValue == 0 ? value : stored.wrappedValue } set: { stored.wrappedValue = $0 }
+    }
+
+    private func choice(_ gigabytes: Binding<Int>) -> Binding<DiskChoice> {
+        Binding { DiskChoice(gigabytes: gigabytes.wrappedValue) } set: { gigabytes.wrappedValue = $0.gigabytes }
     }
 }
