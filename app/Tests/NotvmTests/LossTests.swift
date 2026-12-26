@@ -111,3 +111,22 @@ import Testing
     try keep.add(kept)
     #expect(keep.listed(kept)?.throwaway == nil)
 }
+
+/// The library folder may be a link to a drive that is not plugged in yet, as when the app opens at login.
+@MainActor @Test func aListOnADriveThatIsAwayIsNotWrittenOver() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("away-\(UUID().uuidString)")
+    let (link, drive) = (folder.appendingPathComponent("lib"), folder.appendingPathComponent("drive"))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: drive)
+    setenv("NOTVM_LIBRARY", link.path, 1)
+    let library = Library()
+    #expect(library.problem != nil)
+    try FileManager.default.createDirectory(at: drive, withIntermediateDirectories: true)
+    let list = try JSONEncoder().encode([Machine(name: "A", system: .linux, disk: "/a.img")])
+    try list.write(to: drive.appendingPathComponent("machines.json"))
+    let disk = folder.appendingPathComponent("b.img")
+    try Data("disk".utf8).write(to: disk)
+    library.add(disk: disk)
+    #expect(try Data(contentsOf: drive.appendingPathComponent("machines.json")) == list)
+}

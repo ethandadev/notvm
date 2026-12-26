@@ -259,8 +259,16 @@ final class Library {
             } catch {
                 setListAside()
             }
-        } catch CocoaError.fileReadNoSuchFile {
+        } catch CocoaError.fileReadNoSuchFile where FileManager.default.fileExists(atPath: folder.path) {
             findMachines()
+        } catch CocoaError.fileReadNoSuchFile {
+            // The folder is a link to a drive that is not there, or could not be made. The list on that drive may come
+            // back while the app is open, and an empty one is not to be written over it.
+            listIsKept = true
+            problem = String(localized: """
+                The library folder \(folder.path) cannot be found. If it is on another drive, connect the drive and open \
+                notvm again. Changes will not be saved until then.
+                """)
         } catch {
             listIsKept = true
             problem = String(localized: """
