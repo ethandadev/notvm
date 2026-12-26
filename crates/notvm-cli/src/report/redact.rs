@@ -1115,6 +1115,7 @@ mod tests {
             include_str!("../options/network.rs"),
             include_str!("../options/sharing.rs"),
             include_str!("../options/devices.rs"),
+            include_str!("../options/display.rs"),
         ]
         .concat();
         let flags: Vec<&str> = parser

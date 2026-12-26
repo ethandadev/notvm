@@ -1,6 +1,7 @@
 //! The command line: what notvm is asked to do, and the text that says what it can be asked.
 
 mod devices;
+mod display;
 mod machine;
 mod network;
 mod sharing;
@@ -272,65 +273,18 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
             || network::take(&mut a, &k, &mut val)
             || sharing::take(&mut a, &k, &mut val)
             || devices::take(&mut a, &k, &mut val)
+            || display::take(&mut a, &k, &mut val)
         {
             continue;
         }
         match k.as_str() {
-            "--gpu" => a.gpu = true,
-            "--no-usb-display" => a.no_usb_display = true,
             "--timings" => a.timings = true,
             "--verbose" => a.verbose = true,
-            "--dpi" => {
-                a.dpi = Some(val().parse().unwrap_or_else(|_| {
-                    eprintln!("notvm: --dpi needs a number");
-                    std::process::exit(2);
-                }))
-            }
-            "--refresh" => {
-                a.refresh = Some(val().parse().ok().filter(|hz| (50..=120).contains(hz)).unwrap_or_else(|| {
-                    eprintln!("notvm: --refresh needs a rate from 50 to 120");
-                    std::process::exit(2);
-                }))
-            }
-            "--screen" => {
-                let v = val();
-                let size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
-                a.screen = Some(
-                    size.filter(|&(w, h)| (320..=4096).contains(&w) && (200..=2160).contains(&h))
-                        .unwrap_or_else(|| refuse(&k)),
-                );
-            }
-            "--screenshot" => a.screenshot = Some(val()),
-            "--window" => a.window = true,
-            "--title" => a.title = val(),
-            "--fullscreen" => a.fullscreen = true,
-            "--immersive" => a.immersive = true,
-            "--immersive-display" => a.immersive_display = Some(val()),
-            "--fill-notch" => a.fill_notch = true,
-            "--command-as-control" => a.swap_command = true,
             "--serial-socket" => a.serial_socket = Some(val()),
             "--serial-device" => a.serial_device = Some(val()),
             "--serial-baud" => {
                 a.serial_baud = Some(val().parse().ok().filter(|&b| b != 0).unwrap_or_else(|| refuse(&k)));
             }
-            "--shortcuts" => {
-                a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
-                    eprintln!("notvm: {e}");
-                    std::process::exit(2)
-                });
-            }
-            "--guest-layout" => {
-                a.guest_layout = notvm_display::Layout::parse(&val()).unwrap_or_else(|e| {
-                    eprintln!("notvm: {e}");
-                    std::process::exit(2)
-                });
-            }
-            "--unicode-input" => match val().as_str() {
-                "ctrl-shift-u" => a.unicode_input = true,
-                "off" => a.unicode_input = false,
-                _ => refuse(&k),
-            },
-            "--keys-by-character" => a.keys_by_character = true,
             "--gdb" => a.gdb = Some(gdb::At::parse(&val()).unwrap_or_else(|| refuse(&k))),
             "--gdb-wait" => a.gdb_wait = true,
             "--sandbox" => a.sandbox = Some(true),
