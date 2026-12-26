@@ -510,9 +510,8 @@ fn create_private(tmp: &std::path::Path, target: &std::path::Path) -> std::io::R
 /// Write a file in one step, so that readers never see half of it.
 fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    // One at a time, as they share the name, which a sandboxed process has to be given beforehand.
-    static ONE: Mutex<()> = Mutex::new(());
-    let _guard = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // The name, which a sandboxed process has to be given beforehand, is the same each time: one at a time for a
+    // path, which `shot::keep` sees to.
     let tmp = broker::temporary(path, std::process::id());
     // Never through a link someone else left at that name.
     let _ = std::fs::remove_file(&tmp);
@@ -612,12 +611,11 @@ impl notvm_display::Input for UsbInput {
 
 /// Write the screen to `path` as PNG, replacing the file in one step so readers never see half a picture.
 fn save_screenshot(fb: &Framebuffer, path: &str) {
-    static LOCK: Mutex<()> = Mutex::new(()); // the periodic writer and the exit handler share the temporary file
-    let _guard = LOCK.lock().unwrap();
     let tmp = format!("{path}.tmp");
-    // Made anew: a link left under that name, in a folder others can write to, is not followed.
-    let _ = std::fs::remove_file(&tmp);
+    // The periodic writer and the exit handler share the temporary file, so it is only touched in here.
     let write = |png: &[u8]| {
+        // Made anew: a link left under that name, in a folder others can write to, is not followed.
+        let _ = std::fs::remove_file(&tmp);
         let mut file = create_private(std::path::Path::new(&tmp), std::path::Path::new(path))?;
         std::io::Write::write_all(&mut file, png)?;
         std::fs::rename(&tmp, path)

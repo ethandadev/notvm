@@ -1,14 +1,17 @@
 //! Screenshots are asked for over and over, mostly of a screen on which nothing has changed, which is not written
 //! again.
+//!
+//! A file may be on a drive that has stopped answering, so writing one keeps nothing from the others: only those who
+//! ask for the same path wait, and not for ever.
 
 use notvm_core::fb::Picture;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// What tells the file we wrote from any other: where it is on disk, its length and its time.
 type Stamp = (u64, u64, u64, i64, i64);
@@ -16,8 +19,38 @@ type Stamp = (u64, u64, u64, i64, i64);
 /// The most paths remembered. Some callers use a new name each time.
 const MOST: usize = 32;
 
-/// The hash of the picture last written to each path, and the file that made.
-static WRITTEN: Mutex<Option<HashMap<PathBuf, (u64, Stamp)>>> = Mutex::new(None);
+/// How long to wait for a path that another is writing.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The hash of the picture last written to a path, and the file that made. Held while the path is written: two at
+/// once would share the temporary file.
+type Written = Arc<Mutex<Option<(u64, Stamp)>>>;
+
+/// Each path's own. This one is held only to find them.
+static PATHS: Mutex<BTreeMap<PathBuf, Written>> = Mutex::new(BTreeMap::new());
+
+fn of(path: &Path) -> Written {
+    let mut paths = PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    if paths.len() >= MOST && !paths.contains_key(path) {
+        // All but those that someone is at.
+        paths.retain(|_, written| Arc::strong_count(written) > 1);
+    }
+    paths.entry(path.to_owned()).or_default().clone()
+}
+
+fn wait_for(written: &Written, patience: Duration) -> io::Result<MutexGuard<'_, Option<(u64, Stamp)>>> {
+    let began = Instant::now();
+    loop {
+        match written.try_lock() {
+            Ok(held) => return Ok(held),
+            Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) if began.elapsed() < patience => std::thread::sleep(Duration::from_millis(5)),
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "an earlier picture is still being written there"))
+            }
+        }
+    }
+}
 
 fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
@@ -33,22 +66,26 @@ fn touch(path: &Path) -> io::Result<()> {
 /// Have `path` hold `picture`: by `write`, unless the file there is the one last written for the same picture, which
 /// then only gets a new date.
 pub fn keep(path: &Path, picture: &Picture, write: impl FnOnce(&[u8]) -> io::Result<()>) -> io::Result<()> {
+    keep_within(PATIENCE, path, picture, write)
+}
+
+fn keep_within(
+    patience: Duration,
+    path: &Path,
+    picture: &Picture,
+    write: impl FnOnce(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
     let mut hasher = DefaultHasher::new();
     picture.hash(&mut hasher);
     let hash = hasher.finish();
-    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    let written = written.get_or_insert_with(HashMap::new);
-    let same = written.get(path).is_some_and(|&(last, file)| last == hash && stamp(path) == Some(file));
+    let written = of(path);
+    let mut written = wait_for(&written, patience)?;
+    let same = written.is_some_and(|(last, file)| last == hash && stamp(path) == Some(file));
     if !(same && touch(path).is_ok()) {
-        written.remove(path);
+        *written = None;
         write(&picture.png())?;
     }
-    if written.len() >= MOST {
-        written.clear();
-    }
-    if let Some(file) = stamp(path) {
-        written.insert(path.to_owned(), (hash, file));
-    }
+    *written = stamp(path).map(|file| (hash, file));
     Ok(())
 }
 
@@ -122,6 +159,40 @@ mod tests {
             let last = take();
             assert_eq!(std::fs::read(&path).unwrap(), last, "round {round}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A drive that has stopped answering holds up whoever writes to it, and no one else.
+    #[test]
+    fn a_write_that_hangs_keeps_only_its_own_path() {
+        let dir = std::env::temp_dir().join(format!("notvm-shot-hung-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (hung, other) = (dir.join("hung.png"), dir.join("other.png"));
+        let picture = Framebuffer::new(2, 2).picture_within(u32::MAX);
+        let ((began, begun), (end, ended)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        std::thread::scope(|s| {
+            let (path, seen) = (&hung, &picture);
+            s.spawn(move || {
+                keep(path, seen, |png| {
+                    began.send(()).unwrap();
+                    ended.recv().unwrap();
+                    std::fs::write(path, png)
+                })
+                .unwrap()
+            });
+            begun.recv().unwrap();
+            // More paths than are remembered, none of which may push out the one being written.
+            for n in 0..MOST + 1 {
+                let path = dir.join(format!("{n}.png"));
+                keep(&path, &picture, |png| std::fs::write(&path, png)).unwrap();
+            }
+            keep(&other, &picture, |png| std::fs::write(&other, png)).unwrap();
+            let short = Duration::from_millis(20);
+            let error = keep_within(short, &hung, &picture, |_| panic!("written twice at once")).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+            end.send(()).unwrap();
+        });
+        assert_eq!(std::fs::read(&hung).unwrap(), picture.png());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
