@@ -571,7 +571,9 @@ fn what_is_not_offered_is_refused() {
         device.queue_submit(driver.queue, &submit, vk::Fence::null()).unwrap();
 
         // A set that was asked to hold what is not offered spoils the buffer that binds it.
-        let info = vk::DescriptorPoolCreateInfo::default().max_sets(1);
+        let sizes =
+            [vk::DescriptorPoolSize::default().ty(vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC).descriptor_count(1)];
+        let info = vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes);
         let descriptors = device.create_descriptor_pool(&info, None).unwrap();
         let layouts = [parts.set_layout];
         let info = vk::DescriptorSetAllocateInfo::default().descriptor_pool(descriptors).set_layouts(&layouts);
