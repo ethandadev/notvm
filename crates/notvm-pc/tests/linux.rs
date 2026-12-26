@@ -268,5 +268,5 @@ fn a_login_on_the_serial_console() {
         run.wait("\u{1}never", at);
     }
     println!("\n--- the end: {}", run.summary());
-    assert!(matches!(run.stopped, Some(Stopped::Off | Stopped::Idle)), "{}", run.summary());
+    assert_eq!(run.stopped, Some(Stopped::Off), "{}", run.summary());
 }
