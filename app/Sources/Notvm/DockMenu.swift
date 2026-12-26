@@ -25,6 +25,8 @@ enum DockMenu {
         let id: UUID
         let title: String
         let state: MachineState
+        /// Being saved, which the menu says in place of the state.
+        var suspending = false
         let actions: [Action]
         /// The symbol and colour the person gave the machine, where they gave either.
         var symbol: String?
@@ -33,7 +35,8 @@ enum DockMenu {
 
     /// One entry for each machine that can be started or shut down, the pinned ones first as everywhere. A template is
     /// not started, so it has none, and a machine whose disk is being worked on, or that is being saved, is left alone.
-    static func entries(_ machines: [Machine], state: (Machine) -> MachineState, busy: (Machine) -> Bool) -> [Entry] {
+    static func entries(_ machines: [Machine], state: (Machine) -> MachineState, busy: (Machine) -> Bool,
+                        suspending: (Machine) -> Bool = { _ in false }) -> [Entry] {
         let ordered = machines.filter { $0.pinned == true } + machines.filter { $0.pinned != true }
         return ordered.compactMap { machine in
             let state = state(machine)
@@ -52,7 +55,7 @@ enum DockMenu {
             case .off, .template: busy(machine) ? [] : [.start]
             }
             let looked = machine.accentColour != nil || MachineLook.glyph(machine.glyph) != nil
-            return Entry(id: machine.id, title: machine.name, state: state, actions: actions,
+            return Entry(id: machine.id, title: machine.name, state: state, suspending: suspending(machine), actions: actions,
                          symbol: looked ? machine.symbolName : nil, accent: machine.accentColour?.id)
         }
     }
@@ -65,7 +68,7 @@ enum DockMenu {
             let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
             let submenu = NSMenu()
             submenu.autoenablesItems = false
-            let header = NSMenuItem(title: entry.state.title, action: nil, keyEquivalent: "")
+            let header = NSMenuItem(title: entry.state.said(suspending: entry.suspending), action: nil, keyEquivalent: "")
             header.isEnabled = false
             submenu.addItem(header)
             submenu.addItem(.separator())

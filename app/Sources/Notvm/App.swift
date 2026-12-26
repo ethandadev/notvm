@@ -137,7 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let entries = DockMenu.entries(library.machines, state: { machine in
             MachineState(running: library.running.contains(machine.id), paused: library.statuses[machine.id]?.paused == true,
                          suspended: library.isSuspended(machine), template: machine.template == true)
-        }, busy: { library.busy.contains($0.id) || library.suspending.contains($0.id) })
+        }, busy: { library.busy.contains($0.id) || library.suspending.contains($0.id) },
+           suspending: { library.suspending.contains($0.id) })
         return DockMenu.menu(for: entries, target: dock)
     }
 
