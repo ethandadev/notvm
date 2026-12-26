@@ -71,3 +71,76 @@ pub fn translate_with(block: &Block, order: Order, keep_flags: bool) -> Code {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use notvm_x86::decode;
+
+    use super::*;
+    use crate::{FlagState, Place};
+
+    fn block(bytes: &[u8]) -> Vec<Insn> {
+        let (mut at, mut all) = (0, Vec::new());
+        while at < bytes.len() {
+            let insn = decode(&bytes[at..], Mode::Long64).unwrap();
+            at += usize::from(insn.len);
+            all.push(insn);
+        }
+        all
+    }
+
+    fn code(bytes: &[u8], order: Order) -> Code {
+        translate(&Block { start: 0x1000, mode: Mode::Long64, insns: &block(bytes) }, order)
+    }
+
+    #[test]
+    fn the_fault_table_names_each_word_that_touches_memory() {
+        // add rax, rbx; add [rcx], rax; push rdx; ret
+        let code = code(&[0x48, 0x01, 0xd8, 0x48, 0x01, 0x01, 0x52, 0xc3], Order::Tso);
+        assert_eq!(code.done, 4);
+        let rows: Vec<(u32, u64)> = code.faults.iter().map(|s| (s.insn, s.rip)).collect();
+        // The sum is loaded and stored, then PUSH stores and RET loads.
+        assert_eq!(rows, [(1, 0x1003), (1, 0x1003), (2, 0x1006), (3, 0x1007)]);
+        assert!(code.faults.windows(2).all(|w| w[0].word < w[1].word));
+        // LDR or STR of an X register, at each.
+        for site in &code.faults {
+            assert_eq!(code.words[site.word as usize] >> 30, 3);
+        }
+        // Before the first ADD to memory, the flags are the first ADD's: all from NZCV and the
+        // last result, so that nothing was spent on them.
+        let flags = FlagState([Place::Nzcv, Place::Lazy, Place::Lazy, Place::Nzcv, Place::Nzcv, Place::Nzcv]);
+        assert_eq!(code.faults[0].flags, flags);
+        assert_eq!(code.faults[1].flags, flags);
+    }
+
+    #[test]
+    fn the_flags_are_rebuilt_from_where_the_row_says() {
+        let state = FlagState([Place::NzcvInverted, Place::Lazy, Place::Lazy, Place::Nzcv, Place::Zero, Place::Saved]);
+        // C clear, Z set; the result 3 has two ones; bit 4 differs from the operands'.
+        assert_eq!(state.rebuild(0x202 | 1 << 11 | 1 << 7, 1 << 30, 3, 0x10), 0x202 | 1 << 11 | 0x55);
+    }
+
+    #[test]
+    fn what_is_not_translated_ends_the_block() {
+        // mov eax, 1; div ecx; inc eax
+        let bytes = [0xb8, 1, 0, 0, 0, 0xf7, 0xf1, 0xff, 0xc0];
+        assert_eq!(code(&bytes, Order::Tso).done, 1);
+        assert_eq!(code(&bytes[5..], Order::Tso), Code::default());
+        // Nothing but 64-bit code yet.
+        let insns = block(&bytes);
+        let other = Block { start: 0, mode: Mode::Prot32, insns: &insns };
+        assert_eq!(translate(&other, Order::Tso), Code::default());
+    }
+
+    #[test]
+    fn dropped_flags_cost_nothing() {
+        // add rax, rbx; add rax, rbx
+        let bytes = [0x48, 0x01, 0xd8, 0x48, 0x01, 0xd8];
+        let insns = block(&bytes);
+        let b = Block { start: 0, mode: Mode::Long64, insns: &insns };
+        let (lazy, all) = (translate(&b, Order::Tso), translate_with(&b, Order::Tso, true));
+        assert!(lazy.words.len() < all.words.len());
+    }
+}
