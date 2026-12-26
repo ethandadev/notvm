@@ -1,4 +1,5 @@
 import SwiftUI
+import SystemConfiguration
 
 /// The Network part of a machine's page.
 extension MachineView {
@@ -18,6 +19,11 @@ extension MachineView {
             }
         }
         .disabled(frozen)
+        if machine.system != .macos {
+            Section {
+                DisclosureGroup("Advanced") { BridgedCommand(machine: machine) }
+            }
+        }
     }
 
     /// What the network reaches, and the shared folder where one is served over it.
@@ -57,5 +63,46 @@ extension MachineView {
             ForEach([1, 5, 10, 25, 50, 100, 500], id: \.self) { Text("\($0) Mbit/s").tag(Int?.some($0)) }
         }
         .disabled(machine.offline == true || machine.reach == .machines)
+    }
+}
+
+/// Bridging takes an administrator, which the app never asks to be: it hands over the command instead.
+private struct BridgedCommand: View {
+    let machine: Machine
+    @Environment(Library.self) private var library
+    @State private var interfaces: [(id: String, name: String)] = []
+    @State private var picked = ""
+
+    var body: some View {
+        Text("Putting the machine on your own network (bridged) needs an administrator, so notvm does not start it: run the copied command in Terminal.")
+            .font(.caption).foregroundStyle(.secondary)
+        if machine.hidden {
+            Text("A machine that hides that it is virtual cannot be bridged.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if !machine.isConnected {
+            Text("A machine with no network cannot be bridged.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Picker("Bridge to", selection: $picked) {
+                ForEach(interfaces, id: \.id) { Text(verbatim: "\($0.name) (\($0.id))").tag($0.id) }
+            }
+            .task {
+                interfaces = Self.ofThisMac()
+                if picked.isEmpty { picked = interfaces.first?.id ?? "" }
+            }
+            LabeledContent("Without port forwards, printers or a network shared folder") {
+                Button("Copy Command") { library.copyCommandLine(machine, bridge: picked) }
+                    .accessibilityLabel("Copy Bridge Command")
+                    .disabled(picked.isEmpty)
+            }
+        }
+    }
+
+    /// The Mac's network interfaces, by the names `--bridge` takes.
+    private static func ofThisMac() -> [(id: String, name: String)] {
+        (SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []).compactMap { interface in
+            guard let id = SCNetworkInterfaceGetBSDName(interface) as String? else { return nil }
+            return (id, SCNetworkInterfaceGetLocalizedDisplayName(interface) as String? ?? id)
+        }
     }
 }
