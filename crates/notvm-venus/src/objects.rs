@@ -495,11 +495,13 @@ impl<D: Driver, R: Resources> Context<D, R> {
         self.translate(command, scope)?;
         // The driver is told how many, not what the guest calls them.
         set_ids(command, vec![0; ids.len()]);
-        let (made, result) = match self.driver.create_many(command) {
-            Ok(handles) if handles.len() == ids.len() => (handles, SUCCESS),
-            Ok(_) => return Err(Error::Invalid("driver's object count")),
-            Err(error) => (vec![0; ids.len()], error),
-        };
+        let (made, result) = self.driver.create_many(command);
+        if made.len() != ids.len() {
+            return Err(Error::Invalid("driver's object count"));
+        }
+        if result == SUCCESS && made.contains(&0) {
+            return Err(Error::Invalid("driver's result"));
+        }
         let mut named = ids;
         for (id, handle) in named.iter_mut().zip(made) {
             if handle == 0 {

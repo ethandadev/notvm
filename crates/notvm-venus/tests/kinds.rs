@@ -152,6 +152,25 @@ fn a_parent_takes_its_children_with_it() {
     assert_eq!(context.objects().len(), 1 + ADOPTABLE.len());
 }
 
+/// What a new context with this driver answers to `ask`, after `steps`.
+fn answer_to(driver: Recorder, steps: &[Step], ask: &Step) -> Reply {
+    let memory = Arc::new(Plain::new(64 << 10));
+    let mut context = Context::new(driver, One(memory.clone()));
+    // Setting the reply stream again starts the replies at its beginning.
+    let mut stream = notvm_venus::encode::Stream::new();
+    stream.set_reply_stream(Range { resource: 1, offset: 0, size: 64 << 10 });
+    context.submit(&stream.bytes).expect("a reply stream");
+    context.submit(&encode(steps)).expect("the steps before");
+    context.submit(&stream.bytes).expect("the reply stream again");
+    context.submit(&encode(std::slice::from_ref(ask))).expect("the command");
+    let mut written = vec![0; 4096];
+    memory.read(0, &mut written).expect("the reply");
+    let mut r = notvm_venus::wire::Reader::new(&written);
+    assert_eq!(r.u32(), Ok(ask.command.number()));
+    r.next_command();
+    Reply::read(ask.command.number(), &mut r).expect("a reply").expect("a known one")
+}
+
 #[test]
 fn a_group_is_told_the_id_the_guest_gave_its_device() {
     // Mesa asks with ids of 0, before and after it has named the physical devices.
@@ -177,22 +196,7 @@ fn a_group_is_told_the_id_the_guest_gave_its_device() {
         .position(|step| matches!(step.command, Command::CreateInstance(_)))
         .expect("an instance");
     for (before, expected) in [(created, -3), (named, 0)] {
-        let memory = Arc::new(Plain::new(64 << 10));
-        let mut context = Context::new(Recorder::default(), One(memory.clone()));
-        // Setting the reply stream again starts the replies at its beginning.
-        let mut stream = notvm_venus::encode::Stream::new();
-        stream.set_reply_stream(Range { resource: 1, offset: 0, size: 64 << 10 });
-        context.submit(&stream.bytes).expect("a reply stream");
-        context.submit(&encode(&steps[..before])).expect("the steps before");
-        context.submit(&stream.bytes).expect("the reply stream again");
-        context.submit(&encode(std::slice::from_ref(&ask))).expect("the groups");
-        let mut written = vec![0; 4096];
-        memory.read(0, &mut written).expect("the reply");
-        let mut r = notvm_venus::wire::Reader::new(&written);
-        assert_eq!(r.u32(), Ok(ask.command.number()));
-        r.next_command();
-        let Some(Reply::EnumeratePhysicalDeviceGroups(reply)) =
-            Reply::read(ask.command.number(), &mut r).expect("a reply")
+        let Reply::EnumeratePhysicalDeviceGroups(reply) = answer_to(Recorder::default(), &steps[..before], &ask)
         else {
             panic!("another reply");
         };
@@ -225,4 +229,24 @@ fn a_set_named_twice_is_freed_once() {
     let Some(Call::Command(command)) = context.driver().calls.last() else { panic!("no call") };
     let Command::FreeDescriptorSets(c) = &**command else { panic!("{}", command.name()) };
     assert_eq!((c.descriptor_set_count, c.descriptor_sets.len()), (1, 1));
+}
+
+#[test]
+fn a_pipeline_that_fails_is_reported_and_the_other_stays() {
+    let steps = bench(&guest_names(), 1);
+    let at = steps
+        .iter()
+        .position(|step| matches!(step.command, Command::CreateGraphicsPipelines(_)))
+        .expect("a pipeline");
+    let mut command = steps[at].command.clone();
+    let Command::CreateGraphicsPipelines(c) = &mut command else { unreachable!() };
+    let info = c.create_infos[0].clone();
+    c.create_infos = vec![info.clone(), info];
+    c.create_info_count = 2;
+    c.pipelines = PIPELINE.to_vec();
+    let mut driver = Recorder::default();
+    driver.fail_last_of_many = Some(-2);
+    let ask = Step { command, reply: true };
+    let Reply::CreateGraphicsPipelines(reply) = answer_to(driver, &steps[..at], &ask) else { panic!("another") };
+    assert_eq!((reply.ret, reply.pipelines), (-2, vec![PIPELINE[0], 0]));
 }
