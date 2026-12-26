@@ -241,7 +241,13 @@ extension Library {
 
     /// Make an encrypted disk larger, which notvm does with its password.
     func growEncrypted(_ machine: Machine, toGigabytes size: Int) -> Task<Void, Never>? {
-        guard let password = savedPassword(of: machine) ?? diskSecrets.ask(machine.name)?.password else { return nil }
+        var remember = false
+        var typed: String?
+        if savedPassword(of: machine) == nil {
+            guard let answer = diskSecrets.ask(machine.name) else { return nil }
+            (typed, remember) = (answer.password, answer.remember)
+        }
+        guard let password = typed ?? savedPassword(of: machine) else { return nil }
         let billions = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
         activity[machine.id] = String(localized: "Growing disk…")
         return Task {
@@ -249,6 +255,7 @@ extension Library {
                 binary, ["img", "grow", machine.disk, String(billions), "--password-stdin"], [password])
             activity[machine.id] = nil
             if let done, done.0 != 0 { problem = Self.sentence(done.1) }
+            if let done, done.0 == 0, remember { keep(password, for: machine) }
         }
     }
 }

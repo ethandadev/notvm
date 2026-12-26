@@ -158,3 +158,11 @@ import Testing
     DiskPassword.discardPicture(picture, of: machine.disk)
     #expect(!FileManager.default.fileExists(atPath: picture.path))
 }
+
+@Test @MainActor func aPasswordTypedToGrowADiskIsKeptIfAsked() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make())
+    fixture.remember = true
+    await fixture.library.growEncrypted(machine, toGigabytes: 2)?.value
+    #expect(fixture.kept == [machine.id: "typed password"])
+}
