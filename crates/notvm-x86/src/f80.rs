@@ -570,5 +570,7 @@ pub fn compare(a: Arg, b: Arg, quiet_allowed: bool, env: &mut Env) -> Order {
 }
 
 mod convert;
+mod reduce;
 
 pub use convert::{from_bcd, from_double, from_single, to_bcd, to_double, to_integer, to_single};
+pub use reduce::{extract, remainder, round_integer, scale, Remainder};
