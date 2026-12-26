@@ -639,8 +639,10 @@ fn what_is_chained_to_an_answer_is_written() {
     let device = &driver.device;
     // SAFETY: good structures and handles.
     unsafe {
-        let mut count = vk::DescriptorSetVariableDescriptorCountLayoutSupport::default();
-        count.max_variable_descriptor_count = 0xdead;
+        let mut count = vk::DescriptorSetVariableDescriptorCountLayoutSupport {
+            max_variable_descriptor_count: 0xdead,
+            ..Default::default()
+        };
         let mut support = vk::DescriptorSetLayoutSupport::default().push_next(&mut count);
         device.get_descriptor_set_layout_support(&vk::DescriptorSetLayoutCreateInfo::default(), &mut support);
         assert_eq!(count.max_variable_descriptor_count, 0);
