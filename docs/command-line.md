@@ -504,9 +504,9 @@ threads at once, that was 16 barriers in place of 128 and about a sixth of the t
 ```
 
 A `.nenc` disk is encrypted with AES-256-XTS under a password, which is asked for on the terminal (or comes from
-`--password-stdin` or `--password-keychain <account>`). Its machine cannot be suspended or forked, and the UEFI
-variables and TPM state beside it are **not** encrypted. [docs/encryption.md](encryption.md) has the design and the
-rest of what is not protected.
+`--password-stdin` or `--password-keychain <account>`). The UEFI variables, TPM state and suspended memory beside it
+are encrypted and authenticated with it. [docs/encryption.md](encryption.md) has the design and what is not
+protected.
 
 ### Disks from other programs
 
@@ -827,7 +827,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
   running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
-- A machine on an [encrypted disk](#encrypted-disks) cannot be suspended: the file would hold its memory in the clear.
+- A machine on an [encrypted disk](#encrypted-disks) is saved encrypted. One with an encrypted second disk and a
+  first disk that is not cannot be suspended: the file would hold that disk's secrets in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again,
   from the network (the Intel card is replugged after a resume, as after the Mac's sleep) or with the
