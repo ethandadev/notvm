@@ -202,3 +202,20 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     #expect(short.diskBytes == nil && size(short.disk) == 4)
     #expect(keep.library.problem?.contains("Stick") == true)
 }
+
+@MainActor @Test func anExportedMachineThatCannotFitIsNotUnpacked() async throws {
+    let keep = try Keep("room-archive")
+    let id = try #require(keep.library.create(name: "m", system: .linux, gigabytes: 32, installer: nil, model: nil))
+    let machine = try #require(keep.library.machines.first { $0.id == id })
+    let file = keep.folder.appendingPathComponent("m.notvm")
+    #expect(await keep.library.export(machine, to: file))
+    onStick(keep, free: 16)
+    #expect(await keep.library.importMachine(from: file) == nil)
+    let said = try #require(keep.library.problem)
+    for part in ["m.notvm", "33 GB", "Stick", "16 GB", "ExFAT", "whole disk at once"] { #expect(said.contains(part), "\(said)") }
+    #expect(keep.library.machines.count == 1 && keep.inDisks.count == 1)
+
+    onStick(keep, free: 40)
+    keep.library.problem = nil
+    #expect(await keep.library.importMachine(from: file) != nil)
+}

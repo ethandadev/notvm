@@ -847,6 +847,16 @@ final class Library {
         let staging = disks.appendingPathComponent(".import-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: staging) }
         try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        // Where nothing is sparse, all that the archive holds is set aside as it is unpacked.
+        let volume = diskVolume
+        if !volume.sparse, let holds = await Self.unpackedSize(file), let free = volume.free, holds > free {
+            let (needs, has) = ((holds + (1 << 30) - 1) >> 30, max(0, free >> 30))
+            problem = String(localized: """
+                \(file.lastPathComponent) needs \(needs) GB on “\(volume.name)”, which has \(has) GB free. This kind of \
+                drive (\(volume.format)) sets aside the whole disk at once. Free up room.
+                """)
+            return nil
+        }
         // tar refuses names that climb out of the folder or start at the root.
         guard await run(URL(fileURLWithPath: "/usr/bin/tar"), ["-x", "-f", file.path, "-C", staging.path]) != nil else {
             return nil

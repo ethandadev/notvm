@@ -49,6 +49,19 @@ extension Library {
         }.value
     }
 
+    /// How long the files in the archive `file` are together, as `tar` lists them: a sparse one in full. Nil when it
+    /// cannot be told, and the unpacking then says what is wrong.
+    nonisolated static func unpackedSize(_ file: URL) async -> Int64? {
+        guard let (status, listed, _) = await execute(URL(fileURLWithPath: "/usr/bin/tar"), ["-t", "-v", "-f", file.path]),
+              status == 0 else { return nil }
+        // Permissions, links, owner, group, size.
+        return listed.split(separator: "\n").reduce(0) { total, line in
+            let fields = line.split(separator: " ", maxSplits: 5)
+            let size = fields.count > 4 ? Int64(fields[4]) ?? 0 : 0
+            return Downloads.adding(total, max(0, size))
+        }
+    }
+
     /// A restore may bring back a shorter disk than was last made here. The record of that length comes down to the
     /// file's, so that an earlier version lengthening it again is still seen. It never goes up.
     func lowerGrownSize(of machine: Machine) {
