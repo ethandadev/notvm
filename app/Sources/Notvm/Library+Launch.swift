@@ -28,6 +28,9 @@ extension Library {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
+    /// Where the machines of the private network meet. The engine makes it, closed to anyone else.
+    var lanFolder: URL { store.deletingLastPathComponent().appendingPathComponent("lan") }
+
     /// What Start runs, for pasting into a terminal.
     func identityFile(of id: UUID) -> URL {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).profile")
@@ -44,7 +47,7 @@ extension Library {
         return machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
             identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
-            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog))
+            verbose: UserDefaults.standard.bool(forKey: Settings.debugLog), lan: lanFolder.path)
     }
 
     /// The density the machine's screen says it has: twice the usual on a Retina display, so that the system in it

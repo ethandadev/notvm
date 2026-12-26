@@ -111,6 +111,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var armProcessorID: Bool?
     /// Unplug the network.
     var offline: Bool?
+    /// Host-only or the private network between machines. Nil is the usual network.
+    var reach: Reach?
     /// Speed limits, in megabits a second.
     var downloadLimit: Int?
     var uploadLimit: Int?
@@ -307,9 +309,7 @@ struct Machine: Identifiable, Codable, Equatable {
     }
 
     /// Whether the machine has a network to reach the shared folder over.
-    var hasNetwork: Bool {
-        offline != true && !(system == .custom && (hardware.network == .none || (hardware.network == .usb && !hardware.usb)))
-    }
+    var hasNetwork: Bool { isConnected && reach != .machines }
 
     /// Where the machine finds the shared folder. A hidden machine is on a network of its own.
     var shareAddress: String? { hidden ? nil : "http://10.0.2.2/" }
@@ -354,9 +354,11 @@ struct Machine: Identifiable, Codable, Equatable {
         return clean
     }
 
-    /// The command line of `notvm` for this machine. `verbose` is the app's debug log for every machine.
+    /// The command line of `notvm` for this machine. `verbose` is the app's debug log for every machine, and `lan`
+    /// the folder that the machines of the private network meet in.
     func arguments(
-        firmware: String, capture: String, identity: String? = nil, window: [String] = [], verbose: Bool = false
+        firmware: String, capture: String, identity: String? = nil, window: [String] = [], verbose: Bool = false,
+        lan: String = ""
     ) -> [String] {
         if system == .macos { return macArguments() }
         var args = [
@@ -398,8 +400,12 @@ struct Machine: Identifiable, Codable, Equatable {
             if !hardware.usb { args.append("--no-usb") }
         }
         if offline == true, !args.contains("--no-net") { args.append("--no-net") }
-        if let downloadLimit { args += ["--net-down", String(downloadLimit)] }
-        if let uploadLimit { args += ["--net-up", String(uploadLimit)] }
+        // The usual network's own: none of it goes with the private one.
+        let usual = reach != .machines
+        let served = usual && !args.contains("--no-net")
+        if let reach, !args.contains("--no-net") { args += reach == .hostOnly ? ["--host-only"] : ["--vm-network", lan] }
+        if usual, let downloadLimit { args += ["--net-down", String(downloadLimit)] }
+        if usual, let uploadLimit { args += ["--net-up", String(uploadLimit)] }
         if background == true { args.append("--background") }
         if let cores, cores != .any { args += ["--cores", cores.rawValue] }
         if batterySaver == true { args.append("--battery-saver") }
@@ -413,19 +419,19 @@ struct Machine: Identifiable, Codable, Equatable {
         if let share {
             let writable = shareWritable == true
             // Over the network, which every system can open with what it comes with.
-            if !args.contains("--no-net") { args += [writable ? "--web-share" : "--web-share-ro", share] }
+            if served { args += [writable ? "--web-share" : "--web-share-ro", share] }
             // Linux can also mount it directly, through a device that says it is virtual.
             if system != .windows, !hidden { args += [writable ? "--share" : "--share-ro", share] }
         }
-        if helper == true, !args.contains("--no-net") { args.append("--helper") }
-        if printing == true, !args.contains("--no-net") {
+        if helper == true, served { args.append("--helper") }
+        if printing == true, served {
             args.append("--printing")
             if printingOpens == true { args.append("--print-open") }
         }
         if disposable == true { args.append("--disposable") }
         if hidden { args.append("--stealth") }
         let extra = advanced
-        for ports in extra.ports { args += ["--forward", ports] }
+        if usual { for ports in extra.ports { args += ["--forward", ports] } }
         if extra.capture { args += ["--pcap", capture] }
         if extra.timings { args.append("--timings") }
         if extra.debugLog == true || verbose { args.append("--verbose") }
@@ -433,7 +439,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if let clock = extra.clock {
             args += ["--clock", clock]
             if extra.clockFrozen == true { args += ["--clock-run", "frozen"] }
-            if extra.blockTimeServers != false, !args.contains("--no-net") { args.append("--block-ntp") }
+            if extra.blockTimeServers != false, served { args.append("--block-ntp") }
         }
         // Before the developer's own file, which therefore counts over it.
         if let identity { args += ["--profile", identity] }
