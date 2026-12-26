@@ -29,8 +29,22 @@ private func linux(_ disk: String = "/tmp/a.img") -> Machine { Machine(name: "a"
     defer { try? FileManager.default.removeItem(at: folder) }
     let disk = folder.appendingPathComponent("a.img").path
     let machine = linux(disk)
-    // Nothing has run on it: it gets the newest hardware when it first starts.
+    #expect(!machine.hasHardwareForLightSensor, "no disk")
+    // Nothing has run on it or been written to it: it gets the newest hardware when it first starts.
+    #expect(FileManager.default.createFile(atPath: disk, contents: nil))
+    let file = try FileHandle(forWritingTo: URL(fileURLWithPath: disk))
+    defer { try? file.close() }
+    try file.truncate(atOffset: 1 << 20)
     #expect(machine.hasHardwareForLightSensor)
+    // An imported system, or a disk of a kind `notvm` never takes for new.
+    let imported = folder.appendingPathComponent("b.img").path
+    try Data("system".utf8).write(to: URL(fileURLWithPath: imported))
+    #expect(!linux(imported).hasHardwareForLightSensor)
+    for kind in ["ndisk", "nenc"] {
+        let other = folder.appendingPathComponent("c.\(kind)").path
+        #expect(FileManager.default.createFile(atPath: other, contents: nil))
+        #expect(!linux(other).hasHardwareForLightSensor, "\(kind)")
+    }
     try "".write(toFile: disk + ".nvram", atomically: true, encoding: .utf8)
     #expect(!machine.hasHardwareForLightSensor)
     for (identity, fits) in [
