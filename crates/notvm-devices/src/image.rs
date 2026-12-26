@@ -65,6 +65,28 @@ pub struct Cow {
     under: Option<Box<Image>>,
 }
 
+/// A flush of an `.ndisk` under way: the pages of its table as they were when it began, and the clusters that nothing
+/// points at once those are on the disk. Between [`Image::begin_flush`] and [`Image::end_flush`] the disk can be read
+/// and written: what is written meanwhile is for the next flush.
+pub struct Flush {
+    pages: Vec<(usize, Vec<u8>)>,
+    freed: Vec<u64>,
+}
+
+impl Flush {
+    /// The data first, and then the entries that point at it. `file` is the image's ([`Image::table_file`]).
+    pub fn write_out(&self, file: &File) -> io::Result<()> {
+        barrier(file)?;
+        if self.pages.is_empty() {
+            return Ok(());
+        }
+        for (page, bytes) in &self.pages {
+            file.write_all_at(bytes, TABLE + (page * PAGE_ENTRIES) as u64 * 8)?;
+        }
+        barrier(file)
+    }
+}
+
 /// What an image says about itself.
 pub struct Info {
     pub size: u64,
@@ -807,6 +829,30 @@ impl Image {
         }
     }
 
+    /// The file of an `.ndisk`, for [`Flush::write_out`].
+    pub fn table_file(&self) -> Option<&File> {
+        match self {
+            Image::Cow(cow) => Some(&cow.file),
+            _ => None,
+        }
+    }
+
+    /// Begin what [`Image::flush`] does, so that the slow part of it, [`Flush::write_out`], needs no hold of the image.
+    /// One at a time, each ended with [`Image::end_flush`]. `None` for what is not an `.ndisk`.
+    pub fn begin_flush(&mut self) -> Option<Flush> {
+        match self {
+            Image::Cow(cow) => Some(cow.begin_flush()),
+            _ => None,
+        }
+    }
+
+    /// `written` says whether [`Flush::write_out`] did all of it. If not, the next flush has it to do again.
+    pub fn end_flush(&mut self, flush: Flush, written: bool) {
+        if let Image::Cow(cow) = self {
+            cow.end_flush(flush, written);
+        }
+    }
+
     /// The guest no longer needs `len` bytes at `off`: free what can be freed. It does not rely on what they read as.
     pub fn discard(&mut self, off: u64, len: u64) {
         match self {
@@ -1044,21 +1090,31 @@ impl Cow {
         Ok(())
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        barrier(&self.file)?;
-        if self.dirty.is_empty() {
-            return Ok(());
-        }
-        for &page in &self.dirty {
+    fn begin_flush(&mut self) -> Flush {
+        let page = |page: usize| {
             let first = page * PAGE_ENTRIES;
             let last = self.table.len().min(first + PAGE_ENTRIES);
-            let bytes: Vec<u8> = self.table[first..last].iter().flat_map(|e| e.to_le_bytes()).collect();
-            self.file.write_all_at(&bytes, TABLE + first as u64 * 8)?;
+            (page, self.table[first..last].iter().flat_map(|e| e.to_le_bytes()).collect())
+        };
+        let pages = std::mem::take(&mut self.dirty).into_iter().map(page).collect();
+        Flush { pages, freed: std::mem::take(&mut self.freed) }
+    }
+
+    fn end_flush(&mut self, mut flush: Flush, written: bool) {
+        if written {
+            // The table on the disk no longer points at these.
+            self.free.append(&mut flush.freed);
+        } else {
+            self.dirty.extend(flush.pages.iter().map(|(page, _)| page));
+            self.freed.append(&mut flush.freed);
         }
-        barrier(&self.file)?;
-        self.dirty.clear();
-        self.free.append(&mut self.freed);
-        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let flush = self.begin_flush();
+        let done = flush.write_out(&self.file);
+        self.end_flush(flush, done.is_ok());
+        done
     }
 
     fn discard(&mut self, off: u64, len: u64) {
@@ -1794,6 +1850,48 @@ mod tests {
         image.write(&[3; 8], 2 * CLUSTER).unwrap();
         assert_eq!(length(), before + CLUSTER);
         assert_eq!(bytes(&image, 2 * CLUSTER, 10), [3, 3, 3, 3, 3, 3, 3, 3, 0, 0]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_changes_while_a_flush_is_under_way_is_left_to_the_next_one() {
+        let dir = directory("flush");
+        let path = dir.join("d.ndisk");
+        create(&path, 1 << 20, None).unwrap();
+        let mut disk = open(&path).unwrap();
+        disk.write(&[1; 4096], 0).unwrap();
+        disk.write(&[2; 4096], CLUSTER).unwrap();
+        disk.flush().unwrap();
+        // The first cluster is let go, and a flush of that begins.
+        disk.discard(0, CLUSTER);
+        let flush = disk.begin_flush().unwrap();
+        // Meanwhile a new cluster is written, which must not go where the first was, and the second is let go.
+        disk.write(&[3; 4096], 2 * CLUSTER).unwrap();
+        disk.discard(CLUSTER, CLUSTER);
+        let entries = |disk: &Image| match disk {
+            Image::Cow(cow) => (cow.table[2], cow.free.clone(), cow.freed.clone()),
+            _ => unreachable!(),
+        };
+        let first = data_start(1 << 20);
+        let (third, free, freed) = entries(&disk);
+        assert_eq!((third, free, freed), (first + 2 * CLUSTER, vec![], vec![first + CLUSTER]));
+        flush.write_out(disk.table_file().unwrap()).unwrap();
+        disk.end_flush(flush, true);
+        assert_eq!(entries(&disk).1, vec![first], "only what the table on the disk no longer points at");
+        // Dead now: the file holds what was there when the flush began, and nothing of what came after.
+        let after = |path: &Path| open(path).map(|d| [0, 1, 2].map(|c| bytes(&d, c * CLUSTER, 1)[0])).unwrap();
+        std::fs::copy(&path, dir.join("dead.ndisk")).unwrap();
+        let dead = after(&dir.join("dead.ndisk"));
+        assert_eq!((dead[0], dead[2]), (0, 0));
+        // One that fails is done again by the next.
+        disk.write(&[4; 4096], 3 * CLUSTER).unwrap();
+        let failed = disk.begin_flush().unwrap();
+        disk.end_flush(failed, false);
+        assert_eq!(entries(&disk).2, vec![first + CLUSTER]);
+        disk.flush().unwrap();
+        std::fs::copy(&path, dir.join("later.ndisk")).unwrap();
+        assert_eq!(after(&dir.join("later.ndisk")), [0, 0, 3]);
+        assert_eq!(bytes(&open(&dir.join("later.ndisk")).unwrap(), 3 * CLUSTER, 1), [4]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

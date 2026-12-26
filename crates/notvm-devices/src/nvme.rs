@@ -213,6 +213,8 @@ struct Shared {
     /// number of threads at once, and so is written what an `.ndisk` has room for; what changes a table waits for all.
     disk: RwLock<Image>,
     raw: Option<File>,
+    /// The file of an `.ndisk`, for the part of a flush that the disk is not held for.
+    table: Option<File>,
     blocks: u64,
     /// Whether the drive takes Write Zeroes, which the revision of its hardware says (`Nvme::set_hardware`).
     write_zeroes: AtomicBool,
@@ -253,8 +255,8 @@ impl Shared {
 
     /// Take this command for the processor that rang the doorbell, if it is small enough, and the disk quick enough, to
     /// be carried out here and now. No thread may have one under way, so that this cannot overtake what the guest sent
-    /// before it; what other processors are doing the same way is as short as this. Like any other, the command counts
-    /// as under way until it is answered.
+    /// before it; what other processors are doing in this way does not count, and is as short as this. Like any other,
+    /// the command counts as under way until it is answered.
     fn take_here(&self, job: &mut Job) -> bool {
         let cmd = &job.cmd;
         let small = matches!(cmd[0], 0x01 | 0x02)
@@ -377,9 +379,17 @@ impl Shared {
     /// What was written before this is on the drive once it returns. Flushes asked for at the same time share one
     /// barrier, which for an `.ndisk` or an encrypted disk also writes out its table, after the data.
     fn flush_disk(&self) -> std::io::Result<()> {
-        self.commits.flush(|| match &self.raw {
-            Some(file) => image::barrier(file),
-            None => self.disk.write().unwrap().flush(),
+        self.commits.flush(|| {
+            if let Some(file) = &self.raw {
+                return image::barrier(file);
+            }
+            // The barriers take milliseconds, and reads and writes go on meanwhile. One flush runs at a time, which
+            // `commits` sees to.
+            let begun = self.table.as_ref().and_then(|file| Some((file, self.disk.write().unwrap().begin_flush()?)));
+            let Some((file, flush)) = begun else { return self.disk.write().unwrap().flush() };
+            let done = flush.write_out(file);
+            self.disk.write().unwrap().end_flush(flush, done.is_ok());
+            done
         })
     }
 
@@ -665,9 +675,11 @@ impl Nvme {
             msix_state: msix::State::default(),
         };
         let raw = disk.raw_file().and_then(|file| file.try_clone().ok());
+        let table = disk.table_file().and_then(|file| file.try_clone().ok());
         let shared = Arc::new(Shared {
             ram,
             raw,
+            table,
             disk: RwLock::new(disk),
             blocks,
             write_zeroes: AtomicBool::new(false),
