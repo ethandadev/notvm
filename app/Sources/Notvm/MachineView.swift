@@ -585,7 +585,7 @@ struct MachineView: View {
     }
 
     /// What the console view has room for: the window less the header, the tabs and the controls.
-    private var consoleHeight: CGFloat { max(200, pageHeight - 470) }
+    private var consoleHeight: CGFloat { max(200, pageHeight - 430) }
 
     @ViewBuilder private var consoleTab: some View {
         let full = library.consoles[machine.id] ?? ""
@@ -638,28 +638,42 @@ struct MachineView: View {
                         typed = ""
                     }
             }
-            HStack {
+            let noLog = library.consoles[machine.id] == nil
+            HStack(spacing: 8) {
+                // A checkbox: a switch ends up floating in the middle of the row, beside the count.
                 Toggle("Follow new messages", isOn: $followsConsole)
+                    .toggleStyle(.checkbox)
                     .help("Keeps the view at the newest message. Off, it stays where you scrolled to.")
                 Spacer()
-                Text("\(ConsoleText.lineCount(text)) lines").foregroundStyle(.secondary).monospacedDigit()
-            }
-            HStack {
-                Button("Clear View", systemImage: "eraser") { clearedTail = ConsoleText.tail(of: full) }
-                    .help("Hides what has been printed so far. The log file keeps it.")
-                    .disabled(text.isEmpty)
+                Text("\(ConsoleText.lineCount(text)) lines").foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 Button("Copy All", systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
                     Notices.shared.post(String(localized: "Messages copied"), symbol: "doc.on.doc")
                 }
-                .disabled(text.isEmpty)
-                Button("Save Log As…", systemImage: "square.and.arrow.down") { saveLog() }
-                Button("Show Log in Finder", systemImage: "doc.text.magnifyingglass") {
-                    reveal(library.log(of: machine.id))
+                .disabled(noLog || text.isEmpty)
+                Menu {
+                    Button("Clear View", systemImage: "eraser") { clearedTail = ConsoleText.tail(of: full) }
+                        .help("Hides what has been printed so far. The log file keeps it.")
+                        .disabled(noLog || text.isEmpty)
+                    Divider()
+                    Group {
+                        Button("Save Log As…", systemImage: "square.and.arrow.down") { saveLog() }
+                        Button("Show Log in Finder", systemImage: "doc.text.magnifyingglass") {
+                            reveal(library.log(of: machine.id))
+                        }
+                    }
+                    .disabled(noLog)
+                } label: {
+                    Label { Text("More for the log") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
                 }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonBorderShape(.circle)
+                .fixedSize()
+                .help("More for the log")
+                .accessibilityLabel("More for the log")
             }
-            .disabled(library.consoles[machine.id] == nil)
         }
     }
 
