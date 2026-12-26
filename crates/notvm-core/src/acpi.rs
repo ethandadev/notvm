@@ -270,10 +270,11 @@ fn aml_register(out: &mut Vec<u8>, width: u8, address: u64) {
 }
 
 /// The registers behind the battery's that the guest's frequency driver uses (`notvm-devices`' `battery.rs` has the
-/// same places): counters all processors share, and each one's desired performance.
-const CPC_REFERENCE: u64 = boot::BATTERY_BASE + 0x40;
-const CPC_DELIVERED: u64 = boot::BATTERY_BASE + 0x48;
+/// same places): each processor's desired performance, and its reference and delivered counters.
 const CPC_DESIRED: u64 = boot::BATTERY_BASE + 0x100;
+const CPC_COUNTERS: u64 = boot::BATTERY_BASE + 0x400;
+const _: () = assert!(CPC_DESIRED + 4 * boot::MAX_CPUS as u64 <= CPC_COUNTERS);
+const _: () = assert!(CPC_COUNTERS + 16 * boot::MAX_CPUS as u64 <= boot::BATTERY_BASE + 0x1000);
 
 /// `Name (_CPC, ...)` of processor `cpu`, revision 3 (ACPI 6.2, 8.4.7.1).
 fn cpc(cpu: u32, speeds: Speeds) -> Vec<u8> {
@@ -291,8 +292,9 @@ fn cpc(cpu: u32, speeds: Speeds) -> Vec<u8> {
     aml_register(&mut e, 32, CPC_DESIRED + 4 * u64::from(cpu));
     (0..4).for_each(|_| none(&mut e)); // minimum, maximum, tolerance, time window
     int(&mut e, 0); // the counters never wrap
-    aml_register(&mut e, 64, CPC_REFERENCE);
-    aml_register(&mut e, 64, CPC_DELIVERED);
+    let counters = CPC_COUNTERS + 16 * u64::from(cpu);
+    aml_register(&mut e, 64, counters);
+    aml_register(&mut e, 64, counters + 8);
     (0..2).for_each(|_| none(&mut e)); // performance limited, enable
     int(&mut e, 0); // no autonomous selection
     (0..2).for_each(|_| none(&mut e)); // activity window, energy preference
@@ -574,7 +576,7 @@ mod tests {
         let asl = std::fs::read_to_string(dir.join("cpu.dsl")).unwrap();
         assert_eq!(asl.matches("Name (_CPC, Package (0x17)").count(), boot::MAX_CPUS as usize);
         // The disassembler shows the register descriptors as plain buffers, its own compiler's too.
-        for address in [CPC_REFERENCE, CPC_DELIVERED, CPC_DESIRED + 4] {
+        for address in [CPC_COUNTERS, CPC_COUNTERS + 24, CPC_DESIRED + 4] {
             assert!(t.windows(8).any(|w| w == address.to_le_bytes()), "{address:#x}");
         }
         let _ = std::fs::remove_dir_all(&dir);

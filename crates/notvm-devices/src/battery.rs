@@ -15,11 +15,11 @@ const FULL: u32 = 47820;
 /// What the registers say of a cycle count that is not known, as ACPI does.
 const UNKNOWN: u32 = 0xffff_ffff;
 
-/// Where the processors' performance registers are in the window (`acpi::cpc` names the same): the two counters all
-/// share, and from `DESIRED` on each processor's word of the level its guest asks for.
-const REFERENCE: u64 = 0x40;
-const DELIVERED: u64 = 0x48;
+/// Where the processors' performance registers are in the window (`acpi::cpc` names the same): from `DESIRED` on each
+/// processor's word of the level its guest asks for, and from `COUNTERS` on its reference and delivered counters,
+/// eight bytes each.
 const DESIRED: u64 = 0x100;
+const COUNTERS: u64 = 0x400;
 const WINDOW: u64 = 0x1000;
 
 /// The counters a guest divides to learn how fast its processors went (ACPI's CPPC): one counts at the nominal
@@ -65,6 +65,15 @@ fn now() -> u64 {
 /// (`BATTERY_THINKPAD_X1_CARBON_11` in `dsdt.asl`).
 const OWN_DESIGN: u32 = 57000;
 const OWN_FULL: u32 = 55290;
+
+/// The pair of counters as one processor sees them. A guest reads one, then the other, and divides what each moved
+/// since last time: the two have to be of the same moment, so both are taken when either is read a second time.
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    values: [u64; 2],
+    /// Which of the two has been read since they were taken.
+    read: [bool; 2],
+}
 
 /// ACPI `_BST` state bits.
 const DISCHARGING: u32 = 1;
@@ -209,6 +218,7 @@ pub struct Battery {
     /// The design capacity of a machine that is shown its battery's wear; without it the battery never ages.
     design: Option<u32>,
     counters: Counters,
+    samples: Vec<Sample>,
     desired: Vec<u32>,
 }
 
@@ -288,8 +298,20 @@ impl Battery {
     }
 
     fn new(host: Arc<Mutex<Host>>) -> Battery {
-        let desired = vec![0; ((WINDOW - DESIRED) / 4) as usize];
-        Battery { host, full: FULL, design: None, counters: Counters::new(1, 1, now()), desired }
+        let samples = vec![Sample::default(); ((WINDOW - COUNTERS) / 16) as usize];
+        let desired = vec![0; ((COUNTERS - DESIRED) / 4) as usize];
+        Battery { host, full: FULL, design: None, counters: Counters::new(1, 1, now()), samples, desired }
+    }
+
+    /// Counter `which` (0 reference, 1 delivered) of processor `cpu`.
+    fn counter(&mut self, cpu: usize, which: usize, load: f64) -> u64 {
+        let Some(sample) = self.samples.get_mut(cpu) else { return 0 };
+        if sample.read[which] || sample.values == [0; 2] {
+            self.counters.count(now(), load);
+            *sample = Sample { values: [self.counters.reference, self.counters.delivered], read: [false; 2] };
+        }
+        sample.read[which] = true;
+        sample.values[which]
     }
 
     /// What a full battery holds now.
@@ -322,15 +344,10 @@ impl Device for Battery {
             let host = self.host.lock().unwrap();
             (host.power, host.cooling, host.wear, host.load)
         };
-        if let REFERENCE..DESIRED = off {
-            self.counters.count(now(), load);
-            let value = match off & !7 {
-                REFERENCE => self.counters.reference,
-                DELIVERED => self.counters.delivered,
-                _ => 0,
-            };
+        if let Some(at) = off.checked_sub(COUNTERS) {
+            let value = self.counter((at / 16) as usize, (at / 8 % 2) as usize, load);
             // Eight bytes at once, or a half of them.
-            let value = value >> (8 * (off & 4));
+            let value = value >> (8 * (at & 4));
             return if size == 8 { value } else { value & 0xffff_ffff };
         }
         if let Some(word) = off.checked_sub(DESIRED) {
@@ -430,8 +447,31 @@ mod tests {
         let mut b = battery();
         b.write(DESIRED + 4, 4, 1200);
         assert_eq!([0, 4].map(|o| b.read(DESIRED + o, 4)), [0, 1200]);
-        let whole = b.read(REFERENCE, 8);
-        assert!(whole > u64::from(u32::MAX) && b.read(REFERENCE + 4, 4) >= whole >> 32);
+        let whole = b.read(COUNTERS, 8);
+        assert!(whole > u64::from(u32::MAX) && b.read(COUNTERS + 4, 4) >= whole >> 32);
+    }
+
+    /// Whichever of the two a guest reads first, and however long it takes between them and whatever the others read
+    /// meanwhile, the two it gets are of one moment.
+    #[test]
+    fn a_pair_of_counters_is_of_one_moment() {
+        for (first, second) in [(0, 8), (8, 0)] {
+            let mut b = battery().with_performance(3000, 2000);
+            let pair = |b: &mut Battery| {
+                let one = b.read(COUNTERS + first, 8);
+                std::thread::sleep(Duration::from_millis(2));
+                b.read(COUNTERS + 16 + first, 8);
+                let other = b.read(COUNTERS + second, 8);
+                if first == 0 {
+                    (one, other)
+                } else {
+                    (other, one)
+                }
+            };
+            let (before, after) = (pair(&mut b), pair(&mut b));
+            // No load: the speed is the nominal one exactly, but for rounding.
+            assert!((after.0 - before.0).abs_diff(after.1 - before.1) <= 1, "{before:?} {after:?}");
+        }
     }
 
     #[test]
