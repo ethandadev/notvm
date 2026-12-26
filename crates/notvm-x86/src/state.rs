@@ -2,6 +2,7 @@
 
 use crate::interp::X87;
 use crate::mmu::Invalidate;
+use crate::sys::System;
 
 pub const RAX: usize = 0;
 pub const RCX: usize = 1;
@@ -31,6 +32,8 @@ pub struct Segment {
     pub long: bool,
     /// A data segment whose offsets run from above the limit up to 0xffff, or with `big` 0xffffffff.
     pub expand_down: bool,
+    /// The access rights, as `sys::attr` lays them out.
+    pub attr: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,15 +71,15 @@ pub struct Cpu {
     pub rip: u64,
     pub flags: u64,
     pub seg: [Segment; 6],
-    /// CR0; PE, WP, NW, CD and PG are read so far.
+    /// CR0; PE, WP, NW, CD and PG are read by paging.
     pub cr0: u64,
-    /// EFER; LMA (bit 10) and NXE (bit 11) are read so far.
-    pub efer: u64,
-    /// CR3: where the page tables begin, and with CR4.PCIDE the PCID.
+    /// The address of the last page fault that was delivered.
+    pub cr2: u64,
     pub cr3: u64,
-    /// CR4; the bits about paging are read so far.
     pub cr4: u64,
     pub x87: X87,
+    pub efer: u64,
+    pub sys: System,
 }
 
 impl Cpu {
@@ -84,19 +87,24 @@ impl Cpu {
     pub fn long64() -> Cpu {
         let mut seg = [Segment { limit: u32::MAX, ..Segment::default() }; 6];
         seg[CS].long = true;
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 1 << 10, cr3: 0, cr4: 0, x87: X87::default() }
+        Cpu::flat(seg, 1, 1 << 8 | 1 << 10)
     }
 
     /// A processor in 32-bit protected mode with flat segments.
     pub fn prot32() -> Cpu {
         let seg = [Segment { limit: u32::MAX, big: true, ..Segment::default() }; 6];
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 0, cr3: 0, cr4: 0, x87: X87::default() }
+        Cpu::flat(seg, 1, 0)
     }
 
     /// A processor in real mode with every segment at zero.
     pub fn real16() -> Cpu {
         let seg = [Segment { limit: 0xffff, ..Segment::default() }; 6];
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 0, efer: 0, cr3: 0, cr4: 0, x87: X87::default() }
+        Cpu::flat(seg, 0, 0)
+    }
+
+    fn flat(seg: [Segment; 6], cr0: u64, efer: u64) -> Cpu {
+        let (x87, sys) = (X87::default(), System::default());
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0, cr2: 0, cr3: 0, cr4: 0, x87, efer, sys }
     }
 
     /// The mode, from CS and the control registers. Virtual 8086 mode is not modelled.

@@ -19,6 +19,7 @@ pub mod insn;
 pub mod interp;
 pub mod mmu;
 pub mod state;
+pub mod sys;
 
 pub use decode::{decode, Short};
 pub use insn::{Insn, MemRef, Op, Operand};
