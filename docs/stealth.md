@@ -253,10 +253,17 @@ The `glmark2` score of that run is not recorded here: the same day the GPU's wai
 [benchmarks.md](benchmarks.md) has the before and after of that. What stays: `virgl` and `Venus` in the names, PCI
 1af4:1050, and a CPU-type device in Vulkan's list.
 
-**The scorecard has not been rerun since the last PCI Express and NVMe fixes.** The 24 / 9 / 8 above was taken before the
-PCI Express capability (now an integrated endpoint's, with no link) and the NVMe `VS` register (1.3, as
-identify says) were fixed, and no scorecard has been run on a machine with them. `pcie-cap` and `nvme-id` may read
-differently now, and the other checks are those of that run.
+**Rerun on the 1.0.0 engine, after the last PCI Express and NVMe fixes** (26 December, lab machine, 2 vCPUs, UEFI, with
+`efibootmgr` installed in the guest, since `efi-boot` passes unearned without it):
+
+| | PASS / FAIL / INFO |
+|---|---|
+| new machine | 25 / 9 / 7 |
+| new machine, Vulkan on | 22 / 12 / 7 |
+| machine made before 1.0.0 (0.9.0 hardware) | 20 / 14 / 7 |
+
+`nvme-id` passes on a new machine. `pcie-cap` still fails there: the drive and the USB controller now have the capability,
+the sound controller (and with 3D the virtio display) does not. The other eight failures are the ones listed above.
 
 ### Residual tells this audit left
 
