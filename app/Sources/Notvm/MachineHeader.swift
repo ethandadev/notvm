@@ -7,7 +7,6 @@ struct MachineHeader: View {
     /// In a window that is not tall, the header gives the settings below it room: a smaller screen, and no hardware line.
     var compact = false
     @State private var discarding = false
-    @State private var offeringSSH = false
     @State private var narrow = false
     private var recordings: Recordings { Recordings.shared }
     private var recording: Recordings.Take? { running ? recordings.active[machine.id] : nil }
@@ -24,9 +23,9 @@ struct MachineHeader: View {
     var body: some View {
         // One layout of a fixed height: what changes inside it every second must not set the settings below to being
         // laid out again.
-        HStack(alignment: .center, spacing: 22) {
+        HStack(alignment: .center, spacing: 24) {
             screen.frame(width: screenWidth, height: screenWidth * 0.625)
-            // All the width that is left, so that the chips wrap and the buttons are cut only when they have to be.
+            // All the width that is left, so that the chips wrap and nothing is cut before it has to be.
             details.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 20)
@@ -44,14 +43,14 @@ struct MachineHeader: View {
         } message: {
             Text("Anything not saved inside the machine is lost. This cannot be undone.")
         }
-        .setUpSSH(machine, offering: $offeringSSH)
     }
 
     private var screen: some View {
         // The name is beside the screen, and the play button would cover it in a small one.
         ScreenPreview(machine: machine, named: false)
             .overlay {
-                if !running, machine.template != true {
+                // Not on a small picture, which it would hide, with Start right beside it.
+                if !running, !compact, machine.template != true {
                     Button {
                         library.start(machine)
                     } label: {
@@ -72,7 +71,7 @@ struct MachineHeader: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: compact ? 12 : 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     if let accent = machine.accentColour ?? (machine.glyph == nil ? nil : MachineLook.accent("graphite")) {
@@ -82,6 +81,9 @@ struct MachineHeader: View {
                             .accessibilityHidden(true)
                     }
                     Text(machine.name).font(.largeTitle.bold()).lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .truncationMode(.tail)
+                        .help(machine.name)
                         .accessibilityAddTraits(.isHeader)
                 }
                 status
@@ -96,7 +98,6 @@ struct MachineHeader: View {
                 Specs(machine: machine).transition(.moving(.rise, still: still))
             }
             actions
-            if running && machine.hasControls { tools.transition(.moving(.rise, still: still)) }
         }
     }
 
@@ -130,7 +131,8 @@ struct MachineHeader: View {
                         .accessibilityHidden(true)
                     Text("Recording \(recording.since, style: .timer)").monospacedDigit()
                     Button("Stop") { library.stopRecording(of: machine.id) }
-                        .buttonStyle(.link)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                         .help("Stop filming the screen and show the film in the Finder")
                 }
             } else {
@@ -141,6 +143,9 @@ struct MachineHeader: View {
             }
         }
         .font(.callout)
+        .lineLimit(1)
+        // The same height with a spinner or a button in it, so that the rows under it stay put.
+        .frame(height: 20)
         // Stronger than secondary, to be read over the glow of the screen.
         .foregroundStyle(.primary.opacity(0.75))
     }
@@ -153,32 +158,48 @@ struct MachineHeader: View {
                         .buttonStyle(.glassProminent)
                         .glassEffectID("main", in: glass)
                     if machine.hasControls {
-                        Button(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill") {
+                        Button {
                             library.togglePause(machine.id)
+                        } label: {
+                            symbol(paused ? "Resume" : "Pause", paused ? "play.fill" : "pause.fill")
                         }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
                         .help(paused ? "Resume" : "Pause")
                         .contentTransition(.symbolEffect(.replace))
                         .disabled(suspending)
-                        Button("Suspend", systemImage: "moon.zzz") { library.suspend(machine.id) }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.glass)
-                            .disabled(machine.disposable == true || suspending)
-                            .help("Save the machine as it is and stop it")
+                        Button {
+                            library.suspend(machine.id)
+                        } label: {
+                            symbol("Suspend", "moon.zzz")
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .disabled(machine.disposable == true || suspending)
+                        .help("Save the machine as it is and stop it")
                     }
-                    Menu("Power", systemImage: "power") {
+                    Menu {
                         Button("Shut Down") { library.shutDown(machine.id) }
                         if library.offersRestart(machine) {
                             Button("Restart…") { library.restartAsked = Restart.Request(machine: machine.id) }
                                 .disabled(!library.canRestart(machine))
                         }
                         Button("Force Stop…") { library.stopping = machine.id }
+                    } label: {
+                        symbol("Power", "power").frame(width: 36, height: 36).contentShape(.circle)
                     }
+                    // A menu does not grow with the size of the controls, and the glass style leaves it small and flat:
+                    // its circle is made here, as high as the buttons beside it.
                     .menuStyle(.button)
+                    .menuIndicator(.hidden)
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
                     .fixedSize()
+                    .help("Shut down, restart or force stop")
+                    .accessibilityLabel("Power")
                     .disabled(suspending)
                 } else {
                     if machine.template == true {
@@ -201,62 +222,18 @@ struct MachineHeader: View {
                     }
                 }
             }
-            // In a narrow window the large ones do not all fit, and the first would be cut short.
-            .controlSize(narrow ? .regular : .large)
+            // As high as the glass of the toolbar, at every width.
+            .controlSize(.extraLarge)
         }
     }
 
-    /// The smaller things done to a running machine.
-    private var tools: some View {
-        HStack(spacing: 4) {
-            tool("Enter Immersive Mode. \(machine.immersiveChoices().shortcut(.immersive).label) brings the Mac back.",
-                 "arrow.up.left.and.arrow.down.right", disabled: paused) { library.enterImmersive(machine.id) }
-            tool("Type Clipboard into Machine", "list.clipboard", disabled: paused) {
-                library.typeClipboard(into: machine.id)
-            }
-            // Not the Mac's Command symbol: this is a PC's chord.
-            tool("Send Control-Alt-Delete", "keyboard", disabled: paused) { library.sendControlAltDelete(machine.id) }
-            tool(library.floating == machine.id ? "Close Small Window" : "Float Small Window",
-                 library.floating == machine.id ? "pip.exit" : "pip.enter") { library.toggleFloating(machine.id) }
-            tool("Copy Screenshot", "doc.on.doc") { library.copyScreenshot(of: machine.id) }
-            tool("Save Screenshot…", "camera") { library.saveScreenshot(of: machine.id) }
-            if recording != nil {
-                tool("Stop Recording the Screen", "stop.circle") { library.stopRecording(of: machine.id) }
-            } else {
-                Menu {
-                    Button("Record the Screen…") { library.startRecording(of: machine.id, sound: false) }
-                    Button("Record the Screen with Sound…") { library.startRecording(of: machine.id, sound: true) }
-                } label: {
-                    Image(systemName: "record.circle").frame(width: 30, height: 24).contentShape(.rect)
-                }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(paused)
-                .help("Film the machine’s screen")
-                .accessibilityLabel("Record the screen")
-            }
-            if machine.canForwardPorts {
-                if machine.sshPort != nil {
-                    tool("Copy ssh Command", "doc.on.clipboard") { library.copySSHCommand(of: machine) }
-                    tool("Open ssh in Terminal", "terminal") { library.openSSH(of: machine) }
-                } else {
-                    tool("Set Up SSH…", "terminal") { offeringSSH = true }
-                }
-            }
+    /// The symbol of a round button, all of one size so that the circles are equal, with the name VoiceOver reads.
+    private func symbol(_ title: LocalizedStringKey, _ image: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: image).frame(width: 16, height: 16)
         }
-        .buttonStyle(.borderless)
-    }
-
-    private func tool(
-        _ title: LocalizedStringKey, _ image: String, disabled: Bool = false, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: image).frame(width: 30, height: 24).contentShape(.rect)
-        }
-        .disabled(disabled)
-        .help(title)
-        .accessibilityLabel(title)
     }
 }
 
@@ -334,7 +311,7 @@ private struct Graphs: View {
     var body: some View {
         let history = library.history[machine.id] ?? []
         let now = library.usage[machine.id]
-        HStack(spacing: 10) {
+        HStack(spacing: 24) {
             graph("Processor", value: now.map { "\(Int(($0.cores * 100 / Double(max(1, machine.cpus))).rounded()))%" },
                   points: history.map { min(1, $0.cores / Double(max(1, machine.cpus))) }, colour: .blue)
             graph("Memory", value: now.map { DiskSpace.capacity(Int64($0.memory)) },
@@ -358,14 +335,11 @@ private struct Graphs: View {
                 Sparkline(points: points, closed: false)
                     .stroke(colour, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
             }
-            .frame(height: 34)
+            .frame(height: 24)
             .accessibilityHidden(true)
         }
-        .padding(10)
         // Narrower in a narrow window, where two of the full width would not fit.
-        .frame(minWidth: 120, maxWidth: 156)
-        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
-        .contrastEdge(.rect(cornerRadius: 12))
+        .frame(minWidth: 112, maxWidth: 160)
         .accessibilityElement(children: .combine)
     }
 }

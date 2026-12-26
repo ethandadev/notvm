@@ -66,6 +66,7 @@ struct MachineView: View {
     @State private var forward = true
     @State private var plugged: [USBDevice] = []
     @State private var showingNames = false
+    @State private var offeringSSH = false
     @State private var typed = ""
     @State private var choosing: Choice?
     @State private var growing = false
@@ -191,6 +192,13 @@ struct MachineView: View {
         .navigationTitle(machine.name)
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbar { if running && machine.hasControls { MachineTools(library: library, machine: machine) } }
+        .setUpSSH(machine, offering: $offeringSSH)
+        // Also as the page appears: the menu bar may have just opened it.
+        .onChange(of: library.sshAsked, initial: true) { _, asked in
+            guard asked == machine.id else { return }
+            (offeringSSH, library.sshAsked) = (true, nil)
+        }
         .onAppear {
             if library.asked == .names { showingNames = true }
             // Each machine opens on the part of its page it was last left on.

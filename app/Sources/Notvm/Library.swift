@@ -75,6 +75,8 @@ final class Library {
     var restarts: [UUID: Restart] = [:]
     /// The restart being asked about.
     var restartAsked: Restart.Request?
+    /// The machine whose ssh is to be set up, as a menu asks its page to.
+    var sshAsked: UUID?
     /// The machine whose screen floats in the small window, and what opens and closes that window; tests do neither.
     var floating: UUID?
     @ObservationIgnored var showFloating: (Library) -> Void = { FloatingPanel.show($0) }

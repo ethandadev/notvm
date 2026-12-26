@@ -375,6 +375,10 @@ struct MachineCommands: Commands {
         } else {
             Button("Record the Screen…") { if let selected { library.startRecording(of: selected.id, sound: false) } }
                 .disabled(!running || !controls || paused)
+            Button("Record the Screen with Sound…") {
+                if let selected { library.startRecording(of: selected.id, sound: true) }
+            }
+            .disabled(!running || !controls || paused)
         }
         Divider()
         Button("Take Snapshot") {
@@ -415,6 +419,19 @@ struct MachineCommands: Commands {
         Button("Copy ssh Command") { if let selected { library.copySSHCommand(of: selected) } }
             .help("Copy the command that signs in to the machine over ssh")
             .disabled(selected?.sshCommand() == nil)
+        if let selected, selected.canForwardPorts, selected.sshPort == nil {
+            Button("Set Up SSH…") {
+                openWindow(id: "main")
+                library.closePreview()
+                library.page = .machine(selected.id)
+                library.sshAsked = selected.id
+            }
+            .help("Forward a port of this Mac to the machine’s ssh server")
+        } else {
+            Button("Open ssh in Terminal") { if let selected { library.openSSH(of: selected) } }
+                .help("Sign in to the machine over ssh, in Terminal")
+                .disabled(!running || selected?.sshCommand() == nil)
+        }
         ReportMachineButton(library: library, machine: selected?.id)
         Divider()
         Button("Remove…") {

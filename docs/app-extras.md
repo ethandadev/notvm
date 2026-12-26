@@ -130,7 +130,7 @@ These are checked by tests. They have not been tried with a real guest in the bu
 - **Float Small Window** (Machine menu) keeps a running machine's screen in a small window over everything else. You can
   only look at it; click it to go to the machine's own window.
 - **Copy Screenshot** and **Save Screenshot** show a small picture in a notice. You can drag it out or share it.
-- **Record the Screen** is in the machine's header, with or without its sound, and in the Machine menu. It writes an MP4,
+- **Record the Screen** is in the More menu of a running machine's toolbar and in the Machine menu, with or without sound. It writes an MP4,
   as `notvm ctl <disk> record` does.
 
 ## Ports
