@@ -5,9 +5,9 @@
 //! as many more cases as asked. What is compared, and where the manual is followed against
 //! Rosetta, is in [`allowed`] and [`check`].
 //!
-//! Over millions of cases a few more differ, about one in 100,000, each worked out by hand in
-//! exact fractions and found in our favour: FPREM1 near a tie, where Rosetta 2 rounds the
-//! quotient the other way, and a division by 1 + a few units in the last place, where it takes
+//! Over millions of cases a few more differ, fewer than one in 100,000, those looked at worked
+//! out in exact fractions and found in our favour: FPREM1 with a large quotient, where Rosetta 2
+//! rounds the quotient the other way, and a division by 1 + a few units in the last place, where it takes
 //! the quotient for a tie and drops what breaks it (`a_quotient_just_over_a_tie_rounds_up`).
 
 use std::path::PathBuf;
