@@ -334,3 +334,19 @@ fn values_that_run_on_are_written_where_the_layout_says() {
         assert_eq!(bind(offsets), Err(Error::Range), "{offsets:?}");
     }
 }
+
+#[test]
+fn a_copy_of_one_byte_pixels_may_start_at_any_byte() {
+    let scene = scene();
+    let device = &scene.device;
+    let desc = ImageDesc { format: Format::R8Unorm, width: 4, height: 4, target: false, sampled: true };
+    let image = device.create_image(&desc).unwrap();
+    let memory = device.allocate(device.image_requirements(image).unwrap().size).unwrap();
+    device.bind_image(image, memory, 0).unwrap();
+    let area = Rect { x: 0, y: 0, width: 4, height: 4 };
+    for offset in [1, 2] {
+        let copy = Rows { offset, row_length: 0 };
+        let command = Cmd::CopyBufferToImage { buffer: scene.picture, copy, image, area };
+        assert_eq!(record(&scene, vec![command]), Ok(()), "{offset}");
+    }
+}

@@ -575,7 +575,7 @@ impl<G: Gpu> Recorder<G> {
             return Err(Error::Invalid("row length"));
         }
         let bytes_per_row = row_length.checked_mul(pixel).ok_or(Error::Invalid("row length"))?;
-        if !copy.offset.is_multiple_of(u64::from(pixel.max(4))) {
+        if !copy.offset.is_multiple_of(u64::from(pixel)) {
             return Err(Error::Invalid("buffer offset of an image copy"));
         }
         let size = u64::from(area.height - 1) * u64::from(bytes_per_row) + u64::from(area.width * pixel);
