@@ -63,19 +63,22 @@ struct MachinePreview: Equatable {
         return nil
     }
 
+    /// How large a page to ask Quick Look for: without a picture there are only the two lines.
+    var size: CGSize { CGSize(width: 560, height: picture == nil ? 120 : 460) }
+
     /// The page Quick Look shows. The picture is the attachment `screen`.
     var html: String {
         func escaped(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
                 .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
         }
-        let facts = [system, processors.map { "\($0) processors" }, memoryGB.map { "\($0) GB of memory" }]
+        let facts = [system, processors.map { $0 == 1 ? "1 processor" : "\($0) processors" }, memoryGB.map { "\($0) GB of memory" }]
             .compactMap { $0 }.joined(separator: " · ")
         let screen = picture == nil ? "" : "<img src=\"cid:screen\" alt=\"\">"
         return """
             <!DOCTYPE html><html><head><meta charset="utf-8"><style>
             :root { color-scheme: light dark }
-            body { font: 15px -apple-system; margin: 24px; text-align: center }
+            body { font: 15px -apple-system; margin: 24px; text-align: center; overflow-wrap: anywhere }
             img { max-width: 100%; border-radius: 8px } h1 { font-size: 22px; margin-bottom: 4px }
             p { opacity: .65; margin-top: 0 }
             </style></head><body>\(screen)<h1>\(escaped(name))</h1><p>\(escaped(facts))</p></body></html>

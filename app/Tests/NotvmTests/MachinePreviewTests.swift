@@ -35,6 +35,20 @@ private let picture = Data(repeating: 9, count: 3000)
     #expect(preview.html.contains("Linux · 4 processors · 8 GB of memory"))
 }
 
+@Test func onlyTheFrontOfTheArchiveIsNeeded() throws {
+    let dir = folder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = try archive([(MachinePreview.settingsName, Data(#"{"name":"One","system":"Linux","cpus":1}"#.utf8)),
+                            ("disk.img", Data(repeating: 1, count: 1 << 20))], in: dir)
+    // Cut off in the disk, which a reader that went through the archive would trip over.
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: 8192)
+    try handle.close()
+    let preview = try #require(MachinePreview.read(file))
+    #expect(preview.html.contains("Linux · 1 processor<"))
+    #expect(preview.size.height < MachinePreview(name: "", system: "", picture: picture).size.height)
+}
+
 @Test func anEarlierExportHasNoPictureAndOtherFilesNoPreview() throws {
     let dirs = [folder(), folder(), folder()]
     defer { for dir in dirs { try? FileManager.default.removeItem(at: dir) } }
