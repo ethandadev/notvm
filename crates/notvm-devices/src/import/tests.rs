@@ -653,8 +653,8 @@ fn reads_an_esxi_snapshot_over_its_disk() {
 fn made_disk() -> Vec<u8> {
     let mut disk = vec![0; 5 << 20];
     for (at, len) in [(0, 4096), ((1 << 20) + 512, 1536), ((5 << 20) - 512, 512)] {
-        for i in at..at + len {
-            disk[i] = ((i * 7 + i / 300) % 251) as u8;
+        for (i, byte) in disk.iter_mut().enumerate().skip(at).take(len) {
+            *byte = ((i * 7 + i / 300) % 251) as u8;
         }
     }
     disk
