@@ -515,3 +515,133 @@ fn base() -> SamplerDesc {
         normalized: true,
     }
 }
+
+/// Metal ends the process over what it does not take, so everything the core accepts is tried: each
+/// format in each use, linear or not, views of each shape and format, copies and clears.
+#[test]
+fn everything_the_core_accepts_metal_takes() {
+    let Some(gpu) = gpu() else { return };
+    let device = &gpu.device;
+    let formats: Vec<Format> = Format::ALL.into_iter().filter(|format| format.pixel().is_some()).collect();
+    let (buffer, _) = gpu.buffer(&[], 1 << 20);
+    for &format in &formats {
+        for mutable in [false, true] {
+            let depth = format.is_depth();
+            let desc = ImageDesc {
+                target: true,
+                sampled: !depth,
+                levels: 4,
+                layers: 12,
+                mutable,
+                ..ImageDesc::new(format, 8, 8)
+            };
+            let (image, _) = gpu.image(&desc);
+            let part = |level: u32, layer| {
+                let side = 8 >> level;
+                Part { level, layer, area: Rect { x: 0, y: 0, width: side, height: side } }
+            };
+            let into = Rows { offset: 0, row_length: caps::MAX_ROW_LENGTH };
+            let mut commands = vec![
+                Cmd::CopyBufferToImage { buffer, copy: Rows { offset: 0, row_length: 0 }, image, part: part(3, 11) },
+                Cmd::Barrier,
+                Cmd::CopyImageToBuffer { image, part: part(3, 11), buffer, copy: into },
+                Cmd::CopyImage { from: image, from_part: part(1, 0), to: image, to_part: part(1, 1) },
+            ];
+            if !depth {
+                commands.push(Cmd::ClearImage { image, color: [0.5; 4] });
+            }
+            gpu.run(commands);
+            for shape in [Shape::Flat, Shape::FlatArray, Shape::Cube, Shape::CubeArray] {
+                let layers = match shape {
+                    Shape::Flat => 1,
+                    Shape::Cube => 6,
+                    Shape::CubeArray => 12,
+                    Shape::FlatArray => 3,
+                };
+                let whole = ViewDesc { shape, layers: Some(layers), levels: None, ..ViewDesc::whole(format) };
+                for &other in &formats {
+                    let size = |format: Format| format.pixel().unwrap().size();
+                    let alike = !depth && !other.is_depth() && size(other) == size(format);
+                    let srgb = format.pixel().unwrap().differs_in_srgb_only(other.pixel().unwrap());
+                    let got = device.create_view(image, &ViewDesc { format: other, ..whole });
+                    assert_eq!(got.is_ok(), other == format || alike && (mutable || srgb), "{format:?} {other:?}");
+                }
+                if !depth {
+                    let swizzle = [Swizzle::One, Swizzle::Blue, Swizzle::Zero, Swizzle::Red];
+                    device.create_view(image, &ViewDesc { swizzle, ..whole }).unwrap();
+                }
+            }
+        }
+        for mutable in [false, true] {
+            if format.is_depth() {
+                continue;
+            }
+            let desc =
+                ImageDesc { linear: true, sampled: true, target: true, mutable, ..ImageDesc::new(format, 13, 3) };
+            let (linear, _) = gpu.image(&desc);
+            for &other in &formats {
+                let same = other.pixel().unwrap().size() == format.pixel().unwrap().size() && !other.is_depth();
+                if same && (mutable || format.pixel().unwrap().differs_in_srgb_only(other.pixel().unwrap())) {
+                    view(&gpu, linear, ViewDesc { format: other, ..ViewDesc::whole(format) });
+                }
+            }
+            let swizzle = [Swizzle::Alpha, Swizzle::Blue, Swizzle::Green, Swizzle::Red];
+            view(&gpu, linear, ViewDesc { swizzle, ..ViewDesc::whole(format) });
+            let view = view(&gpu, linear, ViewDesc::whole(format));
+            let area = Rect { x: 0, y: 0, width: 13, height: 3 };
+            let colors = [Attachment { view, load: Load::Clear([1.0; 4]), store: true }];
+            gpu.run([Cmd::BeginRendering { area, colors: &colors, depth: None }, Cmd::EndRendering]);
+        }
+    }
+}
+
+/// Every blend factor and operation, to every colour format.
+#[test]
+fn every_blend_of_every_format_is_compiled() {
+    let Some(gpu) = gpu() else { return };
+    let Sets { layout, .. } = sets(&gpu, 1);
+    let quad_vert = gpu.device.create_shader(&words(include_bytes!("shaders/quad_vert.spv"))).unwrap();
+    let flat_frag = gpu.device.create_shader(&words(include_bytes!("shaders/flat_frag.spv"))).unwrap();
+    let stage = |shader| StageDesc { shader, entry: "main".into(), specialization: Vec::new() };
+    use Factor::*;
+    let factors = [
+        Zero,
+        One,
+        SourceColor,
+        OneMinusSourceColor,
+        DestinationColor,
+        OneMinusDestinationColor,
+        SourceAlpha,
+        OneMinusSourceAlpha,
+        DestinationAlpha,
+        OneMinusDestinationAlpha,
+        BlendColor,
+        OneMinusBlendColor,
+        BlendAlpha,
+        OneMinusBlendAlpha,
+        SourceAlphaSaturated,
+    ];
+    let ops = [BlendOp::Add, BlendOp::Subtract, BlendOp::ReverseSubtract, BlendOp::Min, BlendOp::Max];
+    for format in Format::ALL.into_iter().filter(|format| format.pixel().is_some() && !format.is_depth()) {
+        for (number, &factor) in factors.iter().enumerate() {
+            let part = BlendPart { op: ops[number % ops.len()], source: factor, destination: factor };
+            let desc = PipelineDesc {
+                layout,
+                vertex: stage(quad_vert),
+                fragment: Some(stage(flat_frag)),
+                bindings: Vec::new(),
+                attributes: Vec::new(),
+                topology: Topology::Triangles,
+                cull: Cull::None,
+                front_counter_clockwise: true,
+                colors: vec![ColorTarget { format, write_mask: 15, blend: Some(Blend { color: part, alpha: part }) }],
+                depth: None,
+                blend_color: Some([0.5; 4]),
+                viewport: None,
+                scissor: None,
+            };
+            let pipeline = gpu.device.create_pipeline(&desc);
+            assert!(pipeline.is_ok(), "{format:?} {factor:?}: {pipeline:?}", pipeline = pipeline.map(drop));
+        }
+    }
+}
