@@ -107,7 +107,7 @@ has would still notice:
 ## What the INFO lines say
 
 - **The timing probe** reads a PCI config register through sysfs 20,000 times: each read is a trapped access, which a
-  virtual machine handles in the hypervisor. It took 1.4 to 1.7 microseconds in the six runs, against 0.13 to 0.16 for a
+  virtual machine handles in the hypervisor. It took 1.4 to 1.6 microseconds in the six runs, against 0.13 to 0.16 for a
   plain system call. A physical config read is around a microsecond, so the number neither convicts nor clears the
   machine ([Timing](stealth.md#timing)).
 - **The counter and uptime.** A small program the scorecard takes into the guest reads the generic timer: 24 MHz, a
