@@ -65,7 +65,10 @@ impl Board {
 
     pub fn read(&mut self, at: u64, _size: u8) -> u64 {
         let (offset, now) = ((at % map::CHIP_SIZE) as u16, self.signals.time());
-        if at >= map::LAPIC { self.lapic.read(offset, now) } else { self.ioapic.read(offset) }.into()
+        let value = if at >= map::LAPIC { self.lapic.read(offset, now) } else { self.ioapic.read(offset) };
+        // A read of a register that is not there raises the error interrupt.
+        self.settle();
+        value.into()
     }
 
     pub fn write(&mut self, at: u64, _size: u8, value: u64) {
