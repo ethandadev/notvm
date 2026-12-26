@@ -685,3 +685,157 @@ fn repeated_strings_stop_at_the_budget_and_overlap_as_single_steps_do() {
     let code: &[u8] = b"\xb9\x10\x27\0\0\xbe\0\x40\0\0\xbf\x03\x40\0\0\xf3\xa4\xfd\xb9\xbc\x02\0\0\xf3\xab\xf4";
     pair(&[(CODE, code), (DATA, b"abc")], &[1, 1, 1, 1, 5, 4000, 1, 4095, 5000, 20000], |_, _, _| {});
 }
+
+/// One instruction of those 64-bit code is mostly made of, in every width, with any registers.
+fn common(random: &mut Random) -> Vec<u8> {
+    let mut o = Vec::new();
+    // Operand size, address size, FS, GS, LOCK.
+    for prefix in [0x66, 0x67, 0x64, 0x65, 0xf0] {
+        if random.one_in(if prefix == 0xf0 { 30 } else { 8 }) {
+            o.push(prefix);
+        }
+    }
+    if random.one_in(2) {
+        o.push(0x40 | random.below(16) as u8);
+    }
+    // What follows the opcode: nothing, a ModRM, or a ModRM and an immediate.
+    let (mut modrm, mut immediate, mut digit) = (true, 0, None);
+    match random.below(16) {
+        0 => o.push(random.pick(&[0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38]) + random.below(4) as u8),
+        1 => {
+            o.push(random.pick(&[0x04, 0x0c, 0x14, 0x1c, 0x24, 0x2c, 0x34, 0x3c]) + random.below(2) as u8);
+            (modrm, immediate) = (false, 4);
+        }
+        2 => {
+            let op = random.pick(&[0x80, 0x81, 0x83]);
+            o.push(op);
+            immediate = if op == 0x81 { 4 } else { 1 };
+        }
+        3 => o.push(random.pick(&[0x88, 0x89, 0x8a, 0x8b, 0x84, 0x85, 0x8d, 0x63])),
+        4 => {
+            o.push(random.pick(&[0xc6, 0xc7]));
+            (immediate, digit) = (4, Some(0));
+        }
+        5 => {
+            o.push(0xb0 + random.below(16) as u8);
+            (modrm, immediate) = (false, 8);
+        }
+        6 => o.extend_from_slice(&[0x0f, random.pick(&[0xb6, 0xb7, 0xbe, 0xbf, 0x1f])]),
+        7 => {
+            o.push(random.pick(&[0xfe, 0xff]));
+            digit = Some(random.below(2) as u8);
+        }
+        8 => {
+            let op = random.pick(&[0xc0, 0xc1, 0xd2, 0xd3, 0xd0, 0xd1]);
+            o.push(op);
+            immediate = if op < 0xc2 { 1 } else { 0 };
+            digit = Some(random.pick(&[4, 5, 7]));
+        }
+        9 => {
+            o.push(0x50 + random.below(16) as u8);
+            modrm = false;
+        }
+        10 => {
+            let op = random.pick(&[0x68, 0x6a]);
+            o.push(op);
+            (modrm, immediate) = (false, if op == 0x68 { 4 } else { 1 });
+        }
+        11 => {
+            let op = random.pick(&[0xe8, 0xe9, 0xeb, 0x70, 0x75, 0x7c, 0x7f]);
+            o.push(op);
+            (modrm, immediate) = (false, if (0xe8..0xeb).contains(&op) { 4 } else { 1 });
+        }
+        12 => {
+            o.push(random.pick(&[0xc3, 0x90]));
+            modrm = false;
+        }
+        13 => {
+            o.push(0xf7);
+            (immediate, digit) = (4, Some(0));
+        }
+        14 => o.extend_from_slice(&[0x0f, 0x80 + random.below(16) as u8, 0x10, 0, 0, 0]),
+        _ => o.push(random.pick(&[0x39, 0x3b, 0x01, 0x29])),
+    }
+    if o.contains(&0x0f) && o.last() == Some(&0) {
+        return o;
+    }
+    if modrm {
+        let byte = random.next() as u8;
+        let byte = digit.map_or(byte, |d| byte & 0xc7 | d << 3);
+        o.push(byte);
+        let (mode, rm) = (byte >> 6, byte & 7);
+        let mut base = rm;
+        if mode != 3 && rm == 4 {
+            let sib = random.next() as u8;
+            o.push(sib);
+            base = sib & 7;
+        }
+        let displacement = match mode {
+            1 => 1,
+            2 => 4,
+            0 if base == 5 => 4,
+            _ => 0,
+        };
+        let value = random.below(0x200) as u32;
+        o.extend_from_slice(&value.to_le_bytes()[..displacement]);
+    }
+    // More bytes than the instruction takes do no harm.
+    for _ in 0..immediate {
+        o.push(random.next() as u8);
+    }
+    o
+}
+
+#[test]
+fn the_short_ways_do_what_execute_does() {
+    let signals = [Arc::new(Signals::default()), Arc::new(Signals::default())];
+    let engines: [Box<dyn Engine<Ram>>; 2] = [Box::new(Stepper), Box::new(Blocks::new())];
+    let mut sides: Vec<Side> = signals
+        .into_iter()
+        .zip(engines)
+        .map(|(signals, engine)| {
+            let ram = Ram {
+                bytes: vec![0; SIZE],
+                watched: vec![false; SIZE >> 12],
+                written: Vec::new(),
+                untold: u64::MAX,
+                signals: signals.clone(),
+                log: Vec::new(),
+            };
+            let chips = Chips { signals: signals.clone(), log: Vec::new() };
+            Side { cpu: Cpu::long64(), mem: Mmu::new(ram), chips, signals, engine }
+        })
+        .collect();
+    let mut random = Random(0x5eed);
+    for case in 0..CASES * 100 {
+        let code = common(&mut random);
+        let mut cpu = Cpu::long64();
+        cpu.rip = CODE;
+        for n in 0..16 {
+            cpu.gpr[n] = match random.below(8) {
+                0 => random.next(),
+                // The edges of what is canonical.
+                1 => 0x0000_8000_0000_0000 - random.below(12),
+                2 => 0xffff_8000_0000_0000 - random.below(12),
+                3 => random.below(70),
+                _ => DATA + random.below(0x2000),
+            };
+        }
+        cpu.gpr[4] = if random.one_in(10) { cpu.gpr[0] } else { STACK - 8 * random.below(8) };
+        cpu.seg[4].base = random.below(0x1000);
+        cpu.seg[5].base = if random.one_in(8) { 0x0000_7fff_ffff_f000 } else { random.below(0x1000) };
+        cpu.flags |= random.next() & (notvm_x86::flags::STATUS | RF);
+        for side in &mut sides {
+            side.cpu = cpu.clone();
+            for (i, &byte) in code.iter().enumerate() {
+                side.mem.physical.write(CODE + i as u64, 1, byte.into());
+            }
+        }
+        let [wanted, got] = &mut sides[..] else { unreachable!() };
+        let exit = wanted.run(1);
+        let at = || format!("case {case}: {code:02x?} from {cpu:x?}");
+        assert_eq!(exit, got.run(1), "{}", at());
+        assert_eq!(wanted.cpu, got.cpu, "{}", at());
+        assert!(wanted.mem.physical.bytes == got.mem.physical.bytes, "memory, {}", at());
+    }
+}
