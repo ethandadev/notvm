@@ -17,8 +17,9 @@ extension MachineView {
         }
         Section("Pointer") {
             Toggle("Trackpad as a touchpad (gestures; captures the pointer)", isOn: flag(\.touchpad))
+                .disabled(!machine.canHaveTouchpad)
             Toggle("Capture the mouse (for games and old systems)", isOn: flag(\.captureMouse))
-                .disabled(machine.touchpad == true)
+                .disabled(machine.touchpad == true && machine.canHaveTouchpad)
         }
         .disabled(frozen)
         if machine.hasUSB {

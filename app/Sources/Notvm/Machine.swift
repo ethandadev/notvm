@@ -376,7 +376,7 @@ struct Machine: Identifiable, Codable, Equatable {
         ]
         // Not tried inside the sandbox with a bridge, so left to `notvm`, which keeps it out.
         args += bridge == nil ? sandboxOption : sandboxOption.filter { $0 != "--sandbox" }
-        if touchpad == true {
+        if touchpad == true, canHaveTouchpad {
             args += ["--pointer", "touchpad"]
         } else if captureMouse == true {
             args += ["--pointer", "mouse"]

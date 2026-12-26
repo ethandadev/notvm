@@ -49,3 +49,18 @@ private func machine(_ system: Machine.System = .linux) -> Machine {
     keep.library.remove(machine.id, trash: true)
     #expect(!FileManager.default.fileExists(atPath: fingers.path))
 }
+
+@Test func aTouchpadIsLeftOutWhereNotvmWouldRefuseIt() {
+    var usual = machine()
+    (usual.touchpad, usual.captureMouse) = (true, true)
+    #expect(usual.arguments(firmware: "/f", capture: "/c").contains("touchpad"))
+    var hidden = usual
+    hidden.stealth = true
+    var bare = usual
+    bare.system = .custom
+    bare.hardware.usb = false
+    for one in [hidden, bare] {
+        let args = one.arguments(firmware: "/f", capture: "/c")
+        #expect(!args.contains("touchpad") && args.contains("mouse"))
+    }
+}

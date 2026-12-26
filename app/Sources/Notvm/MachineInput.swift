@@ -19,6 +19,8 @@ extension Machine {
         }
     }
 
+    /// A touchpad is a USB device that says it is virtual, so `notvm` starts neither of these with one.
+    var canHaveTouchpad: Bool { hasUSB && !hidden }
     /// Whether the machine can have a USB gamepad: a hidden one cannot, as the gamepad says it is virtual.
     var canHaveGamepad: Bool { hasUSB && !hidden }
     /// Only Linux, and whatever else has its driver, can use the reader notvm makes; Windows cannot.
