@@ -217,7 +217,7 @@ mod tests {
         fn work(&self, tag: u64) -> Vec<Encoded<Fake>> {
             let mut frame = self.queue.frame().unwrap();
             frame.begin().unwrap();
-            frame.set_address(0, tag);
+            frame.set_address(notvm_mtl::api::Stages::Both, 0, tag);
             frame.end().unwrap();
             vec![Encoded { frame, uploads: self.uploads.writer(), keep: Vec::new() }]
         }
@@ -238,7 +238,7 @@ mod tests {
     }
 
     fn tags(log: &[Call]) -> Vec<u64> {
-        log.iter().filter_map(|call| if let Call::SetAddress(_, tag) = call { Some(*tag) } else { None }).collect()
+        log.iter().filter_map(|call| if let Call::SetAddress(_, _, tag) = call { Some(*tag) } else { None }).collect()
     }
 
     #[test]
@@ -309,7 +309,7 @@ mod tests {
         setup.queue.order();
         setup.queue.submit(setup.work(2)).unwrap();
         setup.queue.submit(setup.work(3)).unwrap();
-        let [one, two, three] = [1, 2, 3].map(|tag| Call::SetAddress(0, tag));
+        let [one, two, three] = [1, 2, 3].map(|tag| Call::SetAddress(notvm_mtl::api::Stages::Both, 0, tag));
         assert_eq!(setup.gpu.log(), [one, Call::Barrier, two, three]);
     }
 

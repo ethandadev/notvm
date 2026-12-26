@@ -22,11 +22,12 @@ pub enum Format {
     R32G32Sfloat = 103,
     R32G32B32Sfloat = 106,
     R32G32B32A32Sfloat = 109,
+    D16Unorm = 124,
     D32Sfloat = 126,
 }
 
 impl Format {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::R8Unorm,
         Self::R8G8Unorm,
         Self::R8G8B8A8Unorm,
@@ -43,6 +44,7 @@ impl Format {
         Self::R32G32Sfloat,
         Self::R32G32B32Sfloat,
         Self::R32G32B32A32Sfloat,
+        Self::D16Unorm,
         Self::D32Sfloat,
     ];
 
@@ -64,6 +66,7 @@ impl Format {
             Self::R16G16B16A16Sfloat => PixelFormat::RGBA16Float,
             Self::R32Sfloat => PixelFormat::R32Float,
             Self::R32G32B32A32Sfloat => PixelFormat::RGBA32Float,
+            Self::D16Unorm => PixelFormat::Depth16Unorm,
             Self::D32Sfloat => PixelFormat::Depth32Float,
             _ => return None,
         })
@@ -85,7 +88,7 @@ impl Format {
     }
 
     pub fn is_depth(self) -> bool {
-        self == Self::D32Sfloat
+        matches!(self, Self::D16Unorm | Self::D32Sfloat)
     }
 }
 

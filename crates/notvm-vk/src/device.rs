@@ -1,6 +1,8 @@
 //! The way in for a front end: one device with one queue. Its functions follow Vulkan's, and any
 //! thread may call them.
 
+mod commands;
+
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use notvm_msl::{Layout, SetLayout};
@@ -8,14 +10,14 @@ use notvm_mtl::api::TextureDesc;
 use notvm_mtl::{Gpu, Info};
 
 use crate::descriptor::{Pool, Set};
-use crate::encode::{encode, Encoded};
 use crate::memory::{Memory, Uploads};
-use crate::objects::{Allocation, Buffer, Image, Objects, PipelineLayout, Placed, View};
+use crate::objects::{Allocation, Buffer, Image, Objects, PipelineLayout, Placed, Sampler, View};
 use crate::pipeline::{Pipeline, Pipelines, Shader};
 use crate::queue::Queue;
-use crate::record::{CommandList, Recorder};
-use crate::sync::{Fence, Semaphore};
+use crate::sync::Fence;
 use crate::*;
+
+pub use commands::{CommandBuffer, Submit};
 
 pub struct Device<G: Gpu> {
     gpu: Arc<G>,
@@ -27,40 +29,6 @@ pub struct Device<G: Gpu> {
     /// Held while sets are written or freed, and from the check of a submit's sets until it is
     /// made. Taken after `objects`, never before.
     sets_in_use: Mutex<()>,
-}
-
-/// `VkCommandBuffer`. The front end keeps it, and uses it from one thread at a time.
-pub struct CommandBuffer<G: Gpu> {
-    state: State<G>,
-    /// `VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT`.
-    once: bool,
-}
-
-enum State<G: Gpu> {
-    Initial,
-    /// With the first error, which `end` reports.
-    Recording(Box<Recorder<G>>, Result<()>),
-    Executable {
-        list: CommandList<G>,
-        /// Encoded when recording ended; taken by the first submit.
-        ready: Option<Encoded<G>>,
-    },
-    /// Its commands failed, or it was submitted for the one time.
-    Invalid,
-}
-
-impl<G: Gpu> Default for CommandBuffer<G> {
-    fn default() -> Self {
-        Self { state: State::Initial, once: false }
-    }
-}
-
-/// One `VkSubmitInfo`. The numbers are the values of timelines; of binary semaphores they mean
-/// nothing.
-pub struct Submit<'a, G: Gpu> {
-    pub waits: &'a [(&'a Semaphore, u64)],
-    pub commands: Vec<&'a mut CommandBuffer<G>>,
-    pub signals: &'a [(&'a Semaphore, u64)],
 }
 
 impl<G: Gpu> Device<G> {
@@ -161,8 +129,11 @@ impl<G: Gpu> Device<G> {
             return Err(Error::Invalid("image size"));
         }
         let format = desc.format.pixel().ok_or(Error::Unsupported("image format"))?;
+        if desc.levels != 1 || desc.layers != 1 || desc.linear {
+            return Err(Error::Unsupported("levels, layers and linear images"));
+        }
         let ImageDesc { width, height, target, sampled, .. } = *desc;
-        Ok(TextureDesc { format, width, height, target, sampled })
+        Ok(TextureDesc { target, sampled, ..TextureDesc::new(format, width, height) })
     }
 
     pub fn create_image(&self, desc: &ImageDesc) -> Result<Id<Image<G>>> {
@@ -196,8 +167,18 @@ impl<G: Gpu> Device<G> {
         Ok(())
     }
 
-    /// A view of the whole image. Another format than the image's is a later milestone.
-    pub fn create_view(&self, image: Id<Image<G>>, format: Format) -> Result<Id<View<G>>> {
+    /// Where the rows of a linear image are, from the start of the image: `vkGetImageSubresourceLayout`.
+    pub fn linear_rows(&self, _id: Id<Image<G>>) -> Result<notvm_mtl::api::Rows> {
+        Err(Error::Unsupported("linear images"))
+    }
+
+    /// A view of the whole image in its own format; another is refused until it is built.
+    pub fn create_view(&self, image: Id<Image<G>>, desc: &ViewDesc) -> Result<Id<View<G>>> {
+        let ViewDesc { format, levels, layers, .. } = *desc;
+        let whole = ViewDesc { levels, layers, ..ViewDesc::whole(format) };
+        if *desc != whole || levels.is_some_and(|n| n != 1) || layers.is_some_and(|n| n != 1) {
+            return Err(Error::Unsupported("view of a part of an image"));
+        }
         let mut objects = self.change();
         let image = objects.images.get(image)?;
         if format != image.desc.format {
@@ -209,6 +190,16 @@ impl<G: Gpu> Device<G> {
 
     pub fn destroy_view(&self, id: Id<View<G>>) -> Result<()> {
         let gone = self.change().views.remove(id)?;
+        self.queue.retire(Box::new(gone));
+        Ok(())
+    }
+
+    pub fn create_sampler(&self, _desc: &SamplerDesc) -> Result<Id<Sampler<G>>> {
+        Err(Error::Unsupported("samplers"))
+    }
+
+    pub fn destroy_sampler(&self, id: Id<Sampler<G>>) -> Result<()> {
+        let gone = self.change().samplers.remove(id)?;
         self.queue.retire(Box::new(gone));
         Ok(())
     }
@@ -336,97 +327,6 @@ impl<G: Gpu> Device<G> {
         let objects = self.read();
         let _in_use = lock(&self.sets_in_use);
         descriptor::write(&objects, writes, self.queue.completed()?)
-    }
-
-    // Command buffers.
-
-    pub fn begin(&self, buffer: &mut CommandBuffer<G>, once: bool) -> Result<()> {
-        if matches!(buffer.state, State::Recording(..)) {
-            return Err(Error::Invalid("beginning a command buffer twice"));
-        }
-        *buffer = CommandBuffer { state: State::Recording(Box::default(), Ok(())), once };
-        Ok(())
-    }
-
-    /// Records a command. An error is remembered for [`end`](Self::end), as in Vulkan.
-    pub fn push(&self, buffer: &mut CommandBuffer<G>, command: Cmd<'_, G>) {
-        if let State::Recording(recorder, result @ Ok(())) = &mut buffer.state {
-            // Most commands of a frame name nothing, and then the lock is not taken.
-            *result = recorder.push_alone(&command).unwrap_or_else(|| recorder.push(&self.read(), command));
-        }
-    }
-
-    pub fn end(&self, buffer: &mut CommandBuffer<G>) -> Result<()> {
-        match std::mem::replace(&mut buffer.state, State::Invalid) {
-            State::Recording(recorder, result) => {
-                result?;
-                let list = recorder.finish()?;
-                let ready = Some(self.encode(&list)?);
-                buffer.state = State::Executable { list, ready };
-                Ok(())
-            }
-            _ => Err(Error::Invalid("ending a command buffer that was not begun")),
-        }
-    }
-
-    fn encode(&self, list: &CommandList<G>) -> Result<Encoded<G>> {
-        encode(list, self.queue.frame()?, self.uploads.writer())
-    }
-
-    // The queue.
-
-    /// `vkQueueSubmit`. When it fails nothing of the failing batch was submitted.
-    pub fn submit(&self, batches: Vec<Submit<'_, G>>, fence: Option<&Fence>) -> Result<()> {
-        let mut last = None;
-        for batch in batches {
-            // Before anything of the batch is taken, so that a refusal changes nothing.
-            if batch.commands.iter().any(|buffer| !matches!(buffer.state, State::Executable { .. })) {
-                return Err(Error::Invalid("submitting a command buffer that was not ended"));
-            }
-            for (semaphore, value) in batch.waits {
-                if !semaphore.wait(*value, 10_000_000_000)? {
-                    return Err(Error::Lost("a semaphore was not signaled for ten seconds".into()));
-                }
-            }
-            // From here no set is written or freed until the submit is made.
-            let in_use = lock(&self.sets_in_use);
-            let mut stamps = Vec::new();
-            for buffer in &batch.commands {
-                if let State::Executable { list, .. } = &buffer.state {
-                    list.stamps(&mut stamps)?;
-                }
-            }
-            let mut work = Vec::with_capacity(batch.commands.len());
-            for buffer in batch.commands {
-                let State::Executable { list, ready } = &mut buffer.state else {
-                    return Err(Error::Invalid("submitting a command buffer that was not ended"));
-                };
-                work.push(match ready.take() {
-                    Some(ready) => ready,
-                    None => self.encode(list)?,
-                });
-                if buffer.once {
-                    buffer.state = State::Invalid;
-                }
-            }
-            let number = self.queue.submit(work)?;
-            for stamp in stamps {
-                stamp.submitted(number);
-            }
-            drop(in_use);
-            last = Some(number);
-            for (semaphore, value) in batch.signals {
-                semaphore.signal(*value)?;
-            }
-        }
-        if let Some(fence) = fence {
-            let number = match last {
-                Some(number) => number,
-                None => self.queue.submit(Vec::new())?,
-            };
-            fence.submitted(number);
-        }
-        Ok(())
     }
 
     /// `vkWaitForFences`: for all, or for any.

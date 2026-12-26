@@ -4,11 +4,13 @@
 //! pipeline, viewport, scissor or culling ([`notvm_mtl::Frame::begin_pass`]); the addresses in the
 //! table stay. A root is uploaded only when its bytes differ from the one the table names.
 
+mod passes;
+
 use std::any::Any;
 use std::sync::Arc;
 
 use notvm_msl::layout::{vertex_buffer_index, MAX_PUSH, MAX_SETS, ROOT_BUFFER};
-use notvm_mtl::api::ColorAttachment;
+use notvm_mtl::api::Stages;
 use notvm_mtl::{Frame, Gpu};
 
 use crate::memory::Writer;
@@ -38,6 +40,7 @@ struct Bound<'a, G: Gpu> {
     push: [u8; MAX_PUSH as usize],
     viewport: Option<Viewport>,
     scissor: Option<Rect>,
+    blend_color: Option<[f32; 4]>,
     area: Rect,
     /// Whether something of a root may have changed since the last draw.
     changed: bool,
@@ -46,6 +49,7 @@ struct Bound<'a, G: Gpu> {
     set_cull: Option<(Cull, bool)>,
     set_viewport: Option<Viewport>,
     set_scissor: Option<Rect>,
+    set_blend_color: Option<[f32; 4]>,
     set_vertex: [u64; VERTEX_BUFFERS],
     root: [u8; MAX_ROOT],
     /// 0 before the first root.
@@ -61,12 +65,14 @@ impl<G: Gpu> Bound<'_, G> {
             push: [0; MAX_PUSH as usize],
             viewport: None,
             scissor: None,
+            blend_color: None,
             area: Rect::default(),
             changed: true,
             set_pipeline: None,
             set_cull: None,
             set_viewport: None,
             set_scissor: None,
+            set_blend_color: None,
             set_vertex: [0; VERTEX_BUFFERS],
             root: [0; MAX_ROOT],
             root_size: 0,
@@ -79,6 +85,7 @@ impl<G: Gpu> Bound<'_, G> {
         self.set_cull = None;
         self.set_viewport = None;
         self.set_scissor = None;
+        self.set_blend_color = None;
     }
 
     /// Tells the frame what the next draw needs and it does not have.
@@ -88,6 +95,9 @@ impl<G: Gpu> Bound<'_, G> {
         let (number, pipeline) = self.pipeline.ok_or(missing.clone())?;
         if self.set_pipeline != Some(number) {
             frame.set_pipeline(&pipeline.metal);
+            if let Some(state) = &pipeline.depth_state {
+                frame.set_depth_state(state);
+            }
             self.set_pipeline = Some(number);
         }
         let cull = (pipeline.cull, pipeline.front_counter_clockwise);
@@ -105,13 +115,19 @@ impl<G: Gpu> Bound<'_, G> {
             frame.set_scissor(scissor);
             self.set_scissor = Some(scissor);
         }
+        let blend_color = pipeline.blend_color.or(self.blend_color);
+        if let Some(color) = blend_color.filter(|_| self.set_blend_color != blend_color) {
+            frame.set_blend_color(color);
+            self.set_blend_color = blend_color;
+        }
         let mut buffers = pipeline.vertex_buffers;
         while buffers != 0 {
             let binding = buffers.trailing_zeros();
             buffers &= buffers - 1;
             let address = self.vertex[binding as usize];
             if self.set_vertex[binding as usize] != address {
-                frame.set_address(vertex_buffer_index(binding).ok_or(missing.clone())?, address);
+                let index = vertex_buffer_index(binding).ok_or(missing.clone())?;
+                frame.set_address(Stages::Vertex, index, address);
                 self.set_vertex[binding as usize] = address;
             }
         }
@@ -149,7 +165,7 @@ impl<G: Gpu> Bound<'_, G> {
         bytes[at..at + len].copy_from_slice(&self.push[..len]);
         if self.root_size != size || self.root[..size] != *bytes {
             let address = uploads.push(bytes)?;
-            frame.set_address(ROOT_BUFFER, address);
+            frame.set_address(Stages::Both, ROOT_BUFFER, address);
             self.root = root;
             self.root_size = size;
         }
@@ -170,32 +186,14 @@ fn intersection(scissor: Rect, area: Rect) -> Rect {
     Rect { x, y, width, height }
 }
 
-fn memory<G: Gpu>(list: &CommandList<G>, number: u32) -> Result<&crate::memory::Slice<G>> {
-    match list.keep.get(number as usize) {
-        Some(Kept::Memory(slice)) => Ok(slice),
-        _ => Err(Error::Invalid("memory in a list")),
-    }
-}
-
-fn texture<G: Gpu>(list: &CommandList<G>, number: u32) -> Result<&G::Texture> {
-    match list.keep.get(number as usize) {
-        Some(Kept::Image(image)) => Ok(&image.texture),
-        _ => Err(Error::Invalid("image in a list")),
-    }
-}
-
 /// Encodes a list into a frame that the GPU does not use. The same list can be encoded again.
 pub fn encode<G: Gpu>(list: &CommandList<G>, mut frame: G::Frame, mut uploads: Writer<G>) -> Result<Encoded<G>> {
     frame.begin()?;
     let mut bound = Bound::<G>::new();
     for op in &list.ops {
         match *op {
-            Op::Begin { area, at, len } => {
-                let colors = list.attachments[at as usize..(at + len) as usize]
-                    .iter()
-                    .map(|&(image, load, store)| Ok(ColorAttachment { texture: texture(list, image)?, load, store }))
-                    .collect::<Result<Vec<_>>>()?;
-                frame.begin_pass(&colors);
+            Op::Begin { area, .. } => {
+                passes::encode(list, op, &mut frame)?;
                 bound.new_pass(area);
             }
             Op::End => frame.end_pass(),
@@ -230,17 +228,9 @@ pub fn encode<G: Gpu>(list: &CommandList<G>, mut frame: G::Frame, mut uploads: W
                 bound.flush(list, &mut frame, &mut uploads)?;
                 frame.draw_indexed(draw);
             }
-            Op::CopyBuffer { from, from_offset, to, to_offset, size } => {
-                let (from, to) = (memory(list, from)?, memory(list, to)?);
-                frame.copy_buffer(from.heap(), from_offset, to.heap(), to_offset, size);
-            }
-            Op::ImageToBuffer { image, area, buffer, rows } => {
-                let (image, buffer) = (texture(list, image)?, memory(list, buffer)?);
-                frame.copy_texture_to_buffer(image, area, buffer.heap(), rows);
-            }
-            Op::BufferToImage { buffer, rows, image, area } => {
-                let (buffer, image) = (memory(list, buffer)?, texture(list, image)?);
-                frame.copy_buffer_to_texture(buffer.heap(), rows, image, area);
+            Op::BlendColor(color) => bound.blend_color = Some(color),
+            Op::CopyBuffer { .. } | Op::ImageToBuffer { .. } | Op::BufferToImage { .. } | Op::CopyImage { .. } => {
+                passes::encode(list, op, &mut frame)?;
             }
             Op::Barrier => frame.barrier(),
         }

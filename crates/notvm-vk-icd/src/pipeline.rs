@@ -465,7 +465,7 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<Pip
         .zip(blends)
         .map(|(format, blend)| {
             let format = u32::try_from(format.as_raw()).ok().and_then(Format::from_vulkan).ok_or(REFUSED)?;
-            Ok(ColorTarget { format, write_mask: (blend.color_write_mask.as_raw() & 0xf) as u8 })
+            Ok(ColorTarget { format, write_mask: (blend.color_write_mask.as_raw() & 0xf) as u8, blend: None })
         })
         .collect::<VkResult<_>>()?;
 
@@ -497,6 +497,8 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>) -> VkResult<Pip
         cull,
         front_counter_clockwise: raster.front_face == vk::FrontFace::COUNTER_CLOCKWISE,
         colors,
+        depth: None,
+        blend_color: None,
         viewport: fixed_viewport,
         scissor: fixed_scissor,
     })

@@ -124,7 +124,7 @@ impl World {
             let views = self.views.clone();
             let colors = [Attachment { view: self.id(&views), load: Load::Load, store: true }];
             let area = Rect { width: self.random.small(u64::from(WIDTH)), ..area };
-            self.scene.device.push(buffer, Cmd::BeginRendering { area, colors: &colors });
+            self.scene.device.push(buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
             *inside = true;
             return;
         }
@@ -192,9 +192,9 @@ impl World {
                 let area = Rect { width: self.random.small(16), height: self.random.small(16), ..Rect::default() };
                 let (image, buffer_id) = (self.scene.image, self.id(&buffers));
                 if choice == 13 {
-                    Cmd::CopyImageToBuffer { image, area, buffer: buffer_id, copy }
+                    Cmd::CopyImageToBuffer { image, part: area.into(), buffer: buffer_id, copy }
                 } else {
-                    Cmd::CopyBufferToImage { buffer: buffer_id, copy, image, area }
+                    Cmd::CopyBufferToImage { buffer: buffer_id, copy, image, part: area.into() }
                 }
             }
             _ => Cmd::Barrier,
@@ -250,7 +250,7 @@ fn random_command_buffers_never_reach_outside() {
             let area = Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT };
             let colors = [Attachment { view: world.scene.view, load: Load::Load, store: true }];
             let device = &world.scene.device;
-            device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors });
+            device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
             device.push(&mut buffer, Cmd::BindPipeline(world.scene.pipelines[0]));
             let vertices = [(Some(world.scene.vertices), 0)];
             device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &vertices });

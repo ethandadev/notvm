@@ -50,6 +50,11 @@ pub struct View<G: Gpu> {
     pub format: Format,
 }
 
+pub struct Sampler<G: Gpu> {
+    /// Sets that name it keep it.
+    pub metal: Arc<G::Sampler>,
+}
+
 pub struct PipelineLayout<G: Gpu> {
     pub layout: Arc<Layout>,
     pub kind: std::marker::PhantomData<fn() -> G>,
@@ -61,6 +66,7 @@ pub struct Objects<G: Gpu> {
     pub buffers: Table<Buffer<G>>,
     pub images: Table<Image<G>>,
     pub views: Table<View<G>>,
+    pub samplers: Table<Sampler<G>>,
     pub shaders: Table<Shader>,
     pub set_layouts: Table<Arc<SetLayout>>,
     pub pipeline_layouts: Table<PipelineLayout<G>>,
@@ -76,6 +82,7 @@ impl<G: Gpu> Default for Objects<G> {
             buffers: Table::default(),
             images: Table::default(),
             views: Table::default(),
+            samplers: Table::default(),
             shaders: Table::default(),
             set_layouts: Table::default(),
             pipeline_layouts: Table::default(),

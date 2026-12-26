@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ash::vk;
 use notvm_vk::sync::{Fence, Semaphore};
-use notvm_vk::{BufferDesc, Device as Core, Format, ImageDesc, Table};
+use notvm_vk::{BufferDesc, Device as Core, Format, ImageDesc, Table, ViewDesc};
 
 use crate::command::CommandPool;
 use crate::handle::*;
@@ -506,11 +506,8 @@ unsafe fn image_desc(info: &vk::ImageCreateInfo<'_>) -> VkResult<ImageDesc> {
         return Err(REFUSED);
     }
     Ok(ImageDesc {
-        format,
-        width: info.extent.width,
-        height: info.extent.height,
         target: info.usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT),
-        sampled: false,
+        ..ImageDesc::new(format, info.extent.width, info.extent.height)
     })
 }
 
@@ -657,7 +654,7 @@ pub unsafe extern "system" fn create_image_view(
             && info.flags.is_empty();
         let format = u32::try_from(info.format.as_raw()).ok().and_then(Format::from_vulkan);
         let (true, Some(format)) = (whole, format) else { return Err(REFUSED) };
-        *out = handle(device.core.create_view(id(info.image), format).map_err(code)?);
+        *out = handle(device.core.create_view(id(info.image), &ViewDesc::whole(format)).map_err(code)?);
         Ok(())
     })
 }

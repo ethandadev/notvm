@@ -129,6 +129,8 @@ impl Gpu for Spy {
     type Texture = fake::Texture;
     type Library = fake::Library;
     type Pipeline = fake::Pipeline;
+    type Sampler = fake::Sampler;
+    type DepthState = DepthDesc;
     type Queue = fake::Queue;
     type Frame = Frames;
 
@@ -182,6 +184,24 @@ impl Gpu for Spy {
 
     fn texture_id(&self, texture: &Self::Texture) -> u64 {
         self.fake.texture_id(texture)
+    }
+
+    fn new_view(&self, texture: &Self::Texture, desc: &ViewDesc) -> Result<Self::Texture> {
+        let view = self.fake.new_view(texture, desc)?;
+        self.seen.lock().unwrap().textures.push(view.id);
+        Ok(view)
+    }
+
+    fn new_sampler(&self, desc: &SamplerDesc) -> Result<Self::Sampler> {
+        self.fake.new_sampler(desc)
+    }
+
+    fn sampler_id(&self, sampler: &Self::Sampler) -> u64 {
+        self.fake.sampler_id(sampler)
+    }
+
+    fn new_depth_state(&self, desc: &DepthDesc) -> Result<DepthDesc> {
+        self.fake.new_depth_state(desc)
     }
 
     fn new_library(&self, source: &str) -> Result<Self::Library> {
@@ -247,8 +267,12 @@ impl Frame<Spy> for Frames {
         self.frame.end()
     }
 
-    fn begin_pass(&mut self, colors: &[ColorAttachment<'_, fake::Texture>]) {
-        self.frame.begin_pass(colors);
+    fn begin_pass(
+        &mut self,
+        colors: &[ColorAttachment<'_, fake::Texture>],
+        depth: Option<DepthAttachment<'_, fake::Texture>>,
+    ) {
+        self.frame.begin_pass(colors, depth);
     }
 
     fn end_pass(&mut self) {
@@ -271,13 +295,21 @@ impl Frame<Spy> for Frames {
         self.frame.set_cull(cull, front_counter_clockwise);
     }
 
-    fn set_address(&mut self, index: u32, address: u64) {
+    fn set_depth_state(&mut self, state: &DepthDesc) {
+        self.frame.set_depth_state(state);
+    }
+
+    fn set_blend_color(&mut self, color: [f32; 4]) {
+        self.frame.set_blend_color(color);
+    }
+
+    fn set_address(&mut self, stages: Stages, index: u32, address: u64) {
         if index == notvm_msl::layout::ROOT_BUFFER {
             self.roots.lock().unwrap().push(address);
         } else {
             self.name(address, 1);
         }
-        self.frame.set_address(index, address);
+        self.frame.set_address(stages, index, address);
     }
 
     fn draw(&mut self, draw: Draw) {
@@ -309,14 +341,18 @@ impl Frame<Spy> for Frames {
     fn copy_texture_to_buffer(
         &mut self,
         from: &fake::Texture,
-        area: Rect,
+        part: Part,
         to: &Arc<fake::Heap>,
         rows: notvm_mtl::api::Rows,
     ) {
-        let row = u64::from(area.width) * u64::from(from.desc.format.size());
-        let length = u64::from(area.height - 1) * u64::from(rows.bytes_per_row) + row;
+        let row = u64::from(part.area.width) * u64::from(from.desc.format.size());
+        let length = u64::from(part.area.height - 1) * u64::from(rows.bytes_per_row) + row;
         self.name(Self::place(to, rows.offset), length);
-        self.frame.copy_texture_to_buffer(from, area, to, rows);
+        self.frame.copy_texture_to_buffer(from, part, to, rows);
+    }
+
+    fn copy_texture(&mut self, from: &fake::Texture, from_part: Part, to: &fake::Texture, to_part: Part) {
+        self.frame.copy_texture(from, from_part, to, to_part);
     }
 
     fn copy_buffer_to_texture(
@@ -324,11 +360,11 @@ impl Frame<Spy> for Frames {
         from: &Arc<fake::Heap>,
         rows: notvm_mtl::api::Rows,
         to: &fake::Texture,
-        area: Rect,
+        part: Part,
     ) {
-        let row = u64::from(area.width) * u64::from(to.desc.format.size());
-        let length = u64::from(area.height - 1) * u64::from(rows.bytes_per_row) + row;
+        let row = u64::from(part.area.width) * u64::from(to.desc.format.size());
+        let length = u64::from(part.area.height - 1) * u64::from(rows.bytes_per_row) + row;
         self.name(Self::place(from, rows.offset), length);
-        self.frame.copy_buffer_to_texture(from, rows, to, area);
+        self.frame.copy_buffer_to_texture(from, rows, to, part);
     }
 }

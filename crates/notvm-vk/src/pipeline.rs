@@ -45,6 +45,11 @@ pub(crate) struct State<G: Gpu> {
     pub viewport: Option<Viewport>,
     pub scissor: Option<Rect>,
     pub colors: Vec<PixelFormat>,
+    pub depth: Option<PixelFormat>,
+    /// There whenever `depth` is.
+    pub depth_state: Option<Arc<G::DepthState>>,
+    /// `None` when a command sets it, or nothing reads it.
+    pub blend_color: Option<[f32; 4]>,
     /// Bit `n` is set when vertex buffer binding `n` is read.
     pub vertex_buffers: u32,
 }
@@ -126,6 +131,9 @@ impl<G: Gpu> Pipelines<G> {
         let (buffers, vertex_buffers) = vertex_buffers(desc)?;
         let attributes = attributes(desc, vertex_buffers)?;
         let colors = colors(desc)?;
+        if desc.depth.is_some() {
+            return Err(Error::Unsupported("depth"));
+        }
         if let Some(viewport) = desc.viewport {
             check_viewport(viewport)?;
         }
@@ -173,6 +181,9 @@ impl<G: Gpu> Pipelines<G> {
             viewport,
             scissor,
             colors: key.colors.iter().map(|color| color.format).collect(),
+            depth: None,
+            depth_state: None,
+            blend_color: None,
             vertex_buffers,
         };
         Ok(Pipeline { state: Arc::new(state) })
@@ -292,7 +303,10 @@ fn colors<G: Gpu>(desc: &PipelineDesc<G>) -> Result<Vec<api::ColorTarget>> {
         if color.write_mask > 15 {
             return Err(Error::Invalid("colour write mask"));
         }
-        Ok(api::ColorTarget { format, write_mask: color.write_mask })
+        if color.blend.is_some() {
+            return Err(Error::Unsupported("blending"));
+        }
+        Ok(api::ColorTarget { format, write_mask: color.write_mask, blend: color.blend })
     };
     desc.colors.iter().map(target).collect()
 }

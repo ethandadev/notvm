@@ -46,7 +46,9 @@ impl Stuff {
             topology: Topology::Triangles,
             cull: Cull::None,
             front_counter_clockwise: false,
-            colors: vec![ColorTarget { format: Format::B8G8R8A8Unorm, write_mask: 15 }],
+            colors: vec![ColorTarget { format: Format::B8G8R8A8Unorm, write_mask: 15, blend: None }],
+            depth: None,
+            blend_color: None,
             viewport: None,
             scissor: None,
         }

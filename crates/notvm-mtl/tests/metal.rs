@@ -46,7 +46,7 @@ const TEXTURE: u64 = 4 * PAGE;
 fn scene(gpu: Metal) -> Scene {
     let heap = gpu.new_heap(16 * PAGE).unwrap();
     gpu.set_resident(&[&heap], &[]).unwrap();
-    let desc = TextureDesc { format: PixelFormat::RGBA8Unorm, width: SIDE, height: SIDE, target: true, sampled: false };
+    let desc = TextureDesc { target: true, ..TextureDesc::new(PixelFormat::RGBA8Unorm, SIDE, SIDE) };
     let texture = gpu.new_texture(&heap, TEXTURE, &desc).unwrap();
     let vertices: Vec<u8> = [-1.0f32, -1.0, 3.0, -1.0, -1.0, 3.0].iter().flat_map(|v| v.to_le_bytes()).collect();
     gpu.write(&heap, VERTICES, &vertices).unwrap();
@@ -67,7 +67,7 @@ fn pipeline(gpu: &Metal, write_mask: u8) -> metal::Pipeline {
         buffers: &[],
         attributes: &[],
         topology: Topology::Triangles,
-        colors: &[ColorTarget { format: PixelFormat::RGBA8Unorm, write_mask }],
+        colors: &[ColorTarget { format: PixelFormat::RGBA8Unorm, write_mask, blend: None }],
     })
     .unwrap()
 }
@@ -85,10 +85,10 @@ impl Scene {
         let area = Rect { x: 0, y: 0, width: SIDE, height: SIDE };
         self.frame.begin().unwrap();
         let load = Load::Clear([0.0, 0.0, 1.0, 1.0]);
-        self.frame.begin_pass(&[ColorAttachment { texture: &self.texture, load, store: true }]);
+        self.frame.begin_pass(&[ColorAttachment { texture: &self.texture, load, store: true }], None);
         self.frame.set_pipeline(pipeline);
-        self.frame.set_address(0, address + COLOUR);
-        self.frame.set_address(1, address + VERTICES);
+        self.frame.set_address(Stages::Both, 0, address + COLOUR);
+        self.frame.set_address(Stages::Both, 1, address + VERTICES);
         let topology = Topology::Triangles;
         if indexed {
             self.frame.draw_indexed(DrawIndexed {
@@ -107,7 +107,7 @@ impl Scene {
         self.frame.end_pass();
         self.frame.barrier();
         let rows = Rows { offset: PICTURE, bytes_per_row: SIDE * 4 };
-        self.frame.copy_texture_to_buffer(&self.texture, area, &self.heap, rows);
+        self.frame.copy_texture_to_buffer(&self.texture, area.into(), &self.heap, rows);
         self.frame.end().unwrap();
         self.gpu.commit(&self.queue, &[&self.frame], value).unwrap();
         assert!(self.gpu.wait(&self.queue, value, 5_000_000_000).unwrap());
@@ -143,7 +143,7 @@ fn a_pipeline_without_a_fragment_function_draws_nothing() {
             buffers: &[],
             attributes: &[],
             topology: Topology::Triangles,
-            colors: &[ColorTarget { format: PixelFormat::RGBA8Unorm, write_mask: 15 }],
+            colors: &[ColorTarget { format: PixelFormat::RGBA8Unorm, write_mask: 15, blend: None }],
         })
         .unwrap();
     let picture = scene.draw_with(&pipeline, false, 1);
@@ -161,9 +161,9 @@ fn buffers_and_textures_are_copied_in_order_across_barriers() {
     scene.frame.begin().unwrap();
     scene.frame.copy_buffer(&scene.heap, 1024, &scene.heap, 2048, 68);
     scene.frame.barrier();
-    scene.frame.copy_buffer_to_texture(&scene.heap, rows(2048), &scene.texture, area);
+    scene.frame.copy_buffer_to_texture(&scene.heap, rows(2048), &scene.texture, area.into());
     scene.frame.barrier();
-    scene.frame.copy_texture_to_buffer(&scene.texture, area, &scene.heap, rows(4096));
+    scene.frame.copy_texture_to_buffer(&scene.texture, area.into(), &scene.heap, rows(4096));
     // A barrier that ends a frame still holds for the next one.
     scene.frame.barrier();
     scene.frame.end().unwrap();
@@ -188,7 +188,7 @@ fn what_cannot_be_done_is_refused_and_nothing_dies() {
     assert_eq!(gpu.new_heap(PAGE << 40).err(), Some(Error::OutOfMemory));
     assert!(gpu.write(&scene.heap, 16 * PAGE - 1, &[0; 2]).is_err());
     assert!(gpu.read(&scene.heap, u64::MAX, &mut [0; 2]).is_err());
-    let desc = TextureDesc { format: PixelFormat::RGBA8Unorm, width: 0, height: 1, target: true, sampled: false };
+    let desc = TextureDesc { target: true, ..TextureDesc::new(PixelFormat::RGBA8Unorm, 0, 1) };
     assert!(gpu.texture_requirements(&desc).is_err());
     let depth = TextureDesc { format: PixelFormat::Depth32Float, width: 4, ..desc };
     assert!(gpu.texture_requirements(&depth).is_err());
@@ -228,7 +228,7 @@ fn what_cannot_be_done_is_refused_and_nothing_dies() {
     frame.begin().unwrap();
     let mut open = gpu.new_frame().unwrap();
     open.begin().unwrap();
-    open.begin_pass(&[ColorAttachment { texture: &scene.texture, load: Load::DontCare, store: false }]);
+    open.begin_pass(&[ColorAttachment { texture: &scene.texture, load: Load::DontCare, store: false }], None);
     drop(open);
 }
 

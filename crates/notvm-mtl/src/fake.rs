@@ -12,13 +12,15 @@ use crate::api::*;
 /// What a frame was asked to do. Textures and pipelines are named by their numbers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Call {
-    BeginPass(Vec<(u64, Load, bool)>),
+    BeginPass(Vec<(u64, Load, bool)>, Option<(u64, DepthLoad, bool)>),
     EndPass,
     SetPipeline(u64),
     SetViewport(Viewport),
     SetScissor(Rect),
     SetCull(Cull, bool),
-    SetAddress(u32, u64),
+    SetDepthState(DepthDesc),
+    SetBlendColor([f32; 4]),
+    SetAddress(Stages, u32, u64),
     Draw(Draw),
     DrawIndexed(DrawIndexed),
     Barrier,
@@ -32,7 +34,7 @@ pub enum Call {
     },
     CopyTextureToBuffer {
         from: u64,
-        area: Rect,
+        part: Part,
         to: u64,
         rows: Rows,
     },
@@ -40,7 +42,13 @@ pub enum Call {
         from: u64,
         rows: Rows,
         to: u64,
-        area: Rect,
+        part: Part,
+    },
+    CopyTexture {
+        from: u64,
+        from_part: Part,
+        to: u64,
+        to_part: Part,
     },
 }
 
@@ -55,6 +63,11 @@ pub struct Heap {
 pub struct Texture {
     pub id: u64,
     pub desc: TextureDesc,
+}
+
+pub struct Sampler {
+    pub id: u64,
+    pub desc: SamplerDesc,
 }
 
 pub struct Library {
@@ -171,6 +184,8 @@ impl Gpu for Fake {
     type Texture = Texture;
     type Library = Library;
     type Pipeline = Pipeline;
+    type Sampler = Sampler;
+    type DepthState = DepthDesc;
     type Queue = Queue;
     type Frame = Frames;
 
@@ -227,7 +242,19 @@ impl Gpu for Fake {
         if desc.width == 0 || desc.height == 0 || desc.width > 16384 || desc.height > 16384 {
             return Err(Error::Invalid("texture size"));
         }
-        let size = u64::from(desc.width) * u64::from(desc.height) * u64::from(desc.format.size());
+        if desc.levels == 0 || desc.levels > 15 || desc.layers == 0 || desc.layers > 2048 {
+            return Err(Error::Invalid("levels or layers of a texture"));
+        }
+        let row = u64::from(desc.width) * u64::from(desc.format.size());
+        let row = match desc.bytes_per_row {
+            Some(bytes) if u64::from(bytes) < row || desc.levels > 1 || desc.layers > 1 => {
+                return Err(Error::Invalid("linear texture"));
+            }
+            Some(bytes) => u64::from(bytes),
+            None => row,
+        };
+        // Every level is given the room of the first.
+        let size = row * u64::from(desc.height) * u64::from(desc.levels) * u64::from(desc.layers);
         Ok(Requirements { size: size.next_multiple_of(PAGE), align: PAGE })
     }
 
@@ -242,6 +269,31 @@ impl Gpu for Fake {
 
     fn texture_id(&self, texture: &Texture) -> u64 {
         texture.id
+    }
+
+    fn new_view(&self, texture: &Texture, desc: &ViewDesc) -> Result<Texture> {
+        let of = texture.desc;
+        let inside =
+            |first: u32, count: u32, all: u32| count > 0 && first.checked_add(count).is_some_and(|end| end <= all);
+        if !inside(desc.first_level, desc.levels, of.levels) || !inside(desc.first_layer, desc.layers, of.layers) {
+            return Err(Error::Invalid("part of a texture"));
+        }
+        let side = |side: u32| (side >> desc.first_level).max(1);
+        let (width, height) = (side(of.width), side(of.height));
+        let shown = TextureDesc { format: desc.format, width, height, levels: desc.levels, layers: desc.layers, ..of };
+        Ok(Texture { id: self.number(), desc: shown })
+    }
+
+    fn new_sampler(&self, desc: &SamplerDesc) -> Result<Sampler> {
+        Ok(Sampler { id: self.number(), desc: *desc })
+    }
+
+    fn sampler_id(&self, sampler: &Sampler) -> u64 {
+        sampler.id
+    }
+
+    fn new_depth_state(&self, desc: &DepthDesc) -> Result<DepthDesc> {
+        Ok(*desc)
     }
 
     fn new_library(&self, source: &str) -> Result<Library> {
@@ -364,12 +416,14 @@ impl Frame<Fake> for Frames {
         }
     }
 
-    fn begin_pass(&mut self, colors: &[ColorAttachment<'_, Texture>]) {
-        if colors.iter().any(|color| !color.texture.desc.target) {
+    fn begin_pass(&mut self, colors: &[ColorAttachment<'_, Texture>], depth: Option<DepthAttachment<'_, Texture>>) {
+        let textures = colors.iter().map(|color| color.texture).chain(depth.iter().map(|depth| depth.texture));
+        if textures.into_iter().any(|texture| !texture.desc.target) {
             self.fail(Error::Invalid("drawing to a texture that is no target"));
         }
         let colors = colors.iter().map(|color| (color.texture.id, color.load, color.store)).collect();
-        self.note(Stage::Open, Call::BeginPass(colors));
+        let depth = depth.map(|depth| (depth.texture.id, depth.load, depth.store));
+        self.note(Stage::Open, Call::BeginPass(colors, depth));
         self.stage = Stage::Pass;
     }
 
@@ -394,13 +448,21 @@ impl Frame<Fake> for Frames {
         self.note(Stage::Pass, Call::SetCull(cull, front_counter_clockwise));
     }
 
-    fn set_address(&mut self, index: u32, address: u64) {
+    fn set_depth_state(&mut self, state: &DepthDesc) {
+        self.note(Stage::Pass, Call::SetDepthState(*state));
+    }
+
+    fn set_blend_color(&mut self, color: [f32; 4]) {
+        self.note(Stage::Pass, Call::SetBlendColor(color));
+    }
+
+    fn set_address(&mut self, stages: Stages, index: u32, address: u64) {
         if index > 30 {
             self.fail(Error::Invalid("buffer index"));
         }
         // Allowed anywhere between `begin` and `end`: the table is not a pass's.
         let stage = if self.stage == Stage::Pass { Stage::Pass } else { Stage::Open };
-        self.note(stage, Call::SetAddress(index, address));
+        self.note(stage, Call::SetAddress(stages, index, address));
     }
 
     fn draw(&mut self, draw: Draw) {
@@ -427,23 +489,39 @@ impl Frame<Fake> for Frames {
         self.note(Stage::Open, call);
     }
 
-    fn copy_texture_to_buffer(&mut self, from: &Texture, area: Rect, to: &Heap, rows: Rows) {
-        self.check_rows(from, area, to, rows);
-        self.note(Stage::Open, Call::CopyTextureToBuffer { from: from.id, area, to: to.address, rows });
+    fn copy_texture_to_buffer(&mut self, from: &Texture, part: Part, to: &Heap, rows: Rows) {
+        self.check_rows(from, part, to, rows);
+        self.note(Stage::Open, Call::CopyTextureToBuffer { from: from.id, part, to: to.address, rows });
     }
 
-    fn copy_buffer_to_texture(&mut self, from: &Heap, rows: Rows, to: &Texture, area: Rect) {
-        self.check_rows(to, area, from, rows);
-        self.note(Stage::Open, Call::CopyBufferToTexture { from: from.address, rows, to: to.id, area });
+    fn copy_buffer_to_texture(&mut self, from: &Heap, rows: Rows, to: &Texture, part: Part) {
+        self.check_rows(to, part, from, rows);
+        self.note(Stage::Open, Call::CopyBufferToTexture { from: from.address, rows, to: to.id, part });
+    }
+
+    fn copy_texture(&mut self, from: &Texture, from_part: Part, to: &Texture, to_part: Part) {
+        let size = |part: Part| (part.area.width, part.area.height);
+        if !has(from, from_part) || !has(to, to_part) || size(from_part) != size(to_part) {
+            self.fail(Error::Invalid("area of a texture"));
+        }
+        self.note(Stage::Open, Call::CopyTexture { from: from.id, from_part, to: to.id, to_part });
     }
 }
 
+/// Whether a part, which is not empty, lies inside a texture.
+fn has(texture: &Texture, Part { level, layer, area }: Part) -> bool {
+    let TextureDesc { width, height, levels, layers, .. } = texture.desc;
+    let inside =
+        |at: u32, len: u32, side: u32| at.checked_add(len).is_some_and(|sum| len > 0 && sum <= (side >> level).max(1));
+    level < levels && layer < layers && inside(area.x, area.width, width) && inside(area.y, area.height, height)
+}
+
 impl Frames {
-    fn check_rows(&mut self, texture: &Texture, area: Rect, heap: &Heap, rows: Rows) {
+    fn check_rows(&mut self, texture: &Texture, part: Part, heap: &Heap, rows: Rows) {
+        let area = part.area;
         let row = u64::from(area.width) * u64::from(texture.desc.format.size());
         let size = u64::from(area.height).saturating_sub(1) * u64::from(rows.bytes_per_row) + row;
-        let inside = |at: u32, len: u32, end: u32| at.checked_add(len).is_some_and(|sum| len > 0 && sum <= end);
-        if !inside(area.x, area.width, texture.desc.width) || !inside(area.y, area.height, texture.desc.height) {
+        if !has(texture, part) {
             self.fail(Error::Invalid("area of a texture"));
         } else if row > u64::from(rows.bytes_per_row) || slice(&heap.bytes, rows.offset, size).is_err() {
             self.fail(Error::Invalid("rows of a picture"));

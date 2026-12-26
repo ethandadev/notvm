@@ -1,10 +1,13 @@
 //! What front ends say to the core.
 
 pub use notvm_msl::{Binding, DescriptorKind};
-pub use notvm_mtl::api::{Cull, Load, Rect, Requirements, Topology, Viewport};
+pub use notvm_mtl::api::{
+    Address, Blend, BlendOp, BlendPart, Border, Compare, Cull, DepthDesc, DepthLoad, Factor, Filter, Load, Part, Rect,
+    Requirements, SamplerDesc, Shape, Swizzle, Topology, Viewport,
+};
 
 use crate::descriptor::Set;
-use crate::objects::{Buffer, Image, PipelineLayout, View};
+use crate::objects::{Buffer, Image, PipelineLayout, Sampler, View};
 use crate::pipeline::{Pipeline, Shader};
 use crate::{Error, Format, Id, Result};
 
@@ -41,14 +44,56 @@ pub struct BufferDesc {
     pub size: u64,
 }
 
-/// A two-dimensional image with one level, one layer and one sample.
+/// A two-dimensional image with one sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageDesc {
     pub format: Format,
     pub width: u32,
     pub height: u32,
+    /// Whether it may be an attachment, of colour or depth as its format says.
     pub target: bool,
     pub sampled: bool,
+    pub levels: u32,
+    pub layers: u32,
+    /// `VK_IMAGE_TILING_LINEAR`: the rows lie in memory as [`Device::linear_rows`] says, for the
+    /// processor or another device to read. One level, one layer.
+    ///
+    /// [`Device::linear_rows`]: crate::Device::linear_rows
+    pub linear: bool,
+}
+
+impl ImageDesc {
+    /// One level and one layer, for copies only.
+    pub fn new(format: Format, width: u32, height: u32) -> Self {
+        Self { format, width, height, target: false, sampled: false, levels: 1, layers: 1, linear: false }
+    }
+}
+
+/// What a view shows of its image. `None` is Vulkan's `VK_REMAINING_*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewDesc {
+    pub format: Format,
+    pub shape: Shape,
+    pub first_level: u32,
+    pub levels: Option<u32>,
+    pub first_layer: u32,
+    pub layers: Option<u32>,
+    pub swizzle: [Swizzle; 4],
+}
+
+impl ViewDesc {
+    /// The whole of an image with one layer.
+    pub fn whole(format: Format) -> Self {
+        Self {
+            format,
+            shape: Shape::Flat,
+            first_level: 0,
+            levels: None,
+            first_layer: 0,
+            layers: None,
+            swizzle: Swizzle::IDENTITY,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +115,21 @@ pub struct Write<'a, G: notvm_mtl::Gpu> {
 /// What a descriptor is to name.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Value<G: notvm_mtl::Gpu> {
-    Buffer { buffer: Id<Buffer<G>>, range: Range },
-    Image { view: Id<View<G>> },
+    Buffer {
+        buffer: Id<Buffer<G>>,
+        range: Range,
+    },
+    /// A sampled image.
+    Image {
+        view: Id<View<G>>,
+    },
+    Sampler {
+        sampler: Id<Sampler<G>>,
+    },
+    ImageAndSampler {
+        view: Id<View<G>>,
+        sampler: Id<Sampler<G>>,
+    },
 }
 
 impl<G: notvm_mtl::Gpu> Clone for Value<G> {
@@ -110,10 +168,20 @@ pub struct ColorTarget {
     pub format: Format,
     /// Vulkan's bits: red 1, green 2, blue 4, alpha 8.
     pub write_mask: u8,
+    /// `None` when blending is off.
+    pub blend: Option<Blend>,
 }
 
-/// A graphics pipeline for dynamic rendering. Blending, depth and more samples than one are later
-/// milestones: a front end that is asked for them refuses.
+/// How a pipeline uses the depth attachment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DepthTarget {
+    pub format: Format,
+    /// With the test off: [`Compare::Always`], and no writing.
+    pub test: DepthDesc,
+}
+
+/// A graphics pipeline for dynamic rendering. A front end turns a render pass into this. Stencils
+/// and more samples than one are later milestones: a front end that is asked for them refuses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PipelineDesc<G: notvm_mtl::Gpu> {
     pub layout: Id<PipelineLayout<G>>,
@@ -125,6 +193,10 @@ pub struct PipelineDesc<G: notvm_mtl::Gpu> {
     pub cull: Cull,
     pub front_counter_clockwise: bool,
     pub colors: Vec<ColorTarget>,
+    /// `None` when the rendering has no depth attachment.
+    pub depth: Option<DepthTarget>,
+    /// `None` when it is set by a command, or no blending asks for it.
+    pub blend_color: Option<[f32; 4]>,
     /// `None` when it is set by a command.
     pub viewport: Option<Viewport>,
     pub scissor: Option<Rect>,
@@ -145,6 +217,21 @@ impl<G: notvm_mtl::Gpu> Clone for Attachment<G> {
 
 impl<G: notvm_mtl::Gpu> Copy for Attachment<G> {}
 
+#[derive(Debug, PartialEq)]
+pub struct DepthAttachment<G: notvm_mtl::Gpu> {
+    pub view: Id<View<G>>,
+    pub load: DepthLoad,
+    pub store: bool,
+}
+
+impl<G: notvm_mtl::Gpu> Clone for DepthAttachment<G> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<G: notvm_mtl::Gpu> Copy for DepthAttachment<G> {}
+
 /// A command of a command buffer. It borrows what a front end already has, so that recording
 /// copies once.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,6 +240,7 @@ pub enum Cmd<'a, G: notvm_mtl::Gpu> {
         /// Only this part may change.
         area: Rect,
         colors: &'a [Attachment<G>],
+        depth: Option<DepthAttachment<G>>,
     },
     EndRendering,
     BindPipeline(Id<Pipeline<G>>),
@@ -180,6 +268,7 @@ pub enum Cmd<'a, G: notvm_mtl::Gpu> {
     },
     SetViewport(Viewport),
     SetScissor(Rect),
+    SetBlendColor([f32; 4]),
     Draw {
         vertices: u32,
         instances: u32,
@@ -202,7 +291,7 @@ pub enum Cmd<'a, G: notvm_mtl::Gpu> {
     },
     CopyImageToBuffer {
         image: Id<Image<G>>,
-        area: Rect,
+        part: Part,
         buffer: Id<Buffer<G>>,
         copy: Rows,
     },
@@ -210,7 +299,19 @@ pub enum Cmd<'a, G: notvm_mtl::Gpu> {
         buffer: Id<Buffer<G>>,
         copy: Rows,
         image: Id<Image<G>>,
-        area: Rect,
+        part: Part,
+    },
+    /// The parts have one size.
+    CopyImage {
+        from: Id<Image<G>>,
+        from_part: Part,
+        to: Id<Image<G>>,
+        to_part: Part,
+    },
+    /// Outside a rendering: clears every level and layer.
+    ClearImage {
+        image: Id<Image<G>>,
+        color: [f32; 4],
     },
     /// Everything before is done before anything after. Inside a rendering it is refused.
     Barrier,

@@ -8,6 +8,7 @@
 mod command;
 mod descriptor;
 mod device;
+mod draw;
 mod handle;
 mod instance;
 mod physical;

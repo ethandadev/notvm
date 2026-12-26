@@ -32,12 +32,12 @@ fn root(set: u64, i: u32) -> Vec<u8> {
 fn without_roots(log: &[Call]) -> (Vec<u64>, Vec<Call>) {
     let mut roots = Vec::new();
     let calls = log.iter().map(|call| match *call {
-        Call::SetAddress(0, address) => {
+        Call::SetAddress(stages, 0, address) => {
             roots.push(address);
-            Call::SetAddress(0, 0)
+            Call::SetAddress(stages, 0, 0)
         }
-        Call::CopyTextureToBuffer { from, area, to, rows } => {
-            Call::CopyTextureToBuffer { from, area, to: to + rows.offset, rows: MetalRows { offset: 0, ..rows } }
+        Call::CopyTextureToBuffer { from, part, to, rows } => {
+            Call::CopyTextureToBuffer { from, part, to: to + rows.offset, rows: MetalRows { offset: 0, ..rows } }
         }
         ref call => call.clone(),
     });
@@ -62,7 +62,7 @@ fn the_benchs_frame_is_right_call_by_call_and_byte_by_byte() {
     submit(&scene, &mut frame);
 
     let size = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
-    let mut expected = vec![Call::BeginPass(vec![(texture, Load::Clear([0.0; 4]), true)])];
+    let mut expected = vec![Call::BeginPass(vec![(texture, Load::Clear([0.0; 4]), true)], None)];
     for i in 0..DRAWS {
         if i % 10 == 0 {
             expected.push(Call::SetPipeline(if i == 0 { full } else { half }));
@@ -72,14 +72,14 @@ fn the_benchs_frame_is_right_call_by_call_and_byte_by_byte() {
                 Viewport { width: common::WIDTH as f32, height: common::HEIGHT as f32, far: 1.0, ..Default::default() };
             expected.extend([Call::SetCull(Cull::None, true), Call::SetViewport(viewport), Call::SetScissor(size)]);
         }
-        expected.push(Call::SetAddress(1, vertices + u64::from(i & 15) * 48));
-        expected.push(Call::SetAddress(0, 0));
+        expected.push(Call::SetAddress(notvm_mtl::api::Stages::Vertex, 1, vertices + u64::from(i & 15) * 48));
+        expected.push(Call::SetAddress(notvm_mtl::api::Stages::Both, 0, 0));
         let draw = Draw { topology: Topology::Triangles, first: 0, count: 3, first_instance: 0, instances: 1 };
         expected.push(Call::Draw(draw));
     }
     // The call names a heap and the place in it.
     let rows = MetalRows { offset: 0, bytes_per_row: common::WIDTH * 4 };
-    let copy = Call::CopyTextureToBuffer { from: texture, area: size, to: picture, rows };
+    let copy = Call::CopyTextureToBuffer { from: texture, part: size.into(), to: picture, rows };
     expected.extend([Call::EndPass, Call::Barrier, copy]);
 
     let first = gpu.log();
@@ -116,7 +116,7 @@ fn what_does_not_change_is_not_set_again() {
     let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
     let draw = || Cmd::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 };
     for pass in 0..2 {
-        device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors });
+        device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
         if pass == 0 {
             device.push(&mut buffer, Cmd::BindPipeline(scene.pipelines[0]));
             device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &[(Some(scene.vertices), 0)] });
@@ -137,7 +137,7 @@ fn what_does_not_change_is_not_set_again() {
     // Pipelines start anew in the second pass; the table of addresses does not.
     assert_eq!(count(|call| matches!(call, Call::SetPipeline(_))), 2);
     assert_eq!(count(|call| matches!(call, Call::SetScissor(_))), 2);
-    assert_eq!(count(|call| matches!(call, Call::SetAddress(1, _))), 1);
-    assert_eq!(count(|call| matches!(call, Call::SetAddress(0, _))), 1);
+    assert_eq!(count(|call| matches!(call, Call::SetAddress(_, 1, _))), 1);
+    assert_eq!(count(|call| matches!(call, Call::SetAddress(_, 0, _))), 1);
     assert_eq!(count(|call| matches!(call, Call::Draw(_))), 4);
 }

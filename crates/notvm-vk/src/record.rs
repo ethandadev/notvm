@@ -9,19 +9,21 @@
 //! lie inside their buffer. Neither is it checked that the descriptors a shader reads were written:
 //! one that was not names address 0.
 
+mod passes;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use notvm_msl::layout::{MAX_PUSH, MAX_SETS};
 use notvm_msl::SetLayout;
-use notvm_mtl::api::{self, PixelFormat};
+use notvm_mtl::api;
 use notvm_mtl::Gpu;
 
 use crate::descriptor::{Contents, Stamp};
 use crate::memory::Slice;
 use crate::objects::{Buffer, Objects, Placed};
 use crate::pipeline::{check_scissor, check_viewport, State};
-use crate::{caps, Attachment, Cmd, DescriptorKind, Error, Load, Range, Rect, Result, Rows, Viewport};
+use crate::{caps, Cmd, DepthLoad, DescriptorKind, Error, Load, Part, Range, Rect, Result, Viewport};
 
 /// The most bytes of what the commands of one list carry with them.
 const MAX_DATA: usize = 256 << 20;
@@ -40,6 +42,7 @@ pub(crate) enum Op {
         area: Rect,
         at: u32,
         len: u32,
+        depth: Option<(u32, DepthLoad, bool)>,
     },
     End,
     Pipeline(u32),
@@ -61,6 +64,7 @@ pub(crate) enum Op {
     },
     Viewport(Viewport),
     Scissor(Rect),
+    BlendColor([f32; 4]),
     Draw(api::Draw),
     DrawIndexed(api::DrawIndexed),
     /// The offsets are in the heaps of the memory.
@@ -73,7 +77,7 @@ pub(crate) enum Op {
     },
     ImageToBuffer {
         image: u32,
-        area: Rect,
+        part: Part,
         buffer: u32,
         rows: api::Rows,
     },
@@ -81,7 +85,14 @@ pub(crate) enum Op {
         buffer: u32,
         rows: api::Rows,
         image: u32,
-        area: Rect,
+        part: Part,
+    },
+    #[expect(dead_code, reason = "the seam of copies between images, which are refused until then")]
+    CopyImage {
+        from: u32,
+        from_part: Part,
+        to: u32,
+        to_part: Part,
     },
     Barrier,
 }
@@ -129,11 +140,6 @@ impl<G: Gpu> CommandList<G> {
     }
 }
 
-/// The open rendering.
-struct Pass {
-    colors: [Option<PixelFormat>; caps::MAX_COLOR_TARGETS],
-}
-
 #[derive(Clone, Copy)]
 struct Index {
     address: u64,
@@ -151,7 +157,7 @@ pub struct Recorder<G: Gpu> {
     /// The last few looked up there, which are nearly always the next ones.
     recent: [(usize, u32); 4],
     next_recent: usize,
-    pass: Option<Pass>,
+    pass: Option<passes::Pass>,
     pipeline: Option<Arc<State<G>>>,
     /// Bit `n` is set while vertex buffer binding `n` is bound.
     vertex: u32,
@@ -213,7 +219,7 @@ impl<G: Gpu> Recorder<G> {
         }
         self.count()?;
         match command {
-            Cmd::BeginRendering { area, colors } => self.begin(objects, area, colors),
+            Cmd::BeginRendering { area, colors, depth } => self.begin(objects, area, colors, depth),
             Cmd::BindPipeline(id) => {
                 let state = objects.pipelines.get(id)?.state().clone();
                 let place = self.keep(Arc::as_ptr(&state) as usize, || Kept::Pipeline(state.clone()));
@@ -253,37 +259,16 @@ impl<G: Gpu> Recorder<G> {
                 self.list.ops.push(Op::Push { offset, at, len: data.len() as u32 });
                 Ok(())
             }
-            Cmd::CopyBuffer { from, from_offset, to, to_offset, size } => {
-                self.outside()?;
-                if size == 0 {
-                    return Err(Error::Invalid("copy of nothing"));
-                }
-                let (from, to) = (objects.buffers.get(from)?, objects.buffers.get(to)?);
-                let (from_address, _) = from.address(Range::new(from_offset, size))?;
-                let (to_address, _) = to.address(Range::new(to_offset, size))?;
-                if from_address < to_address + size && to_address < from_address + size {
-                    return Err(Error::Invalid("copy onto itself"));
-                }
-                let (from, from_start) = self.keep_memory(from)?;
-                let (to, to_start) = self.keep_memory(to)?;
-                let (from_offset, to_offset) = (from_start + from_offset, to_start + to_offset);
-                self.list.ops.push(Op::CopyBuffer { from, from_offset, to, to_offset, size });
-                Ok(())
-            }
-            Cmd::CopyImageToBuffer { image, area, buffer, copy } => {
-                let (image, buffer, rows) = self.image_copy(objects, image, area, buffer, copy)?;
-                self.list.ops.push(Op::ImageToBuffer { image, area, buffer, rows });
-                Ok(())
-            }
-            Cmd::CopyBufferToImage { buffer, copy, image, area } => {
-                let (image, buffer, rows) = self.image_copy(objects, image, area, buffer, copy)?;
-                self.list.ops.push(Op::BufferToImage { buffer, rows, image, area });
-                Ok(())
-            }
+            Cmd::CopyBuffer { .. }
+            | Cmd::CopyImageToBuffer { .. }
+            | Cmd::CopyBufferToImage { .. }
+            | Cmd::CopyImage { .. }
+            | Cmd::ClearImage { .. } => self.copy(objects, command),
             // `push_alone` has them.
             Cmd::EndRendering
             | Cmd::SetViewport(_)
             | Cmd::SetScissor(_)
+            | Cmd::SetBlendColor(_)
             | Cmd::Draw { .. }
             | Cmd::DrawIndexed { .. }
             | Cmd::Barrier => Err(Error::Invalid("command")),
@@ -309,6 +294,7 @@ impl<G: Gpu> Recorder<G> {
                 self.list.ops.push(Op::Scissor(scissor));
                 Ok(())
             }),
+            Cmd::SetBlendColor(color) => self.count().map(|()| self.list.ops.push(Op::BlendColor(color))),
             Cmd::Draw { vertices, instances, first_vertex, first_instance } => self.count().and_then(|()| {
                 let topology = self.check_draw()?.topology;
                 if first_vertex.checked_add(vertices).is_none() || first_instance.checked_add(instances).is_none() {
@@ -397,51 +383,6 @@ impl<G: Gpu> Recorder<G> {
     fn keep_memory(&mut self, buffer: &Buffer<G>) -> Result<(u32, u64)> {
         let (slice, start) = buffer.memory.as_ref().ok_or(Error::Invalid("buffer without memory"))?;
         Ok((self.keep_slice(slice), slice.offset() + start))
-    }
-
-    fn begin(&mut self, objects: &Objects<G>, area: Rect, colors: &[Attachment<G>]) -> Result<()> {
-        self.outside()?;
-        if colors.is_empty() {
-            return Err(Error::Unsupported("rendering without colour attachments"));
-        }
-        if colors.len() > caps::MAX_COLOR_TARGETS {
-            return Err(Error::Invalid("number of attachments"));
-        }
-        let mut pass = Pass { colors: Default::default() };
-        let at = self.list.attachments.len() as u32;
-        for (number, color) in colors.iter().enumerate() {
-            let view = objects.views.get(color.view)?;
-            let desc = view.image.desc;
-            if !desc.target || view.format.is_depth() {
-                return Err(Error::Invalid("attachment that is no colour target"));
-            }
-            if area.width == 0 || area.height == 0 || !inside(area, desc.width, desc.height) {
-                return Err(Error::Range);
-            }
-            let whole = area == Rect { x: 0, y: 0, width: desc.width, height: desc.height };
-            // Metal clears, and forgets, whole textures.
-            if !whole && (color.load != Load::Load || !color.store) {
-                return Err(Error::Unsupported("clearing or discarding a part of an attachment"));
-            }
-            pass.colors[number] = view.format.pixel();
-            let image = &view.image;
-            let place = self.keep(Arc::as_ptr(image) as usize, || Kept::Image(image.clone()));
-            if self.list.attachments[at as usize..].iter().any(|&(other, _, _)| other == place) {
-                return Err(Error::Invalid("one image as two attachments"));
-            }
-            self.list.attachments.push((place, color.load, color.store));
-        }
-        self.pass = Some(pass);
-        self.ready = false;
-        self.list.ops.push(Op::Begin { area, at, len: colors.len() as u32 });
-        Ok(())
-    }
-
-    fn end(&mut self) -> Result<()> {
-        self.pass.take().ok_or(Error::Invalid("end of no rendering"))?;
-        self.ready = false;
-        self.list.ops.push(Op::End);
-        Ok(())
     }
 
     fn bind_vertex(
@@ -542,10 +483,7 @@ impl<G: Gpu> Recorder<G> {
             return Ok(pipeline);
         }
         let pass = self.pass.as_ref().ok_or(Error::Invalid("draw outside a rendering"))?;
-        let attached = pass.colors.iter().flatten();
-        if !attached.eq(pipeline.colors.iter()) {
-            return Err(Error::Invalid("pipeline for other attachments"));
-        }
+        pass.check(pipeline)?;
         for (wanted, bound) in pipeline.layout.sets().iter().zip(&self.sets) {
             if bound.as_deref() != Some(wanted) {
                 return Err(Error::Invalid("draw without a set of its pipeline"));
@@ -564,41 +502,4 @@ impl<G: Gpu> Recorder<G> {
         self.ready = true;
         Ok(pipeline)
     }
-
-    /// The image, the buffer and the rows of a copy between them.
-    fn image_copy(
-        &mut self,
-        objects: &Objects<G>,
-        image: crate::Id<crate::objects::Image<G>>,
-        area: Rect,
-        buffer: crate::Id<Buffer<G>>,
-        copy: Rows,
-    ) -> Result<(u32, u32, api::Rows)> {
-        self.outside()?;
-        let image = objects.images.get(image)?.texture.as_ref().ok_or(Error::Invalid("image without memory"))?;
-        if area.width == 0 || area.height == 0 || !inside(area, image.desc.width, image.desc.height) {
-            return Err(Error::Range);
-        }
-        let pixel = image.desc.format.pixel().ok_or(Error::Unsupported("image format"))?.size();
-        let row_length = if copy.row_length == 0 { area.width } else { copy.row_length };
-        if row_length < area.width {
-            return Err(Error::Invalid("row length"));
-        }
-        let bytes_per_row = row_length.checked_mul(pixel).ok_or(Error::Invalid("row length"))?;
-        if !copy.offset.is_multiple_of(u64::from(pixel)) {
-            return Err(Error::Invalid("buffer offset of an image copy"));
-        }
-        let size = u64::from(area.height - 1) * u64::from(bytes_per_row) + u64::from(area.width * pixel);
-        let buffer = objects.buffers.get(buffer)?;
-        buffer.address(Range::new(copy.offset, size))?;
-        let (buffer, start) = self.keep_memory(buffer)?;
-        let image = self.keep(Arc::as_ptr(image) as usize, || Kept::Image(image.clone()));
-        Ok((image, buffer, api::Rows { offset: start + copy.offset, bytes_per_row }))
-    }
-}
-
-/// Whether a rectangle lies inside a picture of this size.
-fn inside(rect: Rect, width: u32, height: u32) -> bool {
-    let fits = |at: u32, len: u32, end: u32| at.checked_add(len).is_some_and(|sum| sum <= end);
-    fits(rect.x, rect.width, width) && fits(rect.y, rect.height, height)
 }

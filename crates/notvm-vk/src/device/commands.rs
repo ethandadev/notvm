@@ -1,0 +1,72 @@
+//! Command buffers while they are recorded: what a device does for every draw.
+
+mod submit;
+
+use super::Device;
+use crate::encode::{encode, Encoded};
+use crate::record::{CommandList, Recorder};
+use crate::{Cmd, Error, Result};
+use notvm_mtl::Gpu;
+
+pub use submit::Submit;
+
+/// `VkCommandBuffer`. The front end keeps it, and uses it from one thread at a time.
+pub struct CommandBuffer<G: Gpu> {
+    state: State<G>,
+    /// `VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT`.
+    once: bool,
+}
+
+enum State<G: Gpu> {
+    Initial,
+    /// With the first error, which `end` reports.
+    Recording(Box<Recorder<G>>, Result<()>),
+    Executable {
+        list: CommandList<G>,
+        /// Encoded when recording ended; taken by the first submit.
+        ready: Option<Encoded<G>>,
+    },
+    /// Its commands failed, or it was submitted for the one time.
+    Invalid,
+}
+
+impl<G: Gpu> Default for CommandBuffer<G> {
+    fn default() -> Self {
+        Self { state: State::Initial, once: false }
+    }
+}
+
+impl<G: Gpu> Device<G> {
+    pub fn begin(&self, buffer: &mut CommandBuffer<G>, once: bool) -> Result<()> {
+        if matches!(buffer.state, State::Recording(..)) {
+            return Err(Error::Invalid("beginning a command buffer twice"));
+        }
+        *buffer = CommandBuffer { state: State::Recording(Box::default(), Ok(())), once };
+        Ok(())
+    }
+
+    /// Records a command. An error is remembered for [`end`](Self::end), as in Vulkan.
+    pub fn push(&self, buffer: &mut CommandBuffer<G>, command: Cmd<'_, G>) {
+        if let State::Recording(recorder, result @ Ok(())) = &mut buffer.state {
+            // Most commands of a frame name nothing, and then the lock is not taken.
+            *result = recorder.push_alone(&command).unwrap_or_else(|| recorder.push(&self.read(), command));
+        }
+    }
+
+    pub fn end(&self, buffer: &mut CommandBuffer<G>) -> Result<()> {
+        match std::mem::replace(&mut buffer.state, State::Invalid) {
+            State::Recording(recorder, result) => {
+                result?;
+                let list = recorder.finish()?;
+                let ready = Some(self.encode(&list)?);
+                buffer.state = State::Executable { list, ready };
+                Ok(())
+            }
+            _ => Err(Error::Invalid("ending a command buffer that was not begun")),
+        }
+    }
+
+    fn encode(&self, list: &CommandList<G>) -> Result<Encoded<G>> {
+        encode(list, self.queue.frame()?, self.uploads.writer())
+    }
+}

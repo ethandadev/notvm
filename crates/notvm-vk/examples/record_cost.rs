@@ -6,7 +6,10 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use notvm_mtl::api::{ColorAttachment, Draw, DrawIndexed, Error, PipelineDesc, Result, TextureDesc};
+use notvm_mtl::api::{
+    ColorAttachment, DepthAttachment, DepthDesc, Draw, DrawIndexed, Error, Part, PipelineDesc, Result, SamplerDesc,
+    Stages, TextureDesc, ViewDesc,
+};
 use notvm_mtl::{Frame, Gpu, Info, PAGE};
 use notvm_vk::{Attachment, Cmd, CommandBuffer, Cull, Load, Rect, Requirements, Viewport};
 
@@ -47,6 +50,8 @@ impl Gpu for Nothing {
     type Texture = Empty;
     type Library = Empty;
     type Pipeline = Empty;
+    type Sampler = Empty;
+    type DepthState = Empty;
     type Queue = Empty;
     type Frame = Empty;
 
@@ -96,6 +101,22 @@ impl Gpu for Nothing {
         0
     }
 
+    fn new_view(&self, _: &Empty, _: &ViewDesc) -> Result<Empty> {
+        Ok(Empty)
+    }
+
+    fn new_sampler(&self, _: &SamplerDesc) -> Result<Empty> {
+        Ok(Empty)
+    }
+
+    fn sampler_id(&self, _: &Empty) -> u64 {
+        0
+    }
+
+    fn new_depth_state(&self, _: &DepthDesc) -> Result<Empty> {
+        Ok(Empty)
+    }
+
     fn new_library(&self, _: &str) -> Result<Empty> {
         Ok(Empty)
     }
@@ -132,19 +153,22 @@ impl Frame<Nothing> for Empty {
     fn end(&mut self) -> Result<()> {
         Ok(())
     }
-    fn begin_pass(&mut self, _: &[ColorAttachment<'_, Empty>]) {}
+    fn begin_pass(&mut self, _: &[ColorAttachment<'_, Empty>], _: Option<DepthAttachment<'_, Empty>>) {}
+    fn set_depth_state(&mut self, _: &Empty) {}
+    fn set_blend_color(&mut self, _: [f32; 4]) {}
     fn end_pass(&mut self) {}
     fn set_pipeline(&mut self, _: &Empty) {}
     fn set_viewport(&mut self, _: Viewport) {}
     fn set_scissor(&mut self, _: Rect) {}
     fn set_cull(&mut self, _: Cull, _: bool) {}
-    fn set_address(&mut self, _: u32, _: u64) {}
+    fn set_address(&mut self, _: Stages, _: u32, _: u64) {}
     fn draw(&mut self, _: Draw) {}
     fn draw_indexed(&mut self, _: DrawIndexed) {}
     fn barrier(&mut self) {}
     fn copy_buffer(&mut self, _: &Heap, _: u64, _: &Heap, _: u64, _: u64) {}
-    fn copy_texture_to_buffer(&mut self, _: &Empty, _: Rect, _: &Heap, _: notvm_mtl::api::Rows) {}
-    fn copy_buffer_to_texture(&mut self, _: &Heap, _: notvm_mtl::api::Rows, _: &Empty, _: Rect) {}
+    fn copy_texture_to_buffer(&mut self, _: &Empty, _: Part, _: &Heap, _: notvm_mtl::api::Rows) {}
+    fn copy_buffer_to_texture(&mut self, _: &Heap, _: notvm_mtl::api::Rows, _: &Empty, _: Part) {}
+    fn copy_texture(&mut self, _: &Empty, _: Part, _: &Empty, _: Part) {}
 }
 
 /// Which of the commands of a heavy draw are recorded before each draw.
@@ -172,7 +196,7 @@ fn measure(scene: &Scene<Nothing>, parts: Parts) -> (Duration, Duration) {
         let mut buffer = CommandBuffer::default();
         let start = Instant::now();
         device.begin(&mut buffer, false).expect("begin");
-        device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors });
+        device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
         device.push(&mut buffer, Cmd::BindPipeline(scene.pipelines[0]));
         device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &[(Some(scene.vertices), 0)] });
         let sets = [scene.set];

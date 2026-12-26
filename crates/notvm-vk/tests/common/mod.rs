@@ -76,11 +76,11 @@ pub fn scene<G: Gpu>(gpu: G, fill: impl Fn(usize, &[u8])) -> Result<Scene<G>> {
         device.bind_buffer(buffer, memory, 0)?;
         Ok((buffer, memory))
     };
-    let desc = ImageDesc { format: Format::B8G8R8A8Unorm, width: WIDTH, height: HEIGHT, target: true, sampled: false };
+    let desc = ImageDesc { target: true, ..ImageDesc::new(Format::B8G8R8A8Unorm, WIDTH, HEIGHT) };
     let image = device.create_image(&desc)?;
     let memory = device.allocate(device.image_requirements(image)?.size)?;
     device.bind_image(image, memory, 0)?;
-    let view = device.create_view(image, desc.format)?;
+    let view = device.create_view(image, &ViewDesc::whole(desc.format))?;
 
     let binding = Binding { number: 0, kind: DescriptorKind::UniformBufferDynamic, count: 1 };
     let set_layout = device.create_set_layout(vec![binding])?;
@@ -104,7 +104,9 @@ pub fn scene<G: Gpu>(gpu: G, fill: impl Fn(usize, &[u8])) -> Result<Scene<G>> {
             topology: Topology::Triangles,
             cull: Cull::None,
             front_counter_clockwise: true,
-            colors: vec![ColorTarget { format: desc.format, write_mask }],
+            colors: vec![ColorTarget { format: desc.format, write_mask, blend: None }],
+            depth: None,
+            blend_color: None,
             viewport: Some(Viewport { width: WIDTH as f32, height: HEIGHT as f32, far: 1.0, ..Viewport::default() }),
             scissor: Some(Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT }),
         })
@@ -145,7 +147,7 @@ impl<G: Gpu> Scene<G> {
         let mut push = |command: Cmd<'_, G>| self.device.push(&mut buffer, command);
         let area = Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT };
         let colors = [Attachment { view: self.view, load: Load::Clear([0.0; 4]), store: true }];
-        push(Cmd::BeginRendering { area, colors: &colors });
+        push(Cmd::BeginRendering { area, colors: &colors, depth: None });
         for i in 0..draws {
             if i % 10 == 0 {
                 push(Cmd::BindPipeline(self.pipelines[((i / 10) & 1) as usize]));
@@ -161,7 +163,7 @@ impl<G: Gpu> Scene<G> {
         push(Cmd::EndRendering);
         push(Cmd::Barrier);
         let copy = Rows { offset: 0, row_length: 0 };
-        push(Cmd::CopyImageToBuffer { image: self.image, area, buffer: self.picture, copy });
+        push(Cmd::CopyImageToBuffer { image: self.image, part: area.into(), buffer: self.picture, copy });
         self.device.end(&mut buffer)?;
         Ok(buffer)
     }

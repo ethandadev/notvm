@@ -68,6 +68,7 @@ pub enum PixelFormat {
     RGBA16Float,
     R32Float,
     RGBA32Float,
+    Depth16Unorm,
     Depth32Float,
 }
 
@@ -76,11 +77,15 @@ impl PixelFormat {
     pub fn size(self) -> u32 {
         match self {
             Self::R8Unorm => 1,
-            Self::RG8Unorm | Self::R16Float => 2,
+            Self::RG8Unorm | Self::R16Float | Self::Depth16Unorm => 2,
             Self::RGBA16Float => 8,
             Self::RGBA32Float => 16,
             _ => 4,
         }
+    }
+
+    pub fn is_depth(self) -> bool {
+        matches!(self, Self::Depth16Unorm | Self::Depth32Float)
     }
 }
 
@@ -97,7 +102,7 @@ pub enum VertexFormat {
     Int,
 }
 
-/// A two-dimensional texture with one level, one layer and one sample.
+/// A two-dimensional texture with one sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextureDesc {
     pub format: PixelFormat,
@@ -107,6 +112,153 @@ pub struct TextureDesc {
     pub target: bool,
     /// Whether a shader may read it.
     pub sampled: bool,
+    pub levels: u32,
+    pub layers: u32,
+    /// The bytes from one row to the next of a texture whose pixels lie in the heap as in a buffer,
+    /// so that others can read them there. It has one level and one layer. `None` leaves the order
+    /// of the pixels to Metal.
+    pub bytes_per_row: Option<u32>,
+}
+
+impl TextureDesc {
+    /// One level, one layer, in Metal's own order, for copies only.
+    pub fn new(format: PixelFormat, width: u32, height: u32) -> Self {
+        Self { format, width, height, target: false, sampled: false, levels: 1, layers: 1, bytes_per_row: None }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Flat,
+    FlatArray,
+    Cube,
+    CubeArray,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swizzle {
+    Zero,
+    One,
+    Red,
+    Green,
+    Blue,
+    Alpha,
+}
+
+impl Swizzle {
+    pub const IDENTITY: [Self; 4] = [Self::Red, Self::Green, Self::Blue, Self::Alpha];
+}
+
+/// A part of a texture that shaders and passes see as a texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewDesc {
+    pub format: PixelFormat,
+    pub shape: Shape,
+    pub first_level: u32,
+    pub levels: u32,
+    pub first_layer: u32,
+    pub layers: u32,
+    pub swizzle: [Swizzle; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Filter {
+    Nearest,
+    Linear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Address {
+    Repeat,
+    MirrorRepeat,
+    ClampToEdge,
+    MirrorClampToEdge,
+    ClampToBorder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Border {
+    TransparentBlack,
+    OpaqueBlack,
+    OpaqueWhite,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Compare {
+    Never,
+    Less,
+    Equal,
+    LessEqual,
+    Greater,
+    NotEqual,
+    GreaterEqual,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SamplerDesc {
+    pub min: Filter,
+    pub mag: Filter,
+    /// Between levels; `None` reads the first level of the view only.
+    pub mip: Option<Filter>,
+    pub address: [Address; 3],
+    pub border: Border,
+    pub min_lod: f32,
+    pub max_lod: f32,
+    /// 1 to 16; 1 is none.
+    pub anisotropy: u8,
+    pub compare: Option<Compare>,
+    /// False when coordinates count pixels.
+    pub normalized: bool,
+}
+
+/// What a draw does with the depth attachment. A pipeline that does not test compares
+/// [`Compare::Always`] and does not write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DepthDesc {
+    pub compare: Compare,
+    pub write: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlendOp {
+    Add,
+    Subtract,
+    ReverseSubtract,
+    Min,
+    Max,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Factor {
+    Zero,
+    One,
+    SourceColor,
+    OneMinusSourceColor,
+    DestinationColor,
+    OneMinusDestinationColor,
+    SourceAlpha,
+    OneMinusSourceAlpha,
+    DestinationAlpha,
+    OneMinusDestinationAlpha,
+    BlendColor,
+    OneMinusBlendColor,
+    BlendAlpha,
+    OneMinusBlendAlpha,
+    SourceAlphaSaturated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlendPart {
+    pub op: BlendOp,
+    pub source: Factor,
+    pub destination: Factor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Blend {
+    pub color: BlendPart,
+    pub alpha: BlendPart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +305,8 @@ pub struct ColorTarget {
     pub format: PixelFormat,
     /// Red 1, green 2, blue 4, alpha 8, as in Vulkan. Metal's bits are the other way round.
     pub write_mask: u8,
+    /// `None` writes the shader's colour as it is.
+    pub blend: Option<Blend>,
 }
 
 /// A function of a library.
@@ -187,6 +341,28 @@ pub struct ColorAttachment<'a, T> {
     pub texture: &'a T,
     pub load: Load,
     pub store: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DepthLoad {
+    Load,
+    Clear(f32),
+    DontCare,
+}
+
+#[derive(Debug)]
+pub struct DepthAttachment<'a, T> {
+    pub texture: &'a T,
+    pub load: DepthLoad,
+    pub store: bool,
+}
+
+/// The shaders that see an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stages {
+    Vertex,
+    Fragment,
+    Both,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -230,6 +406,22 @@ pub struct DrawIndexed {
     pub instances: u32,
 }
 
+/// A rectangle of one level of one layer of a texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub level: u32,
+    pub layer: u32,
+    /// In pixels of the level.
+    pub area: Rect,
+}
+
+impl From<Rect> for Part {
+    /// Of the first level and layer.
+    fn from(area: Rect) -> Self {
+        Self { level: 0, layer: 0, area }
+    }
+}
+
 /// Where the rows of a picture are in a heap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rows {
@@ -245,6 +437,8 @@ pub trait Gpu: Send + Sync + Sized + 'static {
     type Texture: Send + Sync;
     type Library: Send + Sync;
     type Pipeline: Send + Sync;
+    type Sampler: Send + Sync;
+    type DepthState: Send + Sync;
     type Queue: Send + Sync;
     type Frame: Frame<Self>;
 
@@ -262,6 +456,14 @@ pub trait Gpu: Send + Sync + Sized + 'static {
     /// The guest or the GPU may be writing the same bytes: a mix is what is read then.
     fn write(&self, heap: &Self::Heap, offset: u64, bytes: &[u8]) -> Result<()>;
     fn read(&self, heap: &Self::Heap, offset: u64, bytes: &mut [u8]) -> Result<()>;
+    /// Lets `fill` write `len` bytes, every one of them, where they are to be: what it does not
+    /// write has no meaning. Only for memory that no guest and no work of the GPU can reach
+    /// meanwhile. This way copies; a GPU that can hand out the memory itself does.
+    fn write_with(&self, heap: &Self::Heap, offset: u64, len: usize, fill: impl FnOnce(&mut [u8])) -> Result<()> {
+        let mut bytes = vec![0; len];
+        fill(&mut bytes);
+        self.write(heap, offset, &bytes)
+    }
     /// Changes what the GPU can reach, on every queue, and commits the change once.
     fn set_resident(&self, add: &[&Self::Heap], remove: &[&Self::Heap]) -> Result<()>;
 
@@ -270,6 +472,13 @@ pub trait Gpu: Send + Sync + Sized + 'static {
     fn new_texture(&self, heap: &Self::Heap, offset: u64, desc: &TextureDesc) -> Result<Self::Texture>;
     /// The number by which a shader finds the texture in a descriptor.
     fn texture_id(&self, texture: &Self::Texture) -> u64;
+    /// A texture that shows a part of another, in the same memory. Its heap keeps the pixels, and
+    /// the caller keeps the heap.
+    fn new_view(&self, texture: &Self::Texture, desc: &ViewDesc) -> Result<Self::Texture>;
+    fn new_sampler(&self, desc: &SamplerDesc) -> Result<Self::Sampler>;
+    /// The number by which a shader finds the sampler in a descriptor.
+    fn sampler_id(&self, sampler: &Self::Sampler) -> u64;
+    fn new_depth_state(&self, desc: &DepthDesc) -> Result<Self::DepthState>;
 
     /// Compiles Metal source. This takes tens of milliseconds.
     fn new_library(&self, source: &str) -> Result<Self::Library>;
@@ -298,17 +507,25 @@ pub trait Frame<G: Gpu>: Send {
     fn end(&mut self) -> Result<()>;
 
     /// Starts a pass. The addresses of [`set_address`](Self::set_address) last from pass to pass;
-    /// pipeline, viewport, scissor, culling and winding start anew.
-    fn begin_pass(&mut self, colors: &[ColorAttachment<'_, G::Texture>]);
+    /// pipeline, viewport, scissor, culling, winding, depth state and blend colour start anew.
+    fn begin_pass(
+        &mut self,
+        colors: &[ColorAttachment<'_, G::Texture>],
+        depth: Option<DepthAttachment<'_, G::Texture>>,
+    );
     fn end_pass(&mut self);
     fn set_pipeline(&mut self, pipeline: &G::Pipeline);
     fn set_viewport(&mut self, viewport: Viewport);
     /// It must lie inside the attachments.
     fn set_scissor(&mut self, rect: Rect);
     fn set_cull(&mut self, cull: Cull, front_counter_clockwise: bool);
-    /// Puts a GPU address at a buffer index, for the vertex and the fragment shader alike. The next
-    /// draws take it; earlier ones keep what they had.
-    fn set_address(&mut self, index: u32, address: u64);
+    /// Without one depth is neither tested nor written.
+    fn set_depth_state(&mut self, state: &G::DepthState);
+    /// What [`Factor::BlendColor`] and its like stand for: red, green, blue, alpha.
+    fn set_blend_color(&mut self, color: [f32; 4]);
+    /// Puts a GPU address at a buffer index of these stages. What another stage has there may stay
+    /// or change. The next draws take it; earlier ones keep what they had.
+    fn set_address(&mut self, stages: Stages, index: u32, address: u64);
     fn draw(&mut self, draw: Draw);
     fn draw_indexed(&mut self, draw: DrawIndexed);
 
@@ -317,6 +534,8 @@ pub trait Frame<G: Gpu>: Send {
     fn barrier(&mut self);
     /// Outside a pass, like the copies after it.
     fn copy_buffer(&mut self, from: &G::Heap, from_offset: u64, to: &G::Heap, to_offset: u64, size: u64);
-    fn copy_texture_to_buffer(&mut self, from: &G::Texture, area: Rect, to: &G::Heap, rows: Rows);
-    fn copy_buffer_to_texture(&mut self, from: &G::Heap, rows: Rows, to: &G::Texture, area: Rect);
+    fn copy_texture_to_buffer(&mut self, from: &G::Texture, part: Part, to: &G::Heap, rows: Rows);
+    fn copy_buffer_to_texture(&mut self, from: &G::Heap, rows: Rows, to: &G::Texture, part: Part);
+    /// Between formats of one pixel size. The areas have one size, and do not overlap.
+    fn copy_texture(&mut self, from: &G::Texture, from_part: Part, to: &G::Texture, to_part: Part);
 }

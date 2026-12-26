@@ -166,6 +166,14 @@ unsafe impl Send for Pipeline {}
 // SAFETY: as above.
 unsafe impl Sync for Pipeline {}
 
+/// Not made yet.
+pub struct Sampler {
+    id: u64,
+}
+
+/// Not made yet.
+pub struct DepthState(());
+
 pub struct Queue {
     raw: Retained<ProtocolObject<dyn MTL4CommandQueue>>,
     shared: Arc<QueueShared>,
@@ -191,8 +199,7 @@ fn pixel_format(format: PixelFormat) -> Result<objc2_metal::MTLPixelFormat> {
         PixelFormat::RGBA16Float => P::RGBA16Float,
         PixelFormat::R32Float => P::R32Float,
         PixelFormat::RGBA32Float => P::RGBA32Float,
-        // Depth is a later milestone.
-        PixelFormat::Depth32Float => return Err(Error::Unsupported("depth textures")),
+        PixelFormat::Depth16Unorm | PixelFormat::Depth32Float => return Err(Error::Unsupported("depth textures")),
     })
 }
 
@@ -231,6 +238,9 @@ fn texture_descriptor(desc: &TextureDesc) -> Result<Retained<MTLTextureDescripto
     if !(1..=MAX_SIDE).contains(&desc.width) || !(1..=MAX_SIDE).contains(&desc.height) {
         return Err(Error::Invalid("texture size"));
     }
+    if desc.levels != 1 || desc.layers != 1 || desc.bytes_per_row.is_some() {
+        return Err(Error::Unsupported("levels, layers and linear textures"));
+    }
     let format = pixel_format(desc.format)?;
     let descriptor = MTLTextureDescriptor::new();
     descriptor.setTextureType(MTLTextureType::Type2D);
@@ -258,6 +268,8 @@ impl Gpu for Metal {
     type Texture = Texture;
     type Library = Library;
     type Pipeline = Pipeline;
+    type Sampler = Sampler;
+    type DepthState = DepthState;
     type Queue = Queue;
     type Frame = Frames;
 
@@ -362,6 +374,22 @@ impl Gpu for Metal {
         unsafe { std::mem::transmute::<MTLResourceID, u64>(id) }
     }
 
+    fn new_view(&self, _texture: &Texture, _desc: &ViewDesc) -> Result<Texture> {
+        Err(Error::Unsupported("texture views"))
+    }
+
+    fn new_sampler(&self, _desc: &SamplerDesc) -> Result<Sampler> {
+        Err(Error::Unsupported("samplers"))
+    }
+
+    fn sampler_id(&self, sampler: &Sampler) -> u64 {
+        sampler.id
+    }
+
+    fn new_depth_state(&self, _desc: &DepthDesc) -> Result<DepthState> {
+        Err(Error::Unsupported("depth"))
+    }
+
     fn new_library(&self, source: &str) -> Result<Library> {
         autoreleasepool(|_| {
             let library = self.device.newLibraryWithSource_options_error(&NSString::from_str(source), None);
@@ -400,6 +428,9 @@ impl Gpu for Metal {
             pipeline.setVertexDescriptor(Some(&vertices));
             if desc.colors.len() > 8 {
                 return Err(Error::Invalid("number of colour targets"));
+            }
+            if desc.colors.iter().any(|color| color.blend.is_some()) {
+                return Err(Error::Unsupported("blending"));
             }
             for (i, color) in desc.colors.iter().enumerate() {
                 // SAFETY: Metal has eight attachments, and `i` is below that.

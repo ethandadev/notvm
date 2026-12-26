@@ -60,7 +60,7 @@ impl World {
         let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
         let sets = [self.set];
         for command in [
-            Cmd::BeginRendering { area, colors: &colors },
+            Cmd::BeginRendering { area, colors: &colors, depth: None },
             Cmd::BindPipeline(scene.pipelines[0]),
             Cmd::BindVertex { first: 0, buffers: &[(Some(scene.vertices), 0)] },
             Cmd::BindSets { layout: scene.layout, first: 0, sets: &sets, dynamic_offsets: &[offset] },
@@ -82,7 +82,7 @@ impl World {
     fn reached(&self) -> (u64, u64, u64) {
         let gpu = self.scene.device.gpu();
         let root = gpu.log().iter().rev().find_map(|call| match *call {
-            Call::SetAddress(0, address) => Some(address),
+            Call::SetAddress(_, 0, address) => Some(address),
             _ => None,
         });
         let word = |address| u64::from_le_bytes(gpu.bytes(address, 8).try_into().unwrap());

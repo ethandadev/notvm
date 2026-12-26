@@ -42,7 +42,7 @@ fn a_draw_needs_all_of_its_state() {
     let sets = [scene.set];
     let whole = || -> Commands<'_> {
         vec![
-            Cmd::BeginRendering { area: AREA, colors: &colors },
+            Cmd::BeginRendering { area: AREA, colors: &colors, depth: None },
             Cmd::BindPipeline(scene.pipelines[0]),
             Cmd::BindVertex { first: 0, buffers: &buffers },
             Cmd::BindSets { layout: scene.layout, first: 0, sets: &sets, dynamic_offsets: &[0] },
@@ -75,7 +75,7 @@ fn a_draw_needs_all_of_its_state() {
 fn renderings_copies_and_barriers_keep_their_places() {
     let scene = scene();
     let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
-    let begin = |area| Cmd::BeginRendering { area, colors: &colors };
+    let begin = |area| Cmd::BeginRendering { area, colors: &colors, depth: None };
     let copy = || Cmd::CopyBuffer { from: scene.vertices, from_offset: 0, to: scene.picture, to_offset: 0, size: 4 };
     for commands in [
         vec![Cmd::EndRendering],
@@ -85,13 +85,18 @@ fn renderings_copies_and_barriers_keep_their_places() {
         vec![begin(Rect { width: WIDTH + 1, ..AREA })],
         vec![begin(Rect { x: 1, ..AREA })],
         vec![begin(Rect { width: 0, ..AREA })],
-        vec![Cmd::BeginRendering { area: AREA, colors: &[] }],
-        vec![Cmd::BeginRendering { area: AREA, colors: &[colors[0], colors[0]] }],
-        vec![Cmd::BeginRendering { area: AREA, colors: &[Attachment { view: Id::from_bits(9), ..colors[0] }] }],
+        vec![Cmd::BeginRendering { area: AREA, colors: &[], depth: None }],
+        vec![Cmd::BeginRendering { area: AREA, colors: &[colors[0], colors[0]], depth: None }],
+        vec![Cmd::BeginRendering {
+            area: AREA,
+            colors: &[Attachment { view: Id::from_bits(9), ..colors[0] }],
+            depth: None,
+        }],
         // Clearing a part would clear the whole.
         vec![Cmd::BeginRendering {
             area: Rect { width: 1, ..AREA },
             colors: &[Attachment { view: scene.view, load: Load::Clear([0.0; 4]), store: true }],
+            depth: None,
         }],
     ] {
         let shown = format!("{:?}", commands.len());
@@ -127,8 +132,18 @@ fn ranges_of_buffers_and_images_are_checked() {
         assert!(record(&scene, vec![command]).is_err());
     }
     let rows = |offset, row_length| Rows { offset, row_length };
-    let to_buffer = |area, copy| Cmd::CopyImageToBuffer { image: scene.image, area, buffer: scene.picture, copy };
-    let to_image = |area, copy| Cmd::CopyBufferToImage { buffer: scene.picture, copy, image: scene.image, area };
+    let to_buffer = |area: Rect, copy| Cmd::CopyImageToBuffer {
+        image: scene.image,
+        part: area.into(),
+        buffer: scene.picture,
+        copy,
+    };
+    let to_image = |area: Rect, copy| Cmd::CopyBufferToImage {
+        buffer: scene.picture,
+        copy,
+        image: scene.image,
+        part: area.into(),
+    };
     assert_eq!(record(&scene, vec![to_buffer(AREA, rows(0, 0)), to_image(AREA, rows(0, WIDTH))]), Ok(()));
     for (area, copy) in [
         (Rect { x: 1, ..AREA }, rows(0, 0)),
@@ -144,7 +159,9 @@ fn ranges_of_buffers_and_images_are_checked() {
         assert!(record(&scene, vec![to_image(area, copy)]).is_err(), "{area:?} {copy:?}");
     }
     let image = Id::from_bits(5);
-    assert!(record(&scene, vec![Cmd::CopyImageToBuffer { image, area: AREA, buffer, copy: rows(0, 0) }]).is_err());
+    assert!(
+        record(&scene, vec![Cmd::CopyImageToBuffer { image, part: AREA.into(), buffer, copy: rows(0, 0) }]).is_err()
+    );
 }
 
 #[test]
@@ -156,7 +173,7 @@ fn indices_and_scissors_stay_inside() {
     // 65536 bytes from 65520 leaves eight indices of two bytes.
     let with = |command| {
         let commands = vec![
-            Cmd::BeginRendering { area: AREA, colors: &colors },
+            Cmd::BeginRendering { area: AREA, colors: &colors, depth: None },
             Cmd::BindPipeline(scene.pipelines[0]),
             Cmd::BindVertex { first: 0, buffers: &buffers },
             Cmd::BindSets { layout: scene.layout, first: 0, sets: &sets, dynamic_offsets: &[0] },
@@ -188,7 +205,7 @@ fn a_scissor_may_be_larger_than_the_attachments_but_formats_must_fit() {
     let scene = scene();
     let device = &scene.device;
     // A smaller picture: the pipeline's scissor is the large one's.
-    let desc = ImageDesc { format: Format::B8G8R8A8Unorm, width: 64, height: 64, target: true, sampled: false };
+    let desc = ImageDesc { target: true, ..ImageDesc::new(Format::B8G8R8A8Unorm, 64, 64) };
     let other = ImageDesc { format: Format::R8G8B8A8Unorm, width: WIDTH, height: HEIGHT, ..desc };
     let buffers = [(Some(scene.vertices), 0)];
     let sets = [scene.set];
@@ -196,11 +213,11 @@ fn a_scissor_may_be_larger_than_the_attachments_but_formats_must_fit() {
         let image = device.create_image(&desc).unwrap();
         let memory = device.allocate(device.image_requirements(image).unwrap().size).unwrap();
         device.bind_image(image, memory, 0).unwrap();
-        let view = device.create_view(image, desc.format).unwrap();
+        let view = device.create_view(image, &ViewDesc::whole(desc.format)).unwrap();
         let colors = [Attachment { view, load: Load::Load, store: true }];
         let area = Rect { x: 0, y: 0, width: desc.width, height: desc.height };
         let commands = vec![
-            Cmd::BeginRendering { area, colors: &colors },
+            Cmd::BeginRendering { area, colors: &colors, depth: None },
             Cmd::BindPipeline(scene.pipelines[0]),
             Cmd::BindVertex { first: 0, buffers: &buffers },
             Cmd::BindSets { layout: scene.layout, first: 0, sets: &sets, dynamic_offsets: &[0] },
@@ -340,14 +357,14 @@ fn values_that_run_on_are_written_where_the_layout_says() {
 fn a_copy_of_one_byte_pixels_may_start_at_any_byte() {
     let scene = scene();
     let device = &scene.device;
-    let desc = ImageDesc { format: Format::R8Unorm, width: 4, height: 4, target: false, sampled: true };
+    let desc = ImageDesc { sampled: true, ..ImageDesc::new(Format::R8Unorm, 4, 4) };
     let image = device.create_image(&desc).unwrap();
     let memory = device.allocate(device.image_requirements(image).unwrap().size).unwrap();
     device.bind_image(image, memory, 0).unwrap();
     let area = Rect { x: 0, y: 0, width: 4, height: 4 };
     for offset in [1, 2] {
         let copy = Rows { offset, row_length: 0 };
-        let command = Cmd::CopyBufferToImage { buffer: scene.picture, copy, image, area };
+        let command = Cmd::CopyBufferToImage { buffer: scene.picture, copy, image, part: area.into() };
         assert_eq!(record(&scene, vec![command]), Ok(()), "{offset}");
     }
 }

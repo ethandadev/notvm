@@ -82,7 +82,7 @@ fn pipeline(gpu: &Metal, vertex: &Library, fragment: &Library, write_mask: u8) -
         buffers: &[VertexBuffer { index: 1, stride: 16, per_instance: false }],
         attributes: &[VertexAttribute { location: 0, index: 1, format: VertexFormat::Float4, offset: 0 }],
         topology: Topology::Triangles,
-        colors: &[ColorTarget { format: PixelFormat::BGRA8Unorm, write_mask }],
+        colors: &[ColorTarget { format: PixelFormat::BGRA8Unorm, write_mask, blend: None }],
     })
 }
 
@@ -90,8 +90,7 @@ impl Bench {
     fn new(gpu: Metal) -> Result<Self> {
         let heap = gpu.new_heap(HEAP)?;
         gpu.set_resident(&[&heap], &[])?;
-        let desc =
-            TextureDesc { format: PixelFormat::BGRA8Unorm, width: WIDTH, height: HEIGHT, target: true, sampled: false };
+        let desc = TextureDesc { target: true, ..TextureDesc::new(PixelFormat::BGRA8Unorm, WIDTH, HEIGHT) };
         let texture = gpu.new_texture(&heap, TEXTURE, &desc)?;
         let triangle = [-0.1, -0.1, 0.0, 1.0, 0.1, -0.1, 0.0, 1.0, 0.0, 0.1, 0.0, 1.0];
         gpu.write(&heap, VERTICES, &floats([triangle; 64].concat()))?;
@@ -122,18 +121,18 @@ impl Bench {
         let frame = &mut self.frame;
         frame.begin()?;
         let load = Load::Clear([0.0, 0.0, 1.0, 1.0]);
-        frame.begin_pass(&[ColorAttachment { texture: &self.texture, load, store: true }]);
+        frame.begin_pass(&[ColorAttachment { texture: &self.texture, load, store: true }], None);
         frame.set_pipeline(&self.pipelines[0]);
         for i in 0..draws {
             if i % 10 == 0 {
                 frame.set_pipeline(&self.pipelines[((i / 10) & 1) as usize]);
             }
-            frame.set_address(1, address + VERTICES + u64::from(i & 15) * 48);
+            frame.set_address(Stages::Both, 1, address + VERTICES + u64::from(i & 15) * 48);
             root[8..12].copy_from_slice(&((i & 255) * 16).to_le_bytes());
             root[16 + 12 * 4..][..4].copy_from_slice(&(i as f32 * 1e-4).to_le_bytes());
             let at = ROOTS + u64::from(i) * ROOT;
             self.gpu.write(&self.heap, at, &root)?;
-            frame.set_address(0, address + at);
+            frame.set_address(Stages::Both, 0, address + at);
             let draw = Draw { topology: Topology::Triangles, first: 0, count: 3, first_instance: 0, instances: 1 };
             frame.draw(draw);
         }
@@ -162,7 +161,7 @@ impl Bench {
         self.frame.barrier();
         let area = Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT };
         let rows = Rows { offset: PICTURE, bytes_per_row: WIDTH * 4 };
-        self.frame.copy_texture_to_buffer(&self.texture, area, &self.heap, rows);
+        self.frame.copy_texture_to_buffer(&self.texture, area.into(), &self.heap, rows);
         self.frame.end()?;
         self.submit(true)
     }

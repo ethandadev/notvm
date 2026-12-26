@@ -3,7 +3,7 @@
 
 use ash::vk;
 
-use crate::{command, descriptor, device, instance, physical, pipeline, refused, sync};
+use crate::{command, descriptor, device, draw, instance, physical, pipeline, refused, sync};
 
 /// Whom a command is asked of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,9 +135,9 @@ commands! {
     Device PFN_vkBeginCommandBuffer "vkBeginCommandBuffer" command::begin_command_buffer,
     Device PFN_vkEndCommandBuffer "vkEndCommandBuffer" command::end_command_buffer,
     Device PFN_vkResetCommandBuffer "vkResetCommandBuffer" command::reset_command_buffer,
-    Device PFN_vkCmdBindPipeline "vkCmdBindPipeline" command::cmd_bind_pipeline,
-    Device PFN_vkCmdSetViewport "vkCmdSetViewport" command::cmd_set_viewport,
-    Device PFN_vkCmdSetScissor "vkCmdSetScissor" command::cmd_set_scissor,
+    Device PFN_vkCmdBindPipeline "vkCmdBindPipeline" draw::cmd_bind_pipeline,
+    Device PFN_vkCmdSetViewport "vkCmdSetViewport" draw::cmd_set_viewport,
+    Device PFN_vkCmdSetScissor "vkCmdSetScissor" draw::cmd_set_scissor,
     Device PFN_vkCmdSetLineWidth "vkCmdSetLineWidth" refused::cmd_set_line_width,
     Device PFN_vkCmdSetDepthBias "vkCmdSetDepthBias" refused::cmd_set_depth_bias,
     Device PFN_vkCmdSetBlendConstants "vkCmdSetBlendConstants" refused::cmd_set_blend_constants,
@@ -145,11 +145,11 @@ commands! {
     Device PFN_vkCmdSetStencilCompareMask "vkCmdSetStencilCompareMask" refused::cmd_set_stencil_compare_mask,
     Device PFN_vkCmdSetStencilWriteMask "vkCmdSetStencilWriteMask" refused::cmd_set_stencil_write_mask,
     Device PFN_vkCmdSetStencilReference "vkCmdSetStencilReference" refused::cmd_set_stencil_reference,
-    Device PFN_vkCmdBindDescriptorSets "vkCmdBindDescriptorSets" command::cmd_bind_descriptor_sets,
-    Device PFN_vkCmdBindIndexBuffer "vkCmdBindIndexBuffer" command::cmd_bind_index_buffer,
-    Device PFN_vkCmdBindVertexBuffers "vkCmdBindVertexBuffers" command::cmd_bind_vertex_buffers,
-    Device PFN_vkCmdDraw "vkCmdDraw" command::cmd_draw,
-    Device PFN_vkCmdDrawIndexed "vkCmdDrawIndexed" command::cmd_draw_indexed,
+    Device PFN_vkCmdBindDescriptorSets "vkCmdBindDescriptorSets" draw::cmd_bind_descriptor_sets,
+    Device PFN_vkCmdBindIndexBuffer "vkCmdBindIndexBuffer" draw::cmd_bind_index_buffer,
+    Device PFN_vkCmdBindVertexBuffers "vkCmdBindVertexBuffers" draw::cmd_bind_vertex_buffers,
+    Device PFN_vkCmdDraw "vkCmdDraw" draw::cmd_draw,
+    Device PFN_vkCmdDrawIndexed "vkCmdDrawIndexed" draw::cmd_draw_indexed,
     Device PFN_vkCmdDrawIndirect "vkCmdDrawIndirect" refused::cmd_draw_indirect,
     Device PFN_vkCmdDrawIndexedIndirect "vkCmdDrawIndexedIndirect" refused::cmd_draw_indexed_indirect,
     Device PFN_vkCmdDispatch "vkCmdDispatch" refused::cmd_dispatch,
@@ -174,7 +174,7 @@ commands! {
     Device PFN_vkCmdResetQueryPool "vkCmdResetQueryPool" refused::cmd_reset_query_pool,
     Device PFN_vkCmdWriteTimestamp "vkCmdWriteTimestamp" refused::cmd_write_timestamp,
     Device PFN_vkCmdCopyQueryPoolResults "vkCmdCopyQueryPoolResults" refused::cmd_copy_query_pool_results,
-    Device PFN_vkCmdPushConstants "vkCmdPushConstants" command::cmd_push_constants,
+    Device PFN_vkCmdPushConstants "vkCmdPushConstants" draw::cmd_push_constants,
     Device PFN_vkCmdBeginRenderPass "vkCmdBeginRenderPass" refused::cmd_begin_render_pass,
     Device PFN_vkCmdNextSubpass "vkCmdNextSubpass" refused::cmd_next_subpass,
     Device PFN_vkCmdEndRenderPass "vkCmdEndRenderPass" refused::cmd_end_render_pass,
@@ -231,7 +231,7 @@ commands! {
     Device PFN_vkCmdSetPrimitiveTopology "vkCmdSetPrimitiveTopology" refused::cmd_set_primitive_topology,
     Device PFN_vkCmdSetViewportWithCount "vkCmdSetViewportWithCount" refused::cmd_set_viewport_with_count,
     Device PFN_vkCmdSetScissorWithCount "vkCmdSetScissorWithCount" refused::cmd_set_scissor_with_count,
-    Device PFN_vkCmdBindVertexBuffers2 "vkCmdBindVertexBuffers2" command::cmd_bind_vertex_buffers2,
+    Device PFN_vkCmdBindVertexBuffers2 "vkCmdBindVertexBuffers2" draw::cmd_bind_vertex_buffers2,
     Device PFN_vkCmdSetDepthTestEnable "vkCmdSetDepthTestEnable" refused::cmd_set_depth_test_enable,
     Device PFN_vkCmdSetDepthWriteEnable "vkCmdSetDepthWriteEnable" refused::cmd_set_depth_write_enable,
     Device PFN_vkCmdSetDepthCompareOp "vkCmdSetDepthCompareOp" refused::cmd_set_depth_compare_op,
