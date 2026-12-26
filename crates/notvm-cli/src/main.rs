@@ -85,10 +85,11 @@ fn log_start(args: &Args) {
         yes_no(args.firmware.is_some()),
         yes_no(args.firmware.is_some() && args.tpm),
         yes_no(args.secure_boot),
-        match (args.net, args.usb_nic) {
-            (false, _) => "none",
-            (true, true) => "usb",
-            (true, false) => "intel",
+        match (args.net, args.usb_nic, args.virtio_nic) {
+            (false, ..) => "none",
+            (true, true, _) => "usb",
+            (true, false, true) => "virtio",
+            (true, false, false) => "intel",
         },
         yes_no(args.usb),
         yes_no(args.audio),
