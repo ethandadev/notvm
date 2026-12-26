@@ -489,6 +489,7 @@ pub unsafe extern "system" fn bind_buffer_memory2(
 /// The chain of `info` is good.
 unsafe fn image_desc(info: &vk::ImageCreateInfo<'_>) -> VkResult<ImageDesc> {
     let format = u32::try_from(info.format.as_raw()).ok().and_then(Format::from_vulkan);
+    let format = format.filter(|&format| crate::physical::drawable(format));
     let format = format.ok_or(vk::Result::ERROR_FORMAT_NOT_SUPPORTED)?;
     // SAFETY: the caller's promise.
     let external = unsafe { find::<vk::ExternalMemoryImageCreateInfo<'_>>(info.p_next) };
