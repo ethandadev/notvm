@@ -243,7 +243,11 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
             None if had => return Err(refuse("the machine was suspended with a second disk")),
             Some(_) if !had => return Err(refuse("the machine was suspended without a second disk")),
             Some([l, s]) if l != length || s.abs_diff(seconds) > SECOND_SLACK => {
-                return Err(refuse("the second disk has changed since, or is another one"));
+                // Not let through: a write made a whole number of hours later would look the same.
+                return Err(refuse(
+                    "the second disk has changed since, or is another one (a FAT drive also looks so after the \
+                     Mac's time zone or summer time changes, and resumes once plugged in again under the old one)",
+                ));
             }
             _ => {}
         }
@@ -378,6 +382,10 @@ mod tests {
         assert!(refused(&Shape { second: None, ..shape.clone() }).contains("with a second disk"));
         fs::write(dir.join("moved.img"), "a dish").unwrap();
         assert!(refused(&moved).contains("changed since"));
+        // FAT keeps local time: what looks like a write may only be another time zone.
+        fs::write(dir.join("moved.img"), "a disk").unwrap();
+        aged(&dir.join("moved.img"), 101 + 3600);
+        assert!(refused(&moved).contains("time zone"));
         // The state itself stays for when the right disk is back.
         assert!(file_of(&disk).exists());
         // One written by 0.9.0 does not say what the second disk was, and still opens.
