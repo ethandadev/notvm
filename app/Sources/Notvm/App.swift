@@ -629,11 +629,15 @@ struct ContentView: View {
                 Button("New Machine…") { library.creating = true }
                 Button("Use an Existing Disk…") { library.adding = true }
             }
+            // The dimming does not reach the glass of the toolbar, so what is on it is turned off as well.
+            .disabled(covered)
             .accessibilityHidden(true, isEnabled: covered)
         }
         ToolbarItem(placement: .navigation) {
             Button("Mac Connections", systemImage: "wifi") { connections.shown.toggle() }
                 .labelStyle(.titleAndIcon)
+                // Before the popover, whose contents are not to be turned off with it.
+                .disabled(covered)
                 .help("The Mac’s Wi-Fi and Bluetooth, which running machines use")
                 .accessibilityHint("Shows the Mac’s Wi-Fi and Bluetooth, which running machines use")
                 .popover(isPresented: Bindable(connections).shown, arrowEdge: .bottom) { ConnectionsView() }

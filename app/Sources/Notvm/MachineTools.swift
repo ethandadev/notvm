@@ -26,10 +26,11 @@ private struct MachineToolButtons: View {
         Button("Enter Immersive Mode", systemImage: "arrow.up.left.and.arrow.down.right") {
             library.enterImmersive(machine.id)
         }
-        .disabled(library.statuses[machine.id]?.paused == true)
+        .disabled(library.statuses[machine.id]?.paused == true || covered)
         .help("Enter Immersive Mode. \(machine.immersiveChoices().shortcut(.immersive).label) brings the Mac back.")
         .accessibilityHidden(true, isEnabled: covered)
         Button("Copy Screenshot", systemImage: "camera") { library.copyScreenshot(of: machine.id) }
+            .disabled(covered)
             .help("Copy Screenshot")
             .accessibilityHidden(true, isEnabled: covered)
     }
@@ -44,6 +45,7 @@ private struct MachineToolsMenu: View {
             MachineToolsItems(library: library, machine: machine)
         }
         .menuIndicator(.hidden)
+        .disabled(library.showingPalette || library.previewing != nil)
         .help("More for this machine")
         .accessibilityHidden(true, isEnabled: library.showingPalette || library.previewing != nil)
     }
