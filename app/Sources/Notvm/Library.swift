@@ -1282,6 +1282,7 @@ final class Library {
         kept.name = now.name
         kept.notes = now.notes
         kept.notifyWhenQuiet = now.notifyWhenQuiet
+        kept.rendererCrashes = now.rendererCrashes
         kept.autoSuspend = now.autoSuspend
         kept.startWithApp = now.startWithApp
         kept.fullScreen = now.fullScreen

@@ -208,6 +208,7 @@ extension Library {
         refresh()
         stateRevision += 1
         let cut = forced.remove(id) != nil
+        let renderer = noteRenderer(id, crashed: Self.rendererCrashed(in: consoles[id] ?? ""), status: status)
         let machine = machines.first { $0.id == id }
         let thrownAway = machine.map(isUntouchedTrial) ?? false
         let failed = !cut && status != 0
@@ -233,9 +234,12 @@ extension Library {
            FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {
             resume = asLaunched(machine) != nil
         }
-        guard failed else { return }
-        let words = Self.stopped(machine?.name ?? String(localized: "The machine"), why: why, report: report != nil,
-                                 thrownAway: thrownAway)
+        let name = machine?.name ?? String(localized: "The machine")
+        guard failed else {
+            if renderer == .off { alert(String(localized: "3D acceleration is now off for “\(name)”"), Self.without3D) }
+            return
+        }
+        let words = Self.stopped(name, why: why, report: report != nil, thrownAway: thrownAway, renderer: renderer)
         let said = restarting.map {
             words.message + " " + ($0.snapshot ? String(localized: "No snapshot was taken and it was not started again.")
                 : String(localized: "It was not started again."))
@@ -245,9 +249,51 @@ extension Library {
         if resume { problemResume = id }
     }
 
+    /// What a run did to the machine's 3D acceleration.
+    enum Renderer {
+        case fine, crashed
+        /// It crashed for the second time, and the machine goes on without it.
+        case off
+    }
+
+    /// How often the 3D renderer may crash, one run after another, before a machine goes on without it.
+    nonisolated static let rendererCrashesAllowed = 2
+
+    nonisolated static var without3D: String {
+        String(localized: "Its 3D graphics crashed twice, so it goes on without them. To try again, turn on “3D acceleration” on the machine’s page.")
+    }
+
+    /// Whether notvm said on the console that the 3D renderer crashed: `renderer_crash.rs` has the line. The system in
+    /// the machine prints there too, and can turn off no more than its own 3D with it.
+    nonisolated static func rendererCrashed(in console: String) -> Bool {
+        console.split(whereSeparator: \.isNewline).contains("[notvm] the 3D renderer crashed")
+    }
+
+    /// Count a crash of the 3D renderer, and turn 3D acceleration off at the second in a row. A saved state was made
+    /// with 3D and opens with nothing else, so while there is one the setting stays.
+    private func noteRenderer(_ id: UUID, crashed: Bool, status: Int32) -> Renderer {
+        guard var machine = machines.first(where: { $0.id == id }), machine.system != .windows, machine.graphics,
+              machine.acceleration else { return .fine }
+        let before = machine.rendererCrashes
+        if crashed {
+            machine.rendererCrashes = (before ?? 0) + 1
+        } else if status == 0 {
+            machine.rendererCrashes = nil
+        }
+        let off = (machine.rendererCrashes ?? 0) >= Self.rendererCrashesAllowed && crashed
+            && !FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
+        if off { (machine.acceleration, machine.rendererCrashes) = (false, nil) }
+        if off || machine.rendererCrashes != before { update(machine) }
+        return off ? .off : crashed ? .crashed : .fine
+    }
+
     /// What is said of a machine that stopped with an error, from the reason it gave and whether it left a report.
-    nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool)
+    nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool, renderer: Renderer = .fine)
         -> (title: String, message: String) {
+        if renderer != .fine, !thrownAway {
+            return (String(localized: "“\(name)” stopped unexpectedly"), renderer == .off ? without3D
+                : String(localized: "Its 3D graphics crashed. Start it again. If they crash once more, it goes on without them."))
+        }
         let title = report ? String(localized: "“\(name)” stopped unexpectedly")
             : String(localized: "“\(name)” stopped with an error")
         let message = if report {

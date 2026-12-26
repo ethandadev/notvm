@@ -297,6 +297,9 @@
     "3D acceleration (experimental)" : {
 
     },
+    "3D acceleration is now off for “%@”" : {
+
+    },
     "A %lld GB disk and the copy that goes with it need %lld GB, and “%@” has %lld GB free. This kind of drive (%@) sets aside the whole of both at once. Free up room." : {
       "localizations" : {
         "en" : {
@@ -1967,6 +1970,12 @@
 
     },
     "It works: an x86-64 program ran in this machine." : {
+
+    },
+    "Its 3D graphics crashed twice, so it goes on without them. To try again, turn on “3D acceleration” on the machine’s page." : {
+
+    },
+    "Its 3D graphics crashed. Start it again. If they crash once more, it goes on without them." : {
 
     },
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
