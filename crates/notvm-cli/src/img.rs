@@ -1,10 +1,12 @@
 //! `notvm img`: make, convert, import and describe disk images.
 use crate::password;
 use crate::snapshot;
+use notvm_core::boot::NVRAM_SIZE;
 use notvm_core::smbios::HardwareProfile;
 use notvm_devices::encrypted::{self, is_encrypted};
 use notvm_devices::image::{self, Lock};
 use notvm_devices::import::{self, Foreign, Format};
+use notvm_devices::sealed;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -150,9 +152,35 @@ fn convert(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
     let password = passwords.new_for(to)?;
     let lock = password.as_deref().map(|password| Lock { password, rounds: passwords.rounds() });
     image::convert_keyed(from, key.as_ref(), to, HardwareProfile::default().disk_bytes, lock)?;
-    snapshot::carry_state(from, to)?;
+    carry_state((from, key.as_ref()), (to, password.as_deref()))?;
     note_plaintext(from, to);
     Ok(())
+}
+
+/// The variables, TPM and identity of the machine at `from` for the new disk at `to`. What an encrypted disk's key
+/// sealed only that key opens, and an encrypted disk takes nothing in the clear: both are sealed or opened on the way.
+/// `from` comes with its key if it is encrypted, `to` with its password.
+fn carry_state(from: (&Path, Option<&encrypted::DataKey>), to: (&Path, Option<&[u8]>)) -> io::Result<()> {
+    let ((from, from_key), (to, password)) = (from, to);
+    snapshot::carry_state(from, to)?;
+    if !is_encrypted(from) && !is_encrypted(to) {
+        return Ok(());
+    }
+    let to_key = match password {
+        Some(password) => Some(encrypted::unlock(&File::open(to)?, password).map_err(|e| about(to, e))?),
+        None => None,
+    };
+    let files = |disk: &Path| {
+        ["nvram", "tpm"].map(|kind| {
+            let mut name = disk.as_os_str().to_owned();
+            name.push(format!(".{kind}"));
+            PathBuf::from(name)
+        })
+    };
+    let (old, new) = (files(from), files(to));
+    let old = [old[0].as_path(), old[1].as_path()];
+    let new = [new[0].as_path(), new[1].as_path()];
+    sealed::carry((old, from_key), (new, to_key.as_ref()), NVRAM_SIZE as usize)
 }
 
 /// Nothing is removed: say what is still there in the clear.
@@ -191,7 +219,7 @@ fn import(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
     match source.format() {
         // A raw disk may be one of notvm's machines', with its UEFI variables and TPM beside it. Nothing beside
         // another program's image is one of those.
-        Format::Raw => snapshot::carry_state(from, to),
+        Format::Raw => carry_state((from, None), (to, password.as_deref())),
         Format::Qcow2 | Format::Vmdk => Ok(()),
     }
 }
@@ -351,6 +379,36 @@ mod tests {
         create(&over, Some(1 << 20), Some(&plain)).unwrap();
         // It carries what is underneath it, which is the same machine, so it has the same identity.
         assert_eq!(fs::read(dir.join("b.ndisk.identity")).unwrap(), fs::read(dir.join("a.ndisk.identity")).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_imported_or_converted_machine_keeps_variables_and_a_tpm_that_its_disk_opens() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-carry-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (plain, one, two, back) = (dir.join("a.img"), dir.join("b.nenc"), dir.join("c.nenc"), dir.join("d.img"));
+        fs::write(&plain, vec![0u8; 1 << 20]).unwrap();
+        fs::write(dir.join("a.img.nvram"), b"variables").unwrap();
+        fs::write(dir.join("a.img.tpm"), b"tpm state").unwrap();
+        let passwords = Passwords { from: password::From::Given(b"a password".to_vec()), rounds: Some(1000) };
+        let state = |disk: &str| {
+            let file = File::open(dir.join(disk)).unwrap();
+            let key = encrypted::unlock(&file, b"a password").unwrap();
+            let (nvram, tpm) = (dir.join("opened.nvram"), dir.join("opened.tpm"));
+            let files = [dir.join(format!("{disk}.nvram")), dir.join(format!("{disk}.tpm"))];
+            assert!(files.iter().all(|f| sealed::is_sealed(&fs::read(f).unwrap())), "{disk}");
+            let from = [files[0].as_path(), files[1].as_path()];
+            sealed::carry((from, Some(&key)), ([&nvram, &tpm], None), NVRAM_SIZE as usize).unwrap();
+            (fs::read(nvram).unwrap()[..9].to_vec(), fs::read(tpm).unwrap())
+        };
+        let expected = (b"variables".to_vec(), b"tpm state".to_vec());
+        import(&plain, &one, &passwords).unwrap();
+        assert_eq!(state("b.nenc"), expected);
+        convert(&one, &two, &passwords).unwrap();
+        assert_eq!(state("c.nenc"), expected);
+        convert(&two, &back, &passwords).unwrap();
+        assert_eq!(&fs::read(dir.join("d.img.nvram")).unwrap()[..9], b"variables");
+        assert_eq!(fs::read(dir.join("d.img.tpm")).unwrap(), b"tpm state");
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -147,5 +147,5 @@ Read this before relying on it.
 
 A `.nenc` disk cannot be a USB drive or the image under a `.ndisk`, and the app does not ask for a password, so it
 cannot start such a machine. `notvm img passwd` or `img grow` changes the disk file, so a machine that is
-suspended on it then refuses to resume. `img convert` to a new `.nenc` makes a new key: the `.nvram` and `.tpm` of
-the old disk do not open beside it.
+suspended on it then refuses to resume. `img convert` to a new `.nenc` makes a new key, and `img import` and
+`img convert` seal or open the `.nvram` and `.tpm` for the new disk. A suspended state is not carried over.

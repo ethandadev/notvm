@@ -232,7 +232,8 @@ pub fn create(path: &Path, size: u64, password: &[u8], rounds: u32) -> io::Resul
         crypto::random(&mut bytes)?;
     }
     let key = Secret::new(bytes);
-    // Nothing is beside a new disk, so nothing is ever to be taken from there in the clear.
+    // What is put beside a new disk is sealed by whoever puts it there, so nothing is ever to be taken from there in
+    // the clear.
     let header = Header::seal(size, STATE_SEALED, &key, password, rounds)?;
     let file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
     let written = write_headers(&file, &header).and_then(|()| file.set_len(DATA));
