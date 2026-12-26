@@ -11,7 +11,9 @@ pub const VECTORS: usize = 32;
 
 /// The system registers a running system can have changed: translation, exception handling, the pointer
 /// authentication keys, thread pointers, debug control and the virtual timer. The identification registers are set up
-/// when a processor is created and are not among them. CNTV_CVAL comes before CNTV_CTL, which arms it.
+/// when a processor is created and are not among them. CNTV_CVAL comes before CNTV_CTL, which arms it. The guest's
+/// breakpoint and watchpoint registers follow in the saved list, those that hold anything: how many there are is the
+/// processor's to say.
 const SYSTEM: [u16; 35] = [
     0x8010, 0x8012, // MDCCINT, MDSCR
     0xc080, 0xc082, // SCTLR, CPACR
@@ -127,6 +129,13 @@ impl CpuState {
             *value = vector(vcpu, i as u32)?;
         }
         let system = SYSTEM.iter().chain(&TIMER).map(|&r| Ok((r, vcpu.get_sys_reg(r)?)));
+        let mut debug = Vec::new();
+        for (value, control) in debug_pairs(vcpu)? {
+            let held = [(value, vcpu.get_sys_reg(value)?), (control, vcpu.get_sys_reg(control)?)];
+            if held.iter().any(|&(_, v)| v != 0) {
+                debug.extend(held);
+            }
+        }
         let interrupt = INTERRUPT.iter().map(|&r| {
             let mut value = 0;
             // SAFETY: the calling thread's processor.
@@ -139,7 +148,7 @@ impl CpuState {
         Ok(CpuState {
             registers,
             vectors,
-            system: system.collect::<Result<_, HvError>>()?,
+            system: system.chain(debug.into_iter().map(Ok)).collect::<Result<_, HvError>>()?,
             interrupt: interrupt.collect::<Result<_, HvError>>()?,
             timer_masked,
         })
@@ -226,6 +235,8 @@ mod tests {
                 _ => {}
             }
         }
+        // A watchpoint of the guest's own, not enabled.
+        marked.system.extend([(HV_SYS_REG_DBGWVR0_EL1, 0x1000), (HV_SYS_REG_DBGWCR0_EL1, 0xff << 5)]);
         marked.timer_masked = true;
         marked.write(&vcpu).unwrap();
         assert_eq!(CpuState::read(&vcpu).unwrap(), marked);
