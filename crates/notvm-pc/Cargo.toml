@@ -1,0 +1,14 @@
+[package]
+name = "notvm-pc"
+description = "The PC around notvm's x86-64 processor: buses, chips, tables, start of Linux (not yet part of notvm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+notvm-x86.workspace = true
+
+[dev-dependencies]
+libc.workspace = true
