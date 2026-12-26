@@ -301,7 +301,7 @@ struct TransferView: View {
                 Text(transfer.found.isEmpty ? "Looking for Macs…" : "Choose a Mac").tag(NWEndpoint?.none)
                 ForEach(transfer.found, id: \.self) { Text(TransferWindow.name(of: $0)).tag(NWEndpoint?.some($0)) }
             }
-            TextField("Code shown there", text: $typed)
+            TextField("Code shown there", text: $typed, prompt: Text("6 digits"))
                 .monospacedDigit()
         } footer: {
             Text("On the other Mac, open this window in notvm and choose Receives One.")
@@ -310,6 +310,8 @@ struct TransferView: View {
             if let machine, let mac { transfer.send(machine, to: mac, typed: typed, library: library) }
             typed = ""
         }
+        .buttonStyle(.borderedProminent)
+        .frame(maxWidth: .infinity, alignment: .trailing)
         .disabled(transfer.busy || machine == nil || mac == nil || TransferPairing.code(from: typed) == nil)
     }
 
