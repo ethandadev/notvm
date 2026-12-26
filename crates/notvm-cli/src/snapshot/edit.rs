@@ -56,6 +56,7 @@ pub fn rename(disk: &Path, old: &str, new: &str) -> io::Result<()> {
     let _lock = lock(disk)?;
     listed(disk, old)?;
     let to = path_of(disk, new)?;
+    short_enough(new)?;
     // Only the case differs: on most Macs both names are then the same files, and `new` is not taken by another.
     let recased = old != new && old.eq_ignore_ascii_case(new) && !list(disk)?.iter().any(|n| n == new);
     if !recased {
@@ -252,6 +253,18 @@ mod tests {
             }
             assert!(stop_at >= 10, "{stop_at} steps");
         }
+    }
+
+    #[test]
+    fn the_parent_of_a_snapshot_with_the_longest_name_can_be_renamed() {
+        let (dir, disk) = tree_with_old("rename-long");
+        let long = "x".repeat(NAME_MAX);
+        assert!(rename(&disk, "child", &format!("{long}x")).is_err());
+        assert!(save(&disk, &format!("{long}x")).is_err());
+        rename(&disk, "child", &long).unwrap();
+        rename(&disk, "old", &"y".repeat(NAME_MAX)).unwrap();
+        assert_eq!(parent_of(&disk, &long), Some("y".repeat(NAME_MAX)));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

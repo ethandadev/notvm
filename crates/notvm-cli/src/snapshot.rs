@@ -64,6 +64,18 @@ fn path_of(disk: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(directory(disk).join(name))
 }
 
+/// The longest name a new snapshot may have. The files kept of it have longer ones, up to `.<name>.identity.part`,
+/// and a file's name ends at 255 bytes.
+const NAME_MAX: usize = 234;
+
+/// Refuse a new name that is too long. Not `path_of`'s work: a snapshot that has a long one stays usable.
+fn short_enough(name: &str) -> io::Result<()> {
+    if name.len() > NAME_MAX {
+        return Err(io::Error::other(format!("a snapshot's name may be {NAME_MAX} letters long")));
+    }
+    Ok(())
+}
+
 fn beside(path: &Path, kind: &str) -> PathBuf {
     let mut with = path.as_os_str().to_owned();
     with.push(".");
@@ -152,6 +164,7 @@ fn current(disk: &Path) -> Option<String> {
 /// Keep what the disk is now as `name`, a child of the snapshot it comes from. The caller holds the disk.
 fn keep(disk: &Path, name: &str) -> io::Result<()> {
     let to = path_of(disk, name)?;
+    short_enough(name)?;
     if fs::symlink_metadata(&to).is_ok() {
         return Err(io::Error::other(format!("there already is a snapshot {name:?}")));
     }
