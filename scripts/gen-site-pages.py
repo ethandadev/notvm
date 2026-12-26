@@ -5,18 +5,22 @@ and footer. The output goes in site/ and is committed; scripts/deploy-site.sh sh
     python3 scripts/gen-site-pages.py
 
 The facts on every page come from README.md and docs/. The release notes for the changelog and the feed are
-read from scripts/site-data/releases.json, which holds the GitHub release notes for 0.1.0 to 0.9.0 as published.
+read from scripts/site-data/releases.json. Its top entry is the version the whole site names;
+scripts/site-release.py adds one from docs/releases/.
 """
-import html, json, os, re, sys
+import hashlib, html, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, 'site')
 BASE = 'https://notvm.ethandadev.com'
 GH = 'https://github.com/ethandadev/notvm'
-TODAY = '2026-12-21'
-VERSION = '0.9.0'
+PUBLISHED = '2026-12-21'  # when the inner pages first went up
+EDITED = '2026-12-26'  # when their words last changed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from site_content import PAGES, FAQ, DOCS, GROUPS, RELEASES  # noqa: E402
+from site_content import PAGES, FAQ, DOCS, GROUPS, RELEASES, VERSION, RELEASED, OLDEST  # noqa: E402
+
+# A release changes the pages too, so it counts as an edit.
+TODAY = max(EDITED, RELEASED)
 
 esc = html.escape
 
@@ -25,13 +29,24 @@ def ld(obj):
     return '<script type="application/ld+json">' + json.dumps(obj, separators=(',', ':'), ensure_ascii=False).replace('</', '<\\/') + '</script>'
 
 
+def path_of(slug):
+    return '/film.html' if slug == 'film' else '/' + (slug + '/' if slug else '')
+
+
 def url_of(slug):
-    return BASE + '/' + (slug + '/' if slug else '')
+    return BASE + path_of(slug)
+
+
+def versioned(name):
+    """The address of a style sheet or script, with a mark that changes when it does, so that no browser
+    pairs new pages with old styles. Run this again after editing one."""
+    with open(os.path.join(SITE, name), 'rb') as f:
+        return name + '?v=' + hashlib.sha256(f.read()).hexdigest()[:8]
 
 
 def crumbs_for(page):
     chain = [('Home', '/')] + page.get('crumbs', [])
-    chain.append((page['crumb'], '/' + page['slug'] + '/'))
+    chain.append((page['crumb'], path_of(page['slug'])))
     return chain
 
 
@@ -44,8 +59,8 @@ def page_ld(page):
     u = url_of(page['slug'])
     kind = page.get('kind', 'article')
     base = {'@context': 'https://schema.org', 'url': u, 'mainEntityOfPage': u, 'name': page['h1'], 'headline': page['h1'],
-            'description': page['desc'], 'inLanguage': 'en', 'dateModified': page.get('modified', TODAY), 'datePublished': TODAY,
-            'image': BASE + '/img/social.png', 'author': {'@id': BASE + '/#author'}, 'publisher': {'@id': BASE + '/#author'},
+            'description': page['desc'], 'inLanguage': 'en', 'dateModified': page.get('modified', TODAY), 'datePublished': page.get('published', PUBLISHED),
+            'image': BASE + page.get('og', SOCIAL)[0], 'author': {'@id': BASE + '/#author'}, 'publisher': {'@id': BASE + '/#author'},
             'isPartOf': {'@id': BASE + '/#site'}}
     if kind == 'howto':
         base['@type'] = 'HowTo'
@@ -59,14 +74,27 @@ def page_ld(page):
         base['@type'] = 'CollectionPage'
     elif kind == 'web':
         base['@type'] = 'WebPage'
+        if page.get('video'):
+            base['mainEntity'] = dict({'@type': 'VideoObject', 'publisher': {'@id': BASE + '/#author'}}, **page['video'])
+            del base['mainEntityOfPage']
     else:
         base['@type'] = 'TechArticle'
     return base
 
 
+# The social card: its address, type, size and what it shows.
+SOCIAL = ('/img/social.png', 'image/png', 1200, 630, 'The notvm app on a Mac, beside the words It thinks it\'s a laptop.')
+
 NAV = [('Install', '/install/'), ('Guides', '/#guides'), ('Compare', '/compare/'), ('Docs', '/docs/')]
 STAR = ('<svg viewBox="0 0 24 24" aria-hidden="true" width="14" height="14"><path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 '
         '6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>')
+
+
+SKIP = '<a class="skip" href="#main">Skip to the page</a>\n'
+
+
+def nav_html():
+    return ''.join('<a%s href="%s">%s</a>' % (' class="keep"' if n == 'Install' else '', u, n) for n, u in NAV)
 
 
 def footer_html(rel=''):
@@ -84,21 +112,22 @@ def head(page, jsonld):
     u = url_of(page['slug'])
     t = esc(page['title'])
     d = esc(page['desc'])
-    img = page.get('og', '/img/social.png')
+    img, kind, wide, high, shows = page.get('og', SOCIAL)
+    shows = esc(shows, quote=False)
     return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             '<title>' + t + '</title>\n<meta name="description" content="' + d + '">\n<link rel="canonical" href="' + u + '">\n'
-            '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">\n<meta name="theme-color" content="#f5f5f7">\n'
+            '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">\n<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">\n<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">\n'
             '<meta name="author" content="ethandadev">\n<link rel="icon" href="/favicon.ico" sizes="48x48">\n'
             '<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">\n<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">\n'
             '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">\n<link rel="manifest" href="/site.webmanifest">\n'
             '<link rel="alternate" type="application/atom+xml" title="notvm releases" href="/feed.xml">\n'
             '<meta property="og:type" content="article">\n<meta property="og:site_name" content="notvm">\n<meta property="og:locale" content="en_US">\n'
             '<meta property="og:url" content="' + u + '">\n<meta property="og:title" content="' + t + '">\n<meta property="og:description" content="' + d + '">\n'
-            '<meta property="og:image" content="' + BASE + img + '">\n<meta property="og:image:type" content="image/png">\n<meta property="og:image:width" content="1200">\n'
-            '<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it\'s a laptop.">\n'
+            '<meta property="og:image" content="' + BASE + img + '">\n<meta property="og:image:type" content="' + kind + '">\n<meta property="og:image:width" content="' + str(wide) + '">\n'
+            '<meta property="og:image:height" content="' + str(high) + '">\n<meta property="og:image:alt" content="' + shows + '">\n'
             '<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="' + t + '">\n<meta name="twitter:description" content="' + d + '">\n'
-            '<meta name="twitter:image" content="' + BASE + img + '">\n<meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it\'s a laptop.">\n'
-            '<link rel="stylesheet" href="/style.css">\n<link rel="stylesheet" href="/pages.css">\n' + jsonld + '\n</head>\n')
+            '<meta name="twitter:image" content="' + BASE + img + '">\n<meta name="twitter:image:alt" content="' + shows + '">\n'
+            '<link rel="stylesheet" href="/' + versioned('style.css') + '">\n<link rel="stylesheet" href="/' + versioned('pages.css') + '">\n' + jsonld + '\n</head>\n')
 
 
 def render(page):
@@ -120,17 +149,21 @@ def render(page):
         items = []
         for s in page['related']:
             p = PAGES[s]
-            items.append('<li><a href="/%s/"><b>%s</b><span>%s</span></a></li>' % (s, esc(p['crumb']), esc(p['blurb'])))
+            items.append('<li><a href="%s"><b>%s</b><span>%s</span></a></li>' % (path_of(s), esc(p['crumb']), esc(p['blurb'])))
         related = '<section class="related"><h2>Related pages</h2><ul>' + ''.join(items) + '</ul></section>'
     cta = ('<section class="cta"><h2>Try it</h2><p>notvm is free and open source. <a href="/install/">Install notvm</a> from a download or with Homebrew, '
            'then read <a href="/docs/">the docs</a>. If it is useful to you, a <a href="' + GH + '" rel="noopener">star on GitHub</a> helps other people find it.</p>'
            '<p><a class="button" href="' + GH + '/releases/latest" rel="noopener">Download notvm for macOS</a></p></section>')
-    header = ('<header class="bar glass"><a class="name" href="/"><img src="/img/icon-64.png" alt="" width="26" height="26">notvm</a><nav>' +
-              ''.join('<a href="%s">%s</a>' % (u, n) for n, u in NAV) +
+    header = (SKIP + '<header class="bar glass"><a class="name" href="/"><img src="/img/icon-64.png" alt="" width="26" height="26">notvm</a><nav>' +
+              nav_html() +
               '<a href="' + GH + '" rel="noopener">GitHub</a><a class="star" href="' + GH + '" rel="noopener" aria-label="Star notvm on GitHub">' + STAR +
               '<span>Star on GitHub</span></a></nav></header>')
-    out = (head(page, jsonld) + '<body class="inner">\n' + header + '\n<main class="doc wrap">\n' + crumbs + '\n<article>\n<h1>' + page['h1'] + '</h1>\n<p class="lead">' +
+    out = (head(page, jsonld) + '<body class="inner">\n' + header + '\n<main id="main" class="doc wrap' + page.get('cls', '') + '">\n' + crumbs + '\n<article>\n<h1>' + page['h1'] + '</h1>\n<p class="lead">' +
            page['lead'] + '</p>\n' + body + '\n</article>\n' + related + cta + '\n</main>\n' + footer_html() + '\n</body>\n</html>\n')
+    if page['slug'] == 'film':
+        with open(os.path.join(SITE, 'film.html'), 'w') as f:
+            f.write(out)
+        return
     d = os.path.join(SITE, page['slug'])
     os.makedirs(d, exist_ok=True)
     open(os.path.join(d, 'index.html'), 'w').write(out)
@@ -181,7 +214,7 @@ def changelog_body():
     return '\n'.join(parts)
 
 
-PAGES['changelog']['body'] = '<p class="fine">Newest first. These are the release notes as published on GitHub, from 0.9.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>\n' + changelog_body()
+PAGES['changelog']['body'] = '<p class="fine">Newest first. These are the release notes, from ' + VERSION + ' back to ' + OLDEST + '. <a href="/feed.xml">Atom feed of releases</a></p>\n' + changelog_body()
 
 
 def docs_body():
@@ -238,12 +271,17 @@ if fm:
     home = home.replace(fm.group(0), '<!--footer-start-->\n' + footer_html() + '\n<!--footer-end-->')
 else:
     home = replace_between(home, '<!--footer-start-->', '<!--footer-end-->', footer_html(), anchor='<footer')
+home, n = re.subn(r'"softwareVersion":"[^"]*"', '"softwareVersion":"%s"' % VERSION, home)
+assert n == 1, 'softwareVersion'
+for name in ('style.css', 'pages.css', 'glass.js', 'app.js', 'story.js'):
+    home, n = re.subn(r'(href|src)="%s(\?v=\w+)?"' % re.escape(name), lambda m: '%s="%s"' % (m.group(1), versioned(name)), home)
+    assert n == 1, name
 open(home_path, 'w').write(home)
 
 # ---- sitemap, feed, llms.txt ----
 urls = [('/', TODAY, '1.0')]
 for slug, page in PAGES.items():
-    urls.append(('/' + slug + '/', page.get('modified', TODAY), '0.8' if page.get('kind') != 'web' else '0.6'))
+    urls.append((path_of(slug), page.get('modified', TODAY), '0.8' if page.get('kind') != 'web' else '0.6'))
 sm = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + ''.join(
     '  <url><loc>%s%s</loc><lastmod>%s</lastmod></url>\n' % (BASE, u, m) for u, m, _ in urls) + '</urlset>\n'
 open(os.path.join(SITE, 'sitemap.xml'), 'w').write(sm)
@@ -265,10 +303,11 @@ lines = ['# notvm', '',
          'FreeBSD, OpenBSD and Windows 11 ARM guests and tries to look like real laptop hardware to the system inside. Nothing is installed in '
          'the guest. It is written in Rust on Apple\'s Hypervisor.framework, with a SwiftUI app. Latest release: ' + VERSION + '. Source: ' + GH + '.', '',
          'Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can run slowly through box64). Windows 11 installs and '
-         'runs to the desktop but little beyond that has been tested, and Windows has no graphics acceleration. 3D is experimental, off by '
+         'runs to the desktop but little beyond that has been tested (on a new 1.0.0 machine, only the start of its installer), and Windows has no graphics acceleration. 3D is experimental, off by '
          'default and Linux only. notvm does not hide completely; the project publishes a scorecard with its failures left in.', '']
 lines += ['## Main pages', '- [Home](%s/): what notvm is and what it does' % BASE,
-          '- [Install](%s/install/): the download or Homebrew, and the first run' % BASE]
+          '- [Install](%s/install/): the download or Homebrew, and the first run' % BASE,
+          '- [Film](%s/film.html): the film, 53 seconds, and what it shows in words' % BASE]
 lines += ['', '## Guides: running a system on a Mac with Apple silicon']
 for s in ['debian-on-mac', 'ubuntu-on-apple-silicon', 'fedora-on-apple-silicon', 'arch-linux-arm-on-mac', 'alpine-linux-on-mac',
           'freebsd-openbsd-on-apple-silicon', 'windows-11-arm-on-mac']:
@@ -280,18 +319,17 @@ lines += ['', '## Comparisons (written from the project\'s own facts, limits inc
 for s in ['compare', 'compare/utm', 'compare/parallels', 'compare/vmware-fusion', 'compare/apple-virtualization-framework']:
     lines.append('- [%s](%s/%s/): %s' % (PAGES[s]['h1'], BASE, s, PAGES[s]['desc']))
 lines += ['', '## Reference', '- [Docs index](%s/docs/): every page of the project\'s documentation, with a summary' % BASE,
-          '- [Changelog](%s/changelog/): release notes, 0.1.0 to %s' % (BASE, VERSION), '- [Release feed](%s/feed.xml): Atom' % BASE, '- [Sitemap](%s/sitemap.xml)' % BASE,
+          '- [Changelog](%s/changelog/): release notes, %s to %s' % (BASE, OLDEST, VERSION), '- [Release feed](%s/feed.xml): Atom' % BASE, '- [Sitemap](%s/sitemap.xml)' % BASE,
           '', '## Optional', '- [Source code and README](%s)' % GH, '- [Releases](%s/releases)' % GH, '']
 open(os.path.join(SITE, 'llms.txt'), 'w').write('\n'.join(lines))
 
-# ---- the 404 page (the server has to be told to use it; see scripts/deploy-site.sh) ----
+# ---- the 404 page (the server has to be told to use it: error_page 404 /404.html;) ----
 nf = dict(slug='404', title='Page not found | notvm', desc='That page is not on the notvm website.', h1='That page isn\u2019t here.')
-header404 = ('<header class="bar glass"><a class="name" href="/"><img src="/img/icon-64.png" alt="" width="26" height="26">notvm</a><nav>' +
-             ''.join('<a href="%s">%s</a>' % (u, n) for n, u in NAV) + '<a class="star" href="' + GH + '" rel="noopener" aria-label="Star notvm on GitHub">' + STAR + '<span>Star on GitHub</span></a></nav></header>')
+header404 = (SKIP + '<header class="bar glass"><a class="name" href="/"><img src="/img/icon-64.png" alt="" width="26" height="26">notvm</a><nav>' +
+             nav_html() + '<a class="star" href="' + GH + '" rel="noopener" aria-label="Star notvm on GitHub">' + STAR + '<span>Star on GitHub</span></a></nav></header>')
 h404 = head(nf, '').replace('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">', '<meta name="robots" content="noindex">')
 h404 = h404.replace('<link rel="canonical" href="' + BASE + '/404/">\n', '')
-links = ''.join('<li><a href="%s">%s</a></li>' % (u, n) for t, l in GROUPS() for n, u in l[:4] if u.startswith('/'))
-open(os.path.join(SITE, '404.html'), 'w').write(h404 + '<body class="inner">\n' + header404 + '\n<main class="doc wrap"><article><h1>That page isn\u2019t here.</h1>'
+open(os.path.join(SITE, '404.html'), 'w').write(h404 + '<body class="inner">\n' + header404 + '\n<main id="main" class="doc wrap"><article><h1>That page isn\u2019t here.</h1>'
     '<p class="lead">The address may have changed, or have a typing slip. These are the places people usually mean.</p>'
     '<ul class="doclist"><li><a href="/"><b>The notvm home page</b></a><span>A virtual machine for your Mac that thinks it\u2019s a laptop.</span></li>'
     '<li><a href="/install/"><b>Install notvm</b></a><span>The download or Homebrew.</span></li><li><a href="/docs/"><b>The docs</b></a><span>Every page, with a summary.</span></li>'

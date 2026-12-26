@@ -72,7 +72,9 @@
 
   // A sentence that lights up word by word as it rises through the window.
   const line = $('.lit');
-  line.setAttribute('aria-label', line.textContent.trim());
+  const whole = document.createElement('span'); // for a screen reader, which should not hear it word by word
+  whole.className = 'said-only';
+  whole.textContent = line.textContent.trim();
   const words = line.textContent.trim().split(/\s+/).map((word) => {
     const el = document.createElement('span');
     el.textContent = word;
@@ -80,6 +82,7 @@
     return el;
   });
   line.textContent = '';
+  line.append(whole);
   for (const word of words) line.append(word, ' ');
   function light() {
     const box = line.getBoundingClientRect();

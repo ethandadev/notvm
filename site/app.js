@@ -203,8 +203,10 @@ function choose(group, button) {
 
 // What the laptop shows. The new picture pours in from the side of the button pressed.
 const shots = $('.hero .switch');
+// The other pictures are fetched when somebody reaches for the switch, not with the page.
+const fetchShots = () => { for (const button of $$('button', shots)) new Image().src = `img/${button.dataset.shot}`; };
+for (const reach of ['pointerenter', 'focusin']) shots.addEventListener(reach, fetchShots, { once: true });
 for (const button of $$('button', shots)) {
-  new Image().src = `img/${button.dataset.shot}`;
   button.addEventListener('click', () => {
     if (button.getAttribute('aria-pressed') === 'true') return;
     const index = $$('button', shots).indexOf(button);
@@ -214,9 +216,12 @@ for (const button of $$('button', shots)) {
     picture.alt = button.dataset.alt;
     picture.className = 'coming';
     picture.style.setProperty('--from', `${20 + index * 30}%`);
-    screen.insertBefore(picture, $('.glare', screen));
     const settle = () => { for (const old of $$('img', screen)) { if (old === picture) break; old.remove(); } };
-    if (calm) settle(); else picture.addEventListener('animationend', settle, { once: true });
+    picture.decode().catch(() => {}).then(() => {
+      if (button.getAttribute('aria-pressed') !== 'true') return; // another was chosen while this one loaded
+      screen.insertBefore(picture, $('.glare', screen));
+      if (calm) settle(); else picture.addEventListener('animationend', settle, { once: true });
+    });
   });
 }
 

@@ -2,11 +2,12 @@
 
 > notvm is a free, open-source (MIT) virtual machine app for Macs with Apple silicon (M1 or newer, macOS 26). It runs ARM Linux, FreeBSD, OpenBSD and Windows 11 ARM guests and tries to look like real laptop hardware to the system inside. Nothing is installed in the guest. It is written in Rust on Apple's Hypervisor.framework, with a SwiftUI app. Latest release: 0.9.0. Source: https://github.com/ethandadev/notvm.
 
-Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can run slowly through box64). Windows 11 installs and runs to the desktop but little beyond that has been tested, and Windows has no graphics acceleration. 3D is experimental, off by default and Linux only. notvm does not hide completely; the project publishes a scorecard with its failures left in.
+Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can run slowly through box64). Windows 11 installs and runs to the desktop but little beyond that has been tested (on a new 1.0.0 machine, only the start of its installer), and Windows has no graphics acceleration. 3D is experimental, off by default and Linux only. notvm does not hide completely; the project publishes a scorecard with its failures left in.
 
 ## Main pages
 - [Home](https://notvm.ethandadev.com/): what notvm is and what it does
 - [Install](https://notvm.ethandadev.com/install/): the download or Homebrew, and the first run
+- [Film](https://notvm.ethandadev.com/film.html): the film, 53 seconds, and what it shows in words
 
 ## Guides: running a system on a Mac with Apple silicon
 - [Run Debian on a Mac](https://notvm.ethandadev.com/debian-on-mac/): How to run Debian (ARM) on an M-series Mac with notvm, a free virtual machine: the steps, what has been tried, and what has not.
@@ -27,7 +28,7 @@ Facts and limits: guests are ARM only (no x86 systems; x86-64 Linux programs can
 
 ## Comparisons (written from the project's own facts, limits included)
 - [notvm next to UTM, Parallels and VMware Fusion](https://notvm.ethandadev.com/compare/): A fair comparison of notvm with UTM, Parallels Desktop, VMware Fusion and Apple’s Virtualization framework for running Linux and Windows on Apple silicon.
-- [notvm and UTM](https://notvm.ethandadev.com/compare/utm/): notvm and UTM compared fairly: both are free and open source, but UTM emulates x86 and many other systems with QEMU and notvm is ARM only and aims to look like a laptop.
+- [notvm and UTM](https://notvm.ethandadev.com/compare/utm/): notvm and UTM compared fairly: both are free and open source. UTM also emulates x86 with QEMU; notvm is ARM only and aims to look like a laptop.
 - [notvm and Parallels Desktop](https://notvm.ethandadev.com/compare/parallels/): notvm compared fairly with Parallels Desktop: notvm is free, open source and ARM only; Parallels is a commercial product with more mature Windows support.
 - [notvm and VMware Fusion](https://notvm.ethandadev.com/compare/vmware-fusion/): notvm compared fairly with VMware Fusion on Apple silicon: free and open source and ARM only, against an established product with broader guest support.
 - [notvm and Apple’s Virtualization framework](https://notvm.ethandadev.com/compare/apple-virtualization-framework/): notvm’s own engine next to Apple’s Virtualization framework on the same Mac: the measured figures with their conditions, and what each can do.
