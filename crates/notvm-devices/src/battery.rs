@@ -210,6 +210,30 @@ struct Host {
     cooling: Cooling,
     wear: Option<Wear>,
     load: f64,
+    /// How to tell the guest that the adapter went in or out, and what it was last told of it.
+    tell: Option<Box<dyn Fn() + Send>>,
+    told_on_ac: bool,
+}
+
+impl Host {
+    /// What the guest is to see now.
+    fn shown(&self) -> Power {
+        if pretending_unplugged() {
+            self.power.unplugged()
+        } else {
+            self.power
+        }
+    }
+
+    fn announce(&mut self) {
+        let on_ac = self.shown().on_ac;
+        if on_ac != self.told_on_ac {
+            self.told_on_ac = on_ac;
+            if let Some(tell) = &self.tell {
+                tell();
+            }
+        }
+    }
 }
 
 pub struct Battery {
@@ -262,11 +286,28 @@ impl Battery {
         }
     }
 
+    /// The same, calling `tell` within two seconds of the adapter going in or out, so that the guest can be told
+    /// (`GED1` in `power.asl`). Only a machine that is shown the power tables has anything to tell: call it after
+    /// [`Battery::shown_as`].
+    pub fn telling(self, tell: impl Fn() + Send + 'static) -> Battery {
+        if self.design.is_some() {
+            self.host.lock().unwrap().tell = Some(Box::new(tell));
+        }
+        self
+    }
+
     /// A battery that follows the host's, looked at every ten seconds, and sensors that follow the load on a
     /// machine of `cpus` processors.
     pub fn of_host(cpus: u32) -> Battery {
         let power = host_power().unwrap_or_default();
-        let state = Arc::new(Mutex::new(Host { power, cooling: Cooling::default(), wear: host_wear(), load: 0.0 }));
+        let state = Arc::new(Mutex::new(Host {
+            power,
+            cooling: Cooling::default(),
+            wear: host_wear(),
+            load: 0.0,
+            tell: None,
+            told_on_ac: power.on_ac,
+        }));
         let shared = state.clone();
         std::thread::spawn(move || {
             let (mut before, mut at) = (used(), Instant::now());
@@ -280,6 +321,7 @@ impl Battery {
                     let mut host = shared.lock().unwrap();
                     host.load = load;
                     host.cooling.step(load, chance);
+                    host.announce();
                 }
                 if turn % 5 == 0 {
                     if let Some(p) = host_power() {
@@ -342,7 +384,7 @@ impl Device for Battery {
     fn read(&mut self, off: u64, size: usize) -> u64 {
         let (power, cooling, wear, load) = {
             let host = self.host.lock().unwrap();
-            (host.power, host.cooling, host.wear, host.load)
+            (host.shown(), host.cooling, host.wear, host.load)
         };
         if let Some(at) = off.checked_sub(COUNTERS) {
             let value = self.counter((at / 16) as usize, (at / 8 % 2) as usize, load);
@@ -353,7 +395,6 @@ impl Device for Battery {
         if let Some(word) = off.checked_sub(DESIRED) {
             return self.desired.get(word as usize / 4).map_or(0, |&v| v.into());
         }
-        let power = if pretending_unplugged() { power.unplugged() } else { power };
         let full = self.last_full(wear);
         match off / 4 {
             6 => (2732.0 + cooling.celsius * 10.0) as u64,
@@ -426,8 +467,29 @@ mod tests {
     }
 
     fn battery() -> Battery {
-        let host = Host { power: Power::default(), cooling: Cooling::default(), wear: None, load: 0.0 };
+        let host = Host {
+            power: Power::default(),
+            cooling: Cooling::default(),
+            wear: None,
+            load: 0.0,
+            tell: None,
+            told_on_ac: true,
+        };
         Battery::new(Arc::new(Mutex::new(host)))
+    }
+
+    #[test]
+    fn the_guest_is_told_once_when_the_adapter_goes_or_comes() {
+        let count = Arc::new(Mutex::new(0));
+        let told = count.clone();
+        let b = battery().with_wear(57000).telling(move || *told.lock().unwrap() += 1);
+        for (on_ac, times) in [(true, 0), (false, 1), (false, 1), (true, 2)] {
+            let mut host = b.host.lock().unwrap();
+            host.power.on_ac = on_ac;
+            host.announce();
+            assert_eq!(*count.lock().unwrap(), times);
+        }
+        assert!(battery().telling(|| ()).host.lock().unwrap().tell.is_none());
     }
 
     #[test]
