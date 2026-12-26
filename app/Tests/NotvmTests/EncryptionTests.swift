@@ -166,3 +166,44 @@ import Testing
     await fixture.library.growEncrypted(machine, toGigabytes: 2)?.value
     #expect(fixture.kept == [machine.id: "typed password"])
 }
+
+@Test func theEndingOfAnEncryptedDiskIsKeptHoweverItIsWritten() {
+    #expect(Library.ending(of: "/d/Work.NENC") == "nenc")
+    #expect(["a.img", "a.raw", "a.ndisk", "a.vhd", "a"].map(Library.ending(of:)) == ["img", "raw", "ndisk", "img", "img"])
+}
+
+@Test @MainActor func aPictureThatCameTooLateGoesWhenTheMachineEnds() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make())
+    let picture = fixture.library.picture(of: machine.id)
+    try Data([1]).write(to: picture)
+    fixture.library.ended(machine.id, status: 0)
+    #expect(!FileManager.default.fileExists(atPath: picture.path))
+}
+
+/// An encrypted machine through an export and an import with notvm itself, which has to be built first:
+///
+///     NOTVM_CLI=$PWD/../target/debug/notvm swift test --filter anExportedEncryptedMachineOpens
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_CLI"]?.isEmpty == false))
+@MainActor func anExportedEncryptedMachineOpensWithItsPasswordOnly() async throws {
+    let fixture = try Fixture()
+    let program = URL(fileURLWithPath: ProcessInfo.processInfo.environment["NOTVM_CLI"] ?? "")
+    fixture.library.binaryOverride = program
+    let machine = try #require(await fixture.make())
+    let file = fixture.dir.appendingPathComponent("m.notvm")
+    // As it may be left on the drive by a picture taken before.
+    try Data("what was on the screen".utf8).write(to: fixture.library.picture(of: machine.id))
+    #expect(await fixture.library.export(machine, to: file))
+    let id = try #require(await fixture.library.importMachine(from: file))
+    let copy = try #require(fixture.library.machines.first { $0.id == id })
+    #expect(copy.disk.hasSuffix(".nenc"))
+    let archive = try Data(contentsOf: file)
+    #expect(archive.range(of: Data("what was on the screen".utf8)) == nil)
+    #expect(archive.range(of: Data("first password".utf8)) == nil)
+    let wrong = await DiskPassword.feed(
+        program, ["img", "passwd", copy.disk, "--password-stdin"], ["not the password", "second password"])
+    #expect(wrong?.0 != 0 && DiskPassword.isWrong(wrong?.1))
+    let right = await DiskPassword.feed(
+        program, ["img", "passwd", copy.disk, "--password-stdin"], ["first password", "second password"])
+    #expect(right?.0 == 0)
+}
