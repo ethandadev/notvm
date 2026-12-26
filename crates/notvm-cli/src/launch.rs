@@ -162,6 +162,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let disk = args.disk.as_deref().map(std::path::Path::new);
     notvm_core::crash::install(env!("NOTVM_VERSION"), disk, std::env::args().collect());
     log_start(&args);
+    // Here and not where the file is chosen: in the process that runs the machine, so it is in its log and said once.
+    let older = |path: &&String| notvm_core::hardware::starts_with_older_firmware(path.as_ref(), args.profile.hardware);
+    if let Some(path) = args.firmware.as_ref().filter(older) {
+        eprintln!(
+            "notvm: this machine is made for notvm-efi-5.fd, which is not beside {path}; it starts with the older \
+             firmware, and a system that sealed a key to its firmware will ask for its recovery key when that changes; \
+             build it with `scripts/build-firmware.sh RELEASE laptop`"
+        );
+    }
     if let Some(disk) = args.disk.as_ref().filter(|_| !args.setup_saved.is_empty()) {
         eprintln!(
             "notvm: the setup screen's settings apply ({}): {}",

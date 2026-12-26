@@ -37,6 +37,12 @@ pub fn firmware_for(given: &std::path::Path, revision: u32) -> std::path::PathBu
     given.to_path_buf()
 }
 
+/// Whether a machine of `revision` made for `notvm-efi-5.fd` starts with the older `notvm-efi.fd`, where `used` is
+/// what [`firmware_for`] gave: the newer file is not beside it. Its firmware changes once it is, so this is to be said.
+pub fn starts_with_older_firmware(used: &std::path::Path, revision: u32) -> bool {
+    revision >= V1_4 && used.file_name().is_some_and(|name| name == "notvm-efi.fd")
+}
+
 const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && V1_2 < V1_4 && CURRENT == V1_4);
 
 #[cfg(test)]
@@ -50,11 +56,15 @@ mod tests {
         let (old, new, other) = (dir.join("notvm-efi.fd"), dir.join("notvm-efi-5.fd"), dir.join("QEMU_EFI.fd"));
         // Not there: what was asked for.
         assert_eq!(firmware_for(&old, V1_4), old);
+        assert!(starts_with_older_firmware(&firmware_for(&old, V1_4), V1_4));
+        assert!(!starts_with_older_firmware(&old, V1_2));
+        assert!(!starts_with_older_firmware(&other, V1_4));
         std::fs::write(&new, b"new").unwrap();
         for revision in [V0_9, V1_0, V1_1, V1_2] {
             assert_eq!(firmware_for(&old, revision), old, "revision {revision}");
         }
         assert_eq!(firmware_for(&old, V1_4), new);
+        assert!(!starts_with_older_firmware(&firmware_for(&old, V1_4), V1_4));
         assert_eq!(firmware_for(&new, V1_4), new);
         assert_eq!(firmware_for(&other, V1_4), other);
         std::fs::remove_dir_all(&dir).unwrap();

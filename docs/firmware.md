@@ -20,7 +20,8 @@ The results are `artifacts/notvm-efi.fd` and `artifacts/notvm-efi-5.fd`.
 A TPM measures the firmware, so a machine that exists keeps the one it has: a system that sealed a key to it
 (BitLocker) would ask for its recovery key after a change. `notvm-efi.fd` is that firmware. A machine of
 [hardware revision](stealth.md#the-hardware-revision) 5 started with a file of that name gets `notvm-efi-5.fd` from the
-same folder instead, if it is there; any other `--firmware` file is used as it is. Releases keep shipping the last
+same folder instead, if it is there; if it is not, the machine starts with `notvm-efi.fd` and says so, and its firmware
+changes once the newer file is put there. Any other `--firmware` file is used as it is. Releases keep shipping the last
 release's `notvm-efi.fd` (`scripts/release.sh`).
 
 `notvm-efi-5.fd` differs in what a guest sees:
