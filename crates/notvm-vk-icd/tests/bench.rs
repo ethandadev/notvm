@@ -731,6 +731,13 @@ fn what_is_not_offered_is_refused() {
             assert_eq!(parts.pipeline(&driver, change).map(drop), refused, "{change:?}");
         }
         device.create_sampler(&vk::SamplerCreateInfo::default(), None).unwrap();
+        let edge = vk::SamplerAddressMode::CLAMP_TO_EDGE;
+        let pixels = vk::SamplerCreateInfo::default()
+            .address_mode_u(edge)
+            .address_mode_v(edge)
+            .address_mode_w(edge)
+            .unnormalized_coordinates(true);
+        device.create_sampler(&pixels, None).unwrap();
         let linear_levels = Driver::image_info().tiling(vk::ImageTiling::LINEAR).mip_levels(2);
         assert_eq!(device.create_image(&linear_levels, None).map(drop), refused);
         assert_eq!(device.create_query_pool(&vk::QueryPoolCreateInfo::default(), None).map(drop), refused);

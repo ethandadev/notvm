@@ -50,6 +50,11 @@ fn desc(info: &vk::SamplerCreateInfo<'_>) -> VkResult<SamplerDesc> {
         vk::SamplerMipmapMode::LINEAR => Filter::Linear,
         _ => return Err(REFUSED),
     };
+    // Vulkan says "no mipmaps" only as NEAREST, and the core takes pixel coordinates only without.
+    let normalized = info.unnormalized_coordinates == vk::FALSE;
+    if !normalized && mip != Filter::Nearest {
+        return Err(REFUSED);
+    }
     let border = match info.border_color {
         vk::BorderColor::FLOAT_TRANSPARENT_BLACK | vk::BorderColor::INT_TRANSPARENT_BLACK => Border::TransparentBlack,
         vk::BorderColor::FLOAT_OPAQUE_BLACK | vk::BorderColor::INT_OPAQUE_BLACK => Border::OpaqueBlack,
@@ -60,14 +65,14 @@ fn desc(info: &vk::SamplerCreateInfo<'_>) -> VkResult<SamplerDesc> {
     Ok(SamplerDesc {
         min: filter(info.min_filter)?,
         mag: filter(info.mag_filter)?,
-        mip: Some(mip),
+        mip: normalized.then_some(mip),
         address: [address(info.address_mode_u)?, address(info.address_mode_v)?, address(info.address_mode_w)?],
         border,
         min_lod: info.min_lod,
         max_lod: info.max_lod,
         anisotropy: anisotropy as u8,
         compare: (info.compare_enable != vk::FALSE).then(|| compare(info.compare_op)).transpose()?,
-        normalized: info.unnormalized_coordinates == vk::FALSE,
+        normalized,
     })
 }
 
@@ -124,5 +129,9 @@ mod tests {
         let made = desc(&both).unwrap();
         assert_eq!((made.anisotropy, made.compare), (8, Some(Compare::Less)));
         assert_eq!(desc(&info.mip_lod_bias(1.0)), Err(REFUSED));
+        let pixels = desc(&info.unnormalized_coordinates(true)).unwrap();
+        assert_eq!((pixels.mip, pixels.normalized), (None, false));
+        let levels = info.unnormalized_coordinates(true).mipmap_mode(vk::SamplerMipmapMode::LINEAR);
+        assert_eq!(desc(&levels), Err(REFUSED));
     }
 }
