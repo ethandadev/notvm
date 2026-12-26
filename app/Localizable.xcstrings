@@ -34,6 +34,9 @@
     "%@ did not answer." : {
 
     },
+    "%@ fork" : {
+
+    },
     "%@ free on this Mac" : {
 
     },
@@ -433,6 +436,9 @@
     "A machine that still has it as its installer will no longer find it. It can be downloaded again." : {
 
     },
+    "A machine that throws away its changes cannot be forked." : {
+
+    },
     "A machine that throws away its changes cannot be suspended, so these do nothing for this one." : {
 
     },
@@ -442,10 +448,16 @@
     "A machine with no network cannot be bridged." : {
 
     },
+    "A name with a line break in it cannot be attached. Rename the file." : {
+
+    },
     "A name with a line break in it cannot be sent. Rename the file." : {
 
     },
     "A name with a tab in it cannot go on a USB stick. Rename the file." : {
+
+    },
+    "A new machine is listed beside this one, which carries on from this moment when you start it. This one holds still while its memory is written, then runs on.\n\nThe two have the same names and network address, and write to the same shared folder. A second disk or a drive the machine can write to stands in the way of a fork." : {
 
     },
     "A notification while the machine keeps running, once it has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
@@ -577,6 +589,9 @@
     "Also on it: %@." : {
 
     },
+    "An .iso is a CD, and any other disk image a USB stick. A drive attached here is gone when the machine restarts or is suspended." : {
+
+    },
     "An EliteBook" : {
 
     },
@@ -590,6 +605,9 @@
 
     },
     "Another machine is also called “%@”." : {
+
+    },
+    "Another machine is using that image." : {
 
     },
     "Another program of this copy of notvm is running, such as a machine started from a terminal. Shut it down to install, or do it later." : {
@@ -641,6 +659,12 @@
 
     },
     "At or below" : {
+
+    },
+    "Attach" : {
+
+    },
+    "Attach a Drive…" : {
 
     },
     "BIOS" : {
@@ -698,6 +722,15 @@
 
     },
     "Cancel Shutting Down" : {
+
+    },
+    "Cannot attach to “%@”" : {
+
+    },
+    "Cannot eject from “%@”" : {
+
+    },
+    "Cannot fork “%@”" : {
 
     },
     "Cannot start “%@”" : {
@@ -785,6 +818,9 @@
 
     },
     "Choose a File…" : {
+
+    },
+    "Choose a disc or disk image to plug into “%@”." : {
 
     },
     "Choose a macOS restore file (.ipsw), or pick macOS under Install to download it." : {
@@ -1249,6 +1285,9 @@
     "Drive" : {
 
     },
+    "Drives while it runs" : {
+
+    },
     "Drop files on this machine’s page in notvm to send them. Put files in its “To Mac” folder to get them in Downloads." : {
 
     },
@@ -1295,6 +1334,12 @@
 
     },
     "Eject USB Sticks of %@" : {
+
+    },
+    "Eject it inside the machine first, as with a real drive. What the system has not yet written to it is lost." : {
+
+    },
+    "Eject “%@”?" : {
 
     },
     "Ejected the USB sticks" : {
@@ -1438,6 +1483,18 @@
     "Force stop “%@”?" : {
 
     },
+    "Fork" : {
+
+    },
+    "Fork “%@”?" : {
+
+    },
+    "Forking…" : {
+
+    },
+    "Fork…" : {
+
+    },
     "Forward Delete" : {
 
     },
@@ -1445,6 +1502,9 @@
 
     },
     "Forward a port of this Mac to the machine’s ssh server" : {
+
+    },
+    "Forwarded ports stay with this one." : {
 
     },
     "Framework" : {
@@ -1691,6 +1751,9 @@
     "Installer image" : {
 
     },
+    "Installer image · %@" : {
+
+    },
     "Installers" : {
 
     },
@@ -1720,6 +1783,12 @@
 
     },
     "It can use the network. When it powers off, it is deleted with everything done in it." : {
+
+    },
+    "It can write to the drive “%@”. Eject that first." : {
+
+    },
+    "It has a second disk, which both machines would write to. Shut it down, detach the second disk on its General tab, and start it again." : {
 
     },
     "It is a template. Make a new machine from it, or turn off “Use as a template” to change it." : {
@@ -1795,7 +1864,13 @@
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
 
     },
+    "Its disk is encrypted, and a fork would write the machine’s memory, secrets included, in the clear." : {
+
+    },
     "Its disk was in use." : {
+
+    },
+    "Its options keep the UEFI variables elsewhere (--nvram), which a fork cannot copy." : {
 
     },
     "Its second disk goes to the Trash too." : {
@@ -2245,6 +2320,9 @@
     "No Machines" : {
 
     },
+    "No USB port is free. Eject a drive first." : {
+
+    },
     "No Windows file yet?" : {
 
     },
@@ -2400,6 +2478,9 @@
 
     },
     "One machine could not be read. The rest are here, and the old list is at %@." : {
+
+    },
+    "Only a running Linux or Windows machine can be forked." : {
 
     },
     "Only other machines (private)" : {
@@ -2670,6 +2751,9 @@
     "Pull out every USB stick of files at once. Suspending the machine does that too." : {
 
     },
+    "Pull the drive out of the machine" : {
+
+    },
     "Purple" : {
 
     },
@@ -2740,6 +2824,9 @@
 
     },
     "Reaches" : {
+
+    },
+    "Read-only" : {
 
     },
     "Ready when" : {
@@ -3810,6 +3897,9 @@
     "The machine can talk to this Mac and to nothing beyond it, the internet included." : {
 
     },
+    "The machine can write to it" : {
+
+    },
     "The machine gets the character a key types on this Mac, rather than the key’s place." : {
 
     },
@@ -3817,6 +3907,9 @@
 
     },
     "The machine has stopped." : {
+
+    },
+    "The machine is being suspended." : {
 
     },
     "The machine is running. Changes apply at its next start." : {
@@ -4520,10 +4613,23 @@
     "“%@” has no snapshots yet" : {
 
     },
+    "“%@” is a disk of “%@”. Two machines writing to one disk would destroy it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” is a disk of “%2$@”. Two machines writing to one disk would destroy it."
+          }
+        }
+      }
+    },
     "“%@” is a template. Make a new machine from it in notvm." : {
 
     },
     "“%@” is already running." : {
+
+    },
+    "“%@” is attached already." : {
 
     },
     "“%@” is not responding" : {
@@ -4533,6 +4639,9 @@
 
     },
     "“%@” is not suspended. Use Start Machine instead." : {
+
+    },
+    "“%@” is one of this machine’s own disks, which it already has." : {
 
     },
     "“%@” is ready." : {
