@@ -12,6 +12,8 @@ on:
       - "docs/command-line.md"
       - "docs/sharing.md"
       - "docs/images/icon.png"
+  # For a commit of documents alone that needs a run all the same: scripts/release.sh wants one of the release commit.
+  workflow_dispatch:
   pull_request:
     paths:
       - "**"
