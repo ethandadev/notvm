@@ -326,6 +326,7 @@ impl Engine {
         self.held.retain(|(_, held)| !matches!(held, Held::Frame(to, _) if *to == m));
         let monitor = &mut self.monitors[m];
         monitor.screen.set_picture_size(view.w, view.h);
+        monitor.screen.set_source(id, view.x, view.y);
         monitor.scanout = Some((id, view));
         monitor.picture = Some(picture);
         Ok(())

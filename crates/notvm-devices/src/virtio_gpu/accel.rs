@@ -246,6 +246,7 @@ impl Engine {
                 }
                 let monitor = &mut self.monitors[m];
                 monitor.screen.set_picture_size(view.w, view.h);
+                monitor.screen.set_source(id, view.x, view.y);
                 monitor.scanout = Some((id, view));
                 monitor.picture = None;
                 // The guest flushes what it wants shown; copying it back from the GPU here too would do it twice.

@@ -484,7 +484,7 @@ impl Engine {
         let monitor = &mut self.monitors[m];
         monitor.scanout = None;
         monitor.picture = None;
-        monitor.screen.blank_scanout();
+        monitor.screen.turn_off();
     }
 
     /// The monitor a cursor command names. With one monitor the number is not looked at.
@@ -603,6 +603,7 @@ impl Engine {
             monitor.screen.blank_scanout();
         }
         monitor.screen.set_picture_size(view.w, view.h);
+        monitor.screen.set_source(id, view.x, view.y);
         monitor.scanout = Some((id, view));
         // The guest flushes what it wants shown.
         Ok(Vec::new())
@@ -1259,8 +1260,11 @@ mod tests {
         assert_eq!(t.command(CMD_FLUSH, &[0, 0, 8, 2, 1, 0]), RESP_OK);
         assert_eq!(t.picture(), [10, 11, 12, 13, 18, 19, 20, 21]);
         assert_eq!(pixels(&second), [14, 15, 16, 17, 22, 23, 24, 25]);
+        // Which parts they are is how the host knows where the guest's monitors lie.
+        assert_eq!((t.screen.source(), second.source()), (Some((1, 0, 0)), Some((1, 4, 0))));
         assert_eq!(t.command(CMD_UNREF, &[1, 0]), RESP_OK);
         assert_eq!((t.picture(), pixels(&second)), (vec![0; 8], vec![0; 8]));
+        assert_eq!((t.screen.source(), second.source()), (None, None));
     }
 
     #[test]
