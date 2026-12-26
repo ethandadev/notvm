@@ -71,7 +71,8 @@ final class MenuBarWatch {
                 if kept[id] != nil, library.restarts[id] == nil { cancel(id) }
                 continue
             }
-            let paused = library.statuses[id]?.paused == true
+            // One being suspended is as good as paused: the button is not pressed on a machine that is being saved.
+            let paused = library.statuses[id]?.paused == true || library.suspending.contains(id)
             let load = library.usage[id].map { $0.cores / Double(max(1, machine.cpus)) }
             if let load, !paused {
                 var quiet = loads[id] ?? Quiet()

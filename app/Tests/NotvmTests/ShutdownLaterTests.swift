@@ -108,3 +108,25 @@ private func run(_ plan: inout ShutdownPlan, load: Double = 0, paused: Bool = fa
     let steps = run(&plan, from: 3971, to: 4200)
     #expect(steps.first?.1 == .warn && (steps.first?.0 ?? 0) >= 4090)
 }
+
+@MainActor @Test func theButtonIsNotPressedOnAMachineBeingSuspended() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("later-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
+    let library = Library()
+    library.schedulesItself = false
+    library.stillLife = true
+    let disk = dir.appendingPathComponent("d.img")
+    try Data(count: 10).write(to: disk)
+    let id = try #require(library.add(disk: disk))
+    var pressed = 0
+    library.powerButton = { _, _ in pressed += 1 }
+    let watch = MenuBarWatch()
+    watch.warn = { _, _, _ in }
+    library.pose(id, .init(running: true, suspending: true))
+    watch.shutDownLater(id, .minutes(30), in: library, now: start)
+    var now = start
+    for _ in 0..<2000 { now += 1; watch.tick(library, now: now) }
+    #expect(pressed == 0 && watch.plans[id]?.warned == false)
+}
