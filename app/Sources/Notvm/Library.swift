@@ -511,7 +511,8 @@ final class Library {
             snapshots[machine.id] = nil
             return
         }
-        let names = list.split(separator: "\n").map(String.init)
+        // A note follows its name after a tab.
+        let names = list.split(separator: "\n").map { String($0.prefix { $0 != "\t" }) }
         snapshots[machine.id] = names
         let disk = machine.disk
         snapshotSizes[machine.id] = names.reduce(into: [:]) { sizes, name in
