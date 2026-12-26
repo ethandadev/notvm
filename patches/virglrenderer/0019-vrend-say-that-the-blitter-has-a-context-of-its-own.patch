@@ -1,0 +1,18 @@
+vrend: say that the blitter's context is the renderer's own
+
+It is made during the commands of whichever guest context blits first.  The
+caller, which bounds the contexts of a guest, could not tell it from one the
+guest asked for, and a refusal here ends the process.
+
+--- a/src/vrend/vrend_blitter.c
++++ b/src/vrend/vrend_blitter.c
+@@ -471,7 +471,8 @@
+       ctx_params.major_ver = gl_versions[i].major;
+       ctx_params.minor_ver = gl_versions[i].minor;
+ 
+-      blit_ctx->gl_context = vrend_clicbs->create_gl_context(0, &ctx_params);
++      /* -1 for a scanout: not for a guest */
++      blit_ctx->gl_context = vrend_clicbs->create_gl_context(-1, &ctx_params);
+       if (blit_ctx->gl_context)
+          break;
+    }

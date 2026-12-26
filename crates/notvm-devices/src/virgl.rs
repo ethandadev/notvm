@@ -321,8 +321,10 @@ static CONTEXTS: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
 /// Which of the guest's contexts the renderer is working for. 0 is the renderer's own.
 static WORKING_FOR: AtomicU32 = AtomicU32::new(0);
 
-extern "C" fn create_gl_context(cookie: *mut c_void, _: c_int, _: *const GlContextParam) -> CglObject {
-    let owner = WORKING_FOR.load(Ordering::SeqCst);
+/// `scanout` is -1 for the context the renderer blits with. That one is its own, whoever's commands it is first needed
+/// for, and it ends the process if it is refused.
+extern "C" fn create_gl_context(cookie: *mut c_void, scanout: c_int, _: *const GlContextParam) -> CglObject {
+    let owner = if scanout < 0 { 0 } else { WORKING_FOR.load(Ordering::SeqCst) };
     let mut contexts = CONTEXTS.lock().unwrap();
     let own = contexts.iter().filter(|(_, of)| *of == owner).count();
     if owner != 0
@@ -1104,6 +1106,7 @@ mod tests {
         if std::env::var_os("NOTVM_VIRGL_LIBRARY").is_some() {
             draws_with_an_attribute_outside_its_buffer(&mut gl);
             contexts_are_bounded(&mut gl);
+            a_blit_works_when_a_guest_has_all_its_contexts(&mut gl);
         }
 
         // Frames made after others were freed, as when the screen changes size, get the picture too. One of them
@@ -1175,6 +1178,37 @@ mod tests {
         assert!(gl.submit(33, &mut [CREATE_SUB_CTX, 1]));
         (31..34).for_each(|id| gl.context_destroy(id));
         assert_eq!(there(), before);
+        MOST_CONTEXTS.store(usual.0, Ordering::SeqCst);
+        MOST_CONTEXTS_ONE.store(usual.1, Ordering::SeqCst);
+    }
+
+    /// The renderer draws the copies OpenGL has no call for in a context of its own, made for the first of them. It ends
+    /// the process when it does not get one.
+    fn a_blit_works_when_a_guest_has_all_its_contexts(gl: &mut Virgl) {
+        const CREATE_SUB_CTX: u32 = 29 | 1 << 16;
+        gl.reset();
+        let there = || CONTEXTS.lock().unwrap().len();
+        let before = there();
+        let usual = (MOST_CONTEXTS.swap(before + 2, Ordering::SeqCst), MOST_CONTEXTS_ONE.swap(2, Ordering::SeqCst));
+        assert!(gl.context_create(40, b"full"));
+        assert!(gl.submit(40, &mut [CREATE_SUB_CTX, 1]));
+        let volume = ResourceArgs { target: 3, format: 1, bind: 10, width: 8, height: 8, ..ResourceArgs::default() };
+        for handle in [40, 41] {
+            assert!(gl.resource_create(ResourceArgs { handle, depth: 4, array_size: 1, ..volume }));
+            gl.context_attach(40, handle);
+        }
+        // Four layers into two.
+        let mut blit = [16 | 21 << 16, 0xf, 0, 0, 40, 0, 1, 0, 0, 0, 8, 8, 2, 41, 0, 1, 0, 0, 0, 8, 8, 4];
+        assert!(gl.submit(40, &mut blit));
+        assert_eq!(there(), before + 3);
+        // It is not the program's: another with the same number can have as many as any.
+        gl.context_destroy(40);
+        assert_eq!(there(), before + 1);
+        MOST_CONTEXTS.store(before + 3, Ordering::SeqCst);
+        assert!(gl.context_create(40, b"next"));
+        assert!(gl.submit(40, &mut [CREATE_SUB_CTX, 1]));
+        gl.context_destroy(40);
+        [40, 41].iter().for_each(|&handle| gl.resource_unref(handle));
         MOST_CONTEXTS.store(usual.0, Ordering::SeqCst);
         MOST_CONTEXTS_ONE.store(usual.1, Ordering::SeqCst);
     }
