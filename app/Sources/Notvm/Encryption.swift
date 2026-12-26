@@ -13,6 +13,11 @@ enum DiskPassword {
 
     static func isNeeded(_ disk: String) -> Bool { (disk as NSString).pathExtension.lowercased() == "nenc" }
 
+    /// Delete a picture of the screen of an encrypted machine, once read: it would show what the disk hides.
+    static func discardPicture(_ file: URL, of disk: String) {
+        if isNeeded(disk) { try? FileManager.default.removeItem(at: file) }
+    }
+
     /// Why `new`, typed again as `again`, cannot be a disk's password; nil when it can.
     static func refusal(_ new: String, again: String) -> String? {
         if new.unicodeScalars.count < fewest { return String(localized: "The password needs at least 8 characters.") }

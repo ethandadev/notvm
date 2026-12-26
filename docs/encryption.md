@@ -149,7 +149,8 @@ Read this before relying on it.
   back older contents of a sector, or clear bits of the cluster map so that parts read as zeros.
 - **What shows**: the disk's size, which 64 KiB clusters are in use, and which changed between two copies.
 - **Around the disk**: the shared folder, the clipboard, printing, screenshots, recordings, `--pcap` and the console
-  are all outside it.
+  are all outside it. The pictures the app takes by itself to show a machine's screen are not kept for an encrypted
+  one: each is deleted as soon as it has been read.
 
 ## Not supported
 

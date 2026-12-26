@@ -147,3 +147,14 @@ import Testing
     #expect(!fixture.library.start(machine))
     #expect(fixture.library.problem?.contains("b.nenc") == true)
 }
+
+@Test @MainActor func noPictureOfAnEncryptedMachinesScreenIsKept() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make())
+    let picture = fixture.library.picture(of: machine.id)
+    try Data([1]).write(to: picture)
+    fixture.library.keepPicture(for: machine, with: "s")
+    #expect(!FileManager.default.fileExists(atPath: SnapshotPictures.folder(disk: machine.disk).path))
+    DiskPassword.discardPicture(picture, of: machine.disk)
+    #expect(!FileManager.default.fileExists(atPath: picture.path))
+}

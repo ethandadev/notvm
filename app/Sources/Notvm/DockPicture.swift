@@ -51,8 +51,10 @@ final class DockPicture {
         let disk = machine.disk
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-dock-\(id.uuidString).png")
         Task {
-            let taken = await Task.detached {
-                Control.ask(disk, "screenshot 480 \(file.path)", within: 1500) == "ok" ? try? Data(contentsOf: file) : nil
+            let taken = await Task.detached { () -> Data? in
+                defer { DiskPassword.discardPicture(file, of: disk) }
+                return Control.ask(disk, "screenshot 480 \(file.path)", within: 1500) == "ok"
+                    ? try? Data(contentsOf: file) : nil
             }.value
             asking = false
             guard let taken, Self.enabled(), take(taken, of: id) else { return }

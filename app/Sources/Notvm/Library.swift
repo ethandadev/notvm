@@ -969,6 +969,7 @@ final class Library {
             for (id, disk, file) in wanted {
                 guard await control(disk, "screenshot 960 \(file.path)", 2000) == "ok" else { continue }
                 showPicture(await Task.detached { try? Data(contentsOf: file) }.value, of: id)
+                DiskPassword.discardPicture(file, of: disk)
             }
             picturing = false
         }
@@ -1139,7 +1140,8 @@ final class Library {
         if let machine = machines.first(where: { $0.id == id }), machine.hasControls, !stillLife {
             let (disk, file) = (machine.disk, picture(of: id))
             _ = await control(disk, "screenshot 960 \(file.path)", 2000)
-            pictures[id] = NSImage(contentsOf: file)
+            pictures[id] = (try? Data(contentsOf: file)).flatMap(NSImage.init(data:))
+            DiskPassword.discardPicture(file, of: disk)
         }
         // The answer comes once the machine's memory has been written.
         guard await ask("suspend", of: id, within: 600_000) else { return false }
@@ -1405,7 +1407,7 @@ final class Library {
     /// Keep the machine's last picture of its screen with the snapshot just made of its disk. The machine is off by
     /// then, so this is how its screen looked when it last ran (or was suspended); nothing is asked of the guest.
     func keepPicture(for machine: Machine, with name: String) {
-        guard !stillLife else { return }
+        guard !stillLife, !DiskPassword.isNeeded(machine.disk) else { return }
         SnapshotPictures.keep(picture(of: machine.id), disk: machine.disk, name: name)
     }
 
