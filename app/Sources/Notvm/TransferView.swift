@@ -345,17 +345,15 @@ struct SentNote: View {
 
     var body: some View {
         if let sent = library.sentMark(of: machine.id) {
-            HStack {
-                Label(sent.started
-                      ? "Sent to “\(sent.to)”, where it has been started. This one is still here."
-                      : "Sent to “\(sent.to)”. Keep this one until it has been started there.",
-                      systemImage: "paperplane")
-                Spacer()
-                Button("Dismiss") { library.forgetSentMark(of: machine.id) }
-            }
-            .font(.callout)
-            .padding(.horizontal)
-            .padding(.vertical, 6)
+            PageBanner(symbol: "paperplane", color: .secondary,
+                       dismiss: { library.forgetSentMark(of: machine.id) }) {
+                Text(sent.started
+                     ? "Sent to “\(sent.to)”, where it has been started. This one is still here."
+                     : "Sent to “\(sent.to)”. Keep this one until it has been started there.")
+                    .font(.callout)
+            } actions: {}
+            .padding(.horizontal, Space.page)
+            .padding(.bottom, Space.small)
         }
     }
 }
