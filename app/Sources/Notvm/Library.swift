@@ -484,16 +484,15 @@ final class Library {
         guard await tool(["img", "import", image.path, disk.path]) != nil else { return nil }
         // Told only for an image that fits in what was picked. A larger one may be an old disk of notvm's own, whose
         // system saw 500 GB: with nothing said it is shown that, or all of the file if that is more.
-        do {
-            let file = try FileHandle(forWritingTo: disk)
-            defer { try? file.close() }
-            let asked = UInt64(picked) << 30
-            let held = try file.seekToEnd()
-            if held < asked { try file.truncate(atOffset: asked) }
-            if held <= asked { machine.diskBytes = asked }
-        } catch {
+        let asked = UInt64(picked) << 30
+        let held = (try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(UInt64.init) ?? 0
+        let failed = held < asked ? await lengthening(disk, to: asked, on: diskVolume) : nil
+        if let failed {
             // The disk is whole, only not as large as was asked.
-            problem = String(localized: "Could not make the disk bigger: \(error.localizedDescription)")
+            try? FileHandle(forWritingTo: disk).truncate(atOffset: held)
+            problem = String(localized: "Could not make the disk bigger: \(failed)")
+        } else if held <= asked {
+            machine.diskBytes = asked
         }
         machine.disk = disk.path
         // Once the copy is made: another image copied at the same time may have taken the name by now.
@@ -2270,36 +2269,67 @@ final class Library {
     /// Whether something is being done to the machine's disk, which is not the time to suspend it.
     private func stillLifeOrBusy(_ id: UUID) -> Bool { busy.contains(id) }
 
-    /// Make a raw disk bigger. The system inside must then be told to use the room.
-    func grow(_ machine: Machine, toGigabytes size: Int) {
-        guard !running.contains(machine.id), !busy.contains(machine.id) else { return }
+    /// Make a raw disk bigger. The system inside must then be told to use the room. Where that takes a while, the
+    /// task that is at it.
+    @discardableResult
+    func grow(_ machine: Machine, toGigabytes size: Int) -> Task<Void, Never>? {
+        guard !running.contains(machine.id), !busy.contains(machine.id) else { return nil }
         if URL(fileURLWithPath: machine.disk).pathExtension == "ndisk" {
             // notvm's own format has a table to grow with it. The command line counts in billions of bytes.
             let gigabytes = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
             activity[machine.id] = String(localized: "Growing disk…")
-            Task {
+            return Task {
                 _ = await tool(["img", "grow", machine.disk, String(gigabytes)])
                 activity[machine.id] = nil
             }
-            return
         }
+        let disk = URL(fileURLWithPath: machine.disk)
         do {
-            let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
+            let file = try FileHandle(forWritingTo: disk)
             defer { try? file.close() }
-            guard UInt64(size) << 30 > (try file.seekToEnd()) else {
+            let held = try file.seekToEnd()
+            guard UInt64(size) << 30 > held else {
                 problem = String(localized: "A disk can only be made bigger.")
-                return
+                return nil
             }
-            try file.truncate(atOffset: UInt64(size) << 30)
-            if var grown = machines.first(where: { $0.id == machine.id }), grown.diskBytes != nil {
-                grown.diskGrown = UInt64(size) << 30
-                update(grown)
+            let volume = volumeHolding(disk.deletingLastPathComponent())
+            if let why = volume.refusal(size, needing: Int64(clamping: (UInt64(size) << 30) - held)) {
+                problem = why
+                return nil
             }
-            // The page measures the disk again.
-            stateRevision += 1
+            let before = machines.first { $0.id == machine.id }?.diskGrown
+            if volume.sparse {
+                try file.truncate(atOffset: UInt64(size) << 30)
+                noteGrown(machine.id, to: UInt64(size) << 30)
+                return nil
+            }
+            // Noted first, so that a disk left long by a quit in the middle is still known for one made here.
+            noteGrown(machine.id, to: UInt64(size) << 30)
+            activity[machine.id] = String(localized: "Growing disk…")
+            return Task {
+                let failed = await lengthening(disk, to: UInt64(size) << 30, on: volume)
+                activity[machine.id] = nil
+                if let failed {
+                    try? FileHandle(forWritingTo: disk).truncate(atOffset: held)
+                    noteGrown(machine.id, to: before)
+                    problem = String(localized: "Could not grow the disk: \(failed)")
+                }
+                // The page measures the disk again.
+                stateRevision += 1
+            }
         } catch {
             problem = String(localized: "Could not grow the disk: \(error.localizedDescription)")
+            return nil
         }
+    }
+
+    private func noteGrown(_ id: UUID, to bytes: UInt64?) {
+        if var grown = machines.first(where: { $0.id == id }), grown.diskBytes != nil {
+            grown.diskGrown = bytes
+            update(grown)
+        }
+        // The page measures the disk again.
+        stateRevision += 1
     }
 
     /// Make a raw disk bigger, after a snapshot of it as it is, if the person has not turned that off.
@@ -2311,7 +2341,7 @@ final class Library {
             activity[machine.id] = nil
             guard taken else { return }
         }
-        grow(machine, toGigabytes: size)
+        await grow(machine, toGigabytes: size)?.value
     }
 
     /// Delete the snapshots the app took by itself, which gives their room back. Not while the machine runs or is being

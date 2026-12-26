@@ -151,3 +151,54 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     // Written, so ExFAT has filled all that is before it: here, at least the last block is there.
     #expect(found.st_blocks > 0)
 }
+
+@MainActor @Test func aDiskMadeBiggerWithoutSparseFilesIsNotMadeSoOnTheMainThread() async throws {
+    let keep = try Keep("room-grow")
+    let id = try #require(keep.library.create(name: "m", system: .linux, gigabytes: 16, installer: nil, model: nil))
+    let machine = try #require(keep.library.machines.first { $0.id == id })
+    onStick(keep, free: 100)
+    keep.library.lengthenDisk = { url, bytes, sparse in
+        #expect(!Thread.isMainThread && !sparse)
+        try DiskVolume.lengthen(url, to: bytes, sparse: true)
+    }
+    let growing = try #require(keep.library.grow(machine, toGigabytes: 64))
+    #expect(keep.library.activity[id] != nil)
+    await growing.value
+    #expect(keep.library.activity[id] == nil)
+    #expect(size(machine.disk) == 64 << 30)
+    #expect(keep.listed(machine)?.diskGrown == 64 << 30)
+
+    // One that does not work leaves the disk and its record as they were.
+    keep.library.lengthenDisk = { _, _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+    await keep.library.grow(machine, toGigabytes: 128)?.value
+    #expect(keep.library.problem?.contains("Stick") == true)
+    #expect(size(machine.disk) == 64 << 30)
+    #expect(keep.listed(machine)?.diskGrown == 64 << 30)
+
+    // One that cannot fit is not begun.
+    keep.library.problem = nil
+    #expect(keep.library.grow(machine, toGigabytes: 512) == nil)
+    #expect(keep.library.problem?.contains("512 GB") == true)
+    #expect(size(machine.disk) == 64 << 30)
+}
+
+@MainActor @Test func anImportedDiskIsMadeLongerAwayFromTheMainThread() async throws {
+    let keep = try Keep("room-import")
+    onStick(keep)
+    let tool = try keep.file("import", "#!/bin/sh\ncp \"$3\" \"$4\"\n")
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+    keep.library.binaryOverride = tool
+    keep.library.lengthenDisk = { url, bytes, sparse in
+        #expect(!Thread.isMainThread && !sparse)
+        try DiskVolume.lengthen(url, to: bytes, sparse: true)
+    }
+    let id = try #require(await keep.library.importDisk(try keep.file("c.qcow2"), gigabytes: 32, model: nil))
+    let machine = try #require(keep.library.machines.first { $0.id == id })
+    #expect(machine.diskBytes == 32 << 30 && size(machine.disk) == 32 << 30)
+
+    keep.library.lengthenDisk = { _, _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+    let second = try #require(await keep.library.importDisk(try keep.file("d.qcow2"), gigabytes: 32, model: nil))
+    let short = try #require(keep.library.machines.first { $0.id == second })
+    #expect(short.diskBytes == nil && size(short.disk) == 4)
+    #expect(keep.library.problem?.contains("Stick") == true)
+}
