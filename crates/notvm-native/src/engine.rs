@@ -44,6 +44,14 @@ pub struct Counts {
     pub flushes: u64,
 }
 
+/// A translated block, for whoever wants to read what became of the guest's code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    pub rip: u64,
+    pub instructions: u64,
+    pub words: Vec<u32>,
+}
+
 /// How often a block start is entered before it is translated. Measured on loops of blocks of five
 /// instructions that are written again after a number of rounds. Where the rounds are few, translating is
 /// lost time: at 64 such code runs at no less than six tenths of the interpreter's speed, at 16 or fewer at
@@ -154,6 +162,17 @@ impl Native {
         self.counts
     }
 
+    /// The blocks that are kept, in the order they were made, with the links as they are now.
+    pub fn code(&self) -> Vec<Made> {
+        let Some(area) = &self.area else { return Vec::new() };
+        let made = |b: &crate::cache::Block| Made {
+            rip: b.key.rip,
+            instructions: b.done(),
+            words: (0..b.words).map(|n| area.word(b.code + 4 * u64::from(n))).collect(),
+        };
+        self.cache.blocks().iter().map(made).collect()
+    }
+
     /// Drop what came from pages written since last asked, here and in the interpreter.
     fn hear<P: Physical>(&mut self, mem: &mut Mmu<P>) {
         while let Some(at) = mem.physical.written() {
@@ -244,7 +263,14 @@ impl Native {
             }
         };
         self.counts.blocks += 1;
-        Some(self.cache.keep(crate::cache::Block::new(key, at, starts, code.faults, code.links)))
+        Some(self.cache.keep(crate::cache::Block::new(
+            key,
+            at,
+            code.words.len() as u32,
+            starts,
+            code.faults,
+            code.links,
+        )))
     }
 
     /// Make what led here lead straight to the block, and what only knows where it goes when it runs find it.

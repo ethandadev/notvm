@@ -7,7 +7,10 @@
 //! cargo run --release -p notvm-native --example kernels
 //! ```
 //!
-//! `NOTVM_X86_RUNS` is how many runs the best is taken from (5). Needs Xcode's tools for the native side.
+//! `NOTVM_X86_RUNS` is how many runs the best is taken from (5), and `NOTVM_X86_ENGINES` which engines run
+//! (`stepper,blocks,native`; the two slow ones take most of the time). `NOTVM_X86_CODE` is a folder for what
+//! `Native` made of each kernel, as words for the assembler: `clang -c`, then `otool -tV`.
+//! Needs Xcode's tools for the native side.
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod bench {
@@ -16,7 +19,7 @@ mod bench {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use notvm_native::{Counts, Native};
+    use notvm_native::{Counts, Made, Native};
     use notvm_pc::{Machine, PcMemory, Stopped};
     use notvm_x86::state::{RAX, RDI, RDX, RSI, RSP};
     use notvm_x86::{Blocks, Cpu, Engine, Exit, Mmu, Ports, Signals, Stepper};
@@ -43,7 +46,14 @@ mod bench {
     const STACK: u64 = 0x80_0000;
 
     /// `Native`, with its counts where they can be seen from outside the machine.
-    struct Counted(Native, Arc<Mutex<Counts>>);
+    struct Counted(Native, Arc<Mutex<Seen>>);
+
+    /// The counts, and the code if it is asked for.
+    #[derive(Clone, Default)]
+    struct Seen {
+        counts: Counts,
+        code: Option<Vec<Made>>,
+    }
 
     impl Engine<PcMemory> for Counted {
         fn run(
@@ -55,7 +65,11 @@ mod bench {
             budget: u64,
         ) -> Exit {
             let exit = self.0.run(cpu, mem, ports, signals, budget);
-            *self.1.lock().unwrap() = self.0.counts();
+            let mut seen = self.1.lock().unwrap();
+            seen.counts = self.0.counts();
+            if let Some(code) = &mut seen.code {
+                *code = self.0.code();
+            }
             exit
         }
     }
@@ -107,7 +121,7 @@ mod bench {
             counts: Counts::default(),
         };
         for turn in 0..2 * runs {
-            let counts = Arc::new(Mutex::new(Counts::default()));
+            let counts = Arc::new(Mutex::new(Seen::default()));
             let engine: Box<dyn Engine<PcMemory> + Send> = match name {
                 "stepper" => Box::new(Stepper),
                 "blocks" => Box::new(Blocks::new()),
@@ -136,9 +150,26 @@ mod bench {
             }
             measured.best = measured.best.min(run(&mut m));
             (measured.result, measured.instructions) = (m.cpu.gpr[RAX], m.time());
-            measured.counts = *counts.lock().unwrap();
+            measured.counts = counts.lock().unwrap().counts;
         }
         measured
+    }
+
+    /// What `Native` makes of a kernel, a label for each block that names its RIP and instructions, as text for
+    /// the assembler.
+    fn code(kernel: u64, size: u64) -> String {
+        let seen = Arc::new(Mutex::new(Seen { code: Some(Vec::new()), ..Seen::default() }));
+        let mut m = machine(Box::new(Counted(Native::new(), seen.clone())), kernel, size);
+        m.run(1 << 40);
+        let mut text = String::new();
+        for block in seen.lock().unwrap().code.take().unwrap() {
+            // As otool gives the addresses of kernels.bin's instructions.
+            text += &format!("block_{:x}_does_{}:\n", block.rip - CODE, block.instructions);
+            for word in block.words {
+                text += &format!("    .long {word:#010x}\n");
+            }
+        }
+        text
     }
 
     /// The result and the best time of the Mac's own program.
@@ -183,6 +214,14 @@ mod bench {
         if cfg!(debug_assertions) {
             println!("A DEBUG BUILD: the times of the engines mean nothing; use --release.");
         }
+        let wanted = std::env::var("NOTVM_X86_ENGINES").unwrap_or(ENGINES.join(","));
+        let engines: Vec<&str> = wanted.split(',').collect();
+        assert!(engines.iter().all(|name| ENGINES.contains(name)), "NOTVM_X86_ENGINES");
+        if let Some(into) = std::env::var_os("NOTVM_X86_CODE") {
+            for (kernel, (name, size)) in (0..).zip(KERNELS) {
+                std::fs::write(Path::new(&into).join(format!("{name}.s")), code(kernel, size)).expect("NOTVM_X86_CODE");
+            }
+        }
         println!("best of {runs}; {} at the start", load());
         println!(
             "kernel  instructions  native us    {:>16} {:>16} {:>16} {:>16}",
@@ -196,13 +235,17 @@ mod bench {
             let mut columns = String::new();
             let mut instructions = 0;
             for (n, engine) in ENGINES.into_iter().enumerate() {
+                if !engines.contains(&engine) {
+                    columns += &format!(" {:>16}", "-");
+                    continue;
+                }
                 let measured = measure(engine, kernel, size, runs);
                 assert_eq!(measured.result, result, "{name} on {engine} against native code");
                 let mut column = |n: usize, took: Duration| {
                     let us = took.as_secs_f64() * 1e6;
                     let against = us / time_us;
                     logs[n] += against.ln();
-                    columns += &format!(" {us:>8.0} {against:>6.1}x");
+                    columns += &format!(" {us:>8.0} {against:>6.2}x");
                 };
                 column(n, measured.best);
                 instructions = measured.instructions;
@@ -214,8 +257,11 @@ mod bench {
             println!("{name:<7} {instructions:>12} {time_us:>10.0}    {columns}");
         }
         let means = logs.map(|sum| (sum / KERNELS.len() as f64).exp());
-        let against: String = means.iter().map(|mean| format!(" {:>15.1}x", mean)).collect();
-        let share: String = means.iter().map(|mean| format!(" {:>15.1}%", 100.0 / mean)).collect();
+        // Of what did not run there is no mean.
+        let ran = |mean: &f64, text: String| if *mean == 1.0 { "-".into() } else { text };
+        let against: String = means.iter().map(|mean| format!(" {:>16}", ran(mean, format!("{mean:.2}x")))).collect();
+        let share: String =
+            means.iter().map(|mean| format!(" {:>16}", ran(mean, format!("{:.1}%", 100.0 / mean)))).collect();
         println!("{:<34}{against}", "geometric mean against native");
         println!("{:<34}{share}", "speed as a share of native");
         println!("{} at the end; all results equal\n\nwhat Native counted:", load());
