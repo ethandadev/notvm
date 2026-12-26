@@ -3350,4 +3350,68 @@ mod tests {
         }
         assert_eq!(next_whole4(&rx).1.len(), udp.len());
     }
+
+    /// `l4` as the guest sends it over IPv6, in fragments of at most `size` bytes.
+    fn fragments6(dst: Ipv6Addr, proto: u8, id: u32, l4: &[u8], size: usize) -> Vec<Vec<u8>> {
+        let chunks = l4.chunks(size).enumerate();
+        chunks
+            .map(|(i, part)| {
+                let mut p = vec![proto, 0];
+                let more = u16::from(i * size + part.len() < l4.len());
+                p.extend_from_slice(&((i * size) as u16 | more).to_be_bytes());
+                p.extend_from_slice(&id.to_be_bytes());
+                p.extend_from_slice(part);
+                guest_ip6_frame(GUEST6, dst, PROTO_FRAGMENT6, 64, &p)
+            })
+            .collect()
+    }
+
+    /// The next datagram for the guest over IPv6, put together and its checksum checked.
+    fn next_whole6(rx: &Receiver<Vec<u8>>) -> (usize, u8, Vec<u8>) {
+        let mut r = Reassembly::default();
+        for frames in 1.. {
+            let f = rx.recv_timeout(Duration::from_secs(5)).expect("no frame");
+            assert!(f.len() <= 14 + MTU, "a frame of {} bytes", f.len());
+            let ip = parse_ipv6(&f).unwrap();
+            let whole = match ip.fragment() {
+                Some(fragment) => r.add(Instant::now(), &fragment),
+                None => Some((ip.next, ip.payload.to_vec())),
+            };
+            if let Some((next, data)) = whole {
+                let sum = checksum(&data, pseudo_sum(ip.src.into(), ip.dst.into(), next, data.len()));
+                assert_eq!(sum, 0, "bad checksum");
+                return (frames, next, data);
+            }
+        }
+        unreachable!()
+    }
+
+    #[test]
+    fn a_long_datagram_goes_both_ways_over_ipv6() {
+        for (n, frames) in [(1452, 1), (1453, 2), (4000, 3), (65_527, 46)] {
+            let (nat, rx) = setup();
+            nat.0.loopback6.store(true, Ordering::Relaxed);
+            let port = echo_server("[::1]:0");
+            let data = pattern(n);
+            let udp = udp_datagram(GUEST6, Ipv6Addr::LOCALHOST, 40000, port, &data);
+            for f in fragments6(Ipv6Addr::LOCALHOST, PROTO_UDP, 7, &udp, 1448) {
+                nat.handle(&f);
+            }
+            let (took, next, got) = next_whole6(&rx);
+            assert_eq!((took, next, &got[8..]), (frames, PROTO_UDP, &data[..]), "{n} bytes");
+        }
+    }
+
+    #[test]
+    fn a_long_ping_over_ipv6_is_answered_in_fragments() {
+        let (nat, rx) = setup();
+        let mut echo = vec![128, 0, 0, 0, 0, 1, 0, 1];
+        echo.extend(pattern(4000));
+        let echo = icmpv6_message(GUEST6, GW6, &echo);
+        for f in fragments6(GW6, PROTO_ICMPV6, 8, &echo, 1448) {
+            nat.handle(&f);
+        }
+        let (frames, _, got) = next_whole6(&rx);
+        assert_eq!((frames, got[0], &got[8..]), (3, 129, &echo[8..]));
+    }
 }
