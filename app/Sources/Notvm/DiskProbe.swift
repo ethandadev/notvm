@@ -151,15 +151,17 @@ private struct Fat {
         var windows = false
         var looked = 0
         var folders = [(efi, 0)]
+        // Folders may point to themselves or to each other: each is read once, and counts like a program.
+        var seen: Set<UInt64> = [efi.cluster]
         while let (folder, depth) = folders.popLast(), looked < 200 {
-            for entry in entries(try chain(folder.cluster, limit: limit)) {
+            looked += 1
+            for entry in entries(try chain(folder.cluster, limit: 1 << 16)) {
                 if entry.folder {
                     if depth == 0, entry.name == "microsoft" { windows = true }
-                    if depth < 2 { folders.append((entry, depth + 1)) }
-                } else if entry.name.hasSuffix(".efi") {
+                    if depth < 2, seen.insert(entry.cluster).inserted { folders.append((entry, depth + 1)) }
+                } else if entry.name.hasSuffix(".efi"), looked < 200 {
                     looked += 1
                     found.insert(try machine(entry))
-                    if looked >= 200 { break }
                 }
             }
         }

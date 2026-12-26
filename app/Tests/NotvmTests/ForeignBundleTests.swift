@@ -255,6 +255,26 @@ private func qemu(architecture: String = "aarch64", mode: String? = "Shared", im
     #expect(throws: ForeignBundle.Refusal.bios("B box")) { try ForeignBundle.read(old) }
 }
 
+@Test(.timeLimit(.minutes(1))) func foldersThatLoopAreReadOnce() throws {
+    var disk = efiDisk(processor: 0xaa64)
+    // \EFI is a chain that comes back to itself, full of folders that are \EFI again.
+    put(&disk, 9 * 512 + 2 * 2, 2, 2)
+    for at in stride(from: 11 * 512, to: 12 * 512, by: 32) {
+        put(&disk, at, [UInt8]("LOOP       ".utf8))
+        disk[at + 11] = 0x10
+        put(&disk, at + 26, 2, 2)
+    }
+    var reads = 0
+    let probe = try DiskProbe.read { at, count in
+        reads += 1
+        var data = Data(disk.dropFirst(Int(at)).prefix(count))
+        data.count = count
+        return data
+    }
+    #expect(probe == .unknown(windows: false))
+    #expect(reads < 1000)
+}
+
 @MainActor @Test func aParallelsDiskInUseIsRefused() throws {
     let keep = try Keep("pvm-running")
     var image = expanding(efiDisk(processor: 0xaa64))
