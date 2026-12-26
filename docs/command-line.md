@@ -272,7 +272,8 @@ window it says 60, or 120 with 3D. `--refresh <Hz>` (50 to 120) sets it for good
 CPU, so a moving picture at 120 Hz takes it more work than at 60, and it may not keep up; `--refresh 60` goes back. A
 picture that stands still costs no more.
 
-Linux with `--gpu` changes resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
+Linux with `--gpu` is offered a new resolution as its window is resized (or on `ctl resize`), between 640×480 and 3840×2400.
+The desktop has to take it: KDE Plasma does, a plain Openbox session stayed as it was although `ctl resize` answered `ok`.
 Elsewhere the picture is scaled to the window.
 
 ## Network
