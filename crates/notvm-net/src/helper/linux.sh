@@ -457,7 +457,8 @@ if command -v qdbus6 >/dev/null && qdbus6 org.kde.klipper /klipper >/dev/null 2>
     get() { qdbus6 org.kde.klipper /klipper getClipboardContents 2>/dev/null; }
     put() { qdbus6 org.kde.klipper /klipper setClipboardContents "$(cat)" >/dev/null 2>&1; }
 elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null; then
-    get() { wl-paste --no-newline 2>/dev/null; }
+    # Without a type, wl-paste gives a picture as text when there is no text.
+    get() { wl-paste --no-newline --type text 2>/dev/null; }
     put() { wl-copy; }
 elif [ -n "$DISPLAY" ] && command -v xclip >/dev/null; then
     get() { xclip -selection clipboard -o 2>/dev/null; }

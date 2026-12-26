@@ -1463,6 +1463,104 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The Linux script running against this server until the test ends, with stand-ins for the desktop's programs.
+    /// `asked` in its folder lists what it asked the server, one request a line.
+    struct Script {
+        child: std::process::Child,
+        dir: PathBuf,
+        // Held so that the server runs as long as the script.
+        _helper: Helper,
+    }
+
+    impl Drop for Script {
+        fn drop(&mut self) {
+            // SAFETY: a signal to the child, which is ours and has not been waited for.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+            let _ = self.child.wait();
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn run_script(name: &str, board: Box<dyn Board>, tools: &[(&str, &str)], desktop: (&str, &str)) -> Script {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, script) = scripts::scratch(name, scripts::LINUX, "helper.sh");
+        let helper = Helper::start(Ipv4Addr::new(10, 0, 2, 2), board, dir.clone()).unwrap();
+        helper.admit_everyone();
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let curl = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$FAKE/asked\"\nexec /usr/bin/curl --connect-to 10.0.2.2:81:127.0.0.1:{} \"$@\"\n",
+            helper.address().port()
+        );
+        let home = ("xdg-user-dir", "#!/bin/sh\nprintf '%s\\n' \"$HOME\"\n");
+        for (name, text) in tools.iter().copied().chain([("curl", curl.as_str()), home]) {
+            fs::write(bin.join(name), text).unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let child = Command::new("/bin/sh")
+            .arg(&script)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("HOME", dir.join("home"))
+            .env("TMPDIR", &dir)
+            .env("FAKE", &dir)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env(desktop.0, desktop.1)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        Script { child, dir, _helper: helper }
+    }
+
+    /// Wait until `file` has `lines` lines.
+    fn wait_for_lines(file: &Path, lines: usize) {
+        let began = Instant::now();
+        while fs::read_to_string(file).unwrap_or_default().lines().count() < lines {
+            assert!(began.elapsed() < Duration::from_secs(60), "{}", file.display());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A Mac clipboard that holds a picture and no text.
+    struct Picture;
+
+    impl Board for Picture {
+        fn get(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn set(&self, _text: &[u8]) {}
+        fn change(&self) -> i64 {
+            1
+        }
+        fn image(&self) -> Option<Vec<u8>> {
+            Some(b"\x89PNG\r\n\x1a\nfrom the Mac".to_vec())
+        }
+    }
+
+    #[test]
+    fn a_picture_from_the_mac_is_not_sent_back_as_text_by_wl_clipboard() {
+        // wl-clipboard as it is: with no type asked for and no text on offer, `wl-paste` gives whatever there is.
+        let tools = [
+            (
+                "wl-copy",
+                "#!/bin/sh\nprintf %s \"${2:-text/plain}\" >\"$FAKE/type\"\ncat >\"$FAKE/clip\"\n",
+            ),
+            (
+                "wl-paste",
+                "#!/bin/sh\necho \"$*\" >>\"$FAKE/pasted\"\nhas=$(cat \"$FAKE/type\" 2>/dev/null)\ncase \"$*\" in\n*--list-types*) echo \"$has\" ;;\n*'--type text'*) case $has in text/*) cat \"$FAKE/clip\" ;; *) exit 1 ;; esac ;;\n*) cat \"$FAKE/clip\" ;;\nesac\n",
+            ),
+        ];
+        let script = run_script("wayland", Box::new(Picture), &tools, ("WAYLAND_DISPLAY", "wayland-0"));
+        // Several turns after the picture was put there: each reads the text once.
+        wait_for_lines(&script.dir.join("pasted"), 12);
+        assert_eq!(fs::read(script.dir.join("clip")).unwrap(), Picture.image().unwrap());
+        let asked = fs::read_to_string(script.dir.join("asked")).unwrap();
+        assert!(!asked.lines().any(|a| a.contains("--data-binary") && a.ends_with("/clipboard")), "{asked}");
+    }
+
     #[test]
     fn the_guests_notifications_show_now_and_then() {
         let kept = Kept::default();
