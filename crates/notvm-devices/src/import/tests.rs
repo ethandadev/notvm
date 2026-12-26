@@ -949,6 +949,8 @@ fn turns_down_vhdx_it_cannot_read() {
     check(&[MB + (64 << 10)], &3000u32.to_le_bytes(), "layout");
     // CRC-32C of 32 zero bytes, as RFC 3720 gives it.
     assert_eq!(vhdx::checksum(&[0; 32]), 0x8a91_36aa);
+    // A region table that puts things at the far end of what a number holds.
+    check(&[(192 << 10) + 32], &(u64::MAX - 100).to_le_bytes(), "region table is damaged");
     // The older header does when the newer is damaged.
     let mut v = good.clone();
     v[(128 << 10) + 100] ^= 1;

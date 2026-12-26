@@ -62,7 +62,12 @@ impl Mapped {
     fn read_partial(&self, data: u64, bitmap: u64, within: u64, at: u64, into: &mut [u8]) -> io::Result<()> {
         let first = within / self.sector;
         let last = (within + into.len() as u64 - 1) / self.sector;
-        let bits = exactly(&self.file, bitmap + first / 8, (last / 8 - first / 8 + 1) as usize, "a sector bitmap")?;
+        let bits = exactly(
+            &self.file,
+            bitmap.saturating_add(first / 8),
+            (last / 8 - first / 8 + 1) as usize,
+            "a sector bitmap",
+        )?;
         let here = |sector: u64| {
             let shift = if self.msb_first { 7 - sector % 8 } else { sector % 8 };
             bits[(sector / 8 - first / 8) as usize] >> shift & 1 != 0

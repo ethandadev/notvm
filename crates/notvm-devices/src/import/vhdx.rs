@@ -101,6 +101,7 @@ fn header(file: &File) -> io::Result<Vec<u8>> {
 
 /// Where the block map and the metadata are: the place and length of each.
 fn regions(file: &File) -> io::Result<((u64, u64), (u64, u64))> {
+    let length = file.metadata()?.len();
     let mut table = None;
     for at in [192 << 10, 256 << 10] {
         let t = exactly(file, at, 64 << 10, "the region table")?;
@@ -126,7 +127,13 @@ fn regions(file: &File) -> io::Result<((u64, u64), (u64, u64))> {
         }
     }
     match (bat, metadata) {
-        (Some(bat), Some(metadata)) if bat.0 >= MIB && metadata.0 >= MIB => Ok((bat, metadata)),
+        (Some(bat), Some(metadata))
+            if [bat, metadata]
+                .iter()
+                .all(|&(at, len)| at >= MIB && at.checked_add(len).is_some_and(|e| e <= length)) =>
+        {
+            Ok((bat, metadata))
+        }
         _ => Err(bad("the image's region table is damaged")),
     }
 }
@@ -153,7 +160,8 @@ fn items(file: &File, (at, len): (u64, u64)) -> io::Result<HashMap<[u8; 16], Vec
         if size > MAX_ITEM || u64::from(offset) + u64::from(size) > len {
             return Err(damaged());
         }
-        items.insert(id, exactly(file, at + u64::from(offset), size as usize, "the metadata")?);
+        let at = at.saturating_add(u64::from(offset));
+        items.insert(id, exactly(file, at, size as usize, "the metadata")?);
     }
     Ok(items)
 }
@@ -241,7 +249,7 @@ pub(super) fn open(file: File) -> io::Result<Vhdx> {
                         return Err(bad("the image's block map is damaged"));
                     }
                     // This block's share of the chunk's bitmap.
-                    let bitmap = place(bitmaps)? + n % ratio * (block / sector / 8);
+                    let bitmap = place(bitmaps)?.saturating_add(n % ratio * (block / sector / 8));
                     Slot::Partial { data: place(entry)?, bitmap }
                 }
                 _ => return Err(bad("the image's block map is damaged")),
