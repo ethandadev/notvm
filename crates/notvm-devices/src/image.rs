@@ -160,10 +160,14 @@ fn is_hole(file: &File, off: u64, len: u64) -> bool {
         && file.metadata().is_ok_and(|m| end <= m.len())
 }
 
+/// The shortest write that is worth asking the file system about: where the holes are is told to one thread at a time,
+/// which for a small write takes as long as writing it. What fills a new disk with zeros writes far more at once.
+const HOLE_WORTH: usize = 16 << 10;
+
 /// Write `buf` at `off`. Zeros over a hole are there already, and writing them would only take up room.
 pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     // Its beginning tells most data from zeros, and all of it is only read where there is a hole to keep.
-    let starts_blank = all_zeros(&buf[..buf.len().min(128)]);
+    let starts_blank = buf.len() >= HOLE_WORTH && all_zeros(&buf[..128]);
     if starts_blank && is_hole(file, off, buf.len() as u64) && all_zeros(buf) {
         return Ok(());
     }
@@ -1126,17 +1130,17 @@ mod tests {
         let dir = directory("zero-holes");
         let file = raw(&dir, 16 << 20);
         write_at(&file, &vec![0; 1 << 20], 1 << 20).unwrap();
-        write_at(&file, &[0; 512], 8 << 20).unwrap();
+        write_at(&file, &[0; HOLE_WORTH], 8 << 20).unwrap();
         assert_eq!(allocated(&file), 0);
         write_at(&file, &[9; 4096], 4 << 20).unwrap();
         // Over data, and over data and a hole together, they are written.
-        write_at(&file, &[0; 8192], (4 << 20) - 4096).unwrap();
+        write_at(&file, &[0; HOLE_WORTH], (4 << 20) - 4096).unwrap();
         let mut back = vec![0xee; 4096];
         read_zero_filled(&file, &mut back, 4 << 20).unwrap();
         assert_eq!(back, [0; 4096]);
         // At and past the end a write makes the file longer, whatever it holds.
-        write_at(&file, &[0; 1024], (16 << 20) - 512).unwrap();
-        assert_eq!(file.metadata().unwrap().len(), (16 << 20) + 512);
+        write_at(&file, &[0; HOLE_WORTH], (16 << 20) - 512).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), (16 << 20) - 512 + HOLE_WORTH as u64);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
