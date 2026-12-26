@@ -1,0 +1,47 @@
+vrend: leave out the commands of a sub-context there is none of
+
+Every command buffer begins with the sub-context it is for.  When that one was
+refused, its commands ran in the one used before it, which the program goes on
+using and which was then no longer in the state the program had put it in.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -13532,13 +13532,14 @@
+    }
+ }
+ 
+-void vrend_renderer_set_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
++bool vrend_renderer_set_sub_ctx(struct vrend_context *ctx, int sub_ctx_id)
+ {
+    struct vrend_sub_context *sub = vrend_renderer_find_sub_ctx(ctx, sub_ctx_id);
+    if (sub && ctx->sub != sub) {
+       ctx->sub = sub;
+       vrend_clicbs->make_current(sub->gl_context);
+    }
++   return sub != NULL;
+ }
+ 
+ void vrend_renderer_prepare_reset(void)
+--- a/src/vrend/vrend_renderer.h
++++ b/src/vrend/vrend_renderer.h
+@@ -581,6 +581,6 @@
+ 
+ bool vrend_renderer_create_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
+ void vrend_renderer_destroy_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
+-void vrend_renderer_set_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
++bool vrend_renderer_set_sub_ctx(struct vrend_context *ctx, int sub_ctx_id);
+ 
+ void vrend_report_context_error_internal(const char *fname, struct vrend_context *ctx,
+--- a/src/vrend/vrend_decode.c
++++ b/src/vrend/vrend_decode.c
+@@ -1217,8 +1217,8 @@
+ 
+    uint32_t ctx_sub_id = get_buf_entry(buf, 1);
+ 
+-   vrend_renderer_set_sub_ctx(ctx, ctx_sub_id);
+-   return 0;
++   /* not EINVAL, which would end the whole context */
++   return vrend_renderer_set_sub_ctx(ctx, ctx_sub_id) ? 0 : ENOENT;
+ }
+ 
+ static int vrend_decode_create_sub_ctx(struct vrend_context *ctx, const uint32_t *buf, uint32_t length)

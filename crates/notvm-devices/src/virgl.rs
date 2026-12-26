@@ -1107,6 +1107,7 @@ mod tests {
             draws_with_an_attribute_outside_its_buffer(&mut gl);
             contexts_are_bounded(&mut gl);
             a_blit_works_when_a_guest_has_all_its_contexts(&mut gl);
+            a_refused_context_leaves_the_others_alone(&mut gl);
         }
 
         // Frames made after others were freed, as when the screen changes size, get the picture too. One of them
@@ -1180,6 +1181,33 @@ mod tests {
         assert_eq!(there(), before);
         MOST_CONTEXTS.store(usual.0, Ordering::SeqCst);
         MOST_CONTEXTS_ONE.store(usual.1, Ordering::SeqCst);
+    }
+
+    /// The guest is not told that a context was refused, and goes on sending commands for it.
+    fn a_refused_context_leaves_the_others_alone(gl: &mut Virgl) {
+        const CREATE_SUB_CTX: u32 = 29 | 1 << 16;
+        const SET_SUB_CTX: u32 = 28 | 1 << 16;
+        let usual = MOST_CONTEXTS_ONE.swap(2, Ordering::SeqCst);
+        let size = (8, 8, 1);
+        let picture = ResourceArgs { target: 2, format: 1, bind: 2, width: 8, height: 8, ..ResourceArgs::default() };
+        assert!(gl.resource_create(ResourceArgs { handle: 50, depth: 1, array_size: 1, ..picture }));
+        assert!(gl.context_create(50, b"refused"));
+        gl.context_attach(50, 50);
+        // A program's own context draws into the picture, black.
+        let clear = |red: f32| [7 | 8 << 16, 4, red.to_bits(), 0, 0, 0, 0, 0, 0];
+        let into = [1 | 8 << 8 | 5 << 16, 4, 50, 1, 0, 0, 5 | 3 << 16, 1, 0, 4];
+        assert!(gl.submit(50, &mut [&[CREATE_SUB_CTX, 1, SET_SUB_CTX, 1][..], &into, &clear(0.0)].concat()));
+        let black = gl.read_layer(50, 0, 0, size).unwrap();
+        // Another of its contexts is refused, and what that one clears is not the picture of the first.
+        assert!(!gl.submit(50, &mut [&[CREATE_SUB_CTX, 2, SET_SUB_CTX, 2][..], &clear(1.0)].concat()));
+        assert!(!gl.submit(50, &mut [&[SET_SUB_CTX, 2][..], &clear(1.0)].concat()));
+        assert!(gl.read_layer(50, 0, 0, size).unwrap() == black);
+        // The first goes on as before.
+        assert!(gl.submit(50, &mut [&[SET_SUB_CTX, 1][..], &clear(1.0)].concat()));
+        assert!(gl.read_layer(50, 0, 0, size).unwrap() != black);
+        gl.context_destroy(50);
+        gl.resource_unref(50);
+        MOST_CONTEXTS_ONE.store(usual, Ordering::SeqCst);
     }
 
     /// The renderer draws the copies OpenGL has no call for in a context of its own, made for the first of them. It ends
