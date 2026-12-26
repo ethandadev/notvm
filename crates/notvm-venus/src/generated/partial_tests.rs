@@ -145,6 +145,7 @@ fn every_partial_structure() {
         round_trip(&value, "VkDrmFormatModifierPropertiesListEXT");
     }
     round_trip(&VkDrmFormatModifierPropertiesEXT::default(), "VkDrmFormatModifierPropertiesEXT");
+    round_trip(&VkImageDrmFormatModifierPropertiesEXT::default(), "VkImageDrmFormatModifierPropertiesEXT");
     round_trip(&VkPhysicalDeviceScalarBlockLayoutFeatures::default(), "VkPhysicalDeviceScalarBlockLayoutFeatures");
     round_trip(
         &VkPhysicalDeviceUniformBufferStandardLayoutFeatures::default(),

@@ -13841,6 +13841,54 @@ impl Item for VkImageDrmFormatModifierExplicitCreateInfoEXT {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct VkImageDrmFormatModifierPropertiesEXT {
+    pub drm_format_modifier: u64,
+}
+impl Body for VkImageDrmFormatModifierPropertiesEXT {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
+        self.drm_format_modifier = Item::read(r)?;
+        Ok(())
+    }
+    fn write_body(&self, w: &mut Writer) {
+        self.drm_format_modifier.write(w);
+    }
+}
+impl PartialBody for VkImageDrmFormatModifierPropertiesEXT {
+    fn read_partial_body(&mut self, _r: &mut Reader<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+    fn write_partial_body(&self, _w: &mut Writer) {}
+}
+impl Item for VkImageDrmFormatModifierPropertiesEXT {
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        r.stype(1000158005)?;
+        r.chain(|_| false)?;
+        value.read_body(r)?;
+        Ok(value)
+    }
+    fn write(&self, w: &mut Writer) {
+        w.u32(1000158005);
+        w.u64(0);
+        self.write_body(w);
+    }
+}
+impl Partial for VkImageDrmFormatModifierPropertiesEXT {
+    fn read_partial(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        r.stype(1000158005)?;
+        r.chain(|_| false)?;
+        value.read_partial_body(r)?;
+        Ok(value)
+    }
+    fn write_partial(&self, w: &mut Writer) {
+        w.u32(1000158005);
+        w.u64(0);
+        self.write_partial_body(w);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct VkImageStencilUsageCreateInfo {
     pub stencil_usage: u32,
 }

@@ -1639,6 +1639,60 @@ impl GetDeviceQueue2Reply {
     }
 }
 
+/// `vkGetDeviceGroupPeerMemoryFeatures`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetDeviceGroupPeerMemoryFeatures {
+    pub device: u64,
+    pub heap_index: u32,
+    pub local_device_index: u32,
+    pub remote_device_index: u32,
+}
+impl GetDeviceGroupPeerMemoryFeatures {
+    pub const NUMBER: u32 = 140;
+    /// Reads what follows the number and the flags.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        value.device = Item::read(r)?;
+        value.heap_index = Item::read(r)?;
+        value.local_device_index = Item::read(r)?;
+        value.remote_device_index = Item::read(r)?;
+        r.required()?;
+        Ok(value)
+    }
+    /// Writes it as a guest would, without the number and the flags.
+    pub fn write(&self, w: &mut Writer) {
+        self.device.write(w);
+        self.heap_index.write(w);
+        self.local_device_index.write(w);
+        self.remote_device_index.write(w);
+        w.u64(1);
+    }
+    pub fn handles(&mut self, f: &mut Visit<'_>) -> Result<(), Error> {
+        f(&mut self.device, Kind::Device, false)?;
+        Ok(())
+    }
+    /// A reply with the guest's own values in it, for the rest to be filled in.
+    pub fn reply(&self) -> GetDeviceGroupPeerMemoryFeaturesReply {
+        GetDeviceGroupPeerMemoryFeaturesReply { ..Default::default() }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetDeviceGroupPeerMemoryFeaturesReply {
+    pub peer_memory_features: u32,
+}
+impl GetDeviceGroupPeerMemoryFeaturesReply {
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        r.required()?;
+        value.peer_memory_features = Item::read(r)?;
+        Ok(value)
+    }
+    pub fn write(&self, w: &mut Writer) {
+        w.u64(1);
+        self.peer_memory_features.write(w);
+    }
+}
+
 /// `vkQueueSubmit`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QueueSubmit {
@@ -4122,6 +4176,62 @@ impl GetImageSubresourceLayoutReply {
     pub fn write(&self, w: &mut Writer) {
         w.u64(1);
         self.layout.write(w);
+    }
+}
+
+/// `vkGetImageDrmFormatModifierPropertiesEXT`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetImageDrmFormatModifierPropertiesEXT {
+    pub device: u64,
+    pub image: u64,
+    /// What the guest asks to be filled.
+    pub properties: VkImageDrmFormatModifierPropertiesEXT,
+}
+impl GetImageDrmFormatModifierPropertiesEXT {
+    pub const NUMBER: u32 = 187;
+    /// Reads what follows the number and the flags.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        value.device = Item::read(r)?;
+        value.image = Item::read(r)?;
+        r.required()?;
+        value.properties = Partial::read_partial(r)?;
+        Ok(value)
+    }
+    /// Writes it as a guest would, without the number and the flags.
+    pub fn write(&self, w: &mut Writer) {
+        self.device.write(w);
+        self.image.write(w);
+        w.u64(1);
+        self.properties.write_partial(w);
+    }
+    pub fn handles(&mut self, f: &mut Visit<'_>) -> Result<(), Error> {
+        f(&mut self.device, Kind::Device, false)?;
+        f(&mut self.image, Kind::Image, false)?;
+        Ok(())
+    }
+    /// A reply with the guest's own values in it, for the rest to be filled in.
+    pub fn reply(&self) -> GetImageDrmFormatModifierPropertiesEXTReply {
+        GetImageDrmFormatModifierPropertiesEXTReply { properties: self.properties.clone(), ..Default::default() }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GetImageDrmFormatModifierPropertiesEXTReply {
+    pub ret: i32,
+    pub properties: VkImageDrmFormatModifierPropertiesEXT,
+}
+impl GetImageDrmFormatModifierPropertiesEXTReply {
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        value.ret = Item::read(r)?;
+        r.required()?;
+        value.properties = Item::read(r)?;
+        Ok(value)
+    }
+    pub fn write(&self, w: &mut Writer) {
+        self.ret.write(w);
+        w.u64(1);
+        self.properties.write(w);
     }
 }
 
