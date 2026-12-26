@@ -1369,6 +1369,9 @@
     "Each can be changed any time in Settings." : {
 
     },
+    "Each monitor has a window of its own, which can fill a display of this Mac’s" : {
+
+    },
     "Ease machines off when the Mac is hot or in Low Power Mode" : {
 
     },
@@ -2326,6 +2329,9 @@
     "Model name" : {
 
     },
+    "Monitors" : {
+
+    },
     "More" : {
 
     },
@@ -3232,6 +3238,16 @@
     },
     "Scheduled · %@" : {
 
+    },
+    "Screen %lld of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Screen %1$lld of %2$@"
+          }
+        }
+      }
     },
     "Screen Size" : {
 
