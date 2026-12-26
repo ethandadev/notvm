@@ -145,8 +145,9 @@ struct Inner {
     pings: AtomicUsize,
     /// The address of the adapter as it was made, which the guest's DHCP messages name.
     adapter_mac: OnceLock<[u8; 6]>,
-    /// The address a DHCP answer last gave the guest, until it says or asks something that means it is gone.
-    leased: Mutex<Option<Ipv4Addr>>,
+    /// The address a DHCP answer last gave the guest, until it says or asks something that means it is gone, and when
+    /// its time is up if it has one.
+    leased: Mutex<Option<(Ipv4Addr, Option<Instant>)>>,
     /// The number of the last DHCP request the guest sent over a wire, which the answer to it repeats.
     asked: Mutex<Option<[u8; 4]>>,
     /// Seconds from `born` to the first such answer.
@@ -296,12 +297,20 @@ fn from_wire(inner: &std::sync::Weak<Inner>, frame: &[u8], wait: bool) -> bool {
     !matches!(nat.0.tx.try_send(frame.to_vec()), Err(TrySendError::Disconnected(_)))
 }
 
+/// How long the gateway's own answer lends the address for, in seconds.
+const LEASE_SECONDS: u32 = 86400;
+
 const DHCP_ACK: u8 = 5;
 const DHCP_NAK: u8 = 6;
 const DHCP_RELEASE: u8 = 7;
 
 /// The type of the DHCP message `d`, the payload of its datagram: None if it is no such message.
 fn dhcp_type(d: &[u8]) -> Option<u8> {
+    dhcp_option(d, 53)?.first().copied()
+}
+
+/// What option `wanted` of the DHCP message `d` holds, the last one if it comes more than once.
+fn dhcp_option(d: &[u8], wanted: u8) -> Option<&[u8]> {
     if d.len() < 241 || d[236..240] != [0x63, 0x82, 0x53, 0x63] {
         return None;
     }
@@ -313,8 +322,8 @@ fn dhcp_type(d: &[u8]) -> Option<u8> {
             continue;
         }
         let (code, len) = (d[i], d[i + 1] as usize);
-        if code == 53 && len >= 1 && i + 2 < d.len() {
-            found = Some(d[i + 2]);
+        if code == wanted {
+            found = d.get(i + 2..i + 2 + len).or(found);
         }
         i += 2 + len;
     }
@@ -724,9 +733,13 @@ impl Nat {
         let _ = REPORTED.set(self.clone());
     }
 
-    /// The address DHCP has given the guest in this run and that it has not since let go of.
+    /// The address DHCP has given the guest in this run, that it has not since let go of, and whose time is not up: one
+    /// that leaves the network without a word renews it no more.
     pub fn lease(&self) -> Option<Lease> {
-        let address = (*self.0.leased.lock().unwrap())?;
+        let (address, until) = (*self.0.leased.lock().unwrap())?;
+        if until.is_some_and(|until| Instant::now() >= until) {
+            return None;
+        }
         let reach = match () {
             _ if self.bridged() => Reach::Bridged,
             _ if self.switched() => Reach::Machines,
@@ -735,12 +748,14 @@ impl Nat {
         Some(Lease { address, reach, joined: self.0.joined.get().copied() })
     }
 
-    /// A DHCP answer has given the guest `address`.
-    fn take_lease(&self, address: Ipv4Addr) {
+    /// A DHCP answer has given the guest `address` for so many seconds; all ones, or no word of it, is for good.
+    fn take_lease(&self, address: Ipv4Addr, seconds: Option<u32>) {
         if self.0.resumed.get().is_none() {
             self.0.joined.get_or_init(|| self.0.born.elapsed().as_secs());
         }
-        *self.0.leased.lock().unwrap() = Some(address);
+        let lasts = seconds.filter(|&seconds| seconds != u32::MAX);
+        let until = lasts.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds.into())));
+        *self.0.leased.lock().unwrap() = Some((address, until));
     }
 
     /// What the guest's own DHCP message says of the address it had: given back, or, asked for with none of its own
@@ -784,7 +799,8 @@ impl Nat {
                         || given.is_multicast()
                         || given.is_broadcast()) =>
                 {
-                    self.take_lease(given)
+                    let seconds = dhcp_option(message, 51).and_then(|value| value.try_into().ok());
+                    self.take_lease(given, seconds.map(u32::from_be_bytes))
                 }
                 DHCP_NAK => *self.0.leased.lock().unwrap() = None,
                 _ => {}
@@ -1360,7 +1376,7 @@ impl Nat {
         // Before the answer goes, so that no one who has seen it asks and is told of no address.
         // Only the adapter's own request counts, as only its own messages take the address away again.
         if reply_type == DHCP_ACK && self.its_own(d) {
-            self.take_lease(lan.guest);
+            self.take_lease(lan.guest, Some(LEASE_SECONDS));
         }
         let opt = |r: &mut Vec<u8>, code: u8, val: &[u8]| {
             r.push(code);
@@ -1369,7 +1385,7 @@ impl Nat {
         };
         opt(&mut r, 53, &[reply_type]);
         opt(&mut r, 54, &lan.gateway.octets());
-        opt(&mut r, 51, &86400u32.to_be_bytes());
+        opt(&mut r, 51, &LEASE_SECONDS.to_be_bytes());
         opt(&mut r, 1, &[255, 255, 255, 0]);
         // No default route and no name server where there is nothing to reach with them.
         if !self.closed_off() {
@@ -2115,6 +2131,24 @@ mod tests {
         frame
     }
 
+    /// An answer that lends the address for so many seconds.
+    fn lends(given: [u8; 4], seconds: u32) -> Vec<u8> {
+        let mut frame = numbered(answers(5, GMAC, given), 0);
+        frame.pop(); // the end option
+        frame.extend_from_slice(&[51, 4]);
+        frame.extend_from_slice(&seconds.to_be_bytes());
+        frame.push(255);
+        // The IPv4 and UDP lengths take the six bytes more.
+        for at in [14 + 2, 14 + 20 + 4] {
+            let length = u16::from_be_bytes([frame[at], frame[at + 1]]) + 6;
+            frame[at..at + 2].copy_from_slice(&length.to_be_bytes());
+        }
+        frame[14 + 10..14 + 12].fill(0);
+        let sum = checksum(&frame[14..14 + 20], 0);
+        frame[14 + 10..14 + 12].copy_from_slice(&sum.to_be_bytes());
+        frame
+    }
+
     fn address(nat: &Nat) -> Option<Ipv4Addr> {
         nat.lease().map(|lease| lease.address)
     }
@@ -2188,6 +2222,19 @@ mod tests {
         link.arrives(&answers(5, GMAC, [192, 168, 1, 42]));
         nat.handle(&asks(3, [0; 4]));
         assert_eq!(nat.lease(), None);
+    }
+
+    #[test]
+    fn an_address_is_not_kept_past_the_time_it_was_lent_for() {
+        let (nat, _rx) = setup_closed();
+        let link = Arc::new(FakeLink::default());
+        nat.bridge(link.clone());
+        nat.handle(&asks(3, [0; 4]));
+        let given = Ipv4Addr::new(192, 168, 1, 42);
+        for (seconds, kept) in [(0, None), (3600, Some(given)), (0, None), (u32::MAX, Some(given))] {
+            link.arrives(&lends(given.octets(), seconds));
+            assert_eq!(address(&nat), kept, "{seconds}");
+        }
     }
 
     #[test]
