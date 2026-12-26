@@ -421,6 +421,10 @@ pub fn listen(disk: &Path, actions: Actions, owner: bool) -> io::Result<()> {
 pub fn request_line(stream: &mut impl BufRead) -> io::Result<String> {
     let mut line = String::new();
     io::Read::take(stream, LONGEST).read_line(&mut line)?;
+    // One broken off, as by an app that gave up waiting, is not to be done by half.
+    if !line.ends_with('\n') {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
     line.truncate(line.trim_end_matches(['\n', '\r']).len());
     Ok(line)
 }
@@ -862,5 +866,13 @@ mod tests {
         assert_eq!(line_for(&words(&["type", "a\\b", "c"])).as_deref(), Some("type a\\\\b c"));
         assert_eq!(line_for(&words(&["type", "x\ty"])).as_deref(), Some("type x\\ty"));
         assert_eq!(line_for(&words(&["type"])), None);
+    }
+
+    #[test]
+    fn a_request_broken_off_is_not_done() {
+        // As an app sends one that it gives up on half way, which would have half of the text typed.
+        assert!(request_line(&mut io::Cursor::new("type half of what was me")).is_err());
+        assert!(request_line(&mut io::Cursor::new("")).is_err());
+        assert_eq!(request_line(&mut io::Cursor::new("status\r\n")).unwrap(), "status");
     }
 }
