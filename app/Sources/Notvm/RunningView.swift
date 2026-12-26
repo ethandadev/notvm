@@ -291,6 +291,7 @@ private struct OverviewCard: View {
     private var running: Bool { library.running.contains(machine.id) }
     private var template: Bool { machine.template == true }
     private var suspended: Bool { library.isSuspended(machine) }
+    private var suspending: Bool { library.suspending.contains(machine.id) }
     private var busy: Bool { library.busy.contains(machine.id) }
 
     var body: some View {
@@ -350,7 +351,7 @@ private struct OverviewCard: View {
         .contrastEdge(.rect(cornerRadius: Corner.card))
         // One card to move through, named for the machine and what it is doing, with its buttons inside.
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(machine.name), \(state.title)")
+        .accessibilityLabel("\(machine.name), \(state.said(suspending: suspending))")
         // Reached by the keyboard as one thing: Return opens its page, Space looks at its screen.
         .focusable()
         .contentShape(.focusEffect, .rect(cornerRadius: Corner.card))
@@ -532,10 +533,11 @@ struct MenuBarMenu: View {
         let running = library.running.contains(machine.id)
         let paused = library.statuses[machine.id]?.paused == true
         let suspended = library.isSuspended(machine)
+        let suspending = library.suspending.contains(machine.id)
         let busy = library.busy.contains(machine.id)
         // The words the rest of the app uses. Nothing is said of one that is off.
         let state: String? = running || suspended
-            ? MachineState(running: running, paused: paused, suspended: suspended, template: false).title : nil
+            ? MachineState(running: running, paused: paused, suspended: suspended, template: false).said(suspending: suspending) : nil
         return Menu {
             if running {
                 usage(of: machine)
