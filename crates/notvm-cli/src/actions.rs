@@ -136,7 +136,22 @@ pub(crate) fn actions(
     let perform = move |request| {
         let screen = || screen.as_ref().ok_or("this machine has no screen");
         let usb = || usb.as_ref().ok_or("this machine has no USB keyboard or pointer");
+        let (monitor, request) = match request {
+            Request::OnMonitor(monitor, request) => (monitor, *request),
+            Request::Screenshot { monitor, .. } => (monitor, request),
+            request => (0, request),
+        };
+        // The screen of the monitor asked for.
+        let shown = || -> Result<Arc<Framebuffer>, &str> {
+            let first = screen()?;
+            match (monitor as usize).checked_sub(1) {
+                None => Ok(first.clone()),
+                Some(at) => first.other_monitors().get(at).cloned().ok_or("this machine has no monitor of that number"),
+            }
+        };
         match request {
+            // Taken off above, and never one inside another.
+            Request::OnMonitor(..) => return Err("that names two monitors".into()),
             Request::Immersive(on) => {
                 let what = if on { notvm_display::IMMERSIVE_ON } else { notvm_display::IMMERSIVE_OFF };
                 window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
@@ -173,7 +188,7 @@ pub(crate) fn actions(
             }
             Request::Record { path, seconds, sound } => {
                 let length = seconds.map(|s| std::time::Duration::from_secs(s.into()));
-                notvm_display::record::begin(screen()?.clone(), &path, length, sound)?;
+                notvm_display::record::begin(shown()?, &path, length, sound)?;
             }
             Request::RecordStop => notvm_display::record::end()?,
             Request::Gamepad { state, tap } => {
@@ -212,7 +227,7 @@ pub(crate) fn actions(
             Request::Pause => machine.pause(),
             Request::Resume => machine.resume(),
             Request::Resize(width, height) => {
-                if !screen()?.resize(width, height) {
+                if !shown()?.resize(width, height) {
                     return Err("this machine's screen cannot change size".into());
                 }
             }
@@ -238,12 +253,14 @@ pub(crate) fn actions(
                 }))?
             }
             Request::Move { x, y } => {
-                let (screen, usb) = (screen()?.clone(), usb()?.clone());
-                answer(in_turn(move || point(&screen, &usb, (x, y), 0, 0)))?
+                shown()?;
+                let (screen, usb, monitor) = (screen()?.clone(), usb()?.clone(), monitor as usize);
+                answer(in_turn(move || point(&screen, monitor, &usb, (x, y), 0, 0)))?
             }
             Request::Click { x, y, button, count } => {
-                let (screen, usb) = (screen()?.clone(), usb()?.clone());
-                answer(in_turn(move || point(&screen, &usb, (x, y), button, count)))?
+                shown()?;
+                let (screen, usb, monitor) = (screen()?.clone(), usb()?.clone(), monitor as usize);
+                answer(in_turn(move || point(&screen, monitor, &usb, (x, y), button, count)))?
             }
             Request::Push { dx, dy } => {
                 let usb = usb()?.clone();
@@ -272,14 +289,8 @@ pub(crate) fn actions(
                     Ok(())
                 }))?
             }
-            Request::Screenshot { path, width, monitor } => {
-                let first = screen()?;
-                let other = (monitor as usize).checked_sub(1).map(|at| first.other_monitors().get(at).cloned());
-                let screen = match &other {
-                    None => first,
-                    Some(found) => found.as_ref().ok_or("this machine has no monitor of that number")?,
-                };
-                let picture = screen.picture_within(width.unwrap_or(u32::MAX));
+            Request::Screenshot { path, width, .. } => {
+                let picture = shown()?.picture_within(width.unwrap_or(u32::MAX));
                 shot::keep(&path, &picture, |png| write_whole(&path, png))
                     .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
             }

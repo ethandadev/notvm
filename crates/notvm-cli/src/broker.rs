@@ -47,6 +47,7 @@ fn with_ending(path: &Path, ending: &str) -> PathBuf {
 /// The files that doing `request` needs, for a machine whose process is `pid`, and whether each is written.
 fn needs(request: &Request, pid: u32) -> Vec<(PathBuf, bool)> {
     match request {
+        Request::OnMonitor(_, request) => needs(request, pid),
         Request::Screenshot { path, .. } => vec![(path.clone(), true), (temporary(path, pid), true)],
         // As `notvm_display::record` names its unfinished file.
         Request::Record { path, .. } => {
@@ -426,6 +427,7 @@ mod tests {
         assert!(paths("usb-stick eject").is_empty());
         assert_eq!(paths("screenshot 0 /d/s.png"), [("/d/s.png".into(), true), ("/d/s.png.7.tmp".into(), true)]);
         assert_eq!(paths("record 0 /d/r.mp4")[1].0, Path::new("/d/r.mp4.7.part.mp4"));
+        assert_eq!(paths("record monitor=1 0 /d/r.mp4"), paths("record 0 /d/r.mp4"));
         let fork: Vec<PathBuf> = paths("fork /d/new.img").into_iter().map(|(path, _)| path).collect();
         for name in [
             "new.img",

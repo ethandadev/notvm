@@ -476,9 +476,11 @@ fn make_stage(
     })
 }
 
-/// Put the pointer on a pixel of the guest's screen, and click there `count` times.
+/// Put the pointer on a pixel of one of the guest's monitors, counted from the first, whose screen is `first`, and
+/// click there `count` times.
 fn point(
-    screen: &Framebuffer,
+    first: &Framebuffer,
+    monitor: usize,
     usb: &notvm_devices::xhci::XhciInput,
     (x, y): (u32, u32),
     button: u8,
@@ -487,15 +489,13 @@ fn point(
     if !usb.absolute() {
         return Err("this machine has a mouse, which cannot be told where to go (--pointer tablet)".into());
     }
-    let (width, height) = screen.picture_size();
+    let other = monitor.checked_sub(1).and_then(|at| first.other_monitors().get(at).cloned());
+    let (width, height) = other.as_deref().unwrap_or(first).picture_size();
     if x >= width || y >= height {
         return Err(format!("the screen is {width}x{height}"));
     }
-    // The middle of the pixel, so that rounding in the guest lands on it.
-    let along = |at: u32, size: u32| {
-        ((u64::from(at) * 2 + 1) * u64::from(notvm_display::POINTER_MAX) / (u64::from(size) * 2)) as u16
-    };
-    let (x, y) = (along(x, width), along(y, height));
+    let desktop = notvm_display::desktop::Desktop::read(first);
+    let (x, y) = desktop.pixel(monitor, (x, y)).ok_or("the system shows nothing on that monitor yet")?;
     usb.pointer(x, y, 0, 0, 0);
     let pause = std::time::Duration::from_millis(30);
     for _ in 0..count {

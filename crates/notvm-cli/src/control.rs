@@ -155,7 +155,12 @@ pub enum Request {
         /// Which monitor, from 0.
         monitor: u32,
     },
+    /// One of [`MONITORED`], done on a monitor after the first.
+    OnMonitor(u32, Box<Request>),
 }
+
+/// The words that act on the screen, and take `--monitor <n>` for which. `screenshot` takes it too, in its own way.
+const MONITORED: [&str; 6] = ["resize", "click", "doubleclick", "rightclick", "move", "record"];
 
 /// The furthest one `push` goes, either way.
 const MOST_PUSH: u32 = 10_000;
@@ -224,6 +229,15 @@ pub fn parse(line: &str) -> Option<Request> {
         _ => None,
     };
     Some(match verb {
+        // `<verb> monitor=<n> …`, which an engine from before refuses, rather than act on the first monitor.
+        _ if MONITORED.contains(&verb) && rest.starts_with("monitor=") => {
+            let (number, rest) = rest.strip_prefix("monitor=")?.split_once(' ')?;
+            let request = parse(&format!("{verb} {rest}"))?;
+            if matches!(request, Request::RecordStop | Request::OnMonitor(..)) {
+                return None;
+            }
+            Request::OnMonitor(number.parse().ok()?, Box::new(request))
+        }
         "shutdown" if rest.is_empty() => Request::Shutdown,
         "stop" if rest.is_empty() => Request::Stop,
         "pause" if rest.is_empty() => Request::Pause,
@@ -626,7 +640,9 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> touch scroll <up|down|left|right> [<mm>] | pinch <in|out> | swipe <way> [<fingers>]
                             | tap [<fingers>] | click [<fingers>] | move <dx> <dy>   (needs --pointer touchpad)
        notvm ctl <disk> finger match|nomatch                 (the guest's fingerprint reader; needs --fingerprint)
-       notvm ctl <disk> screenshot <file.png> [<widest>] [--monitor <n>]   (0 is the first, see --monitors)
+       notvm ctl <disk> screenshot <file.png> [<widest>]
+                            resize, move, click, record and screenshot take --monitor <n>: 0, the first, if not
+                            given (see --monitors); x and y are then places on that monitor
        notvm ctl <disk> record <file.mp4> [<seconds>] [--sound] | record stop
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
@@ -637,6 +653,22 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
 pub(crate) fn line_for(words: &[String]) -> Option<String> {
     let line = match words {
         [verb, text @ ..] if verb == "type" && !text.is_empty() => format!("type {}", escape(&text.join(" "))),
+        [verb, rest @ ..] if MONITORED.contains(&verb.as_str()) && rest.iter().any(|w| w == "--monitor") => {
+            let mut rest = rest.to_vec();
+            let at = rest.iter().position(|w| w == "--monitor")?;
+            let number = rest.get(at + 1)?.parse::<u32>().ok()?;
+            rest.drain(at..at + 2);
+            if rest.iter().any(|w| w == "--monitor") {
+                return None;
+            }
+            let line = line_for(&[std::slice::from_ref(verb), &rest].concat())?;
+            if number == 0 {
+                line
+            } else {
+                let (verb, rest) = line.split_once(' ')?;
+                format!("{verb} monitor={number} {rest}")
+            }
+        }
         [verb, file, rest @ ..] if verb == "screenshot" => {
             let (width, monitor) = match rest {
                 [rest @ .., flag, number] if flag == "--monitor" => (rest, number.parse::<u32>().ok()?),
@@ -1012,5 +1044,28 @@ mod tests {
         assert!(request_line(&mut io::Cursor::new("type half of what was me")).is_err());
         assert!(request_line(&mut io::Cursor::new("")).is_err());
         assert_eq!(request_line(&mut io::Cursor::new("status\r\n")).unwrap(), "status");
+    }
+
+    #[test]
+    fn what_acts_on_the_screen_takes_a_monitor() {
+        let line = |words: &str| line_for(&words.split(' ').map(String::from).collect::<Vec<_>>());
+        let on = |monitor, request| Some(Request::OnMonitor(monitor, Box::new(request)));
+        assert_eq!(line("click 3 4 --monitor 1").as_deref(), Some("click monitor=1 3 4"));
+        assert_eq!(line("click --monitor 1 3 4").as_deref(), Some("click monitor=1 3 4"));
+        assert_eq!(parse("click monitor=1 3 4"), on(1, Request::Click { x: 3, y: 4, button: 1, count: 1 }));
+        assert_eq!(parse("move monitor=2 3 4"), on(2, Request::Move { x: 3, y: 4 }));
+        assert_eq!(parse("resize monitor=1 800x600"), on(1, Request::Resize(800, 600)));
+        let sound = line("record /tmp/a.mp4 5 --sound --monitor 1").unwrap();
+        assert_eq!(sound, "record monitor=1 sound 5 /tmp/a.mp4");
+        let record = Request::Record { path: "/tmp/a.mp4".into(), seconds: Some(5), sound: true };
+        assert_eq!(parse(&sound), on(1, record));
+        // The first monitor's goes unnamed, as an engine from before expects.
+        assert_eq!(line("rightclick 3 4 --monitor 0").as_deref(), Some("rightclick 3 4"));
+        for wrong in ["click 3 4 --monitor", "click 3 4 --monitor x", "record stop --monitor 1", "shutdown --monitor 1"]
+        {
+            assert_eq!(line(wrong), None, "{wrong}");
+        }
+        assert_eq!(parse("click monitor=1 monitor=1 3 4"), None);
+        assert_eq!(parse("shutdown monitor=1"), None);
     }
 }
