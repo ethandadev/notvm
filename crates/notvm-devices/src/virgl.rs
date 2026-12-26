@@ -307,10 +307,12 @@ static ROOT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 /// The most OpenGL contexts all of a guest's programs may have at once, and the most one of them may. Each is a context
 /// of the Mac's, whose GPU gives out only so many: a guest that made them without end took the GPU from every program
-/// on the Mac. A program of the guest's has one for itself and one for each it makes; browsers keep to 16 or 32 for
-/// the pages they show, and a desktop of a hundred programs fits.
-static MOST_CONTEXTS: AtomicUsize = AtomicUsize::new(256);
-static MOST_CONTEXTS_ONE: AtomicUsize = AtomicUsize::new(64);
+/// on the Mac, which 2,000 did not. A program of the guest's has one for itself and one for each it makes, so a desktop
+/// of a hundred programs has 200 and more. Firefox makes one for each WebGL canvas, up to 300 for one site, all in one
+/// program, and a GTK program one for each window and menu. A program is not told when it is refused one: it shows
+/// nothing, so this is far more than any is known to need.
+static MOST_CONTEXTS: AtomicUsize = AtomicUsize::new(768);
+static MOST_CONTEXTS_ONE: AtomicUsize = AtomicUsize::new(512);
 
 /// The most programs of a guest's that may use Vulkan at once. The renderer process bounds what each may make.
 const MOST_VULKAN: usize = 128;
