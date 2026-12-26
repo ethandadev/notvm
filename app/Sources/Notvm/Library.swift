@@ -1161,6 +1161,7 @@ final class Library {
         for kept in [picture(of: id), capture(of: id), identityFile(of: id), launched(id)] + logFiles(of: id) {
             try? FileManager.default.removeItem(at: kept)
         }
+        (readPictures[id], consoleLooks[id]) = (nil, nil)
         machines.removeAll { $0.id == id }
         // The copy of an image made for it, unless a duplicate of it still uses that.
         if let installer = machine.installer,

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import Notvm
@@ -222,4 +222,22 @@ func twoCopiesOfOneNameAtOnceKeepTheirSecondDisks(names: [String]) async throws 
     keep.library.ended(id, status: 0)
     #expect(keep.library.machines.isEmpty != writtenSince)
     #expect(FileManager.default.fileExists(atPath: disk) == writtenSince)
+}
+
+/// Each trial would otherwise leave its last screen, some megabytes of it, in memory until the app quits.
+@MainActor @Test func theLastPictureOfARemovedMachineIsLetGo() throws {
+    let keep = try Keep("picture")
+    let machine = try keep.add(Machine(name: "A", system: .linux, disk: "/nowhere/a.img"))
+    weak var shown: NSImage?
+    try autoreleasepool {
+        let drawn = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        keep.library.showPicture(drawn.representation(using: .png, properties: [:]), of: machine.id)
+        shown = keep.library.pictures[machine.id]
+        #expect(shown != nil)
+        keep.library.keepPicture(nil, of: machine.id)
+        keep.library.remove(machine.id)
+    }
+    #expect(shown == nil)
 }
