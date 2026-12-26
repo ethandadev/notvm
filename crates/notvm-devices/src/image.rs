@@ -195,7 +195,7 @@ fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
 /// Make `len` bytes at `off` read as zeros. With `deallocate` their whole host blocks are given back where the file
 /// system can; what is left is written over with zeros, and what was a hole stays one. The file does not get longer:
 /// past its end everything reads as zeros already.
-fn zero_range(file: &File, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
+pub(crate) fn zero_range(file: &File, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
     let end = off.saturating_add(len).min(file.metadata()?.len());
     let (start, stop) = (off.next_multiple_of(HOST_PAGE), end / HOST_PAGE * HOST_PAGE);
     if deallocate && start < stop && punch(file, start, stop - start) {

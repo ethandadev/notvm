@@ -12,7 +12,7 @@ use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -43,6 +43,8 @@ const SC_INVALID_OPCODE: u16 = 0x01;
 const SC_INVALID_FIELD: u16 = 0x02;
 const SC_INTERNAL: u16 = 0x06;
 const FUA: u32 = 1 << 30;
+/// Write Zeroes: the blocks may be deallocated.
+const DEAC: u32 = 1 << 25;
 const SC_LBA_RANGE: u16 = 0x80;
 const SC_INVALID_QID: (u16, u16) = (1, 0x01); // command-specific
 const SC_INVALID_QSIZE: (u16, u16) = (1, 0x02);
@@ -200,6 +202,8 @@ struct Shared {
     disk: Mutex<Image>,
     raw: Option<File>,
     blocks: u64,
+    /// Whether the drive takes Write Zeroes, which the revision of its hardware says (`Nvme::set_hardware`).
+    write_zeroes: AtomicBool,
     /// How long the disk has lately taken over a small read or write (a moving average, in nanoseconds).
     recent: AtomicU64,
     comp: Mutex<Comp>,
@@ -332,6 +336,29 @@ impl Shared {
         }
     }
 
+    fn zero_disk(&self, off: u64, len: u64, deallocate: bool) -> std::io::Result<()> {
+        match &self.raw {
+            Some(file) => image::zero_range(file, off, len, deallocate),
+            None => self.disk.lock().unwrap().write_zeroes(off, len, deallocate),
+        }
+    }
+
+    /// Write Zeroes: as a write of that many zeros, with no data to be had from the guest.
+    fn write_zeroes(&self, cmd: &[u8; 64]) -> (u16, u16, u32) {
+        let slba = Nvme::qw(cmd, 10);
+        let flags = Nvme::dw(cmd, 12);
+        let nlb = (flags & 0xffff) as u64 + 1;
+        if Nvme::dw(cmd, 1) != 1 || slba.checked_add(nlb).is_none_or(|end| end > self.blocks) {
+            return (0, SC_LBA_RANGE, 0);
+        }
+        if self.zero_disk(slba * LBA, nlb * LBA, flags & DEAC != 0).is_err()
+            || flags & FUA != 0 && self.flush_disk().is_err()
+        {
+            return (0, SC_INTERNAL, 0);
+        }
+        (0, SC_OK, 0)
+    }
+
     /// Dataset management: only deallocation does anything, the other hints may be ignored.
     fn manage_dataset(&self, cmd: &[u8; 64]) -> (u16, u16, u32) {
         if Nvme::dw(cmd, 1) != 1 {
@@ -402,6 +429,7 @@ impl Shared {
                 }
                 (0, SC_OK, 0)
             }
+            0x08 if self.write_zeroes.load(Ordering::Relaxed) => self.write_zeroes(cmd),
             0x09 => self.manage_dataset(cmd),
             _ => (0, SC_INVALID_OPCODE, 0),
         }
@@ -505,12 +533,14 @@ impl Nvme {
     /// Show the hardware of this revision (`notvm_core::hardware`). From [`notvm_core::hardware::V1_0`] the drive has
     /// a PCI Express capability, says NVMe 1.3, lists the optional admin commands a 970 EVO Plus does and has
     /// Samsung's subsystem NQN. Before it, it is exactly what v0.9.0 was: no PCI Express capability, NVMe 1.4, no
-    /// optional admin commands and the generic NQN.
+    /// optional admin commands and the generic NQN. From [`notvm_core::hardware::V1_1`] it also takes Write Zeroes and
+    /// says that deallocated blocks read as zeros.
     pub fn set_hardware(&mut self, revision: u32) {
         if revision >= notvm_core::hardware::V1_0 && self.hardware < notvm_core::hardware::V1_0 {
             self.cfg.add_pcie_integrated_endpoint();
         }
         self.hardware = revision;
+        self.shared.write_zeroes.store(revision >= notvm_core::hardware::V1_1, Ordering::Relaxed);
     }
 
     /// The version identify and the VS register report.
@@ -554,6 +584,7 @@ impl Nvme {
             raw,
             disk: Mutex::new(disk),
             blocks,
+            write_zeroes: AtomicBool::new(false),
             recent: AtomicU64::new(0),
             comp: Mutex::new(comp),
             work: Mutex::default(),
@@ -800,6 +831,9 @@ impl Nvme {
         d[513] = 0x44; // CQES 16 bytes
         d[516..520].copy_from_slice(&1u32.to_le_bytes()); // NN
         d[520] = 1 << 2; // ONCS: dataset management
+        if self.hardware >= notvm_core::hardware::V1_1 {
+            d[520] |= 1 << 3; // and Write Zeroes
+        }
         d[525] = 1; // VWC: there is a volatile write cache, so the guest flushes
         let nqn = if self.hardware >= notvm_core::hardware::V1_0 {
             subsystem_nqn(&self.model, &self.serial)
@@ -818,6 +852,10 @@ impl Nvme {
         d[16..24].copy_from_slice(&self.blocks.to_le_bytes()); // NUSE
         d[25] = 0; // NLBAF: one format
         d[26] = 0; // FLBAS
+        if self.hardware >= notvm_core::hardware::V1_1 {
+            // DLFEAT: a deallocated block reads as zeros, and Write Zeroes takes the Deallocate bit.
+            d[33] = 0b1001;
+        }
         d[130] = 9; // LBAF0.LBADS = 2^9 = 512
         d
     }
@@ -1115,6 +1153,80 @@ mod tests {
         n.shared.write_disk(&vec![0; 1 << 20], 1 << 20).unwrap();
         watch.sync_all().unwrap();
         assert_eq!(watch.metadata().unwrap().blocks(), 0);
+    }
+
+    fn zeroes(lba: u64, blocks: u32, flags: u32) -> [u8; 64] {
+        let mut cmd = [0u8; 64];
+        cmd[0] = 0x08;
+        cmd[4] = 1; // namespace
+        cmd[40..48].copy_from_slice(&lba.to_le_bytes());
+        cmd[48..52].copy_from_slice(&((blocks - 1) | flags).to_le_bytes());
+        cmd
+    }
+
+    #[test]
+    fn write_zeroes_is_offered_and_taken_from_the_hardware_of_1_1() {
+        use notvm_core::hardware::{V0_9, V1_0, V1_1};
+        for revision in [V0_9, V1_0, V1_1] {
+            let mut n = small_nvme(&format!("zeroes-{revision}"));
+            n.set_hardware(revision);
+            let offered = revision == V1_1;
+            assert_eq!(n.identify_ctrl()[520], if offered { 0x0c } else { 0x04 });
+            assert_eq!(n.identify_ns()[33], if offered { 9 } else { 0 });
+            let status = if offered { SC_OK } else { SC_INVALID_OPCODE };
+            assert_eq!(n.io(&zeroes(0, 8, DEAC)), (0, status, 0), "revision {revision}");
+        }
+    }
+
+    #[test]
+    fn write_zeroes_zeroes_what_it_names_and_nothing_else() {
+        for (name, flags) in [("kept", 0), ("deallocated", DEAC), ("forced", DEAC | FUA)] {
+            let file = tempfile();
+            file.write_all_at(&vec![0xab; 1 << 20], 0).unwrap();
+            let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+            let mut n = Nvme::new(ram, file, 40, |_, _| (), "model", "serial", 64 << 20).unwrap();
+            n.set_hardware(notvm_core::hardware::V1_1);
+            // From a block in the middle of a host block to another.
+            assert_eq!(n.io(&zeroes(3, 600, flags)), (0, SC_OK, 0), "{name}");
+            let mut back = vec![0u8; 1 << 20];
+            n.shared.read_disk(&mut back, 0).unwrap();
+            assert!(back[..3 * 512].iter().all(|&b| b == 0xab), "{name}");
+            assert!(back[3 * 512..603 * 512].iter().all(|&b| b == 0), "{name}");
+            assert!(back[603 * 512..].iter().all(|&b| b == 0xab), "{name}");
+            // The last blocks of the drive, past the end of the file; and past the end of the drive.
+            let end = (64 << 20) / LBA;
+            assert_eq!(n.io(&zeroes(end - 65536, 65536, flags)), (0, SC_OK, 0));
+            for over in [zeroes(end - 7, 8, flags), zeroes(end, 1, flags), zeroes(u64::MAX - 1, 8, flags)] {
+                assert_eq!(n.io(&over), (0, SC_LBA_RANGE, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn write_zeroes_through_the_queues_is_done_before_the_flush_behind_it() {
+        let dir = std::env::temp_dir().join(format!("notvm-nvme-zero-queues-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.ndisk");
+        image::create(&path, 4 << 20, None).unwrap();
+        let open = || Image::open(File::options().read(true).write(true).open(&path).unwrap(), &path).unwrap();
+        let mut disk = open();
+        disk.write(&[7; 1 << 20], 0).unwrap();
+        disk.flush().unwrap();
+        let mut rig = Rig::on(disk);
+        rig.n.set_hardware(notvm_core::hardware::V1_1);
+        rig.put(1, 0x08, 1, 0, 1024, DEAC, 0);
+        rig.put(1, 0x00, 2, 0, 1, 0, 0);
+        rig.ring(1);
+        assert_eq!(rig.answered(1), [(1, 0), (2, 0)]);
+        // The machine stops here.
+        std::mem::forget(rig);
+        let mut back = vec![0xee; 1 << 20];
+        // What a second opening finds is what the flush had put in the file.
+        open().read(&mut back, 0).unwrap();
+        assert!(back[..512 << 10].iter().all(|&b| b == 0));
+        assert!(back[512 << 10..].iter().all(|&b| b == 7));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The blocks identify reports for a raw file of `length` bytes and a profile that says `nominal`.
@@ -1858,8 +1970,8 @@ mod tests {
 }
 
 /// What the drive shows per hardware revision (`notvm_core::hardware`): `tests/fixtures/nvme_v0_9.txt` was made by
-/// running this on a checkout of the v0.9.0 tag (the `set_hardware` line left out), `nvme_v1_0.txt` is what a machine
-/// made now is shown. `NOTVM_DUMP_HARDWARE=1 cargo test -p notvm-devices revision -- --nocapture` makes the lines.
+/// running this on a checkout of the v0.9.0 tag (the `set_hardware` line left out), `nvme_v1_0.txt` and `nvme_v1_1.txt`
+/// are what a machine made by 1.0 and by 1.1 is shown. `NOTVM_DUMP_HARDWARE=1 cargo test -p notvm-devices revision -- --nocapture` makes the lines.
 #[cfg(test)]
 mod revision_tests {
     use super::*;
@@ -1919,6 +2031,11 @@ mod revision_tests {
     #[test]
     fn a_drive_of_the_current_revision_has_the_new_identity_and_capability() {
         check(notvm_core::hardware::V1_0, include_str!("../tests/fixtures/nvme_v1_0.txt"));
+    }
+
+    #[test]
+    fn a_drive_of_1_1_offers_write_zeroes() {
+        check(notvm_core::hardware::V1_1, include_str!("../tests/fixtures/nvme_v1_1.txt"));
     }
 
     #[test]
