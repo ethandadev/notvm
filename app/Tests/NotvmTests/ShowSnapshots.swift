@@ -36,7 +36,7 @@ func showPictures() async throws {
     try await pictures.draw("banners-running", 700, 150) {
         HealthStrip(machine: machine, posed: facts).environment(keep.library)
     }
-    keep.library.restarts[machine.id] = Restart(snapshot: false, deadline: .now + Restart.patience)
+    keep.library.restarts[machine.id] = Restart(snapshot: false, deadline: .now + .seconds(Restart.patience))
     try await pictures.draw("header-restarting", 700, 232) { MachineHeader(machine: machine).environment(keep.library) }
     keep.library.restarts = [:]
     try JSONEncoder().encode(machine)
