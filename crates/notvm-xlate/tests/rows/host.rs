@@ -190,6 +190,17 @@ impl Host {
         at
     }
 
+    pub fn word(&self, address: u64) -> u32 {
+        // SAFETY: a word of code placed before.
+        unsafe { self.area.byte_add(self.word_at(address)).read() }
+    }
+
+    /// Change one word of code, as a link is made and undone.
+    pub fn patch(&mut self, address: u64, word: u32) {
+        let at = self.word_at(address);
+        self.write(at, &[word]);
+    }
+
     /// Put the guest's two pages in two places of the process, chosen by `random`.
     pub fn scatter(&mut self, random: &mut Random) -> [u64; 2] {
         let first = random.below(SLOTS as u64);

@@ -45,9 +45,10 @@ pub struct Options {
     pub through: Through,
     /// The block counts its instructions off [`Context::left`](crate::Context) and looks at the signals at
     /// its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
-    /// be made to go straight on. x30 is then its own to use.
-    ///
-    /// Not written yet: nothing is translated with it.
+    /// be made to go straight on. x30 is then its own to use. It goes out by a jump to
+    /// [`Context::leave`](crate::Context), so it too is entered through [`glue`](crate::glue()), and
+    /// [`Context::jumps`](crate::Context), [`rows`](crate::Context), [`signals`](crate::Context) and
+    /// [`leave`](crate::Context) must be set.
     pub linked: bool,
     /// The guest may use SSE as it is now: CR0 has neither EM nor TS, CR4 has OSFXSR. Without it no
     /// instruction on an XMM register is translated.
@@ -75,6 +76,10 @@ pub struct Link {
 }
 
 /// Translated code.
+///
+/// A linked block writes `rip` only when it leaves, and leaves [`Context::flags`](crate::Context) right
+/// wherever it goes. It goes straight only to addresses in the page of its own start: whoever links must
+/// undo the links into a block when its page is written or no longer there.
 ///
 /// A near CALL, JMP or RET whose target turns out not to be canonical is not done: see
 /// [`Context::refused`](crate::Context::refused). One with such a target in the instruction itself
@@ -119,7 +124,7 @@ pub fn translate_with(block: &Block, order: Order, keep_flags: bool) -> Code {
 
 /// Translate for whoever runs the code in the way `options` say.
 pub fn translate_for(block: &Block, options: &Options) -> Code {
-    if block.mode != Mode::Long64 || options.linked {
+    if block.mode != Mode::Long64 {
         return Code::default();
     }
     let mut effects = Vec::with_capacity(block.insns.len());
@@ -136,7 +141,7 @@ pub fn translate_for(block: &Block, options: &Options) -> Code {
             return Code::default();
         }
         match emit::block(block, &effects, options) {
-            Ok((words, faults)) => return Code { words, done: effects.len(), faults, links: Vec::new() },
+            Ok((words, faults, links)) => return Code { words, done: effects.len(), faults, links },
             Err(at) => effects.truncate(at),
         }
     }

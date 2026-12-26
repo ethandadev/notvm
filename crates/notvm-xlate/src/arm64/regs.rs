@@ -2,8 +2,8 @@
 //!
 //! x0 to x15 are the guest's registers in x86's order (RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8
 //! to R15). x18 is macOS's. x29 and x30 stay as the caller left them, except with
-//! [`Through::Rows`](crate::Through), where the code goes back through [`Context::leave`](crate::Context),
-//! and whoever owns that place puts them back.
+//! [`Through::Rows`](crate::Through) or [`linked`](crate::Options), where the code goes back through
+//! [`Context::leave`](crate::Context) and whoever owns that place puts them back.
 
 use super::asm::*;
 

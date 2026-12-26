@@ -156,7 +156,8 @@ pub struct Jump {
 }
 
 /// What translated code keeps outside registers. It gets a pointer to one in x28. It reads
-/// `flags`, `fs_base` and `gs_base` and writes `flags`, `rip` and `refused`; `gpr` is for whoever enters and
+/// `flags`, `fs_base` and `gs_base` and writes `flags`, `rip` and `refused`; `site` and `link` it only ever
+/// sets, so whoever enters clears them. `gpr` is for whoever enters and
 /// leaves the code, which loads x0 to x15 from it and stores them back.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
