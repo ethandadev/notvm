@@ -314,12 +314,17 @@ impl Frame<Metal> for Frames {
         }
     }
 
-    fn set_depth_state(&mut self, _state: &DepthState) {
-        self.fail(Error::Unsupported("depth"));
+    fn set_depth_state(&mut self, state: &DepthState) {
+        if let Some(render) = self.render() {
+            render.setDepthStencilState(Some(&state.raw));
+        }
     }
 
-    fn set_blend_color(&mut self, _color: [f32; 4]) {
-        self.fail(Error::Unsupported("blending"));
+    fn set_blend_color(&mut self, color: [f32; 4]) {
+        let [red, green, blue, alpha] = color;
+        if let Some(render) = self.render() {
+            render.setBlendColorRed_green_blue_alpha(red, green, blue, alpha);
+        }
     }
 
     fn set_address(&mut self, _stages: Stages, index: u32, address: u64) {
