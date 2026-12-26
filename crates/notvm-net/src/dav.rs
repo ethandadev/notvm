@@ -519,6 +519,9 @@ impl Share {
                 }
                 // Not held while the answer goes out, which the guest may be slow to take.
                 drop(room);
+                if done.is_ok() && same && method == "MOVE" && still_there(&place, &there, source.id()) {
+                    return reply(out, "409 Conflict", &[], b"");
+                }
                 match done {
                     Ok(()) => reply(out, if target.is_some() { "204 No Content" } else { "201 Created" }, &[], b""),
                     Err(_) => reply(out, "409 Conflict", &[], b""),
@@ -637,6 +640,22 @@ impl Share {
             }
         }
     }
+}
+
+/// Whether the file `id` still has its old name after a move onto another name of its own. Renaming one hard link
+/// onto another does nothing and says it did; one entry reached two ways (a linked folder, other capitals) is not that.
+fn still_there(from: &Place, to: &Place, id: (i32, u64)) -> bool {
+    let is_it = |dir, name: &std::ffi::CStr| folder::stat_at(dir, name).is_ok_and(|about| about.id() == id);
+    if !is_it(from.dir(), from.name()) {
+        return false;
+    }
+    let holder = |place: &Place| folder::stat_at(place.dir(), c".").map(|about| about.id()).ok();
+    if holder(from) != holder(to) {
+        return true;
+    }
+    from.name() != to.name()
+        && folder::names(from.dir(), c".")
+            .is_ok_and(|names| names.iter().filter(|name| is_it(from.dir(), name)).nth(1).is_some())
 }
 
 /// `bytes=first-last` of a file of `size` bytes, as the two positions.
@@ -849,6 +868,14 @@ mod tests {
         assert!(to("COPY", "/d/f", "/link/f").starts_with("HTTP/1.1 403"));
         assert!(to("MOVE", "/d", "/link/inside").starts_with("HTTP/1.1 403"));
         assert_eq!(fs::read_to_string(share.join("d/f")).unwrap(), "kept");
+        // Two hard links: renaming one onto the other does nothing, which is not to be called done.
+        fs::hard_link(share.join("d/f"), share.join("d/g")).unwrap();
+        fs::hard_link(share.join("d/f"), share.join("h")).unwrap();
+        assert!(to("MOVE", "/d/g", "/d/f").starts_with("HTTP/1.1 409"));
+        assert!(to("MOVE", "/h", "/d/f").starts_with("HTTP/1.1 409"));
+        assert!(share.join("h").exists() && share.join("d/g").exists());
+        fs::remove_file(share.join("d/g")).unwrap();
+        fs::remove_file(share.join("h")).unwrap();
         // A link, which is listed as the file it leads to.
         std::os::unix::fs::symlink("d/f", share.join("short")).unwrap();
         assert!(to("COPY", "/short", "/d/f").starts_with("HTTP/1.1 403"));
