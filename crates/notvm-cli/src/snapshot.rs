@@ -429,35 +429,49 @@ pub fn command(args: &[String]) -> ! {
 mod tests {
     use super::*;
 
+    /// `work`, tried again while the disk's lock is held: a program another test is starting holds a copy of each open
+    /// file, and its lock with it, for a moment.
+    fn once_free<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+        for _ in 0..500 {
+            match work() {
+                Err(e) if e.to_string().contains("in use by another notvm") => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
+                done => return done,
+            }
+        }
+        work()
+    }
+
     #[test]
     fn the_disk_goes_back_and_forth() {
         let dir = std::env::temp_dir().join(format!("notvm-snapshot-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let disk = dir.join("disk.img");
         fs::write(&disk, "one").unwrap();
-        save(&disk, "first").unwrap();
+        once_free(|| save(&disk, "first")).unwrap();
         assert!(save(&disk, "first").is_err());
         assert!(save(&disk, "../escape").is_err());
         fs::write(&disk, "two").unwrap();
-        assert_eq!(restore(&disk, "first", Discard::default()).unwrap().as_deref(), Some(BEFORE_RESTORE));
+        assert_eq!(once_free(|| restore(&disk, "first", Discard::default())).unwrap().as_deref(), Some(BEFORE_RESTORE));
         assert_eq!(fs::read_to_string(&disk).unwrap(), "one");
-        restore(&disk, BEFORE_RESTORE, Discard { current: true, state: false }).unwrap();
+        once_free(|| restore(&disk, BEFORE_RESTORE, Discard { current: true, state: false })).unwrap();
         assert_eq!(fs::read_to_string(&disk).unwrap(), "two");
         assert_eq!(list(&disk).unwrap(), [BEFORE_RESTORE, "first"]);
-        delete(&disk, "first").unwrap();
+        once_free(|| delete(&disk, "first")).unwrap();
         assert!(restore(&disk, "first", Discard::default()).is_err());
         // The UEFI variables and the TPM go and come back with the disk.
         let tpm = beside(&disk, "tpm");
         fs::write(&tpm, "old keys").unwrap();
-        save(&disk, "keys").unwrap();
+        once_free(|| save(&disk, "keys")).unwrap();
         fs::write(&tpm, "new keys").unwrap();
-        let previous = restore(&disk, "keys", Discard::default()).unwrap().unwrap();
+        let previous = once_free(|| restore(&disk, "keys", Discard::default())).unwrap().unwrap();
         assert_eq!(previous, "before-restore-2");
         assert_eq!(fs::read_to_string(&tpm).unwrap(), "old keys");
-        restore(&disk, &previous, Discard::default()).unwrap();
+        once_free(|| restore(&disk, &previous, Discard::default())).unwrap();
         assert_eq!(fs::read_to_string(&tpm).unwrap(), "new keys");
         let twin = dir.join("twin.img");
-        duplicate(&disk, &twin).unwrap();
+        once_free(|| duplicate(&disk, &twin)).unwrap();
         assert!(duplicate(&disk, &twin).is_err());
         assert_eq!(fs::read_to_string(beside(&twin, "tpm")).unwrap(), "new keys");
         assert!(!beside(&twin, "nvram").exists());

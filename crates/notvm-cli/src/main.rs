@@ -2954,8 +2954,15 @@ mod hotplug_tests {
         assert!(refused(&stick).contains("already attached") && usb.writable_drives());
         detach(&usb, &stick).unwrap();
         assert!(detach(&usb, &stick).unwrap_err().contains("not attached"));
-        // Let go of at once, and so free to be attached again.
-        attach(&usb, &stick, &own).unwrap();
+        // Let go of at once, and so free to be attached again. A program another test is starting holds a copy of the
+        // open file, and its lock with it, for a moment.
+        let free = (0..500).any(|_| {
+            attach(&usb, &stick, &own).is_ok() || {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                false
+            }
+        });
+        assert!(free);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
