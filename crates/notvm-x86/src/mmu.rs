@@ -50,6 +50,24 @@ const TLB_ENTRIES: usize = 256;
 pub trait Physical {
     fn read(&mut self, at: u64, size: u8) -> u64;
     fn write(&mut self, at: u64, size: u8, value: u64);
+
+    /// The 4 KiB of plain RAM that hold `at`, to read without asking again; `None` where a chip is or
+    /// nothing. Writes always go through [`Physical::write`].
+    fn ram(&self, _at: u64) -> Option<&[u8; 4096]> {
+        None
+    }
+
+    /// Decoded or translated code from the page that holds `at` is about to be kept: from now on tell of
+    /// writes to that page. False if this memory cannot, and then nothing from it may be kept.
+    fn watch(&mut self, _at: u64) -> bool {
+        false
+    }
+
+    /// The address of a watched page written since it was last asked, whoever wrote it. The page is no
+    /// longer watched. To be asked until it says `None`, before the next instruction runs.
+    fn written(&mut self) -> Option<u64> {
+        None
+    }
 }
 
 /// Which cached translations to forget.
