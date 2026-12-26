@@ -9,7 +9,7 @@
 //! processor while the others stay stopped, and Ctrl-C stops them all. `D` (or the debugger going away) takes the
 //! breakpoints out and lets the machine run on; `k` cuts its power.
 
-use notvm_core::debug::{Debugger, Reg, Registers, Stop, Why, SYSTEM};
+use notvm_core::debug::{Access, Debugger, Reg, Registers, Stop, Why, SYSTEM};
 use notvm_core::machine::Machine;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -256,6 +256,11 @@ pub trait Target {
     fn write(&mut self, cpu: usize, address: u64, data: &[u8], physical: bool) -> usize;
     fn insert(&mut self, cpu: usize, address: u64, physical: bool) -> Result<(), String>;
     fn remove(&mut self, address: u64) -> bool;
+    /// A breakpoint or watchpoint in the processors' own registers, at a virtual address.
+    fn insert_hardware(&mut self, access: Access, address: u64, len: u64) -> Result<(), String>;
+    fn remove_hardware(&mut self, access: Access, address: u64, len: u64) -> bool;
+    /// How many watchpoint registers a processor has.
+    fn watchpoints(&self) -> usize;
 }
 
 /// What is to be done after a packet.
@@ -310,7 +315,19 @@ impl Session {
     }
 
     pub fn stop_reply(&self) -> Vec<u8> {
-        format!("T{:02x}thread:{:x};", self.signal, thread(self.stop.cpu)).into_bytes()
+        // A watchpoint is named, with the address, for the debugger to know which.
+        let watched = match self.stop.why {
+            Why::Watchpoint(access, address) => {
+                let name = match access {
+                    Access::Read => "rwatch",
+                    Access::Any => "awatch",
+                    Access::Write | Access::Execute => "watch",
+                };
+                format!("{name}:{address:x};")
+            }
+            _ => String::new(),
+        };
+        format!("T{:02x}{watched}thread:{:x};", self.signal, thread(self.stop.cpu)).into_bytes()
     }
 
     /// Which processor a thread id names; for 0 or -1, the one given.
@@ -402,15 +419,27 @@ impl Session {
                 let (Some(kind_), Some(address)) = (fields.next(), fields.next().and_then(number)) else {
                     return reply(INVALID);
                 };
-                // Only software breakpoints; GDB puts in the others itself or says it cannot.
-                if kind_ != "0" {
-                    return reply("");
+                if kind_ == "0" {
+                    if kind == "z" {
+                        t.remove(address);
+                        return reply(OK);
+                    }
+                    return reply(if t.insert(self.current, address, self.physical).is_ok() { OK } else { FAULT });
                 }
+                let access = match kind_ {
+                    "1" => Access::Execute,
+                    "2" => Access::Write,
+                    "3" => Access::Read,
+                    "4" => Access::Any,
+                    _ => return reply(""),
+                };
+                let Some(len) = fields.next().and_then(number) else { return reply(INVALID) };
                 if kind == "z" {
-                    t.remove(address);
+                    t.remove_hardware(access, address, len);
                     return reply(OK);
                 }
-                reply(if t.insert(self.current, address, self.physical).is_ok() { OK } else { FAULT })
+                // The registers compare virtual addresses only.
+                reply(if !self.physical && t.insert_hardware(access, address, len).is_ok() { OK } else { FAULT })
             }
             "c" | "s" | "C" | "S" => {
                 // `C sig;addr`: the signal means nothing here.
@@ -472,6 +501,8 @@ impl Session {
                 reply(OK)
             }
             "qAttached" => reply("1"),
+            // LLDB asks before it sets a watchpoint.
+            "qWatchpointSupportInfo" => reply(format!("num:{};", t.watchpoints())),
             "qC" => reply(format!("QC{:x}", thread(self.current))),
             "qfThreadInfo" => {
                 let ids: Vec<String> = t.threads().into_iter().map(|c| format!("{:x}", thread(c))).collect();
@@ -592,6 +623,18 @@ impl Target for Live {
 
     fn remove(&mut self, address: u64) -> bool {
         self.debugger.remove(address)
+    }
+
+    fn insert_hardware(&mut self, access: Access, address: u64, len: u64) -> Result<(), String> {
+        self.debugger.insert_hardware(access, address, len)
+    }
+
+    fn remove_hardware(&mut self, access: Access, address: u64, len: u64) -> bool {
+        self.debugger.remove_hardware(access, address, len)
+    }
+
+    fn watchpoints(&self) -> usize {
+        self.debugger.watchpoint_registers()
     }
 }
 
@@ -962,6 +1005,7 @@ mod tests {
         memory: Vec<u8>,
         breakpoints: Vec<u64>,
         physical_reads: usize,
+        hardware: Vec<(Access, u64, u64)>,
     }
 
     impl Target for Fake {
@@ -1008,6 +1052,21 @@ mod tests {
             self.breakpoints.retain(|&a| a != address);
             true
         }
+        fn insert_hardware(&mut self, access: Access, address: u64, len: u64) -> Result<(), String> {
+            if self.hardware.len() == 2 {
+                return Err("full".into());
+            }
+            self.hardware.push((access, address, len));
+            Ok(())
+        }
+        fn remove_hardware(&mut self, access: Access, address: u64, len: u64) -> bool {
+            let before = self.hardware.len();
+            self.hardware.retain(|&p| p != (access, address, len));
+            self.hardware.len() != before
+        }
+        fn watchpoints(&self) -> usize {
+            4
+        }
     }
 
     fn ask(s: &mut Session, t: &mut Fake, packet: &str) -> String {
@@ -1044,9 +1103,8 @@ mod tests {
         assert_eq!(s.handle(&mut t, b"X1008,2:}\x03"), reply(OK));
         assert_eq!(ask(&mut s, &mut t, "m1008,2"), "}\x03".bytes().map(|b| format!("{b:02x}")).collect::<String>());
         assert_eq!(ask(&mut s, &mut t, "m10,4"), "E14");
-        // Breakpoints of the software kind only.
+        // Software breakpoints.
         assert_eq!(ask(&mut s, &mut t, "Z0,1010,4"), "OK");
-        assert_eq!(ask(&mut s, &mut t, "Z1,1010,4"), "");
         assert_eq!(t.breakpoints, [0x1010]);
         assert_eq!(ask(&mut s, &mut t, "z0,1010,4"), "OK");
         assert!(t.breakpoints.is_empty());
@@ -1187,5 +1245,28 @@ mod tests {
         assert_eq!(first, format!("m{}", &xml[..16]));
         let end = ask(&mut s, &mut t, &format!("qXfer:features:read:target.xml:{:x},1000", xml.len() - 5));
         assert_eq!(end, format!("l{}", &xml[xml.len() - 5..]));
+    }
+
+    #[test]
+    fn hardware_breakpoints_and_watchpoints_are_set_and_named() {
+        let mut t = Fake::default();
+        let mut s = Session::new(Stop { cpu: 0, why: Why::Interrupted });
+        assert_eq!(ask(&mut s, &mut t, "Z1,1000,4"), OK);
+        assert_eq!(ask(&mut s, &mut t, "Z4,2000,8"), OK);
+        assert_eq!(t.hardware, [(Access::Execute, 0x1000, 4), (Access::Any, 0x2000, 8)]);
+        assert_eq!(ask(&mut s, &mut t, "Z2,3000,4"), FAULT);
+        assert_eq!(ask(&mut s, &mut t, "z4,2000,8"), OK);
+        assert_eq!(ask(&mut s, &mut t, "Z3,3000,1"), OK);
+        assert_eq!(t.hardware[1], (Access::Read, 0x3000, 1));
+        assert_eq!(ask(&mut s, &mut t, "Z2,3000"), INVALID);
+        assert_eq!(ask(&mut s, &mut t, "Z5,3000,4"), "");
+        assert_eq!(ask(&mut s, &mut t, "qWatchpointSupportInfo:"), "num:4;");
+        // Physical addresses are not what the registers compare.
+        s.physical = true;
+        assert_eq!(ask(&mut s, &mut t, "Z2,4000,4"), FAULT);
+        for (access, name) in [(Access::Write, "watch"), (Access::Read, "rwatch"), (Access::Any, "awatch")] {
+            s.stopped(Stop { cpu: 0, why: Why::Watchpoint(access, 0x2004) });
+            assert_eq!(ask(&mut s, &mut t, "?"), format!("T05{name}:2004;thread:1;"));
+        }
     }
 }
