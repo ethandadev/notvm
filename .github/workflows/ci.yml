@@ -56,6 +56,15 @@ jobs:
       - run: cargo test --workspace
       - run: python3 tests/test_uefi_disk.py
       - run: ./build.sh
+      # GitHub's Macs are virtual machines themselves. Where one can run a guest all the same, boot Linux on it.
+      - name: Boot a guest, if this Mac can
+        run: |
+          sysctl kern.hv_support
+          if [ "$(sysctl -n kern.hv_support)" = 1 ]; then
+            brew list coreutils >/dev/null 2>&1 || brew install coreutils
+            export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+            ./tests/gate.sh --quick
+          fi
 
   app:
     needs: fmt
