@@ -278,7 +278,10 @@ private struct OverviewCard: View {
                         .accessibilityLabel("Pinned")
                 }
                 Spacer()
+                // A circle, as a single symbol is everywhere. A plain fill: the card scrolls and tilts, and glass would cost.
                 action
+                    .controlSize(.large)
+                    .buttonBorderShape(.circle)
             }
             if running, library.usage[machine.id] != nil {
                 UsageLine(machine: machine, sparkline: true)
