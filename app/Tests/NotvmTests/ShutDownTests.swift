@@ -86,6 +86,18 @@ private final class Rig {
         #expect(rig.told.isEmpty)
     }
 
+    @Test func oneThatDoesNotAnswerIsNotSaidAgainLater() async throws {
+        let rig = try Rig("Hungry")
+        // The real button, on a disk that no machine answers for.
+        rig.library.powerButton = { $0.request("shutdown", else: "\u{1}p", of: $1) }
+        rig.library.shutDown(rig.machine.id)
+        for _ in 0..<500 where rig.library.problem == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(rig.library.problem != nil)
+        rig.wait(Restart.patience + 1)
+        #expect(rig.notices.isEmpty)
+        #expect(rig.told.isEmpty)
+    }
+
     @Test func askingAgainDoesNotPutTheNoticeOff() throws {
         let rig = try Rig("Impatient")
         let start = SuspendingClock.now

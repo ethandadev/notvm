@@ -1440,6 +1440,7 @@ final class Library {
                 send(keys, to: id)
             } else {
                 restarts[id] = nil
+                endShutDownWait(of: id)
                 notResponding(machine.name)
             }
         }
