@@ -190,7 +190,7 @@ notvm ctl disk.img type 'uname -a
 notvm ctl disk.img key ctrl+alt+f2
 notvm ctl disk.img click 640 400          # also doubleclick, rightclick, move
 notvm ctl disk.img push -20 -20           # push against a screen edge (move there first), as immersive mode does
-notvm ctl disk.img screenshot screen.png  # add a width for a smaller one
+notvm ctl disk.img screenshot screen.png  # add a width for a smaller one, --monitor 1 for the second monitor
 notvm ctl disk.img pause                  # and resume
 notvm ctl disk.img suspend                # save it to disk; the next start carries on
 notvm ctl disk.img fork twin.img          # a second machine from this moment (see Snapshots)
@@ -274,6 +274,13 @@ force_gl_vendor="Apple"
 ```
 
 That changes only the names programs show. The driver is still Venus or virgl, and the adapter is still virtio-gpu.
+
+`--monitors <n>` (1 to 4, with `--gpu`; 1 if not given) gives the adapter that many monitors, each of the size of
+`--screen` and with a name and serial number of its own. Linux desktops find them and arrange them as they do real
+ones. The window shows the first only, and so do `--screenshot`, recording and `ctl resize`; `ctl screenshot` takes any
+(`--monitor 1` is the second). The pointer (`ctl click`, the window's mouse) is meant for one monitor: with several the
+guest may spread it over all of them. A suspended machine resumes only with the number it had. Not tried with
+Windows, which has no driver for the adapter.
 
 `--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
 for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.

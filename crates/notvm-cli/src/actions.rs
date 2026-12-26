@@ -272,8 +272,14 @@ pub(crate) fn actions(
                     Ok(())
                 }))?
             }
-            Request::Screenshot { path, width } => {
-                let picture = screen()?.picture_within(width.unwrap_or(u32::MAX));
+            Request::Screenshot { path, width, monitor } => {
+                let first = screen()?;
+                let other = (monitor as usize).checked_sub(1).map(|at| first.other_monitors().get(at).cloned());
+                let screen = match &other {
+                    None => first,
+                    Some(found) => found.as_ref().ok_or("this machine has no monitor of that number")?,
+                };
+                let picture = screen.picture_within(width.unwrap_or(u32::MAX));
                 shot::keep(&path, &picture, |png| write_whole(&path, png))
                     .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
             }
