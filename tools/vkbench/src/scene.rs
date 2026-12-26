@@ -277,7 +277,8 @@ impl Scene {
         // SAFETY: recording, outside a rendering.
         unsafe { self.device.cmd_pipeline_barrier(self.commands, from, to, flags, &[], &[], &barrier) };
         self.end()?;
-        self.run()
+        self.run()?;
+        self.reset()
     }
 
     fn begin(&self) -> Result<(), String> {
@@ -381,7 +382,7 @@ impl Scene {
         unsafe { self.device.cmd_push_constants(self.commands, self.layout, stage, 0, &data) };
     }
 
-    /// Submits the command buffer and waits for it.
+    /// Submits the command buffer and waits for it. [`Self::reset`] comes next.
     fn run(&self) -> Result<(), String> {
         let commands = [self.commands];
         let submit = [vk::SubmitInfo::default().command_buffers(&commands)];
@@ -389,9 +390,14 @@ impl Scene {
         // SAFETY: an ended command buffer and an unsignaled fence.
         unsafe {
             check("vkQueueSubmit", self.device.queue_submit(self.queue, &submit, self.fence))?;
-            check("vkWaitForFences", self.device.wait_for_fences(&fences, true, u64::MAX))?;
-            check("vkResetFences", self.device.reset_fences(&fences))
+            check("vkWaitForFences", self.device.wait_for_fences(&fences, true, u64::MAX))
         }
+    }
+
+    /// Apart from `run`, so that the time of a frame ends where g0bench.c ends it.
+    fn reset(&self) -> Result<(), String> {
+        // SAFETY: a fence that is waited for.
+        check("vkResetFences", unsafe { self.device.reset_fences(&[self.fence]) })
     }
 
     /// Times `loops` frames of a row: the milliseconds of recording and of the whole frame.
@@ -403,6 +409,7 @@ impl Scene {
             let recorded = start.elapsed();
             self.run()?;
             let whole = start.elapsed();
+            self.reset()?;
             if i >= WARM {
                 records.push(recorded.as_secs_f64() * 1e3);
                 wholes.push(whole.as_secs_f64() * 1e3);
@@ -415,6 +422,7 @@ impl Scene {
     pub fn picture(&self, row: Row) -> Result<Vec<u8>, String> {
         self.record(row)?;
         self.run()?;
+        self.reset()?;
         self.begin()?;
         let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
         let region = [vk::BufferImageCopy::default().image_subresource(layers).image_extent(EXTENT.into())];
@@ -425,6 +433,7 @@ impl Scene {
         }
         self.end()?;
         self.run()?;
+        self.reset()?;
         // SAFETY: the buffer is mapped and as large as this, and the GPU is done with it.
         Ok(unsafe { std::slice::from_raw_parts(self.picture.address, PICTURE) }.to_vec())
     }
