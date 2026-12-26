@@ -645,6 +645,9 @@
     "Cancel %@" : {
 
     },
+    "Cancel Shutting Down" : {
+
+    },
     "Cannot start “%@”" : {
 
     },
@@ -1079,6 +1082,9 @@
     "Don’t Check" : {
 
     },
+    "Don’t Shut Down “%@”" : {
+
+    },
     "Down Arrow" : {
 
     },
@@ -1274,6 +1280,9 @@
 
     },
     "Finds the newest version and how large it is. Nothing is downloaded yet." : {
+
+    },
+    "Find…" : {
 
     },
     "Finished installing?" : {
@@ -1499,6 +1508,18 @@
     "Import “%@”?" : {
 
     },
+    "In %lld Minutes" : {
+
+    },
+    "In 1 Hour" : {
+
+    },
+    "In 2 Hours" : {
+
+    },
+    "In 30 Minutes" : {
+
+    },
     "In Windows Setup, enter your product key. With none yet, choose “I don’t have a product key” and activate later in Windows’ Settings." : {
 
     },
@@ -1720,6 +1741,9 @@
 
     },
     "Leaves out the devices that say they are virtual: memory give-back and direct folder mounting. The screen becomes a USB display adapter, and the shared folder stays reachable over the network. With 3D acceleration on, the machine keeps its virtio graphics adapter instead: it is the one thing a guest can still see is virtual." : {
+
+    },
+    "Leaves the machine running" : {
 
     },
     "Left Arrow" : {
@@ -2997,6 +3021,9 @@
     "Shut Down All" : {
 
     },
+    "Shut Down Later" : {
+
+    },
     "Shut Down Machine" : {
 
     },
@@ -3043,6 +3070,15 @@
 
     },
     "Shut the machine down, then start it again" : {
+
+    },
+    "Shuts down at %@." : {
+
+    },
+    "Shuts down in a minute, at %@." : {
+
+    },
+    "Shuts down when it has finished working." : {
 
     },
     "Shutting down to restart…" : {
@@ -3911,6 +3947,9 @@
     "What you did, what you expected, and what happened instead" : {
 
     },
+    "When It Has Finished Working" : {
+
+    },
     "When idle" : {
 
     },
@@ -4119,6 +4158,9 @@
     "notvm, %lld running" : {
 
     },
+    "notvm, %lld running, busy" : {
+
+    },
     "notvm’s crash reports" : {
 
     },
@@ -4195,6 +4237,9 @@
 
     },
     "“%@” is running. Shut it down or suspend it first, then take the snapshot." : {
+
+    },
+    "“%@” shuts down in a minute." : {
 
     },
     "“%@” stopped unexpectedly" : {
