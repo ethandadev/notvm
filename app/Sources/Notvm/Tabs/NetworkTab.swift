@@ -88,7 +88,9 @@ private struct BridgedCommand: View {
             }
             .task {
                 interfaces = Self.ofThisMac()
-                if picked.isEmpty { picked = interfaces.first?.id ?? "" }
+                if picked.isEmpty {
+                    picked = Machine.bridgeChoice(of: interfaces.map(\.id), primary: Self.primary()) ?? ""
+                }
             }
             LabeledContent("Without port forwards, printers or a network shared folder") {
                 Button("Copy Command") { library.copyCommandLine(machine, bridge: picked) }
@@ -96,6 +98,12 @@ private struct BridgedCommand: View {
                     .disabled(picked.isEmpty || library.isSuspended(machine))
             }
         }
+    }
+
+    /// The interface the Mac's own connection goes through. A VPN's is not among those a bridge can be made to.
+    private static func primary() -> String? {
+        let global = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        return global?["PrimaryInterface"] as? String
     }
 
     /// The Mac's network interfaces, by the names `--bridge` takes.

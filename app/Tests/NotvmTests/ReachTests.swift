@@ -85,3 +85,13 @@ private let ofTheUsualNetwork = [
     let copied = try #require(pasteboard.string(forType: .string))
     #expect(copied.hasPrefix("sudo ") && copied.contains("--bridge en7"))
 }
+
+@Test func theBridgeStartsOnTheConnectionInUse() {
+    let interfaces = ["en4", "bridge0", "en0", "en1"]
+    #expect(Machine.bridgeChoice(of: interfaces, primary: "en1") == "en1")
+    // A VPN's interface is not in the list.
+    #expect(Machine.bridgeChoice(of: interfaces, primary: "utun4") == "en0")
+    #expect(Machine.bridgeChoice(of: interfaces, primary: nil) == "en0")
+    #expect(Machine.bridgeChoice(of: ["en4", "en5"], primary: nil) == "en4")
+    #expect(Machine.bridgeChoice(of: [], primary: "en0") == nil)
+}
