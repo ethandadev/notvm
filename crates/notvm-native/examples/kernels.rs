@@ -1,6 +1,7 @@
 //! The seven kernels of tests/x86/bench on the Mac's own code and in a PC in 64-bit mode with pages of 4 KiB,
 //! on each engine: all must answer the same. Prints the best of several runs, the time against native code, the
-//! geometric mean of that, the speed as a share of native and what `Native` counted.
+//! geometric mean of that, the speed as a share of native and what `Native` counted. `Native` is also timed
+//! doing the kernel a second time, which leaves out the interpreter's part, translating and the first misses.
 //!
 //! ```text
 //! cargo run --release -p notvm-native --example kernels
@@ -90,14 +91,22 @@ mod bench {
     struct Measured {
         result: u64,
         best: Duration,
+        /// The same kernel once more in the same machine, with its code translated and its pages known.
+        again: Duration,
         instructions: u64,
         counts: Counts,
     }
 
     /// The best of `runs`, each in a machine and with an engine of its own: translating is part of a run.
     fn measure(name: &str, kernel: u64, size: u64, runs: u32) -> Measured {
-        let mut measured = Measured { result: 0, best: Duration::MAX, instructions: 0, counts: Counts::default() };
-        for _ in 0..runs {
+        let mut measured = Measured {
+            result: 0,
+            best: Duration::MAX,
+            again: Duration::MAX,
+            instructions: 0,
+            counts: Counts::default(),
+        };
+        for turn in 0..2 * runs {
             let counts = Arc::new(Mutex::new(Counts::default()));
             let engine: Box<dyn Engine<PcMemory> + Send> = match name {
                 "stepper" => Box::new(Stepper),
@@ -105,12 +114,27 @@ mod bench {
                 _ => Box::new(Counted(Native::new(), counts.clone())),
             };
             let mut m = machine(engine, kernel, size);
-            let started = Instant::now();
-            // Far more than any of them needs. HLT with no interrupt to come is the end.
-            let stopped = m.run(1 << 40);
-            measured.best = measured.best.min(started.elapsed());
-            let end = CODE + 6;
-            assert_eq!((stopped, m.cpu.rip), (Stopped::Idle, end), "{name}, kernel {kernel}: CR2 {:#x}", m.cpu.cr2);
+            let begin = m.cpu.clone();
+            let run = |m: &mut Machine| {
+                let started = Instant::now();
+                // Far more than any of them needs. HLT with no interrupt to come is the end.
+                let stopped = m.run(m.time() + (1 << 40));
+                let took = started.elapsed();
+                let end = CODE + 6;
+                assert_eq!((stopped, m.cpu.rip), (Stopped::Idle, end), "{name}, kernel {kernel}: CR2 {:#x}", m.cpu.cr2);
+                took
+            };
+            // Every other time: once up to the HLT and not through it, which the run before counted, and then
+            // again.
+            if turn % 2 == 1 {
+                let instructions = measured.instructions - 1;
+                assert_eq!((m.run(instructions), m.cpu.rip), (Stopped::Time, CODE + 5), "{name}, kernel {kernel}");
+                m.cpu = Cpu { sys: m.cpu.sys.clone(), ..begin };
+                measured.again = measured.again.min(run(&mut m));
+                assert_eq!(m.cpu.gpr[RAX], measured.result, "{name}, kernel {kernel}, the second time");
+                continue;
+            }
+            measured.best = measured.best.min(run(&mut m));
             (measured.result, measured.instructions) = (m.cpu.gpr[RAX], m.time());
             measured.counts = *counts.lock().unwrap();
         }
@@ -160,8 +184,11 @@ mod bench {
             println!("A DEBUG BUILD: the times of the engines mean nothing; use --release.");
         }
         println!("best of {runs}; {} at the start", load());
-        println!("kernel  instructions  native us    {:>16} {:>16} {:>16}", "stepper", "blocks", "native");
-        let mut logs = [0.0; 3];
+        println!(
+            "kernel  instructions  native us    {:>16} {:>16} {:>16} {:>16}",
+            "stepper", "blocks", "native", "native again"
+        );
+        let mut logs = [0.0; 4];
         let mut counted = Vec::new();
         for (kernel, (name, size)) in (0..).zip(KERNELS) {
             let (result, time) = native(&program, kernel, size, runs);
@@ -171,12 +198,16 @@ mod bench {
             for (n, engine) in ENGINES.into_iter().enumerate() {
                 let measured = measure(engine, kernel, size, runs);
                 assert_eq!(measured.result, result, "{name} on {engine} against native code");
-                let us = measured.best.as_secs_f64() * 1e6;
-                let against = us / time_us;
-                logs[n] += against.ln();
-                columns += &format!(" {us:>8.0} {against:>6.1}x");
+                let mut column = |n: usize, took: Duration| {
+                    let us = took.as_secs_f64() * 1e6;
+                    let against = us / time_us;
+                    logs[n] += against.ln();
+                    columns += &format!(" {us:>8.0} {against:>6.1}x");
+                };
+                column(n, measured.best);
                 instructions = measured.instructions;
                 if engine == "native" {
+                    column(n + 1, measured.again);
                     counted.push((name, measured.counts));
                 }
             }
