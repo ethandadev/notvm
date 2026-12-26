@@ -410,11 +410,6 @@ fn main() {
     }
 }
 
-/// A number of MiB as bytes, or `None` if it is not a number or too big to count in bytes.
-fn mebibytes(text: &str) -> Option<u64> {
-    text.trim().parse::<u64>().ok()?.checked_mul(1 << 20)
-}
-
 /// Whether the files a machine is made from can be read, so that a mistyped name is said at once, by name, before
 /// anything is made beside it.
 fn readable(what: &str, path: &str) -> Result<(), String> {

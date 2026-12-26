@@ -2,13 +2,14 @@
 
 mod machine;
 mod network;
+mod sharing;
 mod storage;
 #[cfg(test)]
 mod tests;
 mod usage;
 
+use crate::list_usb;
 use crate::{gdb, password, setup, stealth};
-use crate::{list_usb, mebibytes};
 use notvm_devices::virtiofs;
 
 use machine::{clock_warning, laptop_defaults};
@@ -269,6 +270,7 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         if machine::take(&mut a, &k, &mut val)
             || storage::take(&mut a, &k, &mut val)
             || network::take(&mut a, &k, &mut val)
+            || sharing::take(&mut a, &k, &mut val)
         {
             continue;
         }
@@ -284,21 +286,9 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
             "--no-audio" => a.audio = false,
             "--microphone" => a.microphone = true,
             "--camera" => a.camera = true,
-            "--share" => a.share = Some((val(), false)),
-            "--share-ro" => a.share = Some((val(), true)),
-            "--share-quota" => a.share_quota = Some(mebibytes(&val()).unwrap_or_else(|| refuse(&k))),
-            "--share-file-max" => {
-                a.share_file_max = mebibytes(&val()).map_or_else(|| refuse(&k), |v| if v == 0 { u64::MAX } else { v })
-            }
             "--no-usb-display" => a.no_usb_display = true,
             "--fingerprint" => a.fingerprint = true,
             "--fingerprint-ctl-only" => (a.fingerprint, a.fingerprint_ctl_only) = (true, true),
-            "--helper" => a.helper = true,
-            "--printing" => a.printing = true,
-            "--print-on" => a.print_on = Some(val()),
-            "--print-open" => a.print_open = true,
-            "--web-share" => a.web_share = Some((val(), false)),
-            "--web-share-ro" => a.web_share = Some((val(), true)),
             "--usb" => match val().as_str() {
                 "list" => list_usb(),
                 id => a.usb_devices.push(notvm_devices::libusb::parse_id(id).unwrap_or_else(|| refuse(&k))),

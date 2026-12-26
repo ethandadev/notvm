@@ -1,5 +1,6 @@
 //! Tests of the command line.
 
+use super::sharing::mebibytes;
 use super::usage::USAGE;
 use super::*;
 use crate::percent_encode;
