@@ -182,8 +182,9 @@ clock_script=${NOTVM_ROOT:-}/usr/local/lib/notvm/clock.sh
 clock_units=${NOTVM_ROOT:-}/etc/systemd/system
 # A link on NixOS, into a store nothing can be written to: the folder for settings made at run time is used instead,
 # which systemd reads too. `systemctl enable` cannot be used for a service there, so the link it would make is ours.
+# Where the service is in the linked folder already, an earlier install could write there: it stays where it is.
 clock_linked=
-if [ -L "$clock_units" ]; then
+if [ -L "$clock_units" ] && [ ! -e "$clock_units/notvm-clock.service" ]; then
     clock_units=$clock_units.control
     clock_linked=$clock_units/multi-user.target.wants/notvm-clock.service
 fi

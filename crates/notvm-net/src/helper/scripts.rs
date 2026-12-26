@@ -422,6 +422,11 @@ fn where_the_folder_of_services_is_a_link_the_clock_service_goes_beside_it() {
     let asked = run("clock-remove");
     assert_eq!(asked, "stop notvm-clock.service\ndaemon-reload\n");
     assert!(!control.exists() && !dir.join("root/usr/local/lib/notvm").exists());
+    // A linked folder that could be written to, with the service an earlier install put and enabled there.
+    fs::write(store.join("notvm-clock.service"), "").unwrap();
+    let asked = run("clock-remove");
+    assert_eq!(asked, "disable --now notvm-clock.service\ndaemon-reload\n");
+    assert_eq!(files(&store), Vec::<String>::new());
     fs::remove_dir_all(dir).unwrap();
 }
 
