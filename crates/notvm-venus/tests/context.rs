@@ -2,13 +2,17 @@
 
 use std::sync::Arc;
 
-use notvm_venus::codec::Writer;
+use notvm_venus::codec::{Item, Writer};
 use notvm_venus::command::{number, Range, RingInfo};
 use notvm_venus::driver::{BufferInfo, Call, Cmd, Recorder};
 use notvm_venus::encode::Stream;
-use notvm_venus::generated::{Command, WaitRingSeqnoMESA};
+use notvm_venus::generated::{
+    Command, VkPipelineRasterizationLineStateCreateInfo, VkPipelineRasterizationStateCreateInfo,
+    VkPipelineRasterizationStateCreateInfoNext, WaitRingSeqnoMESA,
+};
 use notvm_venus::handles::Kind;
 use notvm_venus::memory::{Plain, Resources, SharedMemory};
+use notvm_venus::wire::Reader;
 use notvm_venus::{ring, Context, Error};
 
 /// Resource 1 is the only one there is.
@@ -347,4 +351,25 @@ fn a_wait_for_a_ring_holds_until_its_number() {
         Command::WaitRingSeqnoMESA(Box::new(wait)).write(&mut w);
         assert_eq!(context.submit(&w.bytes).is_ok(), done, "{seqno}");
     }
+}
+
+#[test]
+fn line_rasterization_state_reads_back() {
+    // Core 1.4, and the only structure with a number of two bytes.
+    let state = VkPipelineRasterizationStateCreateInfo {
+        next: vec![VkPipelineRasterizationStateCreateInfoNext::PipelineRasterizationLineStateCreateInfo(Box::new(
+            VkPipelineRasterizationLineStateCreateInfo {
+                line_stipple_factor: 3,
+                line_stipple_pattern: 0xbeef,
+                ..Default::default()
+            },
+        ))],
+        line_width: 2.0,
+        ..Default::default()
+    };
+    let mut w = Writer::default();
+    state.write(&mut w);
+    let mut r = Reader::new(&w.bytes);
+    assert_eq!(VkPipelineRasterizationStateCreateInfo::read(&mut r), Ok(state));
+    assert!(r.is_empty());
 }

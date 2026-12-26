@@ -3663,6 +3663,7 @@ impl Item for VkPipelineViewportStateCreateInfo {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VkPipelineRasterizationStateCreateInfo {
+    pub next: Vec<VkPipelineRasterizationStateCreateInfoNext>,
     pub flags: u32,
     pub depth_clamp_enable: u32,
     pub rasterizer_discard_enable: u32,
@@ -3708,14 +3709,47 @@ impl Item for VkPipelineRasterizationStateCreateInfo {
     fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
         let mut value = Self::default();
         r.stype(23)?;
-        r.chain(|_| false)?;
+        let kinds = r.chain(|kind| matches!(kind, 1000259001))?;
+        for &kind in kinds.iter().rev() {
+            value.next.push(match kind {
+                _ => {
+                    let mut next = Box::<VkPipelineRasterizationLineStateCreateInfo>::default();
+                    next.read_body(r)?;
+                    VkPipelineRasterizationStateCreateInfoNext::PipelineRasterizationLineStateCreateInfo(next)
+                }
+            });
+        }
+        value.next.reverse();
         value.read_body(r)?;
         Ok(value)
     }
     fn write(&self, w: &mut Writer) {
         w.u32(23);
+        for next in &self.next {
+            w.u64(1);
+            w.u32(next.stype());
+        }
         w.u64(0);
+        for next in self.next.iter().rev() {
+            match next {
+                VkPipelineRasterizationStateCreateInfoNext::PipelineRasterizationLineStateCreateInfo(next) => {
+                    next.write_body(w)
+                }
+            }
+        }
         self.write_body(w);
+    }
+}
+/// What may be chained to it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VkPipelineRasterizationStateCreateInfoNext {
+    PipelineRasterizationLineStateCreateInfo(Box<VkPipelineRasterizationLineStateCreateInfo>),
+}
+impl VkPipelineRasterizationStateCreateInfoNext {
+    pub fn stype(&self) -> u32 {
+        match self {
+            Self::PipelineRasterizationLineStateCreateInfo(_) => 1000259001,
+        }
     }
 }
 
@@ -14936,6 +14970,43 @@ impl Partial for VkPhysicalDeviceLineRasterizationProperties {
         w.u32(1000259002);
         w.u64(0);
         self.write_partial_body(w);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VkPipelineRasterizationLineStateCreateInfo {
+    pub line_rasterization_mode: i32,
+    pub stippled_line_enable: u32,
+    pub line_stipple_factor: u32,
+    pub line_stipple_pattern: u16,
+}
+impl Body for VkPipelineRasterizationLineStateCreateInfo {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
+        self.line_rasterization_mode = Item::read(r)?;
+        self.stippled_line_enable = Item::read(r)?;
+        self.line_stipple_factor = Item::read(r)?;
+        self.line_stipple_pattern = Item::read(r)?;
+        Ok(())
+    }
+    fn write_body(&self, w: &mut Writer) {
+        self.line_rasterization_mode.write(w);
+        self.stippled_line_enable.write(w);
+        self.line_stipple_factor.write(w);
+        self.line_stipple_pattern.write(w);
+    }
+}
+impl Item for VkPipelineRasterizationLineStateCreateInfo {
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let mut value = Self::default();
+        r.stype(1000259001)?;
+        r.chain(|_| false)?;
+        value.read_body(r)?;
+        Ok(value)
+    }
+    fn write(&self, w: &mut Writer) {
+        w.u32(1000259001);
+        w.u64(0);
+        self.write_body(w);
     }
 }
 
