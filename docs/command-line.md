@@ -24,11 +24,11 @@ stop bit, no flow control. Output that a slow line cannot keep up with is droppe
 Debian 13 guest and a pseudo-terminal of the Mac's, not with a real adapter.
 
 A guest's clock stands still while the Mac sleeps. When the Mac wakes after more than 30 seconds asleep, notvm takes
-the Intel network card's cable out for two seconds and puts it back, as a laptop's network does when it wakes, and the
-guest's time service asks its server again: systemd-timesyncd does so as soon as the link is back (seen with
-`notvm ctl <disk> replug`; a real sleep has not been tried). That sets the clock only if the server can be reached. A
-Linux guest can instead set it from the clock chip with the [helper script's `clock` mode](sharing.md#the-clock-linux),
-which needs no server.
+the Intel or virtio network card's cable out for two seconds and puts it back, as a laptop's network does when it
+wakes, and the guest's time service asks its server again: systemd-timesyncd does so as soon as the link is back (seen
+with `notvm ctl <disk> replug`; a real sleep has not been tried). That sets the clock only if the server can be
+reached. A Linux guest can instead set it from the clock chip with the [helper script's `clock`
+mode](sharing.md#the-clock-linux), which needs no server.
 
 The same is done when the Mac's routes change: a VPN goes on or off, or the Mac moves to another network. The guest
 then asks for its address and name servers again. It is not done with `--bridge` or `--host-only`, and it has not been
