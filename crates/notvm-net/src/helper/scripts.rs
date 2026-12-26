@@ -273,7 +273,12 @@ fn watch_the_clock(name: &str, adjtime: &str, looks: &[(i64, i64, i64)]) -> Vec<
 
 /// As [`watch_the_clock`], with a chip that moves on while the watcher waits for its next second: `tick` is what the
 /// chip and `date` say then.
-fn watch_the_clock_ticking(name: &str, adjtime: &str, looks: &[(i64, i64, i64)], tick: Option<(i64, i64)>) -> Vec<String> {
+fn watch_the_clock_ticking(
+    name: &str,
+    adjtime: &str,
+    looks: &[(i64, i64, i64)],
+    tick: Option<(i64, i64)>,
+) -> Vec<String> {
     let (dir, path) = scratch(name, LINUX, "helper.sh");
     fs::write(dir.join("adjtime"), adjtime).unwrap();
     let bin = dir.join("bin");
@@ -406,7 +411,11 @@ impl Power {
 
     /// A helper, started anew, that does `commands`.
     fn run(&self, commands: &str) {
-        let script = format!("data='{0}/data'\npower_note=$data/power-before\n{1}{commands}\n", self.dir.display(), self.functions);
+        let script = format!(
+            "data='{0}/data'\npower_note=$data/power-before\n{1}{commands}\n",
+            self.dir.display(),
+            self.functions
+        );
         let out = Command::new("/bin/sh")
             .arg("-c")
             .arg(script)
