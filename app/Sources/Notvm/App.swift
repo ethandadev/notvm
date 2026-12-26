@@ -479,6 +479,7 @@ struct MachineRow: View {
     @FocusState private var typing: Bool
 
     private var renaming: Bool { sidebar.renaming == machine.id }
+    private var suspending: Bool { library.suspending.contains(machine.id) }
     private var icon: String { machine.template == true ? "doc.on.doc" : machine.symbolName }
 
     var body: some View {
@@ -496,7 +497,7 @@ struct MachineRow: View {
                     } else {
                         Text(machine.name)
                     }
-                    Text(state.said(suspending: library.suspending.contains(machine.id)))
+                    Text(state.said(suspending: suspending))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -527,7 +528,7 @@ struct MachineRow: View {
         }
         // Not combined while the name is typed, which would hide the field.
         .accessibilityElement(children: renaming ? .contain : .combine)
-        .help("\(machine.name), \(machine.system.rawValue) · \(state.title)")
+        .help("\(machine.name), \(machine.system.rawValue) · \(state.said(suspending: suspending))")
         // Double-clicking a running machine brings its window forward; a single click only selects, as before.
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             if library.running.contains(machine.id) { library.showWindow(of: machine.id) }
