@@ -218,7 +218,20 @@ struct SnapshotsView: View {
     private func row(_ snapshot: String) -> some View {
         let title = Self.title(of: snapshot)
         let date = dates[snapshot]
-        return LabeledContent {
+        // Not a LabeledContent, which sets the buttons level with the title rather than in the middle of the row.
+        return HStack(spacing: Space.medium) {
+            SnapshotThumbnail(image: library.snapshotPictures[machine.id]?[snapshot], title: title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let note = notes[snapshot] {
+                    Text(note).font(.caption).lineLimit(2).help(note)
+                }
+                if let date {
+                    Text(SnapshotOrder.relative(date)).font(.caption).foregroundStyle(.secondary)
+                        .help(SnapshotOrder.absolute(date))
+                }
+            }
+            Spacer(minLength: Space.small)
             HStack(spacing: 8) {
                 if let size = library.snapshotSizes[machine.id]?[snapshot] {
                     Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
@@ -246,21 +259,8 @@ struct SnapshotsView: View {
                 .help(locked ? lockedHelp : "Delete this snapshot")
                 .accessibilityLabel("Delete snapshot \(title)")
             }
-        } label: {
-            HStack {
-                SnapshotThumbnail(image: library.snapshotPictures[machine.id]?[snapshot], title: title)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    if let note = notes[snapshot] {
-                        Text(note).font(.caption).lineLimit(2).help(note)
-                    }
-                    if let date {
-                        Text(SnapshotOrder.relative(date)).font(.caption).foregroundStyle(.secondary)
-                            .help(SnapshotOrder.absolute(date))
-                    }
-                }
-            }
         }
+        .accessibilityElement(children: .contain)
     }
 
     /// Spaces become dashes; without a name, the suggested one is used.
