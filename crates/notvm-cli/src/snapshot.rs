@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 mod edit;
+mod room;
 
 /// What the disk was before a `restore`, so that going back can itself be undone. One that is there already is never
 /// written over: the next is `before-restore-2`, and so on.
@@ -161,6 +162,11 @@ fn current(disk: &Path) -> Option<String> {
     named_in(disk, &directory(disk).join(CURRENT))
 }
 
+/// The room a snapshot of the disk as it is takes where copies take room.
+fn size_of_copy(disk: &Path) -> u64 {
+    room::of(STATE.map(|kind| beside(disk, kind)).into_iter().chain([disk.to_path_buf()]))
+}
+
 /// Keep what the disk is now as `name`, a child of the snapshot it comes from. The caller holds the disk.
 fn keep(disk: &Path, name: &str) -> io::Result<()> {
     let to = path_of(disk, name)?;
@@ -170,6 +176,7 @@ fn keep(disk: &Path, name: &str) -> io::Result<()> {
     }
     let parent = current(disk);
     fs::create_dir_all(directory(disk))?;
+    room::check("taking a snapshot", &[(&directory(disk), size_of_copy(disk))])?;
     // The disk last: it is what makes the snapshot one that is listed.
     save_state(disk, name)?;
     write_name(&kept(disk, name, edit::NOTE), None)?;
@@ -220,6 +227,10 @@ pub fn restore(disk: &Path, name: &str, discard: Discard) -> io::Result<Option<S
         )));
     }
     let previous = if discard.current { None } else { Some(unused_name(disk)?) };
+    // Asked for all at once, so that a snapshot is not left behind by a restore that then cannot be done.
+    let restored = room::of(STATE.map(|kind| kept(disk, name, kind)).into_iter().chain([from.clone()]));
+    let kept_first = previous.as_ref().map_or(0, |_| size_of_copy(disk));
+    room::check("going back to a snapshot", &[(&directory(disk), kept_first), (disk, restored)])?;
     if let Some(previous) = &previous {
         keep(disk, previous)?;
     }
