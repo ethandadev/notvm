@@ -62,6 +62,9 @@ when it powers off.
 its own. Images written by QEMU's `qemu-img` came across byte for byte; none from VMware or VirtualBox has been tried.
 [What is read](docs/command-line.md#disks-from-other-programs)
 
+**Have a machine in UTM or Parallels?** Drop its `.utm` or `.pvm` on the window. This was tried only with bundles made by
+hand, not with a real one. [What comes over](docs/importing.md)
+
 **Windows** needs your own Windows 11 ARM installer and licence. **How to Get Windows 11…**, in **Get an Installer**, walks
 you through Microsoft's download page.
 
@@ -91,15 +94,15 @@ USB passthrough.
 | **Arch Linux ARM** | Works, with a KDE Plasma desktop and 3D. Not tried again since 1.0.0 |
 | **FreeBSD 15.2** | Works: installed, text only. The screen keeps its size when the window changes |
 | **OpenBSD 8.0** | Works, with its own small desktop, once installed over the serial console. The screen keeps its size |
-| **OpenWrt 25.12** | Runs, but has no network until you add a driver |
-| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried. Not tried with 1.1.0 |
+| **OpenWrt 25.12** | Runs, but has no network until you add a driver. The new VirtIO network card may do without; not tried |
+| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried. Not tried with 1.1.0 or 1.2 |
 | **openSUSE Tumbleweed** | Only its installer was started |
 | **macOS** | Not proven: no installation finished in a test yet |
 | **Systems for Intel PCs** | Don't run |
 
 Only ARM (arm64) systems run. The Linux and BSD systems were tried with 1.1.0 or a test build of it, except Arch. Of 98
 programs in Debian, most of them tried with that test build and the rest with 1.0.0, 70 worked, 7 had a problem, 1 did
-not work, and 20 were only started or not tried. [The details](docs/compatibility.md)
+not work, and 20 were only started or not tried. Three of the problems were in notvm's 3D and are fixed in 1.2. [The details](docs/compatibility.md)
 
 ## What you can do with it
 
@@ -111,6 +114,10 @@ not work, and 20 were only started or not tried. [The details](docs/compatibilit
 - **Try something risky** in a throwaway machine that is gone when you shut it down.
 - **Fork a running machine** into a second one that carries on from the same moment.
 - **Copy a machine**, keep one as a template, or export it as one `.notvm` file for another Mac.
+- **Send it to another Mac** on your network, paired by a six-digit code. Not tried between two real Macs yet.
+  [How it works](docs/app-extras.md#send-to-another-mac)
+- **Encrypt a new machine** with a password: its disk, UEFI variables, TPM and suspended memory.
+  [What is protected](docs/encryption.md)
 - **Fill the screen**: <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>↩</kbd> hands over the display and the whole keyboard, ⌘Tab
   included. [Immersive mode](docs/immersive.md)
 - **Move files**: share a folder from your Mac, or drop files on a running machine's page. A small optional script adds a
@@ -123,13 +130,14 @@ not work, and 20 were only started or not tried. [The details](docs/compatibilit
 - **Choose what it calls itself**, Arm laptops included: Surface Laptop 7, ThinkPad T14s, XPS 13.
 - **Hold it back**: limit its network, keep it on the efficiency cores. Its process runs in a macOS
   [sandbox](docs/sandbox.md), with a few exceptions.
-- **Run x86-64 programs in a Linux machine**, through box64 or FEX-Emu. Not every program works.
+- **Run x86-64 programs in a Linux machine**, through box64 or FEX-Emu, set up from the Machine menu. Not every program works.
   [What was tried](docs/x86-programs.md)
 - **Find it quickly**: search, tags, pins, and a command palette on <kbd>⌘</kbd> <kbd>K</kbd>. [App extras](docs/app-extras.md)
 
 **From the command line only, for now**
 
-- [Encrypted disks](docs/encryption.md), a serial port, and the Mac's light sensor.
+- Up to four monitors for a Linux machine, though the window shows only the first.
+- An encrypted second disk, a serial port, and the Mac's light sensor.
 - `notvm scorecard`, which shows [what virtualization detectors still see](docs/scorecard.md).
 
 Everything is in the [command line guide](docs/command-line.md), with the keys that work in a machine's window.
@@ -173,7 +181,8 @@ taken](docs/benchmarks.md)
   trust.
 - **Use your Mac's built-in Wi-Fi or Bluetooth.** The machine shares your Mac's connection instead. A USB device can be
   handed over, but one that macOS already uses must be ejected first, and needs `sudo`.
-- **Use several monitors.** That is [planned](docs/monitors-plan.md).
+- **Show several monitors.** A Linux machine can have up to four, from the command line, but the window shows only the
+  first. The rest is [planned](docs/monitors-plan.md).
 - **Join your network as a computer of its own**, except with `--bridge` and `sudo`, which has not been tried on a real
   network.
 - **Confine everything.** Machines with the camera, the microphone, the fingerprint reader or Vulkan run outside the
