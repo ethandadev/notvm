@@ -32,13 +32,13 @@ fn string(random: &mut Random, long: bool) -> [u8; 16] {
     bytes[..8].copy_from_slice(&random.next().to_le_bytes());
     bytes[8..].copy_from_slice(&random.next().to_le_bytes());
     // Half of the strings look like code: a prefix or two, then an opcode.
-    if random.next() % 2 == 0 {
+    if random.next().is_multiple_of(2) {
         let mut at = 0;
-        if random.next() % 4 == 0 {
+        if random.next().is_multiple_of(4) {
             bytes[at] = [0x66, 0x67, 0xf0, 0xf2, 0xf3, 0x64][(random.next() % 6) as usize];
             at += 1;
         }
-        if long && random.next() % 2 == 0 {
+        if long && random.next().is_multiple_of(2) {
             bytes[at] = 0x40 | (random.next() % 16) as u8;
             at += 1;
         }

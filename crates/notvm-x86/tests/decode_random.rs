@@ -28,7 +28,7 @@ fn random_bytes_never_panic() {
         }
         let prefixes = random.next() % 18;
         for b in bytes.iter_mut().take(prefixes as usize) {
-            if random.next() % 2 == 0 {
+            if random.next().is_multiple_of(2) {
                 *b = COMMON[(random.next() % 16) as usize];
             }
         }
