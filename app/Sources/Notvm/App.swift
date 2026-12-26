@@ -39,6 +39,8 @@ struct NotvmApp: App {
             UpdateCommands()
         }
 
+        Window("Send to Another Mac", id: TransferView.window) { TransferView().environment(library) }.windowResizability(.contentSize).restorationBehavior(.disabled)
+
         Window("Keyboard Shortcuts", id: "shortcuts") { ShortcutSheet(library: library) }
             .windowResizability(.contentSize)
 
@@ -304,6 +306,7 @@ struct MachineCommands: Commands {
                 library.adding = true
             }
             .keyboardShortcut("o")
+            Button("Send to Another Mac…") { openWindow(id: TransferView.window) }
         }
         CommandMenu("Machine") { machineItems }
     }

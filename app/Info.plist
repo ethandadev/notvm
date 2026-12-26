@@ -102,6 +102,12 @@
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>While its window for sending machines is open, notvm looks for and is found by other Macs running it.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_notvm-send._tcp</string>
+    </array>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>notvm lists your paired Bluetooth devices so that you can connect them.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
