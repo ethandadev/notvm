@@ -56,7 +56,7 @@ runs are a `--profile` file with `preset = "<id>"` and `--midr profile`
 
 Every row's evidence, per profile, is in [scorecard/](scorecard/): `default.md`, `stealth.md`, `stealth-gpu.md`,
 `surface-laptop-7.md`, `thinkpad-t14s-gen-6.md` and `dell-xps-13-9345.md`, each with a `.json` beside it. The commit in
-those files is the one the binary was built from; `scripts/scorecard.sh` has not changed since.
+those files is the one the binary was built from.
 
 ## What each FAIL means
 
