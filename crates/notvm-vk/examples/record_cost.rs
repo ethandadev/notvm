@@ -198,8 +198,9 @@ fn measure<G: Gpu>(scene: &Scene<G>, parts: Parts) -> (Duration, Duration) {
         })
         .collect();
     let (mut record, mut encode) = (Vec::new(), Vec::new());
+    // One command buffer, recorded again each round, as a program does.
+    let mut buffer = CommandBuffer::default();
     for _ in 0..ROUNDS {
-        let mut buffer = CommandBuffer::default();
         let start = Instant::now();
         device.begin(&mut buffer, false).expect("begin");
         device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });

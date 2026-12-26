@@ -86,7 +86,8 @@ impl<'a, G: Gpu> Bound<'a, G> {
     fn bind_sets(&mut self, list: &CommandList<G>, first: u32, sets: &[BoundSet]) {
         let offsets = |set: &BoundSet| &list.offsets[set.at as usize..(set.at + set.len) as usize];
         for (bound, set) in self.sets[first as usize..][..sets.len()].iter_mut().zip(sets) {
-            self.changed |= bound.address != set.address || offsets(bound) != offsets(set);
+            // Word by word: a few of them are compared sooner than the C library is called.
+            self.changed |= bound.address != set.address || offsets(bound).iter().ne(offsets(set));
             *bound = *set;
         }
     }

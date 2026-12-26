@@ -28,6 +28,17 @@ use crate::{caps, Cmd, DepthLoad, DescriptorKind, Error, Load, Part, Range, Rect
 /// The most bytes of what the commands of one list carry with them.
 const MAX_DATA: usize = 256 << 20;
 
+/// How long the vectors of a list were, for the next one to start with that much room: a frame is
+/// nearly always like the last, and a vector that grows copies all it holds.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Room {
+    ops: usize,
+    addresses: usize,
+    sets: usize,
+    offsets: usize,
+    bytes: usize,
+}
+
 /// Something a list keeps alive.
 pub(crate) enum Kept<G: Gpu> {
     Pipeline(Arc<State<G>>),
@@ -127,6 +138,16 @@ impl<G: Gpu> CommandList<G> {
         self.ops.is_empty()
     }
 
+    pub(crate) fn room(&self) -> Room {
+        Room {
+            ops: self.ops.len(),
+            addresses: self.addresses.len(),
+            sets: self.sets.len(),
+            offsets: self.offsets.len(),
+            bytes: self.bytes.len(),
+        }
+    }
+
     /// Adds the stamps of the sets the list binds to `stamps`. Refused when one of them was written
     /// or freed since it was bound, as the list was checked against what it held then.
     pub(crate) fn stamps(&self, stamps: &mut Vec<Arc<Stamp>>) -> Result<()> {
@@ -202,6 +223,19 @@ impl<G: Gpu> Recorder<G> {
             scissor: None,
             ready: false,
         }
+    }
+
+    /// [`new`](Self::new) with room for a list like an earlier one. Without it where there is no
+    /// memory for that, as the list may well be shorter.
+    pub(crate) fn with_room(room: Room) -> Self {
+        let mut new = Self::new();
+        let list = &mut new.list;
+        let _ = list.ops.try_reserve_exact(room.ops);
+        let _ = list.addresses.try_reserve_exact(room.addresses);
+        let _ = list.sets.try_reserve_exact(room.sets);
+        let _ = list.offsets.try_reserve_exact(room.offsets);
+        let _ = list.bytes.try_reserve_exact(room.bytes);
+        new
     }
 
     /// Fails when a rendering is still open.

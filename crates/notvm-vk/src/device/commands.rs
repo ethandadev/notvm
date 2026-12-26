@@ -4,7 +4,7 @@ mod submit;
 
 use super::Device;
 use crate::encode::{encode, Encoded};
-use crate::record::{CommandList, Recorder};
+use crate::record::{CommandList, Recorder, Room};
 use crate::{Cmd, Error, Result};
 use notvm_mtl::Gpu;
 
@@ -15,6 +15,8 @@ pub struct CommandBuffer<G: Gpu> {
     state: State<G>,
     /// `VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT`.
     once: bool,
+    /// What the last list recorded here took.
+    room: Room,
 }
 
 enum State<G: Gpu> {
@@ -32,7 +34,7 @@ enum State<G: Gpu> {
 
 impl<G: Gpu> Default for CommandBuffer<G> {
     fn default() -> Self {
-        Self { state: State::Initial, once: false }
+        Self { state: State::Initial, once: false, room: Room::default() }
     }
 }
 
@@ -41,7 +43,10 @@ impl<G: Gpu> Device<G> {
         if matches!(buffer.state, State::Recording(..)) {
             return Err(Error::Invalid("beginning a command buffer twice"));
         }
-        *buffer = CommandBuffer { state: State::Recording(Box::default(), Ok(())), once };
+        // The old list is let go first, so that the new one can have its memory.
+        buffer.state = State::Initial;
+        buffer.state = State::Recording(Box::new(Recorder::with_room(buffer.room)), Ok(()));
+        buffer.once = once;
         Ok(())
     }
 
@@ -58,6 +63,7 @@ impl<G: Gpu> Device<G> {
             State::Recording(recorder, result) => {
                 result?;
                 let list = recorder.finish()?;
+                buffer.room = list.room();
                 let ready = Some(self.encode(&list)?);
                 buffer.state = State::Executable { list, ready };
                 Ok(())
