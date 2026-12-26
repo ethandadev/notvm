@@ -71,6 +71,10 @@ and what the guest asks for changes nothing: the Mac decides how fast its cores 
 A machine of revision 3 that was suspended by 1.1 is not resumed by 1.0.0, which does not have that hardware: it says that
 another version wrote the file, and leaves it for 1.1. Older revisions can be resumed by either.
 
+Revision 4, which a machine made by 1.2 gets, changes only a machine of an [Arm laptop profile](#arm-laptop-profiles):
+its drive is the laptop's kind, its host bridge and USB controller say Qualcomm, it has no Intel display function and its
+network is on USB.
+
 **To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
 for its drivers again, or to be activated again), shut it down (a suspended machine keeps the hardware it was suspended
 with, so do not suspend it) and add the line to its file:
@@ -391,12 +395,22 @@ least specific plausible value and is marked as such here.
 | Battery capacities as seen by the guest | the design capacity is the cited Wh; the last full capacity is made up (97% of it, as a used battery) |
 | BIOS date/versions of the Intel models, and everything else not listed | unchanged |
 
-Not set by a profile (unsupported or deliberately left): Type 2/3 serials beyond the shape above, the disk (still the
-Samsung 970 EVO Plus; a probe lists a Samsung PM9B1 in a Surface Laptop 7, but no model string was found), the network
-card (still Intel 82540EM, which a Snapdragon laptop does not have; its Wi-Fi is Qualcomm FastConnect), the PCI host
-bridge and the USB and audio controllers (still Intel's, with Lenovo's subsystem IDs: see
-[above](#intel-parts-under-an-apple-processor), which a Snapdragon laptop does not have either), and the Wi-Fi, camera
-and sensors.
+#### The devices, from hardware revision 4
+
+A machine of a laptop profile with [hardware revision](#the-hardware-revision) 4 and an identity of its own also has:
+
+| Device | What it is | Source |
+|---|---|---|
+| Drive | Samsung PM9B1: `SAMSUNG MZVL4512HBLU-00B07`, 144d:a80b, Samsung's subsystem NQN; 256 GB and 1 TB models for disks of those sizes | cited: [Notebookcheck](https://www.notebookcheck.net/Microsoft-Surface-Laptop-7-13-8-Copilot-review-Thanks-to-Snapdragon-X-Elite-finally-a-serious-MacBook-Air-competitor.857051.0.html) found a 512 GB PM9B1 in a Surface Laptop 7. For the other two laptops unsupported. The serial number's shape and the 256 GB and 1 TB model strings are unsupported; the firmware revision is still the 970 EVO Plus's |
+| Host bridge | 17cb:0111 | cited: `pci.ids` names it the SC8380XP (Snapdragon X) PCIe root complex |
+| USB controller | 17cb:0115 | unsupported: the laptop's USB is part of the chip and not on PCI. The ID is one `pci.ids` gives to nothing; drivers take the controller by its class |
+| Sound controller | 8086:51ca, Intel's | Linux's `snd_hda_intel` takes HD Audio by class from Intel, AMD, ATI and NVIDIA only (`modinfo`), so a Qualcomm ID would mean no sound |
+| Subsystem vendor of the last three | Microsoft 1414, Lenovo 17aa, Dell 1028 | the maker's PCI vendor ID |
+| Network | the TP-Link USB adapter; no Intel network card. `--nic intel` still gives the card | a Snapdragon laptop's network is Qualcomm Wi-Fi, which notvm does not have |
+| Display function (`--stealth`) | none | the laptop's GPU is not on PCI |
+
+A machine that existed before keeps what it had. Still not the laptop's: the sound codec's subsystem (Lenovo's), the
+virtio GPU's subsystem (`--gpu`), the keyboard and pointing devices on USB, and there is no Wi-Fi, camera or sensor.
 
 ### What stays Apple's whatever the profile says
 
