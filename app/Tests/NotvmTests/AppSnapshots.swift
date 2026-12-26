@@ -556,6 +556,7 @@ struct AppSnapshots {
             Shot(name: "a7-controller-small", scene: .main(width: 780, height: 1000)) { world in
                 var machine = world["Windows 11"]
                 machine.gamePad = .xinput
+                machine.stealth = false
                 world.library.update(machine)
                 world.show("Windows 11", tab: .input)
             },
