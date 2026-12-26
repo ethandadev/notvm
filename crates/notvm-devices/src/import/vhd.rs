@@ -128,9 +128,9 @@ pub(super) fn open(file: File) -> io::Result<Vhd> {
             match u32::from_be_bytes(e) {
                 0xffff_ffff if differencing => Slot::Parent,
                 0xffff_ffff => Slot::Zeros,
-                // A dynamic disk's bitmap says which sectors were written; the others are zeros in the block too.
-                _ if differencing => Slot::Partial { data: at + bitmap, bitmap: at },
-                _ => Slot::At(at + bitmap),
+                // The bitmap says which sectors were written. The others are the parent's, or zeros on a dynamic disk,
+                // whatever the block holds there.
+                _ => Slot::Partial { data: at + bitmap, bitmap: at },
             }
         })
         .collect();

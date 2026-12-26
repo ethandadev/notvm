@@ -767,6 +767,22 @@ fn reads_a_differencing_vhd_over_its_parent() {
     refused(&dir.file("a.vhd", &damaged), "header is damaged");
 }
 
+/// A sector that the bitmap says was never written is zeros, as `vbox-img` reads it, whatever the block holds there.
+#[test]
+fn a_dynamic_vhd_reads_unwritten_sectors_as_zeros() {
+    let dir = Dir::new("vhd-unwritten");
+    let mut image = made(MADE[2].1);
+    let u32_at = |v: &[u8], at: usize| u32::from_be_bytes(v[at..at + 4].try_into().unwrap()) as usize;
+    let table = u32_at(&image, 512 + 16 + 4);
+    let block = u32_at(&image, 512 + 32);
+    let bitmap = u32_at(&image, table) * 512;
+    image[bitmap..bitmap + (block / 512).div_ceil(8)].fill(0);
+    let mut disk = made_disk();
+    let end = block.min(disk.len());
+    disk[..end].fill(0);
+    assert!(read_all(&dir.file("a.vhd", &image)).unwrap() == disk);
+}
+
 /// Damaged and random files of the kinds that are read through a map of blocks, mostly: open, read, never a panic.
 #[test]
 fn damaged_maps_are_an_error_and_never_a_panic() {
