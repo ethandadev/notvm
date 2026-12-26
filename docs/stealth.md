@@ -273,7 +273,8 @@ the sound controller (and with 3D the virtio display) does not. The other eight 
 ### Residual tells this audit left
 
 - **EDK II's `UiApp` boot entry**: comes from the platform boot manager in `firmware/`; renaming it needs an EDK II rebuild.
-- **cpufreq**: real laptops have `/sys/devices/system/cpu/cpu0/cpufreq` (CPPC in ACPI); the DSDT has no `_CPC`.
+- **cpufreq**: real laptops have `/sys/devices/system/cpu/cpu0/cpufreq` (CPPC in ACPI); a machine
+  from before hardware revision 3 has no `_CPC`.
 - **No Wi-Fi, Bluetooth, camera, backlight or sound** on a laptop; adding devices a guest then loads firmware for would
   fill `dmesg` with failures, which is a worse tell.
 - **ACPI**: no IORT, DBG2, FPDT or BGRT, which an Arm laptop's firmware has. The MSI controller is a GICv2m on a GICv3
