@@ -308,6 +308,25 @@ fn a_wide_structure_costs_no_more_for_each_use() {
 }
 
 #[test]
+fn an_offset_beyond_64_bits_is_refused() {
+    const DEPTH: u32 = 20;
+    let mut declarations = vec![(22, vec![20, 32]), (21, vec![8, 32, 0])];
+    declarations.extend([(43, vec![8, 9, 0]), (43, vec![8, 11, u32::MAX])]);
+    declarations.push((32, vec![10, 12, 20]));
+    for k in 0..DEPTH {
+        declarations.push((71, vec![21 + k, 6, 1 << 28]));
+        declarations.push((29, vec![21 + k, 20 + k]));
+    }
+    declarations.extend([(72, vec![7, 0, 35, 0]), (30, vec![7, 20 + DEPTH])]);
+    declarations.extend(buffer_of(7));
+    let mut chain = vec![10, 100, 90, 9];
+    chain.extend([11; DEPTH as usize]);
+    let words = module(5, &[], &declarations, &[(65, chain)]);
+    let got = hand(&words, Stage::Compute, &one_buffer());
+    assert!(matches!(got, Err(Error::Limit(_))), "{got:?}");
+}
+
+#[test]
 fn spoiled_shaders_are_refused_or_translated_in_proportion() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
     let seconds = number("NOTVM_HOSTILE_SECONDS");

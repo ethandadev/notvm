@@ -93,6 +93,11 @@ impl Body {
     }
 }
 
+/// A constant offset in a block. Arrays with no length may nest, so it has no bound of its own.
+fn further(offset: u64, by: u64) -> Result<u64, Error> {
+    offset.checked_add(by).ok_or(Error::Limit("an offset in a block"))
+}
+
 fn missing(what: &'static str) -> Error {
     Error::Malformed { word: 0, what }
 }
@@ -813,7 +818,7 @@ impl<'m, 'a> Writer<'m, 'a> {
                     if let Type::Struct { .. } = self.m.ty(shape.ty)? {
                         let i = constant.ok_or(missing("a member chosen at run time"))?;
                         let (offset, member) = Types::member(self.m, shape.ty, i)?;
-                        fixed += u64::from(offset);
+                        fixed = further(fixed, u64::from(offset))?;
                         shape = member;
                         length = None;
                         continue;
@@ -826,7 +831,9 @@ impl<'m, 'a> Writer<'m, 'a> {
                         Parts::Scalar => return Err(missing("an index into a scalar")),
                     };
                     match constant {
-                        Some(i) if len.is_none_or(|len| i < len) => fixed += u64::from(i) * u64::from(stride),
+                        Some(i) if len.is_none_or(|len| i < len) => {
+                            fixed = further(fixed, u64::from(i) * u64::from(stride))?;
+                        }
                         _ => {
                             let value = match len {
                                 Some(len) => format!("min(uint({value}), {}u)", len - 1),
