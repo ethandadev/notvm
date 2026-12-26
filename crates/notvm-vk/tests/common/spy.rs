@@ -1,6 +1,7 @@
 //! The fake GPU, wrapped so that a test can read what is in its heaps and see every address it was
 //! given.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -17,6 +18,22 @@ struct Seen {
     heaps: Vec<(u64, u64, Weak<fake::Heap>)>,
     pipelines: Vec<u64>,
     textures: Vec<u64>,
+    /// What lives while a texture or a sampler of this number does.
+    alive: HashMap<u64, Weak<()>>,
+}
+
+/// A texture or a sampler of the fake's that says when it is gone.
+pub struct Tracked<T> {
+    inner: T,
+    _life: Arc<()>,
+}
+
+impl<T> std::ops::Deref for Tracked<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.inner
+    }
 }
 
 pub struct Spy {
@@ -89,6 +106,17 @@ impl Spy {
         self.seen.lock().unwrap().textures.clone()
     }
 
+    fn track<T>(&self, id: u64, inner: T) -> Tracked<T> {
+        let life = Arc::new(());
+        self.seen.lock().unwrap().alive.insert(id, Arc::downgrade(&life));
+        Tracked { inner, _life: life }
+    }
+
+    /// Whether the texture or sampler of this number still is. False for one that never was.
+    pub fn living(&self, id: u64) -> bool {
+        self.seen.lock().unwrap().alive.get(&id).is_some_and(|life| life.strong_count() > 0)
+    }
+
     /// Whether `length` bytes from `address` lie in a heap that still is.
     pub fn alive(&self, address: u64, length: u64) -> bool {
         self.find(address).is_some_and(|(start, size, heap)| {
@@ -126,10 +154,10 @@ impl Spy {
 
 impl Gpu for Spy {
     type Heap = Arc<fake::Heap>;
-    type Texture = fake::Texture;
+    type Texture = Tracked<fake::Texture>;
     type Library = fake::Library;
     type Pipeline = fake::Pipeline;
-    type Sampler = fake::Sampler;
+    type Sampler = Tracked<fake::Sampler>;
     type DepthState = DepthDesc;
     type Queue = fake::Queue;
     type Frame = Frames;
@@ -179,7 +207,7 @@ impl Gpu for Spy {
     fn new_texture(&self, heap: &Self::Heap, offset: u64, desc: &TextureDesc) -> Result<Self::Texture> {
         let texture = self.fake.new_texture(heap, offset, desc)?;
         self.seen.lock().unwrap().textures.push(texture.id);
-        Ok(texture)
+        Ok(self.track(texture.id, texture))
     }
 
     fn texture_id(&self, texture: &Self::Texture) -> u64 {
@@ -189,11 +217,12 @@ impl Gpu for Spy {
     fn new_view(&self, texture: &Self::Texture, desc: &ViewDesc) -> Result<Self::Texture> {
         let view = self.fake.new_view(texture, desc)?;
         self.seen.lock().unwrap().textures.push(view.id);
-        Ok(view)
+        Ok(self.track(view.id, view))
     }
 
     fn new_sampler(&self, desc: &SamplerDesc) -> Result<Self::Sampler> {
-        self.fake.new_sampler(desc)
+        let sampler = self.fake.new_sampler(desc)?;
+        Ok(self.track(sampler.id, sampler))
     }
 
     fn sampler_id(&self, sampler: &Self::Sampler) -> u64 {
@@ -269,10 +298,16 @@ impl Frame<Spy> for Frames {
 
     fn begin_pass(
         &mut self,
-        colors: &[ColorAttachment<'_, fake::Texture>],
-        depth: Option<DepthAttachment<'_, fake::Texture>>,
+        colors: &[ColorAttachment<'_, Tracked<fake::Texture>>],
+        depth: Option<DepthAttachment<'_, Tracked<fake::Texture>>>,
     ) {
-        self.frame.begin_pass(colors, depth);
+        let colors: Vec<_> = colors
+            .iter()
+            .map(|color| ColorAttachment { texture: &color.texture.inner, load: color.load, store: color.store })
+            .collect();
+        let depth =
+            depth.map(|depth| DepthAttachment { texture: &depth.texture.inner, load: depth.load, store: depth.store });
+        self.frame.begin_pass(&colors, depth);
     }
 
     fn end_pass(&mut self) {
@@ -340,7 +375,7 @@ impl Frame<Spy> for Frames {
 
     fn copy_texture_to_buffer(
         &mut self,
-        from: &fake::Texture,
+        from: &Tracked<fake::Texture>,
         part: Part,
         to: &Arc<fake::Heap>,
         rows: notvm_mtl::api::Rows,
@@ -348,23 +383,29 @@ impl Frame<Spy> for Frames {
         let row = u64::from(part.area.width) * u64::from(from.desc.format.size());
         let length = u64::from(part.area.height - 1) * u64::from(rows.bytes_per_row) + row;
         self.name(Self::place(to, rows.offset), length);
-        self.frame.copy_texture_to_buffer(from, part, to, rows);
+        self.frame.copy_texture_to_buffer(&from.inner, part, to, rows);
     }
 
-    fn copy_texture(&mut self, from: &fake::Texture, from_part: Part, to: &fake::Texture, to_part: Part) {
-        self.frame.copy_texture(from, from_part, to, to_part);
+    fn copy_texture(
+        &mut self,
+        from: &Tracked<fake::Texture>,
+        from_part: Part,
+        to: &Tracked<fake::Texture>,
+        to_part: Part,
+    ) {
+        self.frame.copy_texture(&from.inner, from_part, &to.inner, to_part);
     }
 
     fn copy_buffer_to_texture(
         &mut self,
         from: &Arc<fake::Heap>,
         rows: notvm_mtl::api::Rows,
-        to: &fake::Texture,
+        to: &Tracked<fake::Texture>,
         part: Part,
     ) {
         let row = u64::from(part.area.width) * u64::from(to.desc.format.size());
         let length = u64::from(part.area.height - 1) * u64::from(rows.bytes_per_row) + row;
         self.name(Self::place(from, rows.offset), length);
-        self.frame.copy_buffer_to_texture(from, rows, to, part);
+        self.frame.copy_buffer_to_texture(from, rows, &to.inner, part);
     }
 }
