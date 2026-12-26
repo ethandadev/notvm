@@ -2369,11 +2369,14 @@ final class Library {
     }
 
     private func readConsole(_ id: UUID) {
-        guard let file = try? FileHandle(forReadingFrom: log(of: id)) else { return }
+        // A machine's process may write where its log is: a link in its place is not followed, nor a pipe waited for.
+        let log = open(log(of: id).path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard log >= 0 else { return }
+        let file = FileHandle(fileDescriptor: log, closeOnDealloc: true)
         defer { try? file.close() }
         // Most machines print nothing for hours, and the codes are slow to take out.
         var now = stat()
-        guard fstat(file.fileDescriptor, &now) == 0 else { return }
+        guard fstat(log, &now) == 0, now.st_mode & S_IFMT == S_IFREG else { return }
         let look = ConsoleLook(file: now.st_ino, size: now.st_size, seconds: now.st_mtimespec.tv_sec,
                                nanoseconds: now.st_mtimespec.tv_nsec)
         if consoles[id] != nil, consoleLooks[id] == look { return }

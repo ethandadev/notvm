@@ -118,6 +118,42 @@ private func stub(_ script: String, in folder: URL) throws -> URL {
     #expect(Support.newReport(in: folder, at: date).lastPathComponent == "notvm-report-2026-12-14-090507-3")
 }
 
+@Test @MainActor func onlyAFileIsReadAsAMachinesConsole() throws {
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let library = library(in: folder)
+    let id = UUID()
+    let log = library.machineLogs.appendingPathComponent("\(id.uuidString).log")
+    try write("booted\r\n", to: log)
+    library.loadConsole(id)
+    #expect(library.consoles[id] == "booted\n")
+
+    // A link to another file.
+    let other = folder.appendingPathComponent("other")
+    try write("another file", to: other)
+    try FileManager.default.removeItem(at: log)
+    try FileManager.default.createSymbolicLink(at: log, withDestinationURL: other)
+    library.loadConsole(id)
+    #expect(library.consoles[id] == "booted\n")
+
+    // A pipe, which would be waited for. Something is written should anybody read it, so that this ends either way.
+    try FileManager.default.removeItem(at: log)
+    try #require(mkfifo(log.path, 0o600) == 0)
+    Thread.detachNewThread {
+        for _ in 0..<100 {
+            let pipe = open(log.path, O_WRONLY | O_NONBLOCK)
+            if pipe >= 0 {
+                _ = write(pipe, "from a pipe", 11)
+                close(pipe)
+                return
+            }
+            usleep(20_000)
+        }
+    }
+    library.loadConsole(id)
+    #expect(library.consoles[id] == "booted\n")
+}
+
 @Test @MainActor func eachRunOfAMachineKeepsItsLogAndTheOneBefore() throws {
     let folder = try scratch()
     defer { try? FileManager.default.removeItem(at: folder) }
