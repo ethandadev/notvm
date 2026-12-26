@@ -869,8 +869,18 @@ In the app it is **Mute**, in a running machine's More menu.
 
 `notvm ctl <disk> unplugged on` tells the guest that its power adapter is out and its battery is discharging, at the
 charge the Mac's has, and `unplugged off` goes back to what the Mac does. On a Mac with no battery it changes nothing.
+`unplugged` on its own says which it is, and the app has **Pretend to Be Unplugged** in a running machine's More menu.
 A guest with hardware revision 3 is told within two seconds, and of a real cable within about ten; an older one sees it
 the next time it looks. A machine that starts again starts plugged in as the Mac is.
+
+## Volume, brightness and microphone keys
+
+A machine with hardware revision 5 has a keyboard with media keys, on a second USB interface, so a guest needs no
+driver for them. In immersive mode, once macOS lets notvm take the keyboard (Accessibility), the Mac's volume and
+brightness keys go to the machine, and its dictation key, which has a microphone on it, mutes the machine's
+microphone. Outside immersive mode, and for a machine with older hardware, the Mac keeps them. `ctl key` presses them
+too: `volumeup`, `volumedown`, `volumemute`, `brightnessup`, `brightnessdown` and `micmute`. A guest has no screen
+backlight of its own, so what the brightness keys do is up to its desktop.
 
 ## Recording the screen
 
