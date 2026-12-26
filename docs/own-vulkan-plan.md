@@ -1,7 +1,8 @@
 # Our own Vulkan on Metal: the plan
 
 Design and experiments, 25 December 2026. Gate G0 is decided, and V0 is reached: "What V0 measured".
-What is being built now: "The second milestone, in tasks".
+The second milestone is together on the branch `vulkan-joined`: vkcube runs in a guest, and the speed that G2 asks for
+is missed: "What the second milestone measured".
 What runs today is in [vulkan-plan.md](vulkan-plan.md), [directx-on-linux.md](directx-on-linux.md) and [gl-on-angle.md](gl-on-angle.md).
 
 ## The decision
@@ -385,6 +386,74 @@ draws; raw Metal 4 took 0.48 to 0.49 ms, on another day and with less other work
 after recording, so recording would have to fall from 0.43 to about 0.19 ms, some 97 ns a draw, where raw Metal needs
 about 90. If speed ends near that and still misses the gate, whether to go on is the owner's decision, not the
 engineer's.
+
+### What the second milestone measured
+
+**The four parts are together (27 December 2026, branch `vulkan-joined`). vkcube is right in a Linux guest. The speed
+asked of the heavy draws is missed, both at 2,000 and at 10,000.** What follows was measured on the joined branch, on an
+M3 Max with other work running beside it, unless it says otherwise.
+
+Median of 7 runs in turn, load average 8 to 15, in ms. *Before* is `vulkan-step`, the driver these tasks began with:
+
+| Row | patched KosmicKrisp | before | ours | recording, patched / before / ours |
+|---|---|---|---|---|
+| empty | 0.082 | 0.077 | 0.082 | 0.001 / 0.001 / 0.001 |
+| triangle | 0.188 | 0.166 | 0.167 | 0.010 / 0.008 / 0.007 |
+| 2,000 heavy draws | **0.697** | 0.747 | **0.685** | 0.335 / 0.432 / 0.384 |
+| 10,000 heavy draws | **2.500** | 3.352 | **3.055** | 1.617 / 2.127 / 1.841 |
+| 10,000 draws that change nothing | 1.938 | 0.947 | 0.902 | 0.929 / 0.421 / 0.397 |
+| 100 passes | 6.360 | 3.919 | 3.940 | 0.649 / 0.340 / 0.320 |
+
+The 2,000 draws as the only row, 11 runs in turn, load 7 to 10: patched 0.972, before 0.966, ours 0.921 ms. Every
+picture has the same bytes as patched KosmicKrisp's, also in two rows that are not in the default list: 2,000 draws in
+a render pass (0.909 patched, 0.942 ours) and a textured cube with depth (0.179 and 0.179; 5 runs, load 11 to 13).
+
+- **G2 is missed.** It asks for 25% less than the patched driver at 2,000 draws; ours takes 2% less after the other
+  rows and 5% less alone, which is within the spread of the runs. By the gate's own words this is a stop. Whether to go
+  on is the owner's decision.
+- **The 10,000 heavy draws are 22% slower than the patched driver's**, where no slower was asked. They are 9% faster
+  than before.
+- **What helped:** roots written straight into the upload block, fewer checks a draw, and lists that keep their room.
+  A heavy draw costs the core 85 ns on the fake GPU (107 before), and 277 to 294 ns on Metal in the same example.
+- **What did not help**, measured by the speed task on its own branch: a table of addresses for each stage was about
+  9 ns a draw slower. One block of roots with an offset would win 6 ns at most, and needs the translator changed.
+- **What is left**, from that task's profile: Metal's own encoding of the draw's state, then three read locks on the
+  objects and one on the sets in every draw. About 0.32 ms of the difference at 10,000 is after recording and is not
+  explained. One lead was not followed: not giving the root to fragment shaders that ignore it saved 7 ns in a trial.
+
+**In a guest** (Debian 13, Mesa's Venus 26.1.6, virglrenderer's render server with our driver): `vulkaninfo` names
+"Virtio-GPU Venus (notvm (Apple M3 Max))", and `tools/vkbench/guest-check.py` reads back what it copied. vkcube is right
+in screenshots at the start and at the end of nearly 11 minutes under X11, with `MTL_DEBUG_LAYER=1` and no message from
+it; the render server's footprint stayed at 461 MB. Shader validation was not on there, and the machine ran without
+notvm's own sandbox, in which Vulkan has not been tried.
+
+**The decoder on the core:** the bench's stream with its real shaders draws the three pictures of the bench through the
+loader (triangle, 2,000 and 10,000 heavy draws). A heavy draw costs 377 ns from the guest's bytes to Metal, 329 ns into
+the fake GPU. That is recording alone, without the submit; the profile of the decoder task points at looking up the
+guest's handles and at an allocation for each command. 5,099 spoilt streams on Metal, 30 seconds of them, ended in an
+error or a picture, never in a panic or an abort; the task ran some 850,000 on the fake GPU before the join. Both faults
+of V0 are mended: a wait for a semaphore orders the GPU's work, and a timeline shows a value only when the GPU is there.
+
+Metal's API and shader validation said nothing in one round of all eight rows, in the picture tests and in the
+decoder's.
+
+**Mended while joining:** the decoder's driver did not say that an image may have views of other formats, reported no
+layers, samplers, depth or blending although the core has them, and cleared a whole image when one level of it was
+named. The interface lost the sets of a pool that could not be reset, refused `vkCmdClearColorImage`, and gave the room
+of a command buffer away at each reset.
+
+**Not there yet:**
+
+- *Images:* whole-number formats, storage images, depth that is sampled or linear, linear images with levels or
+  layers, more than one sample, attachments of several levels or layers, clearing a part of an image, clearing depth
+  outside a pass.
+- *Commands:* compute, queries, blits, resolves, events, indirect draws, `vkCmdUpdateBuffer`, copies between descriptor
+  sets, update templates. `vkCmdFillBuffer` takes at most 64 different words in a device's life.
+- *Waiting:* a submit that waits for a timeline value nobody has promised holds back every later submit of its queue.
+  When such a held submit fails later, a wait for its fence can hang.
+- *Our own render server:* `CoreDriver` has no shared, imported or exported memory, answers no question about image
+  formats, and nothing starts it in place of virglrenderer.
+- *Not run:* Vulkan's validation layers, vkmark, the conformance suite, other Apple GPUs.
 
 ## Risks
 
