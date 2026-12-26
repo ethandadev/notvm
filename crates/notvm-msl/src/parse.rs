@@ -114,6 +114,8 @@ pub(crate) struct Module<'a> {
     pub has_kill: bool,
     /// Whether it asks about not-a-number or infinity, or names one.
     pub special_floats: bool,
+    /// Whether an operation may not be joined with another: `NoContraction`, GLSL's `precise`.
+    pub no_contraction: bool,
     defined: HashSet<u32>,
     bound: u32,
     specialization: HashMap<u32, u32>,
@@ -477,6 +479,7 @@ impl<'a> Module<'a> {
                 }
                 71 | 332 => {
                     let (id, which) = (inst.arg(0)?, inst.arg(1)?);
+                    module.no_contraction |= which == 42;
                     module.decorations.entry(id).or_default().push((which, inst.rest(2)?));
                 }
                 72 => {
