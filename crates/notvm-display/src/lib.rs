@@ -42,7 +42,7 @@ use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::Key;
-use winit::platform::macos::EventLoopBuilderExtMacOS;
+use winit::platform::macos::{EventLoopBuilderExtMacOS, WindowAttributesExtMacOS};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
@@ -498,6 +498,8 @@ impl<I: Input> App<I> {
         let attributes = Window::default_attributes()
             .with_title(screen::title(&self.title, number))
             .with_inner_size(PhysicalSize::new(size.0, size.1));
+        // macOS would otherwise make tabs of them for someone who prefers tabs, with one monitor in sight at a time.
+        let attributes = attributes.with_tabbing_identifier(&format!("notvm-monitor-{number}"));
         let window = event_loop.create_window(attributes).expect("cannot open a window");
         let monitors = all_measured(event_loop.available_monitors());
         let scale = window.scale_factor();
