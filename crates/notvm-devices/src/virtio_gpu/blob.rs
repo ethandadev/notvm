@@ -166,6 +166,11 @@ impl Blob {
         true
     }
 
+    /// How many pieces of guest memory it is made of.
+    pub(super) fn pieces(&self) -> usize {
+        self.backing.len()
+    }
+
     fn unmap(&mut self) {
         if let Some(at) = self.at.take() {
             if let Err(e) = notvm_hv::unmap_memory(at, self.size as usize) {
@@ -224,6 +229,9 @@ impl Engine {
         }
         if count > MAX_BACKING_ENTRIES || req.len() < 56 + count as usize * 16 {
             return Err(ERR_PARAMETER);
+        }
+        if memory == IN_GUEST {
+            self.may_back(id, count as usize)?;
         }
         let mut iov = Vec::with_capacity(count as usize);
         for i in 0..count as usize {

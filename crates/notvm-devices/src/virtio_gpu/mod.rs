@@ -390,6 +390,20 @@ impl Engine {
         total - data.len() as u32
     }
 
+    /// Whether `id` may be given `count` pieces of guest memory. Each takes memory of ours to keep, however often the
+    /// guest names the same page, so all the pictures together have about as many as the guest has pages.
+    fn may_back(&self, id: u32, count: usize) -> Result<(), u32> {
+        let two_d = self.resources.iter().filter(|r| *r.0 != id).map(|r| r.1.backing.len());
+        let three_d = self.hosted.iter().filter(|r| *r.0 != id).map(|r| r.1.backing.len());
+        let blobs = self.blobs.values().map(blob::Blob::pieces);
+        let held: usize = two_d.chain(three_d).chain(blobs).sum();
+        let most = (self.ram.size / 2048).max(1 << 20);
+        if held.saturating_add(count) > most {
+            return Err(ERR_NO_MEMORY);
+        }
+        Ok(())
+    }
+
     /// One command; returns the response.
     fn execute(&mut self, req: &[u8]) -> Vec<u8> {
         let kind = le32(req, 0);
@@ -473,6 +487,7 @@ impl Engine {
         if count > MAX_BACKING_ENTRIES || req.len() < 32 + count as usize * 16 {
             return Err(ERR_PARAMETER);
         }
+        self.may_back(id, count as usize)?;
         let r = self.resources.get_mut(&id).ok_or(ERR_RESOURCE)?;
         r.backing = (0..count as usize).map(|i| (le64(req, 32 + i * 16), le32(req, 40 + i * 16))).collect();
         Ok(Vec::new())
@@ -1195,6 +1210,19 @@ mod tests {
         assert_eq!(t.command(CMD_CREATE_2D, &[u32::MAX, 2, 1, 1]), ERR_NO_MEMORY);
         assert_eq!(t.command(CMD_UNREF, &[1, 0]), RESP_OK);
         assert_eq!(t.command(CMD_CREATE_2D, &[u32::MAX, 2, 1, 1]), RESP_OK);
+    }
+
+    #[test]
+    fn pieces_of_memory_without_end_are_not_kept() {
+        let t = rig();
+        let mut engine = t.gpu.engine.lock().unwrap();
+        let most = 1 << 20;
+        let holding = |n| Resource { width: 1, height: 1, rgb: false, pixels: vec![0], backing: vec![(BASE, 1); n] };
+        engine.resources.insert(1, holding(most - 10));
+        assert_eq!(engine.may_back(2, 10), Ok(()));
+        assert_eq!(engine.may_back(2, 11), Err(ERR_NO_MEMORY));
+        // What a picture had is replaced, not added to.
+        assert_eq!(engine.may_back(1, most), Ok(()));
     }
 
     #[test]

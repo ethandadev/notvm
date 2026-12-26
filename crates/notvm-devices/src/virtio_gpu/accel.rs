@@ -215,6 +215,7 @@ impl Engine {
                 }
                 let backing: Vec<(u64, u32)> =
                     (0..count as usize).map(|i| (le64(req, 32 + i * 16), le32(req, 40 + i * 16))).collect();
+                self.may_back(id, backing.len())?;
                 let iov = self.iovecs(&backing).ok_or(ERR_PARAMETER)?;
                 let resource = self.hosted.get_mut(&id).ok_or(ERR_RESOURCE)?;
                 // SAFETY: the entries are in guest RAM, which outlives the renderer's thread's use of the device.
