@@ -98,6 +98,14 @@ struct ForeignBundle: Equatable, Sendable {
         return url
     }
 
+    /// Whether anything, a link included, lies beside `disk` under a name `notvm img import` takes along as the
+    /// machine's own state, following links as it does. UTM writes no such file.
+    private static func hasState(beside disk: URL) -> Bool {
+        ["nvram", "tpm", "identity", "fingerprint"].contains {
+            Library.exists(URL(fileURLWithPath: disk.path + "." + $0))
+        }
+    }
+
     private static func isFolder(_ url: URL) -> Bool {
         var found = stat()
         return stat(url.path, &found) == 0 && found.st_mode & S_IFMT == S_IFDIR
@@ -171,7 +179,7 @@ struct ForeignBundle: Equatable, Sendable {
             guard let file = drive["ImageName"] as? String else { continue }
             if let type = drive["ImageType"] as? String, type != "Disk" { continue }
             if !apple, drive["ImageType"] == nil { continue }
-            guard let url = inside(folder, file) else { throw Refusal.unreadable(file) }
+            guard let url = inside(folder, file), !hasState(beside: url) else { throw Refusal.unreadable(file) }
             if url.pathExtension.lowercased() == "iso" { continue }
             disks.append(.image(url))
         }
@@ -191,7 +199,9 @@ struct ForeignBundle: Equatable, Sendable {
             // Apple's own variable store, whose format is not told.
             if boot?["EfiVariableStoragePath"] != nil { machine.left.append(.firmware) }
         } else {
-            machine.variables = inside(folder, "efi_vars.fd")
+            let variables = inside(folder, "efi_vars.fd")
+            if let variables, hasState(beside: variables) { throw Refusal.unreadable(variables.lastPathComponent) }
+            machine.variables = variables
         }
         return machine
     }
