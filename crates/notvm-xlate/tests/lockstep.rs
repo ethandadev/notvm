@@ -1,8 +1,9 @@
 //! Translated code against the interpreter: over the cases recorded for it, and over random
-//! blocks. Every register, all of memory and all six flags must agree after each block, also the
+//! blocks. Every register, XMM ones too, all of memory and all six flags must agree after each block, also the
 //! flags the manuals leave undefined. Each word that may fault is checked too: the code is cut
 //! there, and the registers, memory and the flags rebuilt from the fault table must be those of
-//! before its instruction.
+//! before its instruction. An instruction that translated code refuses (#DE, a misaligned operand,
+//! a 128-bit dividend) must leave all as before it.
 //!
 //! `NOTVM_XLATE_BLOCKS` and `NOTVM_XLATE_SEED` set the random run.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -10,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use notvm_x86::flags::{AF, CF, DF, OF, PF, SF, STATUS, ZF};
-use notvm_x86::{decode, step, Access, Cpu, Fault, Insn, Memory, Mode, Op, Operand, Ports};
+use notvm_x86::{decode, step, Access, Cpu, Fault, Insn, Memory, Mode, Op, Operand, Ports, Stop};
 use notvm_xlate::{translate, translate_with, Block, Code, Order};
 
 const CODE: u64 = 0x3_0000_0000;
@@ -41,6 +42,8 @@ mod file;
 mod host;
 #[path = "lockstep/random.rs"]
 mod random;
+#[path = "lockstep/sse.rs"]
+mod sse;
 
 use host::{Entry, Host};
 
@@ -100,6 +103,7 @@ struct Start {
     fs: u64,
     gs: u64,
     data: Vec<u8>,
+    xmm: [u128; 16],
 }
 
 /// Instructions decoded from `code` from `at` on, up to the end or one that does not decode.
@@ -121,6 +125,9 @@ fn processor(start: &Start) -> Cpu {
     cpu.rip = CODE;
     cpu.seg[4].base = start.fs;
     cpu.seg[5].base = start.gs;
+    cpu.xmm = start.xmm;
+    // OSFXSR: the guest may use SSE.
+    cpu.cr4 |= 1 << 9;
     cpu
 }
 
@@ -128,9 +135,12 @@ fn processor(start: &Start) -> Cpu {
 struct Ran {
     cpu: Cpu,
     mem: Flat,
-    /// Instructions translated, words made for them, and sites checked.
+    /// Words made, instructions translated, those the code did, and sites checked.
     words: usize,
+    translated: usize,
     done: usize,
+    /// The code left before the instruction after those, for the interpreter.
+    refused: bool,
     sites: usize,
 }
 
@@ -144,24 +154,25 @@ enum Skipped {
 }
 
 /// What may be left to the interpreter in the recorded cases.
-const INTERPRETED: [&str; 16] = [
-    "cmps",
-    "cmpxchg8b",
-    "div",
-    "idiv",
-    "enter",
-    "jcxz",
-    "lods",
-    "loop",
-    "loope",
-    "loopne",
-    "movs",
-    "popf",
-    "pushf",
-    "scas",
-    "stos",
-    "xlatb",
-];
+fn interpreted(insn: &Insn) -> bool {
+    match insn.op {
+        Op::Movs | Op::Cmps | Op::Stos | Op::Lods | Op::Scas => insn.rep.is_some(),
+        Op::Enter => insn.opsize != 8 || !matches!(insn.operands[1], Operand::Imm(n) if n % 32 == 0),
+        op => op == Op::Popf,
+    }
+}
+
+/// A 64-bit division whose dividend does not fit in 64 bits: translated code refuses it, though the
+/// interpreter may manage.
+fn wide_divide(insn: &Insn, cpu: &Cpu) -> bool {
+    let (low, high) = (cpu.gpr[0], cpu.gpr[2]);
+    insn.opsize == 8
+        && match insn.op {
+            Op::Div => high != 0,
+            Op::Idiv => high != ((low as i64) >> 63) as u64,
+            _ => false,
+        }
+}
 
 /// The interpreter and translated code over one block that starts at `at`, compared.
 fn lockstep(
@@ -184,13 +195,30 @@ fn lockstep(
     // The interpreter's state before each instruction.
     let mut before = Vec::new();
     let mut locked_crossing = false;
-    for insn in &insns[..translated.done] {
+    let mut done = translated.done;
+    for (i, insn) in insns[..translated.done].iter().enumerate() {
         if check_sites {
-            before.push((reference.gpr, reference.flags, mem.data.clone()));
+            before.push((reference.gpr, reference.flags, mem.data.clone(), reference.xmm));
         }
         mem.crossed = false;
-        if let Err(stop) = step(&mut reference, &mut mem, &mut NoPorts) {
-            return Ok(Err(format!("the interpreter stopped: {stop:?} at {:x}", reference.rip)));
+        if wide_divide(insn, &reference) {
+            // The divisor is read all the same.
+            let mut memory = Flat { code: code.to_vec(), data: mem.data.clone(), crossed: false };
+            let _ = step(&mut reference.clone(), &mut memory, &mut NoPorts);
+            locked_crossing |= memory.crossed && order == Order::Acquire;
+            done = i;
+            break;
+        }
+        match step(&mut reference, &mut mem, &mut NoPorts) {
+            Ok(()) => {}
+            // #DE and a misaligned operand: the code is to refuse there.
+            Err(Stop::Fault(Fault::De | Fault::Gp(0))) => {
+                // A divisor is read before it is found to be wrong.
+                locked_crossing |= mem.crossed && order == Order::Acquire;
+                done = i;
+                break;
+            }
+            Err(stop) => return Ok(Err(format!("the interpreter stopped: {stop:?} at {:x}", reference.rip))),
         }
         let locked = insn.lock || insn.op == Op::Xchg;
         locked_crossing |= mem.crossed && (locked || order == Order::Acquire);
@@ -205,6 +233,7 @@ fn lockstep(
         e.context.flags = cpu.flags;
         e.context.fs_base = cpu.seg[4].base;
         e.context.gs_base = cpu.seg[5].base;
+        e.context.xmm = cpu.xmm;
         e
     };
     let mut wrong = String::new();
@@ -219,8 +248,15 @@ fn lockstep(
     if context.flags != reference.flags {
         wrong += &format!(" flags {:x} not {:x}", context.flags, reference.flags);
     }
-    if context.refused != 0 {
-        wrong += " refused";
+    let refused = done != translated.done;
+    let expected = if refused { done as u64 + 1 } else { 0 };
+    if context.refused != expected {
+        wrong += &format!(" refused {} not {expected}", context.refused);
+    }
+    for n in 0..16 {
+        if context.xmm[n] != reference.xmm[n] {
+            wrong += &format!(" xmm{n} {:x} not {:x}", context.xmm[n], reference.xmm[n]);
+        }
     }
     if context.rip != reference.rip {
         wrong += &format!(" rip {:x} not {:x}", context.rip, reference.rip);
@@ -231,12 +267,22 @@ fn lockstep(
     }
     if check_sites && wrong.is_empty() {
         for site in &translated.faults {
-            let (gpr, flags, memory) = &before[site.insn as usize];
+            // Past a refusal nothing runs; only a divisor is read before one.
+            let at = site.insn as usize;
+            if at > done || at == done && refused && !matches!(insns[at].op, Op::Div | Op::Idiv) {
+                continue;
+            }
+            let (gpr, flags, memory, xmm) = &before[at];
             let mut e = entry(host);
             host.run_to(&translated.words, site, &mut e);
             let rebuilt = site.flags.rebuild(e.saved, e.nzcv, e.result, e.operands);
             let rip = cpu.rip + insns[..site.insn as usize].iter().map(|i| u64::from(i.len)).sum::<u64>();
-            if e.context.gpr != *gpr || rebuilt != *flags || site.rip != rip || host.data != &memory[..] {
+            if e.context.gpr != *gpr
+                || e.context.xmm != *xmm
+                || rebuilt != *flags
+                || site.rip != rip
+                || host.data != &memory[..]
+            {
                 wrong += &format!(
                     " at the site of word {} (instruction {}): flags {rebuilt:x} not {flags:x}, rip {:x} not {rip:x}, \
                      registers {}, memory {}",
@@ -262,7 +308,8 @@ fn lockstep(
         )));
     }
     let sites = if check_sites { translated.faults.len() } else { 0 };
-    Ok(Ok(Ran { cpu: reference, mem, words: translated.words.len(), done: translated.done, sites }))
+    let words = translated.words.len();
+    Ok(Ok(Ran { cpu: reference, mem, words, translated: translated.done, done, refused, sites }))
 }
 
 /// The flags this instruction leaves undefined, from the state before it, and whether it defines the
@@ -316,7 +363,7 @@ fn replay(
 ) -> Result<Option<(usize, usize, usize)>, String> {
     let mut data = vec![0; REGION];
     data[..WINDOW].copy_from_slice(&case.mem);
-    let start = Start { gpr: case.gpr, flags: case.flags, fs: 0, gs: 0, data };
+    let start = Start { gpr: case.gpr, flags: case.flags, fs: 0, gs: 0, data, xmm: [0; 16] };
     let mut cpu = processor(&start);
     let mut data = start.data;
     let end = CODE + case.code.len() as u64;
@@ -345,6 +392,13 @@ fn replay(
                 data = ran.mem.data;
                 translated += ran.done;
                 words += ran.words;
+                if ran.refused {
+                    note(&cpu);
+                    let mut mem = Flat { code: case.code.clone(), data: data.clone(), crossed: false };
+                    step(&mut cpu, &mut mem, &mut NoPorts).map_err(|e| format!("{e:?}"))?;
+                    data = mem.data;
+                    left += 1;
+                }
             }
             Err(why) => {
                 let insn = note(&cpu);
@@ -354,7 +408,7 @@ fn replay(
                 if matches!(why, Skipped::Crosses16) || mem.crossed && (locked || order == Order::Acquire) {
                     return Ok(None);
                 }
-                if !INTERPRETED.contains(&insn.op.name()) {
+                if !interpreted(&insn) {
                     return Err(format!("{:02x?}: {} was not translated", case.code, insn.op.name()));
                 }
                 data = mem.data;
@@ -430,6 +484,7 @@ fn random_blocks(host: &mut Host, order: Order) {
     let (mut run, mut instructions, mut words, mut kept, mut sites, mut skipped) = (0u64, 0, 0, 0, 0, 0u64);
     // How many instructions of each kind ran.
     let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
+    let mut refusals: BTreeMap<&str, u64> = BTreeMap::new();
     for n in 0..blocks {
         let (code, start) = random::block(seed.wrapping_add(n), order);
         let cpu = processor(&start);
@@ -440,17 +495,34 @@ fn random_blocks(host: &mut Host, order: Order) {
             // Every kind that is generated is translated.
             Err(Skipped::NotTranslated) => panic!("seed {}: nothing translated of {insns:?}", seed.wrapping_add(n)),
             Ok(Ok(ran)) => {
-                assert_eq!(ran.done, insns.len(), "seed {}: left {:?}", seed.wrapping_add(n), insns[ran.done]);
+                let left = insns.get(ran.translated);
+                assert_eq!(ran.translated, insns.len(), "seed {}: left {left:?}", seed.wrapping_add(n));
                 run += 1;
+                if ran.refused {
+                    let insn = &insns[ran.done];
+                    let why = if matches!(insn.op, Op::Div | Op::Idiv) { insn.op.name() } else { "misaligned" };
+                    *refusals.entry(why).or_default() += 1;
+                }
                 instructions += ran.done;
                 words += ran.words;
                 sites += ran.sites;
-                for i in &insns {
+                for i in &insns[..ran.done] {
                     let memory = i.operands.iter().any(|o| matches!(o, Operand::Mem { .. }));
                     let kind = format!(
-                        "{}{}{}",
+                        "{}{}{}{}",
                         if i.lock { "lock " } else { "" },
-                        i.op.name(),
+                        i.vector.map_or(i.op.name().to_string(), |v| format!("{}{}", v.name().0, v.name().1)),
+                        match i.op {
+                            Op::Div
+                            | Op::Idiv
+                            | Op::Movs
+                            | Op::Cmps
+                            | Op::Stos
+                            | Op::Lods
+                            | Op::Scas
+                            | Op::Cmpxchg8b => format!(" {}", 8 * u32::from(i.opsize)),
+                            _ => String::new(),
+                        },
                         if memory && i.op != Op::Lea { " mem" } else { "" }
                     );
                     *kinds.entry(kind).or_default() += 1;
@@ -466,9 +538,13 @@ fn random_blocks(host: &mut Host, order: Order) {
                     e.context.flags = cpu.flags;
                     e.context.fs_base = start.fs;
                     e.context.gs_base = start.gs;
+                    e.context.xmm = start.xmm;
                     host.run(&all.words, &mut e);
                     assert!(
-                        e.context.gpr == ran.cpu.gpr && e.context.flags == ran.cpu.flags && host.data == ran.mem.data,
+                        e.context.gpr == ran.cpu.gpr
+                            && e.context.xmm == ran.cpu.xmm
+                            && e.context.flags == ran.cpu.flags
+                            && host.data == ran.mem.data,
                         "seed {} with flags kept",
                         seed.wrapping_add(n)
                     );
@@ -486,6 +562,7 @@ fn random_blocks(host: &mut Host, order: Order) {
     );
     let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} {n}")).collect();
     println!("  {}", kinds.join(", "));
+    println!("  refused: {refusals:?}");
 }
 
 /// CALL, JMP and RET to a target that is not canonical: the code leaves before them, with all as the
@@ -508,7 +585,7 @@ fn refused_targets(host: &mut Host, order: Order) {
         data[0x800..0x808].copy_from_slice(&FAR.to_le_bytes());
         let mut gpr = [0; 16];
         (gpr[0], gpr[1], gpr[2], gpr[3], gpr[4]) = (FAR, u64::MAX, 1, DATA, DATA + 0x800);
-        let cpu = processor(&Start { gpr, flags: 0, fs: 0, gs: 0, data: data.clone() });
+        let cpu = processor(&Start { gpr, flags: 0, fs: 0, gs: 0, data: data.clone(), xmm: [0; 16] });
         let insns = decode_from(&code, 0);
         let translated = translate(&Block { start: CODE, mode: Mode::Long64, insns: &insns }, order);
         assert_eq!(translated.done, 2, "{way:02x?}");
@@ -522,11 +599,77 @@ fn refused_targets(host: &mut Host, order: Order) {
         e.context.gpr = cpu.gpr;
         e.context.flags = cpu.flags;
         host.run(&translated.words, &mut e);
-        assert_eq!(e.context.refused, 1, "{way:02x?}");
+        assert_eq!(e.context.refused, 2, "{way:02x?}");
         assert_eq!(e.context.rip, CODE + 3, "{way:02x?}");
         assert_eq!((e.context.gpr, e.context.flags), (reference.gpr, reference.flags), "{way:02x?}");
         assert_eq!(host.data, &mem.data[..], "{way:02x?}");
     }
+}
+
+/// DIV and IDIV that would raise #DE or have a 128-bit dividend, and operands off their 16 bytes:
+/// the code leaves before them, with all as it was.
+fn refused_instructions(host: &mut Host, order: Order) {
+    const MIN: u64 = 1 << 63;
+    // RAX, RCX, RDX, the instruction.
+    let ways: [(u64, u64, u64, &[u8]); 15] = [
+        (100, 0, 0, &[0xf6, 0xf1]),                             // div cl
+        (0x200, 2, 0, &[0xf6, 0xf1]),                           // div cl, a quotient of 256
+        (0xff80, 0xff, 0, &[0xf6, 0xf9]),                       // idiv cl: -128 by -1
+        (1, 0, 0, &[0x66, 0xf7, 0xf1]),                         // div cx
+        (0, 5, 5, &[0xf7, 0xf1]),                               // div ecx
+        (0x8000_0000, 0xffff_ffff, 0xffff_ffff, &[0xf7, 0xf9]), // idiv ecx
+        (7, 0, 0, &[0x48, 0xf7, 0xf1]),                         // div rcx
+        (7, 0, 0, &[0x48, 0xf7, 0xf9]),                         // idiv rcx
+        (MIN, u64::MAX, u64::MAX, &[0x48, 0xf7, 0xf9]),         // idiv rcx
+        (7, 9, 1, &[0x48, 0xf7, 0xf1]),                         // div rcx, 128 bits
+        (7, 9, u64::MAX, &[0x48, 0xf7, 0xf9]),                  // idiv rcx, 128 bits
+        (0, 0, 0, &[0x48, 0xf7, 0x73, 0x10]),                   // div qword [rbx+16]
+        (0, 0, 0, &[0x66, 0x0f, 0x6f, 0x43, 0x08]),             // movdqa xmm0, [rbx+8]
+        (0, 0, 0, &[0x0f, 0x29, 0x4b, 0x04]),                   // movaps [rbx+4], xmm1
+        (0, 0, 0, &[0x48, 0x0f, 0xc7, 0x4b, 0x08]),             // cmpxchg16b [rbx+8]
+    ];
+    for (rax, rcx, rdx, way) in ways {
+        // add rsi, rbp first, so that flags and a register are there to be kept.
+        let code = [&[0x48, 0x01, 0xee][..], way].concat();
+        let mut gpr = [0; 16];
+        (gpr[0], gpr[1], gpr[2], gpr[3], gpr[5], gpr[6]) = (rax, rcx, rdx, DATA, 1, u64::MAX);
+        let start = Start { gpr, flags: 0, fs: 0, gs: 0, data: vec![0; REGION], xmm: [7; 16] };
+        let ran = lockstep(host, &processor(&start), &start.data, &code, order, true);
+        // With ordered stores, 16 bytes are not stored by translated code at all.
+        if order == Order::Acquire && way == [0x0f, 0x29, 0x4b, 0x04] {
+            assert_eq!(ran.expect("the add").expect("the add").translated, 1);
+            continue;
+        }
+        let ran = ran.expect("translated").unwrap_or_else(|why| panic!("{why}"));
+        assert!(ran.refused && ran.done == 1 && ran.translated == 2, "{way:02x?}");
+    }
+}
+
+/// 32-bit addresses reach only below 4 GiB, where this process has nothing: LODS and XLAT get to the
+/// data through a segment's base.
+fn short_addresses(host: &mut Host, order: Order) {
+    for code in [&[0x64u8, 0x67, 0xad][..], &[0x64, 0x67, 0x48, 0xad], &[0x65, 0x67, 0xac], &[0x64, 0x67, 0xd7]] {
+        for flags in [0, DF] {
+            let mut gpr = [0; 16];
+            (gpr[0], gpr[3], gpr[6]) = (0x1122_3344_5566_7788, 0xdead_0000_0100, 0xbeef_0000_0040);
+            let data = (0..REGION).map(|n| (n * 7) as u8).collect();
+            let start = Start { gpr, flags, fs: DATA, gs: DATA + 8, data, xmm: [0; 16] };
+            let ran = lockstep(host, &processor(&start), &start.data, code, order, true);
+            let ran = ran.expect("translated").unwrap_or_else(|why| panic!("{why}"));
+            assert_eq!(ran.done, 1);
+        }
+    }
+    // movdqu xmm0, fs:[esi], whose upper eight bytes lie past 4 GiB: only the address of the first is
+    // cut to 32 bits.
+    let mut gpr = [0; 16];
+    gpr[6] = 0xffff_fff8;
+    let data: Vec<u8> = (0..REGION).map(|n| (n * 7) as u8).collect();
+    let fs = DATA + 0x100 - gpr[6];
+    let start = Start { gpr, flags: 0, fs, gs: DATA, data, xmm: [0; 16] };
+    let code = [0x64, 0x67, 0xf3, 0x0f, 0x6f, 0x06];
+    let ran = lockstep(host, &processor(&start), &start.data, &code, order, true);
+    let ran = ran.expect("translated").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(ran.done, 1);
 }
 
 #[test]
@@ -535,7 +678,10 @@ fn lockstep_with_the_interpreter() {
     let mut host = Host::new();
     for order in [Order::Tso, Order::Acquire] {
         refused_targets(&mut host, order);
+        refused_instructions(&mut host, order);
+        short_addresses(&mut host, order);
         recorded(&mut host, order);
+        sse::recorded(&mut host, order);
         random_blocks(&mut host, order);
     }
 }
