@@ -273,6 +273,7 @@ fn aml_register(out: &mut Vec<u8>, width: u8, address: u64) {
 /// same places): each processor's desired performance, and its reference and delivered counters.
 const CPC_DESIRED: u64 = boot::BATTERY_BASE + 0x100;
 const CPC_COUNTERS: u64 = boot::BATTERY_BASE + 0x400;
+const CPC_LIMITED: u64 = boot::BATTERY_BASE + 0x28;
 const _: () = assert!(CPC_DESIRED + 4 * boot::MAX_CPUS as u64 <= CPC_COUNTERS);
 const _: () = assert!(CPC_COUNTERS + 16 * boot::MAX_CPUS as u64 <= boot::BATTERY_BASE + 0x1000);
 
@@ -295,7 +296,10 @@ fn cpc(cpu: u32, speeds: Speeds) -> Vec<u8> {
     let counters = CPC_COUNTERS + 16 * u64::from(cpu);
     aml_register(&mut e, 64, counters);
     aml_register(&mut e, 64, counters + 8);
-    (0..2).for_each(|_| none(&mut e)); // performance limited, enable
+    // Performance limited is not one of the optional ones. A word of the battery's window that reads 0, never
+    // limited, and drops what is written to it.
+    aml_register(&mut e, 32, CPC_LIMITED);
+    none(&mut e); // enable
     int(&mut e, 0); // no autonomous selection
     (0..2).for_each(|_| none(&mut e)); // activity window, energy preference
     int(&mut e, speeds.nominal); // the reference counter's performance
@@ -558,6 +562,14 @@ mod tests {
             let count = t.windows(8).filter(|w| w == b"ACPI0007").count();
             assert_eq!(count, cpus as usize);
         }
+    }
+
+    #[test]
+    fn cpc_has_a_performance_limited_register() {
+        let mut register = Vec::new();
+        aml_register(&mut register, 32, CPC_LIMITED);
+        let package = cpc(0, Speeds { highest: 3400, nominal: 2200 });
+        assert!(package.windows(register.len()).any(|w| w == register));
     }
 
     /// The reference compiler reads the package back with every register where it is said to be.
