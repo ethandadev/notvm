@@ -9,6 +9,7 @@
 mod table;
 
 mod bits;
+mod flags;
 mod int;
 
 pub use table::*;

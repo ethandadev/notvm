@@ -184,6 +184,7 @@ fn check(good: bool, error: Error) -> Result {
 }
 
 mod bits;
+mod flags;
 mod int;
 
 pub use bits::*;
