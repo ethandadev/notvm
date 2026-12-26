@@ -81,6 +81,8 @@ const MAX_SIDE: u32 = 8192;
 /// answer than half of this, but a guest can say there are more, and each would be kept here.
 const MOST_HELD: usize = 2 * QUEUES * QUEUE_MAX as usize;
 const MAX_PIXELS_TOTAL: usize = 128 << 20; // 512 MiB
+/// The most 2D pictures at once. The pixels of tiny ones do not come to much, but each takes memory of ours to keep.
+const MAX_RESOURCES: usize = 65536;
 const MAX_BACKING_ENTRIES: u32 = 65536;
 const MAX_REQUEST: usize = 24 + 8 + MAX_BACKING_ENTRIES as usize * 16;
 
@@ -447,6 +449,9 @@ impl Engine {
             return Err(ERR_PARAMETER);
         }
         let count = width as usize * height as usize;
+        if self.resources.len() >= MAX_RESOURCES {
+            return Err(ERR_NO_MEMORY);
+        }
         if self.resources.values().map(|r| r.pixels.len()).sum::<usize>() + count > MAX_PIXELS_TOTAL {
             return Err(ERR_NO_MEMORY);
         }
@@ -1177,6 +1182,19 @@ mod tests {
         t.screen.set_screen_rate(120_000);
         assert_eq!(told(&t), 0);
         assert_eq!(stated_rate(&mut t), 60);
+    }
+
+    #[test]
+    fn pictures_without_end_are_not_kept() {
+        let mut t = rig();
+        {
+            let mut engine = t.gpu.engine.lock().unwrap();
+            let tiny = || Resource { width: 1, height: 1, rgb: false, pixels: vec![0], backing: Vec::new() };
+            engine.resources = (1..=MAX_RESOURCES as u32).map(|id| (id, tiny())).collect();
+        }
+        assert_eq!(t.command(CMD_CREATE_2D, &[u32::MAX, 2, 1, 1]), ERR_NO_MEMORY);
+        assert_eq!(t.command(CMD_UNREF, &[1, 0]), RESP_OK);
+        assert_eq!(t.command(CMD_CREATE_2D, &[u32::MAX, 2, 1, 1]), RESP_OK);
     }
 
     #[test]
