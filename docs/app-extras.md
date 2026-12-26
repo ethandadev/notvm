@@ -117,7 +117,7 @@ and a calm word, the first not already taken. A running machine cannot be snapsh
 - **Restart** (Machine menu, Power menu, command palette, menu bar, Dock menu) asks the system to shut down, then starts
   the machine again. It never cuts the power: a system that has not shut down in 90 seconds is left as it is.
 - **Changes are waiting**: settings changed while a machine runs apply at its next start. Its page says so, with
-  **Restart Now**.
+  **Restart…**.
 - **Shut Down, Snapshot and Start Again**, on the Snapshots tab of a running machine, does the three in a row. If the
   system does not shut down, no snapshot is taken.
 - **Shut Down All** and **Suspend All** are in the Machine menu when two or more machines run. Quitting offers **Suspend

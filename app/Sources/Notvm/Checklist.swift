@@ -412,7 +412,7 @@ struct HealthStrip: View {
         } else {
             String(localized: "Wait until the machine’s disk is free.")
         }
-        return (Health.Fix(title: String(localized: "Restart Now"), refused: refused), {
+        return (Health.Fix(title: String(localized: "Restart…"), refused: refused), {
             library.restartAsked = Restart.Request(machine: machine.id)
         })
     }
