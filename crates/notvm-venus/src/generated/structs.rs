@@ -1261,20 +1261,13 @@ impl Item for VkMemoryAllocateInfo {
     fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
         let mut value = Self::default();
         r.stype(5)?;
-        let kinds = r.chain(|kind| {
-            matches!(kind, 1000072002 | 1000074000 | 1000060000 | 1000127001 | 1000257003 | 1000384002)
-        })?;
+        let kinds = r.chain(|kind| matches!(kind, 1000072002 | 1000060000 | 1000127001 | 1000257003 | 1000384002))?;
         for &kind in kinds.iter().rev() {
             value.next.push(match kind {
                 1000072002 => {
                     let mut next = Box::<VkExportMemoryAllocateInfo>::default();
                     next.read_body(r)?;
                     VkMemoryAllocateInfoNext::ExportMemoryAllocateInfo(next)
-                }
-                1000074000 => {
-                    let mut next = Box::<VkImportMemoryFdInfoKHR>::default();
-                    next.read_body(r)?;
-                    VkMemoryAllocateInfoNext::ImportMemoryFdInfoKHR(next)
                 }
                 1000060000 => {
                     let mut next = Box::<VkMemoryAllocateFlagsInfo>::default();
@@ -1312,7 +1305,6 @@ impl Item for VkMemoryAllocateInfo {
         for next in self.next.iter().rev() {
             match next {
                 VkMemoryAllocateInfoNext::ExportMemoryAllocateInfo(next) => next.write_body(w),
-                VkMemoryAllocateInfoNext::ImportMemoryFdInfoKHR(next) => next.write_body(w),
                 VkMemoryAllocateInfoNext::MemoryAllocateFlagsInfo(next) => next.write_body(w),
                 VkMemoryAllocateInfoNext::MemoryDedicatedAllocateInfo(next) => next.write_body(w),
                 VkMemoryAllocateInfoNext::MemoryOpaqueCaptureAddressAllocateInfo(next) => next.write_body(w),
@@ -1334,7 +1326,6 @@ impl VkMemoryAllocateInfo {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VkMemoryAllocateInfoNext {
     ExportMemoryAllocateInfo(Box<VkExportMemoryAllocateInfo>),
-    ImportMemoryFdInfoKHR(Box<VkImportMemoryFdInfoKHR>),
     MemoryAllocateFlagsInfo(Box<VkMemoryAllocateFlagsInfo>),
     MemoryDedicatedAllocateInfo(Box<VkMemoryDedicatedAllocateInfo>),
     MemoryOpaqueCaptureAddressAllocateInfo(Box<VkMemoryOpaqueCaptureAddressAllocateInfo>),
@@ -1344,7 +1335,6 @@ impl VkMemoryAllocateInfoNext {
     pub fn stype(&self) -> u32 {
         match self {
             Self::ExportMemoryAllocateInfo(_) => 1000072002,
-            Self::ImportMemoryFdInfoKHR(_) => 1000074000,
             Self::MemoryAllocateFlagsInfo(_) => 1000060000,
             Self::MemoryDedicatedAllocateInfo(_) => 1000127001,
             Self::MemoryOpaqueCaptureAddressAllocateInfo(_) => 1000257003,
@@ -9048,37 +9038,6 @@ impl Item for VkExportMemoryAllocateInfo {
     }
     fn write(&self, w: &mut Writer) {
         w.u32(1000072002);
-        w.u64(0);
-        self.write_body(w);
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct VkImportMemoryFdInfoKHR {
-    pub handle_type: i32,
-    pub fd: i32,
-}
-impl Body for VkImportMemoryFdInfoKHR {
-    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<(), Error> {
-        self.handle_type = Item::read(r)?;
-        self.fd = Item::read(r)?;
-        Ok(())
-    }
-    fn write_body(&self, w: &mut Writer) {
-        self.handle_type.write(w);
-        self.fd.write(w);
-    }
-}
-impl Item for VkImportMemoryFdInfoKHR {
-    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
-        let mut value = Self::default();
-        r.stype(1000074000)?;
-        r.chain(|_| false)?;
-        value.read_body(r)?;
-        Ok(value)
-    }
-    fn write(&self, w: &mut Writer) {
-        w.u32(1000074000);
         w.u64(0);
         self.write_body(w);
     }

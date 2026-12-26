@@ -704,6 +704,8 @@ class Generator:
 
         fields, reads, writes, visits = [], [], [], []
         outs, out_reads, out_writes, fill = [], [], [], []
+        fits = []
+        counted = {p.name: p for role, p in parts if role == "count"}
         if ret_type:
             outs.append(f"pub ret: {ret_type},")
             out_reads.append("value.ret = Item::read(r)?;")
@@ -785,7 +787,7 @@ class Generator:
                     fields.append(f"pub {field}_asked: Vec<{element}>,")
                     writes.append(f"w.u64(u64::from(self.{field}.unwrap_or(0)));\n"
                                   f"for item in &self.{field}_asked {{ item.write_partial(w); }}")
-                    fill.append(f"{field}: self.{field}.map(|_| self.{field}_asked.clone()),")
+                    fill.append(f"{field}: Some(self.{field}_asked.clone()),")
                 elif role == "handles":
                     # Ids the guest names for what the reply lists (physical devices).
                     reads.append(f"value.{field} = r.wanted_items({count})?;\n"
@@ -794,11 +796,27 @@ class Generator:
                     fields.append(f"pub {field}_ids: Vec<u64>,")
                     writes.append(f"w.u64(u64::from(self.{field}.unwrap_or(0)));\n"
                                   f"for &id in &self.{field}_ids {{ w.u64(id); }}")
-                    fill.append(f"{field}: self.{field}.map(|_| self.{field}_ids.clone()),")
+                    fill.append(f"{field}: Some(self.{field}_ids.clone()),")
                 else:
                     reads.append(f"value.{field} = r.wanted({count})?;")
                     writes.append(f"w.u64(u64::from(self.{field}.unwrap_or(0)));")
-                    fill.append(f"{field}: self.{field}.map(|_| Vec::new()),")
+                    fill.append(f"{field}: Some(Vec::new()),")
+                count_name = param.lens[0]
+                if count_name in counted:
+                    total = snake(count_name)
+                    fits.append(f"match (asked.{field}, &mut self.{field}) {{\n"
+                                f"(None, items) => {{ self.{total} = items.as_ref().map_or(0, Vec::len) as _; "
+                                f"*items = None; }}\n"
+                                f"(Some(room), Some(items)) => {{ if items.len() > room as usize {{ "
+                                f"items.truncate(room as usize); complete = false; }} "
+                                f"self.{total} = items.len() as _; }}\n"
+                                f"(Some(_), None) => self.{total} = 0,\n}}")
+                else:
+                    zero = "0" if role == "bytes" else "Default::default()"
+                    fits.append(f"match (asked.{field}, &mut self.{field}) {{\n"
+                                f"(Some(room), items) => items.get_or_insert_with(Vec::new)"
+                                f".resize(room as usize, {zero}),\n"
+                                f"(None, items) => *items = None,\n}}")
                 if role == "bytes":
                     outs.append(f"pub {field}: Option<Vec<u8>>,")
                     out_reads.append(f"value.{field} = r.any_blob()?;")
@@ -852,9 +870,19 @@ class Generator:
         out.append("}")
         out.append(f"pub fn write(&self, {'w' if out_writes else '_w'}: &mut Writer) {{")
         out += out_writes
-        out.append("}\n}")
+        out.append("}")
+        if fits:
+            out.append("/// Cuts the lists to the room the guest has, and sets their counts; `false` if something")
+            out.append("/// was left out.")
+            out.append(f"pub fn fit(&mut self, asked: &{short}) -> bool {{")
+            mutable = "mut " if any("complete = false" in x for x in fits) else ""
+            out.append(f"let {mutable}complete = true;")
+            out += fits
+            out.append("complete\n}")
+        out.append("}")
 
-        meta = {"name": name, "short": short, "number": number, "handles": bool(visits), "ret": ret_type}
+        meta = {"name": name, "short": short, "number": number, "handles": bool(visits), "ret": ret_type,
+                "fits": bool(fits)}
         meta["scope"] = None
         first = params[0]
         if first.pointers == 0 and self.reg.category(first.type) == "handle":
@@ -904,6 +932,10 @@ class Generator:
         out.append("pub fn creates(&self) -> Option<(Kind, u64)> {\nmatch self {")
         out += [f"Self::{m['short']}(c) => Some(({m['creates'][0]}, c.{m['creates'][1]}))," for m in metas if m["creates"]]
         out.append("_ => None,\n}\n}")
+        out.append("/// Puts `id` in the place of the id of the object it makes.")
+        out.append("pub fn set_created(&mut self, id: u64) {\nmatch self {")
+        out += [f"Self::{m['short']}(c) => c.{m['creates'][1]} = id," for m in metas if m["creates"]]
+        out.append("_ => {}\n}\n}")
         out.append("/// The kind and the guest's id of the one object it destroys.")
         out.append("pub fn destroys(&self) -> Option<(Kind, u64)> {\nmatch self {")
         out += [f"Self::{m['short']}(c) => Some(({m['destroys'][0]}, c.{m['destroys'][1]}))," for m in metas if m["destroys"]]
@@ -920,6 +952,10 @@ class Generator:
         out.append("pub fn write(&self, w: &mut Writer) {\nmatch self {")
         out += [f"Self::{m['short']}(c) => c.write(w)," for m in metas]
         out.append("}\n}")
+        out.append("/// Cuts an answer to the room the guest has; `false` if something was left out.")
+        out.append("pub fn fit(&mut self, asked: &Command) -> bool {\nmatch (self, asked) {")
+        out += [f"(Self::{m['short']}(reply), Command::{m['short']}(args)) => reply.fit(args)," for m in metas if m["fits"]]
+        out.append("_ => true,\n}\n}")
         out.append("/// Sets the `VkResult`, where the command has one.")
         out.append("pub fn set_result(&mut self, result: i32) {\nmatch self {")
         out += [f"Self::{m['short']}(c) => c.ret = result," for m in metas if m["ret"] == "i32"]

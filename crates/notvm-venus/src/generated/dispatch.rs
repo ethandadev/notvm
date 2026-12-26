@@ -207,6 +207,9 @@ pub enum Command {
     CmdSetRasterizerDiscardEnable(Box<CmdSetRasterizerDiscardEnable>),
     CmdSetDepthBiasEnable(Box<CmdSetDepthBiasEnable>),
     CmdSetPrimitiveRestartEnable(Box<CmdSetPrimitiveRestartEnable>),
+    SubmitVirtqueueSeqnoMESA(Box<SubmitVirtqueueSeqnoMESA>),
+    WaitVirtqueueSeqnoMESA(Box<WaitVirtqueueSeqnoMESA>),
+    WaitRingSeqnoMESA(Box<WaitRingSeqnoMESA>),
 }
 impl Command {
     /// The command with this number, or `None` for a number that is not known here.
@@ -417,6 +420,9 @@ impl Command {
             227 => Self::CmdSetRasterizerDiscardEnable(Box::new(CmdSetRasterizerDiscardEnable::read(r)?)),
             228 => Self::CmdSetDepthBiasEnable(Box::new(CmdSetDepthBiasEnable::read(r)?)),
             229 => Self::CmdSetPrimitiveRestartEnable(Box::new(CmdSetPrimitiveRestartEnable::read(r)?)),
+            251 => Self::SubmitVirtqueueSeqnoMESA(Box::new(SubmitVirtqueueSeqnoMESA::read(r)?)),
+            252 => Self::WaitVirtqueueSeqnoMESA(Box::new(WaitVirtqueueSeqnoMESA::read(r)?)),
+            253 => Self::WaitRingSeqnoMESA(Box::new(WaitRingSeqnoMESA::read(r)?)),
             _ => return Ok(None),
         }))
     }
@@ -613,6 +619,9 @@ impl Command {
             Self::CmdSetRasterizerDiscardEnable(_) => 227,
             Self::CmdSetDepthBiasEnable(_) => 228,
             Self::CmdSetPrimitiveRestartEnable(_) => 229,
+            Self::SubmitVirtqueueSeqnoMESA(_) => 251,
+            Self::WaitVirtqueueSeqnoMESA(_) => 252,
+            Self::WaitRingSeqnoMESA(_) => 253,
         }
     }
     pub fn name(&self) -> &'static str {
@@ -808,6 +817,9 @@ impl Command {
             Self::CmdSetRasterizerDiscardEnable(_) => "vkCmdSetRasterizerDiscardEnable",
             Self::CmdSetDepthBiasEnable(_) => "vkCmdSetDepthBiasEnable",
             Self::CmdSetPrimitiveRestartEnable(_) => "vkCmdSetPrimitiveRestartEnable",
+            Self::SubmitVirtqueueSeqnoMESA(_) => "vkSubmitVirtqueueSeqnoMESA",
+            Self::WaitVirtqueueSeqnoMESA(_) => "vkWaitVirtqueueSeqnoMESA",
+            Self::WaitRingSeqnoMESA(_) => "vkWaitRingSeqnoMESA",
         }
     }
     pub fn write(&self, w: &mut Writer) {
@@ -1003,6 +1015,9 @@ impl Command {
             Self::CmdSetRasterizerDiscardEnable(c) => c.write(w),
             Self::CmdSetDepthBiasEnable(c) => c.write(w),
             Self::CmdSetPrimitiveRestartEnable(c) => c.write(w),
+            Self::SubmitVirtqueueSeqnoMESA(c) => c.write(w),
+            Self::WaitVirtqueueSeqnoMESA(c) => c.write(w),
+            Self::WaitRingSeqnoMESA(c) => c.write(w),
         }
     }
     /// Every handle in it, with its kind and whether it may be null.
@@ -1416,6 +1431,9 @@ impl Command {
             Self::CmdSetRasterizerDiscardEnable(c) => Reply::CmdSetRasterizerDiscardEnable(Box::new(c.reply())),
             Self::CmdSetDepthBiasEnable(c) => Reply::CmdSetDepthBiasEnable(Box::new(c.reply())),
             Self::CmdSetPrimitiveRestartEnable(c) => Reply::CmdSetPrimitiveRestartEnable(Box::new(c.reply())),
+            Self::SubmitVirtqueueSeqnoMESA(c) => Reply::SubmitVirtqueueSeqnoMESA(Box::new(c.reply())),
+            Self::WaitVirtqueueSeqnoMESA(c) => Reply::WaitVirtqueueSeqnoMESA(Box::new(c.reply())),
+            Self::WaitRingSeqnoMESA(c) => Reply::WaitRingSeqnoMESA(Box::new(c.reply())),
         }
     }
     /// The device, instance and so on that the command is for: its first parameter.
@@ -1640,6 +1658,34 @@ impl Command {
             _ => None,
         }
     }
+    /// Puts `id` in the place of the id of the object it makes.
+    pub fn set_created(&mut self, id: u64) {
+        match self {
+            Self::CreateInstance(c) => c.instance = id,
+            Self::CreateDevice(c) => c.device = id,
+            Self::AllocateMemory(c) => c.memory = id,
+            Self::CreateFence(c) => c.fence = id,
+            Self::CreateSemaphore(c) => c.semaphore = id,
+            Self::CreateEvent(c) => c.event = id,
+            Self::CreateQueryPool(c) => c.query_pool = id,
+            Self::CreateBuffer(c) => c.buffer = id,
+            Self::CreateBufferView(c) => c.view = id,
+            Self::CreateImage(c) => c.image = id,
+            Self::CreateImageView(c) => c.view = id,
+            Self::CreateShaderModule(c) => c.shader_module = id,
+            Self::CreatePipelineCache(c) => c.pipeline_cache = id,
+            Self::CreatePipelineLayout(c) => c.pipeline_layout = id,
+            Self::CreateSampler(c) => c.sampler = id,
+            Self::CreateSamplerYcbcrConversion(c) => c.ycbcr_conversion = id,
+            Self::CreateDescriptorSetLayout(c) => c.set_layout = id,
+            Self::CreateDescriptorPool(c) => c.descriptor_pool = id,
+            Self::CreateFramebuffer(c) => c.framebuffer = id,
+            Self::CreateRenderPass(c) => c.render_pass = id,
+            Self::CreateRenderPass2(c) => c.render_pass = id,
+            Self::CreateCommandPool(c) => c.command_pool = id,
+            _ => {}
+        }
+    }
     /// The kind and the guest's id of the one object it destroys.
     pub fn destroys(&self) -> Option<(Kind, u64)> {
         match self {
@@ -1862,6 +1908,9 @@ pub enum Reply {
     CmdSetRasterizerDiscardEnable(Box<CmdSetRasterizerDiscardEnableReply>),
     CmdSetDepthBiasEnable(Box<CmdSetDepthBiasEnableReply>),
     CmdSetPrimitiveRestartEnable(Box<CmdSetPrimitiveRestartEnableReply>),
+    SubmitVirtqueueSeqnoMESA(Box<SubmitVirtqueueSeqnoMESAReply>),
+    WaitVirtqueueSeqnoMESA(Box<WaitVirtqueueSeqnoMESAReply>),
+    WaitRingSeqnoMESA(Box<WaitRingSeqnoMESAReply>),
 }
 impl Reply {
     pub fn read(number: u32, r: &mut Reader<'_>) -> Result<Option<Self>, Error> {
@@ -2079,6 +2128,9 @@ impl Reply {
             227 => Self::CmdSetRasterizerDiscardEnable(Box::new(CmdSetRasterizerDiscardEnableReply::read(r)?)),
             228 => Self::CmdSetDepthBiasEnable(Box::new(CmdSetDepthBiasEnableReply::read(r)?)),
             229 => Self::CmdSetPrimitiveRestartEnable(Box::new(CmdSetPrimitiveRestartEnableReply::read(r)?)),
+            251 => Self::SubmitVirtqueueSeqnoMESA(Box::new(SubmitVirtqueueSeqnoMESAReply::read(r)?)),
+            252 => Self::WaitVirtqueueSeqnoMESA(Box::new(WaitVirtqueueSeqnoMESAReply::read(r)?)),
+            253 => Self::WaitRingSeqnoMESA(Box::new(WaitRingSeqnoMESAReply::read(r)?)),
             _ => return Ok(None),
         }))
     }
@@ -2275,6 +2327,40 @@ impl Reply {
             Self::CmdSetRasterizerDiscardEnable(c) => c.write(w),
             Self::CmdSetDepthBiasEnable(c) => c.write(w),
             Self::CmdSetPrimitiveRestartEnable(c) => c.write(w),
+            Self::SubmitVirtqueueSeqnoMESA(c) => c.write(w),
+            Self::WaitVirtqueueSeqnoMESA(c) => c.write(w),
+            Self::WaitRingSeqnoMESA(c) => c.write(w),
+        }
+    }
+    /// Cuts an answer to the room the guest has; `false` if something was left out.
+    pub fn fit(&mut self, asked: &Command) -> bool {
+        match (self, asked) {
+            (
+                Self::EnumerateInstanceExtensionProperties(reply),
+                Command::EnumerateInstanceExtensionProperties(args),
+            ) => reply.fit(args),
+            (Self::EnumeratePhysicalDevices(reply), Command::EnumeratePhysicalDevices(args)) => reply.fit(args),
+            (Self::EnumeratePhysicalDeviceGroups(reply), Command::EnumeratePhysicalDeviceGroups(args)) => {
+                reply.fit(args)
+            }
+            (
+                Self::GetPhysicalDeviceQueueFamilyProperties2(reply),
+                Command::GetPhysicalDeviceQueueFamilyProperties2(args),
+            ) => reply.fit(args),
+            (
+                Self::GetPhysicalDeviceSparseImageFormatProperties2(reply),
+                Command::GetPhysicalDeviceSparseImageFormatProperties2(args),
+            ) => reply.fit(args),
+            (
+                Self::GetPhysicalDeviceQueueFamilyProperties(reply),
+                Command::GetPhysicalDeviceQueueFamilyProperties(args),
+            ) => reply.fit(args),
+            (Self::EnumerateDeviceExtensionProperties(reply), Command::EnumerateDeviceExtensionProperties(args)) => {
+                reply.fit(args)
+            }
+            (Self::GetQueryPoolResults(reply), Command::GetQueryPoolResults(args)) => reply.fit(args),
+            (Self::GetPipelineCacheData(reply), Command::GetPipelineCacheData(args)) => reply.fit(args),
+            _ => true,
         }
     }
     /// Sets the `VkResult`, where the command has one.

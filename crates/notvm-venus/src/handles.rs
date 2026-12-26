@@ -53,10 +53,13 @@ pub struct Object {
     pub kind: Kind,
     /// What the driver calls it.
     pub handle: u64,
-    /// The guest's id of its device; 0 for a device.
+    /// The guest's id of its device; 0 for an instance, a physical device and a device.
     pub device: u64,
-    /// The guest's id of its pool, for a command buffer; otherwise 0.
+    /// The guest's id of what else it belongs to: the pool of a command buffer or descriptor set,
+    /// the instance of a physical device, the physical device of a device; otherwise 0.
     pub pool: u64,
+    /// The size of device memory; the family and index of a queue; otherwise 0.
+    pub size: u64,
     /// Only meaningful for a command buffer.
     pub state: State,
 }
@@ -123,6 +126,37 @@ impl Objects {
 
     pub fn remove(&mut self, id: u64) {
         self.map.remove(&id);
+    }
+
+    /// The object with this id, whatever it is.
+    pub fn find(&self, id: u64) -> Option<&Object> {
+        self.map.get(&id)
+    }
+
+    /// Back to the initial state for the command buffers of a pool.
+    pub fn reset_pool_members(&mut self, pool: u64) {
+        for object in self.map.values_mut().filter(|object| object.pool == pool) {
+            object.state = State::Initial;
+        }
+    }
+
+    /// Forgets all that belongs to a device, but not the device.
+    pub fn remove_device_members(&mut self, device: u64) {
+        self.map.retain(|_, object| object.device != device);
+    }
+
+    /// Forgets the physical devices of an instance, their devices and all that is in those.
+    pub fn remove_instance_members(&mut self, instance: u64) {
+        let physical: std::collections::HashSet<u64> =
+            self.ids(|o| o.kind == Kind::PhysicalDevice && o.pool == instance);
+        let devices: std::collections::HashSet<u64> =
+            self.ids(|o| o.kind == Kind::Device && physical.contains(&o.pool));
+        self.map
+            .retain(|id, object| !physical.contains(id) && !devices.contains(id) && !devices.contains(&object.device));
+    }
+
+    fn ids<C: FromIterator<u64>>(&self, which: impl Fn(&Object) -> bool) -> C {
+        self.map.iter().filter(|(_, object)| which(object)).map(|(&id, _)| id).collect()
     }
 
     /// Forgets the command buffers of a pool that is going.

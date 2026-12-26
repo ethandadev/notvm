@@ -1,9 +1,14 @@
 //! One guest context: its objects and its rings. Used from one thread.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use crate::command::{Command, Range, GENERATE_REPLY};
-use crate::driver::{Cmd, Driver, VkError};
+use crate::codec::Writer;
+use crate::command::{self, number, Range, GENERATE_REPLY, MAX_BINDINGS, MAX_PUSH};
+use crate::driver::{Cmd, Driver};
+use crate::generated::{
+    CmdBindDescriptorSets, CmdBindPipeline, CmdBindVertexBuffers, CmdDraw, CmdPushConstants, Command, Reply,
+};
 use crate::handles::{Kind, Object, Objects, State};
 use crate::memory::{Resources, SharedMemory};
 use crate::ring::{self, ReplyStream, Ring};
@@ -16,12 +21,14 @@ pub const MAX_RINGS: usize = 64;
 pub const MAX_STREAM: u64 = 16 << 20;
 /// All the streams that one `vkExecuteCommandStreamsMESA` names.
 pub const MAX_EXECUTE: u64 = 64 << 20;
-
-const SUCCESS: i32 = 0;
+/// The longest a `vkQueueWaitIdle` or `vkDeviceWaitIdle` may hold the context. A guest whose work
+/// takes longer is told that the device is lost: these two have no way to say "not yet". Waits on
+/// fences and semaphores never wait at all (see [`Context`]).
+pub const MAX_WAIT: Duration = Duration::from_secs(1);
 
 /// Where a stream came from, which decides what it may say.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Source {
+pub(crate) enum Source {
     /// Submitted to the context itself: may manage rings.
     Context,
     /// Read from the ring with this id.
@@ -31,19 +38,39 @@ enum Source {
     Indirect(Option<u64>),
 }
 
+/// What a command leaves to do after it.
+pub(crate) enum Outcome {
+    Done(Option<Reply>),
+    /// It waits for something that has not come: leave it in the ring and try again.
+    Stall,
+}
+
+/// Commands run one after another on the caller's thread. `vkWaitForFences` and
+/// `vkWaitSemaphores` are passed on with a timeout of 0, so the answer is `VK_TIMEOUT` until the
+/// work is done and the guest asks again: no wait of a guest keeps the context's thread.
 pub struct Context<D, R> {
-    driver: D,
+    pub(crate) driver: D,
     resources: R,
-    objects: Objects,
+    pub(crate) objects: Objects,
     rings: HashMap<u64, Ring>,
     /// The reply stream of what is submitted to the context. Each ring has its own.
     reply: Option<ReplyStream>,
+    /// The last virtqueue sequence number submitted for each ring.
+    virtqueue: HashMap<u64, u64>,
     dead: bool,
 }
 
 impl<D: Driver, R: Resources> Context<D, R> {
     pub fn new(driver: D, resources: R) -> Self {
-        Self { driver, resources, objects: Objects::default(), rings: HashMap::new(), reply: None, dead: false }
+        Self {
+            driver,
+            resources,
+            objects: Objects::default(),
+            rings: HashMap::new(),
+            reply: None,
+            virtqueue: HashMap::new(),
+            dead: false,
+        }
     }
 
     pub fn driver(&self) -> &D {
@@ -59,16 +86,23 @@ impl<D: Driver, R: Resources> Context<D, R> {
         self.dead
     }
 
-    /// Names an object that was made by other means than this decoder, such as a device while
-    /// `vkCreateDevice` is not read yet. `device` is 0 for a device.
+    /// Names an object that was made by other means than this decoder. `device` is 0 for an
+    /// instance, a physical device and a device.
     pub fn adopt(&mut self, id: u64, kind: Kind, handle: u64, device: u64) -> Result<(), Error> {
-        if kind != Kind::Device {
+        if !matches!(kind, Kind::Instance | Kind::PhysicalDevice | Kind::Device) {
             self.objects.get(device, Kind::Device)?;
         }
         if matches!(kind, Kind::CommandPool | Kind::CommandBuffer) {
             return Err(Error::Unsupported("adopting command pools and buffers"));
         }
-        self.objects.insert(id, Object { kind, handle, device, pool: 0, state: State::Initial })
+        self.objects.insert(id, Object { kind, handle, device, pool: 0, size: 0, state: State::Initial })
+    }
+
+    /// The handle and size of the device memory with the guest's id `id`, for whoever makes the
+    /// resource that the guest maps it through (virtio-gpu's blob).
+    pub fn memory_object(&self, id: u64) -> Option<(u64, u64)> {
+        let object = self.objects.get(id, Kind::DeviceMemory).ok()?;
+        Some((object.handle, object.size))
     }
 
     /// Runs a stream submitted to the context.
@@ -97,10 +131,7 @@ impl<D: Driver, R: Resources> Context<D, R> {
             }
             Ok(bytes)
         });
-        let result = result.and_then(|bytes| {
-            self.run_ring(id, &bytes)?;
-            Ok(bytes.len())
-        });
+        let result = result.and_then(|bytes| self.run_ring(id, &bytes));
         if result.is_err() {
             self.fail();
         }
@@ -120,36 +151,84 @@ impl<D: Driver, R: Resources> Context<D, R> {
         }
     }
 
-    fn run_ring(&mut self, id: u64, bytes: &[u8]) -> Result<(), Error> {
+    fn run_ring(&mut self, id: u64, bytes: &[u8]) -> Result<usize, Error> {
         let mut reader = Reader::new(bytes);
+        let mut done = 0;
         while !reader.is_empty() {
             let before = reader.remaining();
-            self.step(&mut reader, Source::Ring(id))?;
+            if !self.step(&mut reader, Source::Ring(id))? {
+                break;
+            }
+            let length = before - reader.remaining();
+            done += length;
             if let Some(ring) = self.rings.get_mut(&id) {
-                ring.consume(before - reader.remaining())?;
+                ring.consume(length)?;
             }
         }
-        Ok(())
+        Ok(done)
     }
 
     fn run(&mut self, bytes: &[u8], source: Source) -> Result<(), Error> {
         let mut reader = Reader::new(bytes);
         while !reader.is_empty() {
-            self.step(&mut reader, source)?;
+            if !self.step(&mut reader, source)? {
+                return Err(Error::Invalid("a wait outside a ring"));
+            }
         }
         Ok(())
     }
 
-    fn step(&mut self, reader: &mut Reader<'_>, source: Source) -> Result<(), Error> {
-        let (number, flags, command) = Command::read(reader)?;
-        let result = self.execute(command, source)?;
-        if flags & GENERATE_REPLY != 0 {
-            self.answer(number, result, source)?;
+    /// Runs one command; `false` if it has to stay in its ring for now.
+    fn step(&mut self, reader: &mut Reader<'_>, source: Source) -> Result<bool, Error> {
+        reader.next_command();
+        let command = reader.u32()?;
+        let flags = reader.u32()?;
+        if flags & !GENERATE_REPLY != 0 {
+            return Err(Error::Unsupported("command flags"));
         }
+        let wants_reply = flags & GENERATE_REPLY != 0;
+        // The commands of a draw are read here, without the box that the others go into.
+        let outcome = match command {
+            number::CMD_DRAW => self.draw(CmdDraw::read(reader)?)?,
+            number::CMD_BIND_VERTEX_BUFFERS => self.bind_vertex_buffers(CmdBindVertexBuffers::read(reader)?)?,
+            number::CMD_BIND_DESCRIPTOR_SETS => self.bind_descriptor_sets(CmdBindDescriptorSets::read(reader)?)?,
+            number::CMD_PUSH_CONSTANTS => self.push_constants(CmdPushConstants::read(reader)?)?,
+            number::CMD_BIND_PIPELINE => self.bind_pipeline(CmdBindPipeline::read(reader)?)?,
+            _ => {
+                if let Some(transport) = command::Command::read(command, reader)? {
+                    self.transport(transport, source)?;
+                    Outcome::Done(None)
+                } else {
+                    let read = Command::read(command, reader)?.ok_or(Error::UnknownCommand(command))?;
+                    self.execute(read, source)?
+                }
+            }
+        };
+        match outcome {
+            Outcome::Stall => Ok(false),
+            Outcome::Done(reply) => {
+                if wants_reply {
+                    self.answer(command, reply, source)?;
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    pub(crate) fn submit_virtqueue(&mut self, ring: u64, seqno: u64) -> Result<(), Error> {
+        if !self.rings.contains_key(&ring) {
+            return Err(Error::Handle(ring));
+        }
+        let last = self.virtqueue.entry(ring).or_insert(0);
+        *last = (*last).max(seqno);
         Ok(())
     }
 
-    fn memory(&self, resource: u32) -> Result<std::sync::Arc<dyn SharedMemory>, Error> {
+    pub(crate) fn virtqueue_reached(&self, ring: u64) -> u64 {
+        self.virtqueue.get(&ring).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn memory(&self, resource: u32) -> Result<std::sync::Arc<dyn SharedMemory>, Error> {
         self.resources.get(resource).ok_or(Error::Memory)
     }
 
@@ -164,25 +243,14 @@ impl<D: Driver, R: Resources> Context<D, R> {
         }
     }
 
-    /// Writes a reply: the command's number, then what [`Reply`] holds.
-    fn answer(&mut self, command: u32, reply: Reply, source: Source) -> Result<(), Error> {
-        let mut bytes = command.to_le_bytes().to_vec();
-        match reply {
-            Reply::Nothing => {}
-            Reply::Result(result) => bytes.extend(result.to_le_bytes()),
-            Reply::Made(result, id) => {
-                bytes.extend(result.to_le_bytes());
-                bytes.extend(1u64.to_le_bytes());
-                bytes.extend(id.to_le_bytes());
-            }
-            Reply::MadeMany(result, ids) => {
-                bytes.extend(result.to_le_bytes());
-                bytes.extend((ids.len() as u64).to_le_bytes());
-                for id in ids {
-                    bytes.extend(id.to_le_bytes());
-                }
-            }
+    /// Writes a reply: the command's number, then what `reply` holds.
+    fn answer(&mut self, command: u32, reply: Option<Reply>, source: Source) -> Result<(), Error> {
+        let mut writer = Writer::default();
+        writer.u32(command);
+        if let Some(reply) = reply {
+            reply.write(&mut writer);
         }
+        let bytes = writer.bytes;
         // `SetReplyStream` checked that the range is inside its memory.
         let (range, position) = self.reply_stream(source)?.ok_or(Error::Invalid("no reply stream"))?;
         let end = position.checked_add(bytes.len() as u64).filter(|&end| end <= range.size).ok_or(Error::Memory)?;
@@ -192,7 +260,7 @@ impl<D: Driver, R: Resources> Context<D, R> {
     }
 
     /// The handle of a command buffer that is being recorded, and the id of its device.
-    fn recording(&self, id: u64) -> Result<(u64, u64), Error> {
+    pub(crate) fn recording(&self, id: u64) -> Result<(u64, u64), Error> {
         let buffer = self.objects.get(id, Kind::CommandBuffer)?;
         if buffer.state != State::Recording {
             return Err(Error::Invalid("command buffer is not recording"));
@@ -200,132 +268,89 @@ impl<D: Driver, R: Resources> Context<D, R> {
         Ok((buffer.handle, buffer.device))
     }
 
-    fn handles(&self, ids: &[u64], kind: Kind, device: u64) -> Result<Vec<u64>, Error> {
-        ids.iter().map(|&id| Ok(self.objects.child(id, kind, device)?.handle)).collect()
+    fn handle_of(&self, id: u64, kind: Kind, device: u64) -> Result<u64, Error> {
+        Ok(self.objects.child(id, kind, device)?.handle)
     }
 
-    fn execute(&mut self, command: Command<'_>, source: Source) -> Result<Reply, Error> {
+    fn handles_of(&self, ids: &mut [u64], kind: Kind, device: u64) -> Result<(), Error> {
+        for id in ids {
+            *id = self.handle_of(*id, kind, device)?;
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, buffer: u64, command: Cmd) -> Outcome {
+        self.driver.record(buffer, command);
+        Outcome::Done(None)
+    }
+
+    fn draw(&mut self, c: CmdDraw) -> Result<Outcome, Error> {
+        let (buffer, _) = self.recording(c.command_buffer)?;
+        let draw = Cmd::Draw {
+            vertex_count: c.vertex_count,
+            instance_count: c.instance_count,
+            first_vertex: c.first_vertex,
+            first_instance: c.first_instance,
+        };
+        Ok(self.record(buffer, draw))
+    }
+
+    fn bind_pipeline(&mut self, c: CmdBindPipeline) -> Result<Outcome, Error> {
+        let (buffer, device) = self.recording(c.command_buffer)?;
+        let pipeline = self.handle_of(c.pipeline, Kind::Pipeline, device)?;
+        Ok(self.record(buffer, Cmd::BindPipeline { bind_point: c.pipeline_bind_point as u32, pipeline }))
+    }
+
+    fn bind_vertex_buffers(&mut self, c: CmdBindVertexBuffers) -> Result<Outcome, Error> {
+        let (buffer, device) = self.recording(c.command_buffer)?;
+        let count = c.binding_count as usize;
+        if count > MAX_BINDINGS || c.buffers.len() != count || c.offsets.len() != count {
+            return Err(Error::Limit("vertex buffers"));
+        }
+        let mut buffers = c.buffers;
+        for id in &mut buffers {
+            // `VK_NULL_HANDLE` is a binding of no buffer.
+            if *id != 0 {
+                *id = self.handle_of(*id, Kind::Buffer, device)?;
+            }
+        }
+        let bind = Cmd::BindVertexBuffers { first: c.first_binding, buffers, offsets: c.offsets };
+        Ok(self.record(buffer, bind))
+    }
+
+    fn bind_descriptor_sets(&mut self, c: CmdBindDescriptorSets) -> Result<Outcome, Error> {
+        let (buffer, device) = self.recording(c.command_buffer)?;
+        let count = c.descriptor_set_count as usize;
+        if count > MAX_BINDINGS || c.descriptor_sets.len() != count || c.dynamic_offsets.len() > MAX_BINDINGS {
+            return Err(Error::Limit("descriptor sets"));
+        }
+        let layout = self.handle_of(c.layout, Kind::PipelineLayout, device)?;
+        let mut sets = c.descriptor_sets;
+        self.handles_of(&mut sets, Kind::DescriptorSet, device)?;
+        let bind = Cmd::BindDescriptorSets {
+            bind_point: c.pipeline_bind_point as u32,
+            layout,
+            first: c.first_set,
+            sets,
+            dynamic_offsets: c.dynamic_offsets,
+        };
+        Ok(self.record(buffer, bind))
+    }
+
+    fn push_constants(&mut self, c: CmdPushConstants) -> Result<Outcome, Error> {
+        let (buffer, device) = self.recording(c.command_buffer)?;
+        let layout = self.handle_of(c.layout, Kind::PipelineLayout, device)?;
+        let end = c.offset.checked_add(c.size).ok_or(Error::Limit("push"))?;
+        if c.size == 0 || end > MAX_PUSH || !(c.offset | c.size).is_multiple_of(4) || c.values.len() != c.size as usize {
+            return Err(Error::Invalid("push constant range"));
+        }
+        let push = Cmd::PushConstants { layout, stages: c.stage_flags, offset: c.offset, data: c.values };
+        Ok(self.record(buffer, push))
+    }
+
+    fn transport(&mut self, command: command::Command, source: Source) -> Result<(), Error> {
+        use command::Command;
         match command {
-            Command::CreateBuffer { device, info, id } => {
-                let handle = self.objects.get(device, Kind::Device)?.handle;
-                self.objects.check_new(&[id])?;
-                let made = self.driver.create_buffer(handle, &info);
-                return self.made(made, id, Kind::Buffer, device);
-            }
-            Command::CreateCommandPool { device, flags, queue_family, id } => {
-                let handle = self.objects.get(device, Kind::Device)?.handle;
-                self.objects.check_new(&[id])?;
-                let made = self.driver.create_command_pool(handle, flags, queue_family);
-                return self.made(made, id, Kind::CommandPool, device);
-            }
-            Command::DestroyBuffer { device, buffer } => {
-                let handle = self.objects.get(device, Kind::Device)?.handle;
-                // Destroying `VK_NULL_HANDLE` is allowed and does nothing.
-                if buffer != 0 {
-                    let object = self.objects.child(buffer, Kind::Buffer, device)?;
-                    self.driver.destroy_buffer(handle, object.handle);
-                    self.objects.remove(buffer);
-                }
-            }
-            Command::DestroyCommandPool { device, pool } => {
-                let handle = self.objects.get(device, Kind::Device)?.handle;
-                if pool != 0 {
-                    let object = self.objects.child(pool, Kind::CommandPool, device)?;
-                    self.driver.destroy_command_pool(handle, object.handle);
-                    self.objects.remove(pool);
-                    self.objects.remove_pool_members(pool);
-                }
-            }
-            Command::AllocateCommandBuffers { device, pool, level, ids } => {
-                let handle = self.objects.get(device, Kind::Device)?.handle;
-                let pool_handle = self.objects.child(pool, Kind::CommandPool, device)?.handle;
-                self.objects.check_new(&ids)?;
-                if ids.is_empty() || level > 1 {
-                    return Err(Error::Invalid("command buffer allocation"));
-                }
-                let count = ids.len() as u32;
-                let made = self.driver.allocate_command_buffers(handle, pool_handle, level, count);
-                let handles = match made {
-                    Ok(handles) => handles,
-                    Err(error) => return Ok(Reply::MadeMany(error, vec![0; ids.len()])),
-                };
-                if handles.len() != ids.len() {
-                    return Err(Error::Invalid("driver's command buffer count"));
-                }
-                for (&id, handle) in ids.iter().zip(handles) {
-                    let object = Object { kind: Kind::CommandBuffer, handle, device, pool, state: State::Initial };
-                    self.objects.insert(id, object)?;
-                }
-                return Ok(Reply::MadeMany(SUCCESS, ids));
-            }
-            Command::FreeCommandBuffers { device, pool, ids } => {
-                let handle = self.objects.get(device, Kind::Device)?.handle;
-                let pool_handle = self.objects.child(pool, Kind::CommandPool, device)?.handle;
-                let mut handles = Vec::new();
-                let mut freed = ids;
-                freed.retain(|&id| id != 0);
-                freed.sort_unstable();
-                freed.dedup();
-                for &id in &freed {
-                    let object = self.objects.get(id, Kind::CommandBuffer)?;
-                    if object.pool != pool {
-                        return Err(Error::Handle(id));
-                    }
-                    handles.push(object.handle);
-                }
-                self.driver.free_command_buffers(handle, pool_handle, &handles);
-                for id in freed {
-                    self.objects.remove(id);
-                }
-            }
-            Command::Begin { buffer, flags } => {
-                let object = self.objects.get(buffer, Kind::CommandBuffer)?;
-                if object.state == State::Recording {
-                    return Err(Error::Invalid("command buffer is already recording"));
-                }
-                let result = self.driver.begin_command_buffer(object.handle, flags);
-                if result.is_ok() {
-                    self.objects.set_state(buffer, State::Recording);
-                }
-                return Ok(Reply::Result(result.err().unwrap_or(SUCCESS)));
-            }
-            Command::End { buffer } => {
-                let (handle, _) = self.recording(buffer)?;
-                let result = self.driver.end_command_buffer(handle);
-                let state = if result.is_ok() { State::Executable } else { State::Initial };
-                self.objects.set_state(buffer, state);
-                return Ok(Reply::Result(result.err().unwrap_or(SUCCESS)));
-            }
-            Command::BindPipeline { buffer, bind_point, pipeline } => {
-                let (handle, device) = self.recording(buffer)?;
-                let pipeline = self.objects.child(pipeline, Kind::Pipeline, device)?.handle;
-                self.driver.record(handle, Cmd::BindPipeline { bind_point, pipeline });
-            }
-            Command::BindVertexBuffers { buffer, first, buffers, offsets } => {
-                let (handle, device) = self.recording(buffer)?;
-                // `VK_NULL_HANDLE` is a binding of no buffer.
-                let buffers = buffers
-                    .iter()
-                    .map(|&id| if id == 0 { Ok(0) } else { Ok(self.objects.child(id, Kind::Buffer, device)?.handle) })
-                    .collect::<Result<Vec<_>, Error>>()?;
-                self.driver.record(handle, Cmd::BindVertexBuffers { first, buffers, offsets });
-            }
-            Command::BindDescriptorSets { buffer, bind_point, layout, first, sets, dynamic_offsets } => {
-                let (handle, device) = self.recording(buffer)?;
-                let layout = self.objects.child(layout, Kind::PipelineLayout, device)?.handle;
-                let sets = self.handles(&sets, Kind::DescriptorSet, device)?;
-                self.driver
-                    .record(handle, Cmd::BindDescriptorSets { bind_point, layout, first, sets, dynamic_offsets });
-            }
-            Command::PushConstants { buffer, layout, stages, offset, data } => {
-                let (handle, device) = self.recording(buffer)?;
-                let layout = self.objects.child(layout, Kind::PipelineLayout, device)?.handle;
-                self.driver.record(handle, Cmd::PushConstants { layout, stages, offset, data: data.to_vec() });
-            }
-            Command::Draw { buffer, vertex_count, instance_count, first_vertex, first_instance } => {
-                let (handle, _) = self.recording(buffer)?;
-                self.driver.record(handle, Cmd::Draw { vertex_count, instance_count, first_vertex, first_instance });
-            }
             Command::SetReplyStream(range) => {
                 let memory = self.memory(range.resource)?;
                 range.offset.checked_add(range.size).filter(|&end| end <= memory.len()).ok_or(Error::Memory)?;
@@ -349,6 +374,7 @@ impl<D: Driver, R: Resources> Context<D, R> {
             Command::DestroyRing { ring } => {
                 self.manages_rings(source)?;
                 self.rings.remove(&ring).ok_or(Error::Handle(ring))?;
+                self.virtqueue.remove(&ring);
             }
             // A notification only wakes a reader; whoever owns the threads does that.
             Command::NotifyRing { ring, seqno: _ } => {
@@ -361,21 +387,10 @@ impl<D: Driver, R: Resources> Context<D, R> {
                 self.rings.get(&ring).ok_or(Error::Handle(ring))?.write_extra(offset, value)?
             }
         }
-        Ok(Reply::Nothing)
+        Ok(())
     }
 
-    fn made(&mut self, made: Result<u64, VkError>, id: u64, kind: Kind, device: u64) -> Result<Reply, Error> {
-        match made {
-            Ok(handle) => {
-                let object = Object { kind, handle, device, pool: 0, state: State::Initial };
-                self.objects.insert(id, object)?;
-                Ok(Reply::Made(SUCCESS, id))
-            }
-            Err(error) => Ok(Reply::Made(error, 0)),
-        }
-    }
-
-    fn manages_rings(&self, source: Source) -> Result<(), Error> {
+    pub(crate) fn manages_rings(&self, source: Source) -> Result<(), Error> {
         match source {
             Source::Context | Source::Indirect(None) => Ok(()),
             _ => Err(Error::Invalid("ring management inside a ring")),
@@ -419,12 +434,4 @@ impl<D: Driver, R: Resources> Context<D, R> {
         }
         Ok(())
     }
-}
-
-/// What a command answers with.
-enum Reply {
-    Nothing,
-    Result(i32),
-    Made(i32, u64),
-    MadeMany(i32, Vec<u64>),
 }

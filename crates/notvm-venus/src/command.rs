@@ -1,9 +1,9 @@
-//! One command of the stream, read into plain values. Nothing here looks a handle up.
+//! The commands of the transport, read by hand into plain values. All others are read by the
+//! types in [`crate::generated`].
 //!
 //! The layout is that of venus-protocol (Apache-2.0 or MIT): a command number and flags, then the
 //! parameters in the order of the Vulkan function.
 
-use crate::driver::BufferInfo;
 use crate::wire::Reader;
 use crate::Error;
 
@@ -46,7 +46,7 @@ pub mod structure {
 }
 
 /// Vertex buffers or descriptor sets bound by one command.
-pub const MAX_BINDINGS: u32 = 64;
+pub const MAX_BINDINGS: usize = 64;
 /// Command buffers allocated or freed by one command.
 pub const MAX_COMMAND_BUFFERS: u32 = 1024;
 /// Bytes of push constants, and where they may end.
@@ -75,110 +75,16 @@ pub struct RingInfo {
     pub extra_size: u64,
 }
 
-/// A command, with the guest's ids still in it.
+/// A command of the transport, which is read by hand: rings and reply streams.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Command<'a> {
-    CreateBuffer {
-        device: u64,
-        info: BufferInfo,
-        id: u64,
-    },
-    DestroyBuffer {
-        device: u64,
-        buffer: u64,
-    },
-    CreateCommandPool {
-        device: u64,
-        flags: u32,
-        queue_family: u32,
-        id: u64,
-    },
-    DestroyCommandPool {
-        device: u64,
-        pool: u64,
-    },
-    AllocateCommandBuffers {
-        device: u64,
-        pool: u64,
-        level: u32,
-        ids: Vec<u64>,
-    },
-    FreeCommandBuffers {
-        device: u64,
-        pool: u64,
-        ids: Vec<u64>,
-    },
-    Begin {
-        buffer: u64,
-        flags: u32,
-    },
-    End {
-        buffer: u64,
-    },
-    BindPipeline {
-        buffer: u64,
-        bind_point: u32,
-        pipeline: u64,
-    },
-    BindVertexBuffers {
-        buffer: u64,
-        first: u32,
-        buffers: Vec<u64>,
-        offsets: Vec<u64>,
-    },
-    BindDescriptorSets {
-        buffer: u64,
-        bind_point: u32,
-        layout: u64,
-        first: u32,
-        sets: Vec<u64>,
-        dynamic_offsets: Vec<u32>,
-    },
-    PushConstants {
-        buffer: u64,
-        layout: u64,
-        stages: u32,
-        offset: u32,
-        data: &'a [u8],
-    },
-    Draw {
-        buffer: u64,
-        vertex_count: u32,
-        instance_count: u32,
-        first_vertex: u32,
-        first_instance: u32,
-    },
+pub enum Command {
     SetReplyStream(Range),
     SeekReplyStream(u64),
-    ExecuteStreams {
-        streams: Vec<Range>,
-        reply_positions: Option<Vec<u64>>,
-    },
-    CreateRing {
-        ring: u64,
-        info: RingInfo,
-    },
-    DestroyRing {
-        ring: u64,
-    },
-    NotifyRing {
-        ring: u64,
-        seqno: u32,
-    },
-    WriteRingExtra {
-        ring: u64,
-        offset: u64,
-        value: u32,
-    },
-}
-
-/// A structure that takes no extensions: present, of this type, with an empty chain.
-fn plain(r: &mut Reader<'_>, kind: u32) -> Result<(), Error> {
-    r.required()?;
-    if r.u32()? != kind {
-        return Err(Error::Invalid("structure type"));
-    }
-    r.null("structure chain")
+    ExecuteStreams { streams: Vec<Range>, reply_positions: Option<Vec<u64>> },
+    CreateRing { ring: u64, info: RingInfo },
+    DestroyRing { ring: u64 },
+    NotifyRing { ring: u64, seqno: u32 },
+    WriteRingExtra { ring: u64, offset: u64, value: u32 },
 }
 
 fn range(r: &mut Reader<'_>) -> Result<Range, Error> {
@@ -219,132 +125,11 @@ fn ring_info(r: &mut Reader<'_>) -> Result<RingInfo, Error> {
     })
 }
 
-impl<'a> Command<'a> {
-    /// Reads the next command: its number, its flags and what it says.
-    pub fn read(r: &mut Reader<'a>) -> Result<(u32, u32, Self), Error> {
-        let number = r.u32()?;
-        let flags = r.u32()?;
-        if flags & !GENERATE_REPLY != 0 {
-            return Err(Error::Unsupported("command flags"));
-        }
-        Ok((number, flags, Self::body(number, r)?))
-    }
-
-    fn body(command: u32, r: &mut Reader<'a>) -> Result<Self, Error> {
+impl Command {
+    /// What follows the number and the flags, or `None` if the number is not one of these.
+    pub fn read(command: u32, r: &mut Reader<'_>) -> Result<Option<Self>, Error> {
         use number::*;
-        Ok(match command {
-            CREATE_BUFFER => {
-                let device = r.u64()?;
-                plain(r, structure::BUFFER_CREATE_INFO)?;
-                let flags = r.u32()?;
-                let size = r.u64()?;
-                let usage = r.u32()?;
-                let sharing_mode = r.u32()?;
-                // The queue families only matter to a driver with more than one; read past them.
-                let count = r.u32()?;
-                let present = r.u64()?;
-                if present != 0 {
-                    if present != u64::from(count) || count > MAX_BINDINGS {
-                        return Err(Error::Invalid("queue families"));
-                    }
-                    for _ in 0..count {
-                        r.u32()?;
-                    }
-                }
-                r.null("allocator")?;
-                r.required()?;
-                Self::CreateBuffer { device, info: BufferInfo { flags, size, usage, sharing_mode }, id: r.u64()? }
-            }
-            DESTROY_BUFFER | DESTROY_COMMAND_POOL => {
-                let device = r.u64()?;
-                let object = r.u64()?;
-                r.null("allocator")?;
-                if command == DESTROY_BUFFER {
-                    Self::DestroyBuffer { device, buffer: object }
-                } else {
-                    Self::DestroyCommandPool { device, pool: object }
-                }
-            }
-            CREATE_COMMAND_POOL => {
-                let device = r.u64()?;
-                plain(r, structure::COMMAND_POOL_CREATE_INFO)?;
-                let flags = r.u32()?;
-                let queue_family = r.u32()?;
-                r.null("allocator")?;
-                r.required()?;
-                Self::CreateCommandPool { device, flags, queue_family, id: r.u64()? }
-            }
-            ALLOCATE_COMMAND_BUFFERS => {
-                let device = r.u64()?;
-                plain(r, structure::COMMAND_BUFFER_ALLOCATE_INFO)?;
-                let pool = r.u64()?;
-                let level = r.u32()?;
-                let count = r.u32()?;
-                Self::AllocateCommandBuffers { device, pool, level, ids: r.u64_array(count, MAX_COMMAND_BUFFERS)? }
-            }
-            FREE_COMMAND_BUFFERS => {
-                let device = r.u64()?;
-                let pool = r.u64()?;
-                let count = r.u32()?;
-                Self::FreeCommandBuffers { device, pool, ids: r.u64_array(count, MAX_COMMAND_BUFFERS)? }
-            }
-            BEGIN_COMMAND_BUFFER => {
-                let buffer = r.u64()?;
-                plain(r, structure::COMMAND_BUFFER_BEGIN_INFO)?;
-                let flags = r.u32()?;
-                r.null("inheritance")?;
-                Self::Begin { buffer, flags }
-            }
-            END_COMMAND_BUFFER => Self::End { buffer: r.u64()? },
-            CMD_BIND_PIPELINE => Self::BindPipeline { buffer: r.u64()?, bind_point: r.u32()?, pipeline: r.u64()? },
-            CMD_BIND_VERTEX_BUFFERS => {
-                let buffer = r.u64()?;
-                let first = r.u32()?;
-                let count = r.u32()?;
-                Self::BindVertexBuffers {
-                    buffer,
-                    first,
-                    buffers: r.u64_array(count, MAX_BINDINGS)?,
-                    offsets: r.u64_array(count, MAX_BINDINGS)?,
-                }
-            }
-            CMD_BIND_DESCRIPTOR_SETS => {
-                let buffer = r.u64()?;
-                let bind_point = r.u32()?;
-                let layout = r.u64()?;
-                let first = r.u32()?;
-                let count = r.u32()?;
-                let sets = r.u64_array(count, MAX_BINDINGS)?;
-                let count = r.u32()?;
-                Self::BindDescriptorSets {
-                    buffer,
-                    bind_point,
-                    layout,
-                    first,
-                    sets,
-                    dynamic_offsets: r.u32_array(count, MAX_BINDINGS)?,
-                }
-            }
-            CMD_PUSH_CONSTANTS => {
-                let buffer = r.u64()?;
-                let layout = r.u64()?;
-                let stages = r.u32()?;
-                let offset = r.u32()?;
-                let size = r.u32()?;
-                r.array(size)?;
-                let end = offset.checked_add(size).ok_or(Error::Limit("push"))?;
-                if size == 0 || end > MAX_PUSH || (offset | size) % 4 != 0 {
-                    return Err(Error::Invalid("push constant range"));
-                }
-                Self::PushConstants { buffer, layout, stages, offset, data: r.bytes(size as usize)? }
-            }
-            CMD_DRAW => Self::Draw {
-                buffer: r.u64()?,
-                vertex_count: r.u32()?,
-                instance_count: r.u32()?,
-                first_vertex: r.u32()?,
-                first_instance: r.u32()?,
-            },
+        Ok(Some(match command {
             SET_REPLY_STREAM => {
                 r.required()?;
                 Self::SetReplyStream(range(r)?)
@@ -380,7 +165,7 @@ impl<'a> Command<'a> {
                 Self::NotifyRing { ring, seqno }
             }
             WRITE_RING_EXTRA => Self::WriteRingExtra { ring: r.u64()?, offset: r.u64()?, value: r.u32()? },
-            other => return Err(Error::UnknownCommand(other)),
-        })
+            _ => return Ok(None),
+        }))
     }
 }
