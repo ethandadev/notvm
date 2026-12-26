@@ -33,7 +33,7 @@ struct DiskUsage: Equatable {
         }
         return DiskUsage(
             parts: parts, snapshotBytes: snapshots.reduce(0) { $0 + (snapshotSizes[$1] ?? 0) },
-            snapshotCount: snapshots.count, automatic: snapshots.filter { AutoSnapshots.parse($0) != nil })
+            snapshotCount: snapshots.count, automatic: AutoSnapshots.own(snapshots, disk: disk))
     }
 }
 

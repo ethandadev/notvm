@@ -1569,13 +1569,13 @@ final class Library {
     private func stillLifeOrBusy(_ id: UUID) -> Bool { busy.contains(id) }
 
     /// Delete the snapshots the app took by itself, which gives their room back. Not while the machine runs or is being
-    /// worked on, and never those a person made.
+    /// worked on, and never those a person made or wrote a note on.
     func deleteAutomaticSnapshots(of machine: Machine) async {
         guard !running.contains(machine.id), activity[machine.id] == nil else { return }
         activity[machine.id] = String(localized: "Deleting snapshots…")
         defer { activity[machine.id] = nil }
         await loadSnapshots(machine)
-        for name in (snapshots[machine.id] ?? []) where AutoSnapshots.parse(name) != nil {
+        for name in AutoSnapshots.own(snapshots[machine.id] ?? [], disk: machine.disk) {
             guard await snapshotTool([machine.disk, "delete", name]) != nil else { break }
         }
         await loadSnapshots(machine)

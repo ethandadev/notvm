@@ -49,6 +49,13 @@ enum AutoSnapshots {
         }.sorted()
     }
 
+    /// Those of `names` the app may delete by itself or as a lot: the ones it took, but for those a person has written a
+    /// note on.
+    static func own(_ names: [String], disk: String) -> [String] {
+        let notes = SnapshotTree.notes(disk: disk, names: names)
+        return names.filter { parse($0) != nil && notes[$0] == nil }
+    }
+
     /// How a snapshot is called in the list: the reason and the time, for one of these.
     static func title(of name: String) -> String? {
         guard let (reason, date) = parse(name) else { return nil }
@@ -96,7 +103,8 @@ extension Library {
         // The snapshot is taken: what goes wrong from here on, quietly, is not a failure to take one.
         let quietly: ((String) -> Void)? = quietly == nil ? nil : { _ in }
         await loadSnapshots(machine, quietly: quietly)
-        for old in AutoSnapshots.toPrune(snapshots[machine.id] ?? [], keep: AutoSnapshots.kept) where old != keeping {
+        let own = AutoSnapshots.own(snapshots[machine.id] ?? [], disk: machine.disk)
+        for old in AutoSnapshots.toPrune(own, keep: AutoSnapshots.kept) where old != keeping {
             if await snapshotTool([machine.disk, "delete", old], quietly: quietly) != nil {
                 SnapshotPictures.remove(disk: machine.disk, name: old)
             }

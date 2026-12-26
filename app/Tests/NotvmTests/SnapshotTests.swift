@@ -117,6 +117,30 @@ import Testing
         #expect(log(of: machine).contains("restore mine"))
     }
 
+    @MainActor @Test func anAutomaticSnapshotWithANoteIsNeverLetGoOf() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auto-noted-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (library, machine) = try library(in: dir)
+        let folder = URL(fileURLWithPath: machine.disk + ".snapshots")
+        let state = folder.appendingPathComponent(".state")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let old = (1...4).map { AutoSnapshots.name(.restore, at: date("2025-01-0\($0) 09:00:00")) }
+        for name in old { try Data("x".utf8).write(to: folder.appendingPathComponent(name)) }
+        try Data("last good state\n".utf8).write(to: state.appendingPathComponent("\(old[0]).note"))
+
+        // Past the number kept, the oldest without a note goes.
+        _ = await library.autoSnapshot(machine, .restore)
+        #expect(!log(of: machine).contains("delete \(old[0])"))
+        #expect(log(of: machine).contains("delete \(old[1])"))
+
+        let usage = DiskUsage.measure(disk: machine.disk, secondDisk: nil,
+                                      snapshots: library.snapshots[machine.id] ?? [], snapshotSizes: [:])
+        #expect(usage.automatic.count == 3 && !usage.automatic.contains(old[0]))
+        await library.deleteAutomaticSnapshots(of: machine)
+        #expect(library.snapshots[machine.id] == [old[0]])
+    }
+
     @MainActor @Test func aSnapshotKeepsTheMachinesLastPictureAndLosesItWhenDeleted() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pictures-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
