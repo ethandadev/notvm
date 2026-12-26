@@ -87,6 +87,16 @@ fn speaks_vulkan(context_init: u32) -> Result<bool, u32> {
     }
 }
 
+/// The part of a resource that `area` puts on the screen. A buffer, which has no picture, can be hundreds of millions
+/// of bytes "wide", and the window's picture would be made as large.
+fn shown(area: Rect, a: &ResourceArgs) -> Result<Rect, u32> {
+    let view = area.clip(a.width, a.height);
+    if view.w > MAX_SIDE || view.h > MAX_SIDE {
+        return Err(ERR_PARAMETER);
+    }
+    Ok(view)
+}
+
 fn box2d(r: Rect) -> Box3 {
     Box3 { x: r.x, y: r.y, z: 0, width: r.w, height: r.h, depth: 1 }
 }
@@ -217,7 +227,7 @@ impl Engine {
                     return Ok(());
                 }
                 let r = self.hosted.get(&id).ok_or(ERR_RESOURCE)?;
-                let view = area.clip(r.args.width, r.args.height);
+                let view = shown(area, &r.args)?;
                 // As in 2D: a page flip must not blank the screen first.
                 if self.scanout.is_some_and(|(_, old)| (old.w, old.h) != (view.w, view.h)) {
                     self.blank();
@@ -507,6 +517,18 @@ mod tests {
         for other in [3, 5, 6, 7, 0xff] {
             assert_eq!(speaks_vulkan(other), Err(ERR_PARAMETER), "{other}");
         }
+    }
+
+    #[test]
+    fn a_picture_wider_than_any_screen_is_not_shown() {
+        let all = Rect { x: 0, y: 0, w: u32::MAX, h: u32::MAX };
+        let screen = shown(all, &texture(MAX_SIDE, 1080, 1)).unwrap();
+        assert_eq!((screen.w, screen.h), (MAX_SIDE, 1080));
+        // A buffer of 512 MB is within what a guest may have. Its "picture" would take 2 GB here.
+        let buffer = ResourceArgs { target: 0, ..texture(512 << 20, 1, 1) };
+        assert_eq!(may_host(&HashMap::new(), &buffer), Ok(()));
+        assert!(matches!(shown(all, &buffer), Err(ERR_PARAMETER)));
+        assert!(shown(Rect { x: 9, y: 0, w: 64, h: 1 }, &buffer).is_ok());
     }
 
     #[test]
