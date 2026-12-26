@@ -130,3 +130,26 @@ import Testing
     library.add(disk: disk)
     #expect(try Data(contentsOf: drive.appendingPathComponent("machines.json")) == list)
 }
+
+/// A machine that is too busy to answer looks as if it were off.
+@MainActor @Test func aDiskInUseIsNotMovedToTheTrash() throws {
+    let keep = try Keep("held")
+    let machine = try keep.add(Machine(name: "A", system: .linux, disk: try keep.file("a.img", in: keep.disks).path))
+    let held = open(machine.disk, O_RDONLY)
+    defer { close(held) }
+    #expect(flock(held, LOCK_EX) == 0)
+    keep.library.remove(machine.id, trash: true)
+    #expect(keep.inDisks == ["a.img"])
+    #expect(keep.listed(machine) != nil && keep.library.problem != nil)
+}
+
+@MainActor @Test func aDiskThatIsAnotherMachinesSecondOneIsNotMovedToTheTrash() throws {
+    let keep = try Keep("lent")
+    let machine = try keep.add(Machine(name: "A", system: .linux, disk: try keep.file("a.img", in: keep.disks).path))
+    var other = Machine(name: "B", system: .linux, disk: try keep.file("b.img", in: keep.disks).path)
+    other.secondDisk = keep.disks.path + "/./a.img"
+    try keep.add(other)
+    #expect(!keep.library.owns(machine))
+    keep.library.remove(machine.id, trash: true)
+    #expect(keep.inDisks == ["a.img", "b.img"])
+}

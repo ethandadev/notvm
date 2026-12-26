@@ -1041,6 +1041,11 @@ final class Library {
         guard !running.contains(id), !busy.contains(id), let machine = machines.first(where: { $0.id == id }) else {
             return
         }
+        // One that is too busy to answer is not counted as running, and holds its disk all the same.
+        guard !(trash && owns(machine) && Self.inUse(machine.disk)) else {
+            problem = String(localized: "The disk of “\(machine.name)” is in use, so it was not moved to the Trash. Shut the machine down first.")
+            return
+        }
         // Asked before anything goes, while the machine is still listed.
         let second = trash && trashesSecondDisk(of: machine) ? machine.secondDisk : nil
         if trash && owns(machine) {
@@ -1162,10 +1167,12 @@ final class Library {
     /// What `notvm-mac` keeps beside a disk: the machine's boot memory, model and number.
     nonisolated static let macFiles = [".aux", ".hardware", ".machine"]
 
-    /// Whether the app made the disk, rather than being pointed at it.
+    /// Whether the app made the disk, rather than being pointed at it, and no other machine has it, as its disk or its
+    /// second one.
     func owns(_ machine: Machine) -> Bool {
         URL(fileURLWithPath: machine.disk).deletingLastPathComponent().standardizedFileURL == disks.standardizedFileURL
             && machines.filter { $0.disk == machine.disk }.count == 1
+            && !machines.contains { $0.secondDisk.map(Self.standardized) == Self.standardized(machine.disk) }
     }
 
     func move(_ from: IndexSet, to: Int) {
