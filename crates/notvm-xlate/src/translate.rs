@@ -242,6 +242,17 @@ mod tests {
     }
 
     #[test]
+    fn without_sse_a_block_ends_before_the_first_xmm_instruction() {
+        // inc eax; pxor xmm0, xmm0; inc eax
+        let insns = block(&[0xff, 0xc0, 0x66, 0x0f, 0xef, 0xc0, 0xff, 0xc0]);
+        let b = Block { start: 0x1000, mode: Mode::Long64, insns: &insns };
+        for (sse, done) in [(true, 3), (false, 1)] {
+            let options = Options { sse, ..Options::new(Order::Tso) };
+            assert_eq!(translate_for(&b, &options).done, done);
+        }
+    }
+
+    #[test]
     fn dropped_flags_cost_nothing() {
         // add rax, rbx; add rax, rbx
         let bytes = [0x48, 0x01, 0xd8, 0x48, 0x01, 0xd8];
