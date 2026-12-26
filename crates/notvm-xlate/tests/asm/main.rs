@@ -8,6 +8,7 @@
 
 mod table;
 
+mod atomic;
 mod bits;
 mod branch;
 mod constant;

@@ -1,0 +1,16 @@
+stxr.B 92 ca2680f87a28c687
+stlxr.B 92 0a9dd0b39745d387
+stxr.H 92 3e39bd2d34b8b407
+stlxr.H 92 4380ec897bfea707
+stxr.W 92 9aa6e77c0c2a2787
+stlxr.W 92 6583b3dc3fa4ca87
+stxr.X 92 560c8e2a3c019807
+stlxr.X 92 986cc255e5ef0507
+ldxp.W 94 4eb208f39fb6f282
+ldaxp.W 94 7e31106561df7282
+stxp.W 122 98b8f976f60c1baa
+stlxp.W 122 d9d469f2d427b5aa
+ldxp.X 94 77a200768b6fad82
+ldaxp.X 94 01386554fb403082
+stxp.X 122 1874c2e00cd17aaa
+stlxp.X 122 4227326646b719aa

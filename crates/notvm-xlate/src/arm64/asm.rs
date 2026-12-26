@@ -189,6 +189,7 @@ fn check(good: bool, error: Error) -> Result {
     }
 }
 
+mod atomic;
 mod bits;
 mod branch;
 mod constant;
@@ -198,6 +199,7 @@ mod mem;
 mod pair;
 mod system;
 
+pub use atomic::*;
 pub use bits::*;
 pub use branch::{branch_word, Label, Target};
 use branch::{Fixup, Reach};
