@@ -68,6 +68,8 @@ import Testing
         try FileManager.default.removeItem(at: $0)
     }
     let machine = try trial(keep)
+    // As a run in a window leaves it.
+    try Data().write(to: URL(fileURLWithPath: machine.disk + ".window"))
     trashed = []
     #expect(keep.library.isUntouchedTrial(machine))
     for _ in 0..<12 { keep.library.apply([:]) }
