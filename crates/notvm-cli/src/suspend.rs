@@ -6,7 +6,7 @@
 
 use notvm_core::bus::Bus;
 use notvm_core::cpus::Processors;
-use notvm_core::hardware::V1_1;
+use notvm_core::hardware::{V1_1, V1_2};
 use notvm_core::ramfile;
 use notvm_core::state::{Reader, Writer};
 use std::fs::{self, File};
@@ -20,6 +20,8 @@ const VERSION: u32 = 4;
 /// The same layout, for a machine shown [`V1_1`] or later: 1.0.0 does not have that hardware, and has to
 /// refuse the file instead of running the guest on without it.
 const WITH_HARDWARE_1_1: u32 = 5;
+/// The same again for [`V1_2`] or later, which 1.1.0 does not have: it would take the hardware for [`V1_1`]'s.
+const WITH_HARDWARE_1_2: u32 = 6;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
@@ -155,7 +157,11 @@ pub fn write_after(
         let _ = fs::remove_file(&partial);
         let mut file = File::options().write(true).create_new(true).mode(0o600).open(&partial)?;
         file.write_all(MAGIC)?;
-        let version = if hardware >= V1_1 { WITH_HARDWARE_1_1 } else { VERSION };
+        let version = match hardware {
+            V1_2.. => WITH_HARDWARE_1_2,
+            V1_1.. => WITH_HARDWARE_1_1,
+            _ => VERSION,
+        };
         file.write_all(&version.to_le_bytes())?;
         for data in [&header.0, &cpus.0, &devices.0] {
             part(&mut file, data)?;
@@ -186,7 +192,7 @@ pub fn low_memory(disk: &Path) -> Option<u64> {
     }
     let header = read_part(&mut file).ok()?;
     let last = header.len().checked_sub(8)?;
-    [WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND]
+    [WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND]
         .iter()
         .any(|v| start[8..] == v.to_le_bytes())
         .then(|| u64::from_le_bytes(header[last..].try_into().unwrap()))
@@ -213,7 +219,9 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     let mut start = [0; 12];
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
     let version = u32::from_le_bytes(start[8..].try_into().unwrap());
-    if start[..8] != MAGIC[..] || ![WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER].contains(&version) {
+    if start[..8] != MAGIC[..]
+        || ![WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER].contains(&version)
+    {
         return Err(refuse("another version of notvm wrote it"));
     }
     let mut next = || read_part(&mut rest).map_err(|_| refuse("it is damaged"));
@@ -234,7 +242,7 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
         };
         let then = [r.u64()?, r.u64()?, r.u64()?];
         let second = match version {
-            VERSION | WITH_HARDWARE_1_1 => Some((r.bool()?, [r.u64()?, r.u64()?])),
+            VERSION | WITH_HARDWARE_1_1 | WITH_HARDWARE_1_2 => Some((r.bool()?, [r.u64()?, r.u64()?])),
             _ => None,
         };
         if version != OLDER {
@@ -422,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_machine_shown_hardware_1_1_is_written_as_what_1_0_0_refuses() {
+    fn a_machine_shown_newer_hardware_is_written_as_what_older_releases_refuse() {
         let dir = std::env::temp_dir().join(format!("notvm-suspend-hardware-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let disk = dir.join("disk.img");
@@ -439,8 +447,8 @@ mod tests {
             second: None,
         };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
-        // 1.0.0 reads versions 4, 3 and 2.
-        for (hardware, version) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5)] {
+        // 1.0.0 reads versions 4, 3 and 2, and 1.1.0 version 5 as well.
+        for (hardware, version) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6)] {
             write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
             assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], version.to_le_bytes(), "hardware {hardware}");
             assert_eq!(low_memory(&disk), Some(256));
