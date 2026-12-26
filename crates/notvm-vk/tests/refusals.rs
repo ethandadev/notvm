@@ -317,10 +317,11 @@ fn values_that_run_on_are_written_where_the_layout_says() {
     let value = |offset| Value::Buffer { buffer, range: Range::new(offset, 16) };
     let values = [value(0), value(16), value(32)];
     device.write_sets(&[Write { set, binding: 1, element: 0, values: &values }]).unwrap();
-    let heaps = device.gpu().heaps();
-    let written = device.gpu().bytes(heaps[0], 5 * 16);
-    let words: Vec<u64> = written.as_chunks().0.iter().map(|word| u64::from_le_bytes(*word)).collect();
-    assert_eq!(words, [0, 0, 0, 0, heaps[1], 16, heaps[1] + 16, 16, heaps[1] + 32, 16]);
+    let base = device.gpu().address_of(device.map(memory).unwrap().0);
+    let words = [0, 0, 0, 0, base, 16, base + 16, 16, base + 32, 16];
+    let written: Vec<u8> = words.into_iter().flat_map(u64::to_le_bytes).collect();
+    // The set is the start of its pool's memory.
+    device.gpu().page_with(&written);
     // Each place has its own largest offset: 1008, 992 and 976, and 0 for the unwritten.
     let bind = |offsets: [u32; 5]| {
         let mut buffer = CommandBuffer::default();

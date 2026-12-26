@@ -54,6 +54,8 @@ pub struct Scene<G: Gpu> {
     pub pipelines: [Id<Pipeline<G>>; 2],
     /// 64 triangles of three four-part vectors.
     pub vertices: Id<Buffer<G>>,
+    pub vertices_memory: Id<objects::Allocation<G>>,
+    pub uniforms_memory: Id<objects::Allocation<G>>,
     pub set: Id<Set<G>>,
     /// Where a picture of the image fits, and where the processor sees it.
     pub picture: Id<Buffer<G>>,
@@ -109,17 +111,29 @@ pub fn scene<G: Gpu>(gpu: G, fill: impl Fn(usize, &[u8])) -> Result<Scene<G>> {
     };
     let pipelines = [pipeline(full, 15)?, pipeline(half, 7)?];
 
-    let (vertices, memory) = buffer(65536)?;
+    let (vertices, vertices_memory) = buffer(65536)?;
     let triangle = [-0.1, -0.1, 0.0, 1.0, 0.1, -0.1, 0.0, 1.0, 0.0, 0.1, 0.0, 1.0];
-    fill(device.map(memory)?.0, &floats([triangle; 64].concat()));
-    let (uniforms, memory) = buffer(131072)?;
-    fill(device.map(memory)?.0, &floats([0.5; 1024]));
+    fill(device.map(vertices_memory)?.0, &floats([triangle; 64].concat()));
+    let (uniforms, uniforms_memory) = buffer(131072)?;
+    fill(device.map(uniforms_memory)?.0, &floats([0.5; 1024]));
     let pool = device.create_pool(&PoolDesc { max_sets: 1, descriptors: 1 })?;
     let set = device.allocate_sets(pool, &[set_layout])?[0];
     let values = [Value::Buffer { buffer: uniforms, range: Range::new(0, 16) }];
     device.write_sets(&[Write { set, binding: 0, element: 0, values: &values }])?;
     let (picture, picture_memory) = buffer(u64::from(WIDTH * HEIGHT * 4))?;
-    Ok(Scene { device, image, view, layout, pipelines, vertices, set, picture, picture_memory })
+    Ok(Scene {
+        device,
+        image,
+        view,
+        layout,
+        pipelines,
+        vertices,
+        vertices_memory,
+        uniforms_memory,
+        set,
+        picture,
+        picture_memory,
+    })
 }
 
 impl<G: Gpu> Scene<G> {

@@ -27,13 +27,17 @@ fn root(set: u64, i: u32) -> Vec<u8> {
     root
 }
 
-/// The addresses of the roots, and the log with 0 in their places.
+/// The addresses of the roots, and the log with 0 in their places and with copies into buffers
+/// naming where they begin.
 fn without_roots(log: &[Call]) -> (Vec<u64>, Vec<Call>) {
     let mut roots = Vec::new();
     let calls = log.iter().map(|call| match *call {
         Call::SetAddress(0, address) => {
             roots.push(address);
             Call::SetAddress(0, 0)
+        }
+        Call::CopyTextureToBuffer { from, area, to, rows } => {
+            Call::CopyTextureToBuffer { from, area, to: to + rows.offset, rows: MetalRows { offset: 0, ..rows } }
         }
         ref call => call.clone(),
     });
@@ -45,20 +49,17 @@ fn without_roots(log: &[Call]) -> (Vec<u64>, Vec<Call>) {
 fn the_benchs_frame_is_right_call_by_call_and_byte_by_byte() {
     let scene = common::scene(Spy::new(), |_, _| {}).unwrap();
     let gpu = scene.device.gpu();
-    // In the order the scene asks for memory: the image, the vertices, the uniforms, the pool of
-    // descriptors, the picture.
-    let heaps = gpu.heaps();
-    let [_, vertices, uniforms, pool, picture] = heaps[..] else { panic!("{heaps:?}") };
+    // From what was asked for: several allocations may share a heap.
+    let address = |memory| gpu.address_of(scene.device.map(memory).unwrap().0);
+    let vertices = address(scene.vertices_memory);
+    let uniforms = address(scene.uniforms_memory);
+    let picture = address(scene.picture_memory);
     let pipelines = gpu.pipelines();
     let [full, half] = pipelines[..] else { panic!("{pipelines:?}") };
     let texture = gpu.textures()[0];
 
     let mut frame = scene.record(DRAWS).unwrap();
     submit(&scene, &mut frame);
-
-    let mut descriptor = uniforms.to_le_bytes().to_vec();
-    descriptor.extend(16u64.to_le_bytes());
-    assert_eq!(gpu.bytes(pool, 16), descriptor);
 
     let size = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
     let mut expected = vec![Call::BeginPass(vec![(texture, Load::Clear([0.0; 4]), true)])];
@@ -76,6 +77,7 @@ fn the_benchs_frame_is_right_call_by_call_and_byte_by_byte() {
         let draw = Draw { topology: Topology::Triangles, first: 0, count: 3, first_instance: 0, instances: 1 };
         expected.push(Call::Draw(draw));
     }
+    // The call names a heap and the place in it.
     let rows = MetalRows { offset: 0, bytes_per_row: common::WIDTH * 4 };
     let copy = Call::CopyTextureToBuffer { from: texture, area: size, to: picture, rows };
     expected.extend([Call::EndPass, Call::Barrier, copy]);
@@ -84,6 +86,11 @@ fn the_benchs_frame_is_right_call_by_call_and_byte_by_byte() {
     let (roots, calls) = without_roots(&first);
     assert_eq!(calls, expected);
     assert_eq!(roots.len(), DRAWS as usize);
+    // The set is where the first root says, and holds the descriptor of the uniforms.
+    let pool = u64::from_le_bytes(gpu.bytes(roots[0], 8).try_into().unwrap());
+    let mut descriptor = uniforms.to_le_bytes().to_vec();
+    descriptor.extend(16u64.to_le_bytes());
+    assert_eq!(gpu.bytes(pool, 16), descriptor);
     for (i, &address) in (0..).zip(&roots) {
         assert_eq!(address % 16, 0);
         assert_eq!(gpu.bytes(address, 80), root(pool, i), "draw {i}");
