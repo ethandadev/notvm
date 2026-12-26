@@ -39,7 +39,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
   our build of the library (patches 0010, 0011; [benchmarks.md](benchmarks.md)). Homebrew's build still has them
 - [x] 0 A.D.'s Vulkan backend ran out of Vulkan memory: the adapter's window was 256 MiB, now 4 GiB (57 FPS,
   [benchmarks.md](benchmarks.md))
-- [ ] The guest is told of a 28 GiB Vulkan heap but can map 4 GiB of it
+- [x] The guest was told of a 28 GiB Vulkan heap but could map 4 GiB: it is now told of 3.75 GiB, and a program can map all of it
 - [x] Games with thousands of textures (SuperTux): the 3D resource count went from 4096 to 65,536
 - [ ] Blender 4 on the GPU and Direct3D 10/11 in Wine: OpenGL past 4.1 needs geometry shaders in KosmicKrisp; virgl on
   ANGLE would give the guest less, and Zink with a 4.3 override already runs Blender, viewport included. With the opt-in

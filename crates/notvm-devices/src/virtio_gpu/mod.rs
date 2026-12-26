@@ -773,6 +773,7 @@ impl VirtioGpu {
                     std::env::set_var(name, path);
                 }
             }
+            std::env::set_var("VKR_HEAP_LIMIT", blob::HEAP_SIZE.to_string());
             cfg.add_bar64(blob::WINDOW_BAR, blob::WINDOW_SIZE);
             cfg.add_vendor_capability(&blob::window_capability());
         }

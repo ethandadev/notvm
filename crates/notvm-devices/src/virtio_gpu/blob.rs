@@ -27,6 +27,10 @@ pub(super) const WINDOW_BAR: usize = 2;
 /// kind of memory, that is nearly all of them), so games need GiBs: 0 A.D. ran out of the 256 MiB this once was.
 /// Address space only; nothing is set aside until it is allocated.
 pub(super) const WINDOW_SIZE: u64 = 4 << 30;
+/// What the renderer says the graphics memory is, and gives the guest's programs in all. Less than the window, because
+/// the driver's command rings, its pools and pictures of the 2D kind are in there too: with the whole of it told, the
+/// last 256 MiB a program allocated could not be mapped.
+pub(super) const HEAP_SIZE: u64 = WINDOW_SIZE - (256 << 20);
 
 /// Blobs a guest can have at once, so that it cannot use up the host's mappings.
 const MAX_BLOBS: usize = 4096;

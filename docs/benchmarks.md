@@ -310,8 +310,9 @@ is 0.28). No percentage of native is given for those.
   vCPUs, 4 GiB, otherwise as above): **57.4 FPS** (57.3, 57.4, 57.8), drawing correctly, with the VM using 40% of a
   core and the render server 11%. One run of the OpenGL backend in the same boot gave 57.4 FPS with 87%. Both are close
   to 60, where the game itself seems to stop. The 0 A.D. row of the table is from before (4 vCPUs, OpenGL backend).
-  A program that wants more than 4 GiB of Vulkan memory still gets the same error, although `vulkaninfo` reports a heap
-  of 28 GiB. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
+  A program that wants more than 4 GiB of Vulkan memory still got the same error, although `vulkaninfo` reported a heap
+  of 28 GiB; since patch 0028 (27 December 2026) it reports 3.75 GiB, and a test that allocates blocks of 256 MiB maps
+  15 of them, which is all. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
 - 0 A.D. is set to `vsync:false`; SuperTuxKart runs in a window, with whatever the X server does.
 
 ## Heat: what an idle and a busy machine cost the Mac (16 December 2026)
