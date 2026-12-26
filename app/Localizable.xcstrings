@@ -3421,6 +3421,9 @@
     "Set up SSH to “%@”?" : {
 
     },
+    "Setting up needs the internet, which a machine limited to this Mac does not reach." : {
+
+    },
     "Setting up. This can take a few minutes." : {
 
     },
@@ -3672,6 +3675,9 @@
 
     },
     "Snapshots (%lld)" : {
+
+    },
+    "Snapshots are not included." : {
 
     },
     "Snapshots of %@" : {
@@ -4276,6 +4282,9 @@
     "The second disk is kept on top of another image, which would be left behind. Make it a disk of its own with “notvm img convert” first." : {
 
     },
+    "The shared folder %@ is not shared by the copy." : {
+
+    },
     "The shared folder “%@” is served to this machine over this network." : {
 
     },
@@ -4375,7 +4384,7 @@
     "This is for the Linux and Windows machines you make. A macOS machine stays a Mac." : {
 
     },
-    "This is what an import that did not finish left behind. The room is free once the Trash is emptied." : {
+    "This is what an import or transfer that did not finish left behind. The room is free once the Trash is emptied." : {
 
     },
     "This is what would be done. Nothing has been changed yet." : {
@@ -4388,6 +4397,9 @@
 
     },
     "This looks like an Intel image. This Mac needs one built for ARM64." : {
+
+    },
+    "This machine is on the private network. The copy starts offline, until Offline is turned off for it." : {
 
     },
     "This machine is suspended. To change its hardware or disk, first resume it and shut it down, or discard its saved state." : {
@@ -4549,7 +4561,7 @@
     "Undo" : {
 
     },
-    "Unfinished imports" : {
+    "Unfinished imports and transfers" : {
 
     },
     "Unlock" : {

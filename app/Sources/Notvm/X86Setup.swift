@@ -52,6 +52,9 @@ final class X86Setup {
 
     var isRunning: Bool { if case .running = phase { true } else { false } }
 
+    /// Whether the machine can fetch what setting up installs. One limited to this Mac has no internet.
+    static func canSetUp(_ machine: Machine) -> Bool { machine.reach != .hostOnly }
+
     /// What the program is run with. The machine is named by its disk, so that it is this one that is reached and not
     /// whatever else holds a port.
     func arguments(_ action: Action, disk: String) -> [String] {
@@ -208,12 +211,17 @@ struct X86SetupPage: View {
                 HStack {
                     Button("Show What Would Be Done") { run(.plan) }
                     Button("Set Up") { run(.apply) }.buttonStyle(.borderedProminent)
+                        .disabled(!X86Setup.canSetUp(machine))
                     Spacer()
                     Button("Try It") { run(.check) }
                     Button("Remove") { confirmingRemove = true }
                 }
                 .disabled(!ready)
                 if !running { Text("Start the machine first.").foregroundStyle(.secondary) }
+                if !X86Setup.canSetUp(machine) {
+                    Text("Setting up needs the internet, which a machine limited to this Mac does not reach.")
+                        .foregroundStyle(.secondary)
+                }
             }
             if let summary = setup.summary {
                 Section {

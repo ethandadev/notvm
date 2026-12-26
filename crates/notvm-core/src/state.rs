@@ -35,7 +35,7 @@ impl Writer {
 }
 
 /// What is being read. The file is the user's to keep and may be cut short or damaged, so every read is checked.
-pub struct Reader<'a>(&'a [u8]);
+pub struct Reader<'a>(&'a [u8], bool);
 
 /// The file ends early or says something impossible.
 pub fn damaged() -> String {
@@ -44,11 +44,14 @@ pub fn damaged() -> String {
 
 impl<'a> Reader<'a> {
     pub fn new(data: &'a [u8]) -> Reader<'a> {
-        Reader(data)
+        Reader(data, false)
     }
 
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let (now, rest) = self.0.split_at_checked(n).ok_or_else(damaged)?;
+        let Some((now, rest)) = self.0.split_at_checked(n) else {
+            self.1 = true;
+            return Err(damaged());
+        };
         self.0 = rest;
         Ok(now)
     }
@@ -96,6 +99,20 @@ impl<'a> Reader<'a> {
             Err(damaged())
         }
     }
+}
+
+/// The devices of a machine are not those the file was written by.
+pub const OTHER_DEVICES: &str = "the machine was suspended with other devices";
+
+/// Give a device `own`, its part of the state. One that wants more than is there, or leaves some of it, is not the
+/// device that wrote it, though it sits at the same place: the file is not damaged.
+pub fn restore_own(own: &[u8], restore: impl FnOnce(&mut Reader) -> Result<(), String>) -> Result<(), String> {
+    let mut own = Reader::new(own);
+    let restored = restore(&mut own);
+    if own.1 || (restored.is_ok() && own.finish().is_err()) {
+        return Err(OTHER_DEVICES.into());
+    }
+    restored
 }
 
 #[cfg(test)]

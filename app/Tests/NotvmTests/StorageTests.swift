@@ -95,7 +95,13 @@ private func image(on backing: String) -> Data {
     try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
     try keep.file("disk.img", in: staging)
 
+    let incoming = keep.disks.appendingPathComponent(".incoming-1")
+    try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
+    try keep.file("disk", in: incoming)
+
     #expect(try kept(keep, "coming.img", now: .now) == .recent)
+    #expect(try kept(keep, ".incoming-1", now: .now) == .recent)
+    #expect(try kept(keep, ".incoming-1") == nil)
     #expect(try kept(keep, ".import-1", now: .now) == .recent)
 
     keep.library.beginWorking("Copying…")

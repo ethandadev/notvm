@@ -353,6 +353,10 @@ struct Machine: Identifiable, Codable, Equatable {
         // them. Names typed by hand are not carried.
         if let model = identity?.model, Model.named(model) != nil { clean.identity = Identity(model: model) }
         clean.stealth = stealth == true ? true : nil
+        // What the machine may not reach stays so. The private network is one that other machines here are on, so a
+        // machine of it starts offline as well, until its owner turns that off.
+        clean.reach = reach
+        clean.offline = offline == true || reach == .machines ? true : nil
         if system == .custom { clean.custom = custom }
         // The system on the disk was made for this size. No more than 16 TiB: an archive is not to be believed further.
         clean.diskBytes = diskBytes.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }

@@ -434,8 +434,48 @@ reader read `/usr`, and the guest trimming its disk (`fstrim`, 14.8 GiB):
   matched. `notvm ctl ... fork` of the running machine in the middle of writing: the original finished (6,084 files
   matched) and the fork, started on the same options, resumed and finished (6,772 files matched); fsck of both clean.
 
-Not tried: a guest with more than two vCPUs, Windows, a disk that is not raw (`.ndisk` and encrypted disks take one
-thread at a time, as before, and are covered by the unit tests only), and a real power cut of the Mac.
+Not tried then: a guest with more than two vCPUs, Windows, a disk that is not raw, and a real power cut of the Mac.
+
+**`.ndisk`, and four vCPUs on one drive (27 December 2026).** An `.ndisk` took one thread at a time. It is now read by
+all of the drive's threads at once, and written so where it already has room; a write that needs a new cluster, a
+discard and a flush still wait for all. Encrypted disks take one thread at a time as before. M3 Max that was busy with
+other work, a Linux guest with 4 vCPUs, a second disk of 4 GB with 2 GiB written first, processes reading and writing it
+with `O_DIRECT` for 3 s each; medians of six rounds, before and after in turn:
+
+| `.ndisk` | Processes | Before | After |
+|---|---|---|---|
+| Read 1 MiB in order | 1 | 6.7 GiB/s | 9.4 GiB/s |
+| Read 1 MiB in order | 4 | 10.4 GiB/s | 21.9 GiB/s |
+| Write 1 MiB in order, over data | 1 | 6.8 GiB/s | 9.2 GiB/s |
+| Write 1 MiB in order, over data | 4 | 9.6 GiB/s | 14.6 GiB/s |
+| Read 4 KiB at random | 1, 4, 16 | 127, 158, 158 thousand a second | 127, 149, 156 |
+| Write 4 KiB at random | 1, 4, 16 | 110, 88, 90 thousand a second | 108, 85, 88 |
+
+Random 4 KiB requests did not change beyond the spread of the rounds. Six times the machine was killed with `kill -9`
+while six writers wrote and synced blocks of an `.ndisk`, new and old ones: every acknowledged write was there, and the
+image opened.
+
+A raw disk with 4 vCPUs gave 129, 155 and 159 thousand random reads a second with 1, 4 and 16 processes, and 111, 87 and
+88 thousand writes. Sending every small command to a thread instead of doing it in the doorbell trap, tried in turn with
+that over six rounds, was far slower except for the writes of 16 processes (104 thousand), so nothing was changed. More
+than 4 vCPUs was not tried.
+
+**What a write of part of a 4 KiB block costs (27 December 2026).** Before it writes one that does not begin or end on
+a block of the Mac, a raw disk or an `.ndisk` now looks whether that block is a hole, so that a write that fails with
+the disk full can be taken back. A guest does this with a partition that does not start on 4 KiB, or with journal
+writes of 512 bytes. Measured on the Mac, in the release build, over data that is there, 512 bytes past a block
+boundary; medians of six rounds, in turn, with the Mac busy with other work (load about 15), thousands a second:
+
+| Size, threads | Plain write | Now |
+|---|---|---|
+| 1 MiB, 1 | 15.6 | 13.5 |
+| 1 MiB, 4 | 38 | 32 |
+| 4 KiB, 1 | 413 | 234 |
+| 4 KiB, 4 | 588 | 148 |
+| 512 B, 1 | 536 | 314 |
+| 512 B, 4 | 499 | 240 |
+
+No guest was measured for this.
 
 ## Against the Mac itself (12 December 2026)
 
