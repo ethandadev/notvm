@@ -324,8 +324,10 @@ struct NewMachineView: View {
             }
         case .failed(let why):
             LabeledContent("Installer") {
-                WarningLabel(text: why, failed: true).font(.caption)
-                Button("Try Again") { library.downloads.find(installer, into: library) }
+                HStack(spacing: 8) {
+                    WarningLabel(text: why, failed: true).font(.caption)
+                    Button("Try Again") { library.downloads.find(installer, into: library) }.fixedSize()
+                }
             }
         case .fetching, .checking:
             Text("Already downloading. Get an Installer shows how far it is.")
