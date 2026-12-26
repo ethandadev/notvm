@@ -5,7 +5,7 @@ mod common;
 
 use common::Ram;
 use notvm_x86::flags::{IF, ZF};
-use notvm_x86::state::{CS, RAX, RBX, RCX, RDX, SS};
+use notvm_x86::state::{CS, DS, RAX, RBX, RCX, RDX, SS};
 use notvm_x86::{deliver, step, Access, Cpu, Event, Fault, Invalidate, Memory, Ports, Stop};
 
 struct NoPorts;
@@ -324,6 +324,18 @@ fn the_tss_bitmap_opens_single_ports_to_ring_three() {
     assert_eq!(in_from(0x61), Err(Stop::Fault(Fault::Gp(0))));
     // Past the end of the TSS every port is refused.
     assert_eq!(in_from(0x90), Err(Stop::Fault(Fault::Gp(0))));
+}
+
+#[test]
+fn a_system_operand_stays_inside_its_segment() {
+    // lgdt [0x1ffe], sgdt [0x1ffe] and lcall [0x1ffe], all past a limit of 0x1fff.
+    for code in [[0x0f, 0x01, 0x15], [0x0f, 0x01, 0x05], [0xff, 0x1d, 0x00]] {
+        let mut bytes = code[..if code[0] == 0xff { 2 } else { 3 }].to_vec();
+        bytes.extend(0x1ffeu32.to_le_bytes());
+        let mut cpu = Cpu::prot32();
+        cpu.seg[DS].limit = 0x1fff;
+        faults(cpu, &bytes, Fault::Gp(0));
+    }
 }
 
 /// Random system instructions and events on random tables: an answer, and never a panic.

@@ -116,8 +116,8 @@ impl Step<'_> {
                 let size = self.insn.opsize;
                 let start = self.offset(&at);
                 let second = start.wrapping_add(size.into()) & mask(self.insn.adsize);
-                let offset = self.load(self.linear(at.seg, start), size, Access::Read)?;
-                let selector = self.load(self.linear(at.seg, second), 2, Access::Read)? as u16;
+                let offset = self.load(self.address(at.seg, start, size)?, size, Access::Read)?;
+                let selector = self.load(self.address(at.seg, second, 2)?, 2, Access::Read)? as u16;
                 Ok((selector, offset))
             }
             _ => Err(Fault::Ud.into()),
@@ -467,16 +467,16 @@ impl Step<'_> {
     }
 
     /// The address of the base in a table operand, after its 16-bit limit.
-    fn after_limit(&self, seg: u8, offset: u64) -> u64 {
-        self.linear(seg, offset.wrapping_add(2) & mask(self.insn.adsize))
+    fn after_limit(&self, seg: u8, offset: u64, size: u8) -> Result<u64, Fault> {
+        self.address(seg, offset.wrapping_add(2) & mask(self.insn.adsize), size)
     }
 
     fn load_table(&mut self) -> Done {
         self.privileged()?;
         let (seg, offset) = self.place()?;
         let size = self.insn.opsize;
-        let limit = self.load(self.linear(seg, offset), 2, Access::Read)? as u16;
-        let mut base = self.load(self.after_limit(seg, offset), size.max(4), Access::Read)?;
+        let limit = self.load(self.address(seg, offset, 2)?, 2, Access::Read)? as u16;
+        let mut base = self.load(self.after_limit(seg, offset, size.max(4))?, size.max(4), Access::Read)?;
         // A 16-bit load takes 24 bits of the base.
         if size == 2 {
             base &= 0xff_ffff;
@@ -496,9 +496,9 @@ impl Step<'_> {
     fn store_table(&mut self) -> Done {
         let (seg, offset) = self.place()?;
         let table = if self.insn.op == Op::Sgdt { self.cpu.sys.gdtr } else { self.cpu.sys.idtr };
-        self.store(self.linear(seg, offset), 2, table.limit.into())?;
+        self.store(self.address(seg, offset, 2)?, 2, table.limit.into())?;
         let size = if self.mode == Mode::Long64 { 8 } else { 4 };
-        self.store(self.after_limit(seg, offset), size, table.base)?;
+        self.store(self.after_limit(seg, offset, size)?, size, table.base)?;
         Ok(())
     }
 
