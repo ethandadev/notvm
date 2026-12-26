@@ -237,27 +237,22 @@ struct SnapshotsView: View {
                     Text(DiskSpace.capacity(size)).monospacedDigit().foregroundStyle(.secondary)
                         .help("The most it takes. It shares what the disk has not changed since.")
                 }
-                if !edits.isEmpty {
-                    Menu { editActions(snapshot) } label: {
-                        Label { Text("Actions for \(title)") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
-                    }
-                    .menuStyle(.button)
-                    .menuIndicator(.hidden)
-                    .buttonBorderShape(.circle)
-                    .fixedSize()
-                    .help("Rename it or write a note on it")
-                }
                 Button("Restore…") { restoring = snapshot }
                     .disabled(locked)
                     .help(locked ? lockedHelp : "Go back to this snapshot")
                     .accessibilityLabel("Restore \(title)")
-                Button(role: .destructive) { deleting = snapshot } label: {
-                    Label("Delete", systemImage: "trash").labelStyle(.iconOnly).frame(width: 16, height: 16)
+                Menu {
+                    editActions(snapshot)
+                    if !edits.isEmpty { Divider() }
+                    Button("Delete…", role: .destructive) { deleting = snapshot }.disabled(locked)
+                } label: {
+                    Label { Text("Actions for \(title)") } icon: { Image.roundMenuDots }.labelStyle(.iconOnly)
                 }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
                 .buttonBorderShape(.circle)
-                .disabled(locked)
-                .help(locked ? lockedHelp : "Delete this snapshot")
-                .accessibilityLabel("Delete snapshot \(title)")
+                .fixedSize()
+                .help("More for this snapshot")
             }
         }
         .accessibilityElement(children: .contain)
