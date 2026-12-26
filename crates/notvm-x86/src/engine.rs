@@ -39,6 +39,11 @@ impl Signals {
         self.bits.load(Ordering::Acquire)
     }
 
+    /// Where the bits are, for translated code to look at.
+    pub fn bits_address(&self) -> *const u32 {
+        self.bits.as_ptr()
+    }
+
     pub fn raise(&self, bits: u32) {
         self.bits.fetch_or(bits, Ordering::Release);
     }
