@@ -1,0 +1,38 @@
+kk: do not read past the format table for an unsupported image format
+
+kk_image_layout_init reads the format's table entry without looking whether
+there is one, and vkGetDeviceImageMemoryRequirements gets there for any format.
+
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index de27a6d..3be7776 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -553,6 +553,19 @@ kk_image_init(struct kk_device *dev, struct kk_image *image,
+ 
+    const struct vk_format_ycbcr_info *ycbcr_info =
+       vk_format_get_ycbcr_info(pCreateInfo->format);
++
++   /* A format that is not supported has no entry in the table, and the layout
++    * reads it. An application may ask for the memory an image of one would
++    * need. */
++   for (uint8_t plane = 0; plane < image->plane_count; plane++) {
++      VkFormat format =
++         ycbcr_info ? ycbcr_info->planes[plane].format : pCreateInfo->format;
++      if (kk_get_va_format(vk_format_to_pipe_format(format)) == NULL) {
++         image->plane_count = 0;
++         return VK_ERROR_FORMAT_NOT_SUPPORTED;
++      }
++   }
++
+    for (uint8_t plane = 0; plane < image->plane_count; plane++) {
+       VkFormat format =
+          ycbcr_info ? ycbcr_info->planes[plane].format : pCreateInfo->format;
+@@ -693,7 +706,7 @@ kk_get_image_memory_requirements(struct kk_device *dev, struct kk_image *image,
+    }
+ 
+    pMemoryRequirements->memoryRequirements.memoryTypeBits = memory_types;
+-   pMemoryRequirements->memoryRequirements.alignment = align_B;
++   pMemoryRequirements->memoryRequirements.alignment = MAX2(align_B, 1);
+    pMemoryRequirements->memoryRequirements.size = size_B;
+ 
+    vk_foreach_struct(sType, ext, pMemoryRequirements->pNext) {
