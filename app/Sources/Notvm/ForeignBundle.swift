@@ -37,7 +37,7 @@ struct ForeignBundle: Equatable, Sendable {
 
     /// What is left behind, each said in the new machine's notes.
     enum Left: Equatable, Sendable {
-        case disks(Int), bridged, firmware, savedState
+        case disks(Int, taken: Int), bridged, firmware, savedState
     }
 
     var name: String
@@ -184,8 +184,10 @@ struct ForeignBundle: Equatable, Sendable {
             disks.append(.image(url))
         }
         guard !disks.isEmpty else { throw Refusal.noDisk(name) }
-        if disks.count > 2 { machine.left.append(.disks(disks.count - 2)) }
-        machine.disks = Array(disks.prefix(2))
+        // A macOS machine is started with one disk.
+        let most = kind == .macos ? 1 : 2
+        if disks.count > most { machine.left.append(.disks(disks.count - most, taken: most)) }
+        machine.disks = Array(disks.prefix(most))
 
         if apple, kind == .macos {
             let platform = system["MacPlatform"] as? [String: Any]
@@ -240,7 +242,7 @@ struct ForeignBundle: Equatable, Sendable {
             disks.append(try ParallelsDisk.read(folder, of: name))
         }
         guard let first = disks.first else { throw Refusal.noDisk(name) }
-        if disks.count > 2 { machine.left.append(.disks(disks.count - 2)) }
+        if disks.count > 2 { machine.left.append(.disks(disks.count - 2, taken: 2)) }
         machine.disks = disks.prefix(2).map(Disk.parallels)
 
         // Parallels does not say what processor a machine is for in a way that is documented, so the disk is asked.
