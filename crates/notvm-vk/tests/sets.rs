@@ -1,4 +1,4 @@
-//! A set that is written or freed while lists name it: the GPU never gets
+//! A set that is written, freed or left without its buffer while lists name it: the GPU never gets
 //! an address outside what still is.
 
 mod common;
@@ -120,6 +120,28 @@ fn a_freed_set_stops_the_submit_though_its_memory_is_used_again() {
     let again = device.allocate_sets(world.pool, &[world.layout]).unwrap()[0];
     world.write(again, world.small.0).unwrap();
     assert_eq!(world.submit(&mut buffer), Err(CHANGED));
+}
+
+#[test]
+fn a_set_keeps_the_memory_of_a_destroyed_buffer_until_it_is_written_again() {
+    let world = world();
+    let device = &world.scene.device;
+    let mut buffer = world.record(FAR).unwrap();
+    world.submit(&mut buffer).unwrap();
+    let (address, _, _) = world.reached();
+    drop(buffer);
+    device.destroy_buffer(world.large.0).unwrap();
+    device.free(world.large.1).unwrap();
+    device.wait_idle().unwrap();
+    let mut buffer = world.record(FAR).unwrap();
+    world.submit(&mut buffer).unwrap();
+    assert_eq!(world.reached(), (address, 16, u64::from(FAR)));
+    assert!(device.gpu().alive(address + u64::from(FAR), 16));
+    drop(buffer);
+    world.write(world.set, world.small.0).unwrap();
+    // Residency, which holds the heap too, changes at a submit.
+    world.submit(&mut world.record(0).unwrap()).unwrap();
+    assert!(!device.gpu().alive(address, 16));
 }
 
 #[test]
