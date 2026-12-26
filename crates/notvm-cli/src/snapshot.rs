@@ -9,6 +9,8 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod edit;
+
 /// What the disk was before a `restore`, so that going back can itself be undone. One that is there already is never
 /// written over: the next is `before-restore-2`, and so on.
 const BEFORE_RESTORE: &str = "before-restore";
@@ -156,6 +158,7 @@ fn keep(disk: &Path, name: &str) -> io::Result<()> {
     fs::create_dir_all(directory(disk))?;
     // The disk last: it is what makes the snapshot one that is listed.
     save_state(disk, name)?;
+    write_name(&kept(disk, name, edit::NOTE), None)?;
     write_name(&kept(disk, name, "parent"), parent.as_deref())?;
     copy_whole(disk, &to)?;
     write_name(&directory(disk).join(CURRENT), Some(name))
@@ -375,7 +378,7 @@ pub fn delete(disk: &Path, name: &str) -> io::Result<()> {
         write_name(&directory(disk).join(CURRENT), parent.as_deref())?;
     }
     fs::remove_file(path)?;
-    for kind in STATE.into_iter().chain(["parent"]) {
+    for kind in STATE.into_iter().chain(["parent", edit::NOTE]) {
         let _ = fs::remove_file(kept(disk, name, kind));
     }
     Ok(())
@@ -400,6 +403,7 @@ pub fn list(disk: &Path) -> io::Result<Vec<String>> {
 
 pub const USAGE: &str = "usage: notvm snapshot <disk> save|delete <name>
        notvm snapshot <disk> restore <name> [--discard-current] [--discard-state]
+       notvm snapshot <disk> note <name> <text>                 (empty text removes it; list shows it)
        notvm snapshot <disk> list|tree
        notvm snapshot <disk> duplicate <new disk>
        notvm snapshot <disk> fork <new disk> [--new-identity]   (takes a suspended machine's memory along)";
@@ -439,7 +443,8 @@ pub fn command(args: &[String]) -> ! {
                 }
             })
         }
-        [disk, "list"] => list(Path::new(disk)).map(|names| names.iter().for_each(|n| println!("{n}"))),
+        [disk, "note", name, text] => edit::note(Path::new(disk), name, text),
+        [disk, "list"] => edit::lines(Path::new(disk)).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
         [disk, "tree"] => tree(Path::new(disk)).map(|lines| lines.iter().for_each(|l| println!("{l}"))),
         _ => usage(),
     };
