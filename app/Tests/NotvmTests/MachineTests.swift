@@ -993,6 +993,11 @@ private func archive(in dir: URL, name: String, settings: Machine, disk: (URL) t
     var unknown = hostile
     unknown.identity = Identity(model: "No Such Laptop")
     #expect(unknown.imported().identity == nil)
+    // Nothing in a name that a terminal would act on, or that changes how the words around it read.
+    unknown.name = "Deb\u{3}\u{1b}ian\r\n\u{202e}12 👩‍💻"
+    #expect(unknown.imported().name == "Debian12 👩‍💻")
+    unknown.name = "\n\u{7}"
+    #expect(unknown.imported().name == "Imported machine")
     #expect(clean.immersion == nil && clean.developer == nil)
     // Nothing of what the archive set reaches the program.
     let arguments = clean.arguments(firmware: "f", capture: "c")
