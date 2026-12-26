@@ -153,6 +153,13 @@ extension Library {
                 return false
             }
         }
+        // An export is written out whole, on any file system: empty parts of a disk stay out of it, the rest does not.
+        let parts = [disk, second].compactMap { $0 }.flatMap { part in CopyRoom.beside.map { part.path + $0 } }
+        if let why = CopyRoom.refusal(
+            needed: CopyRoom.bytes(parts, held: true), on: volume(of: file.deletingLastPathComponent())) {
+            problem = why
+            return false
+        }
         var settings = machine
         settings.disk = disk.lastPathComponent
         // Files of this Mac's, which another has not got.

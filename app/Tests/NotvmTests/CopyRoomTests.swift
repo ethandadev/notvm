@@ -26,3 +26,14 @@ private func volume(sparse: Bool, free: Int64?) -> DiskVolume {
     // What an export writes is what the disk holds, which here is next to nothing.
     #expect(CopyRoom.bytes([disk], held: true) < 1 << 20)
 }
+
+@MainActor @Test func anExportThatDoesNotFitIsNotBegunOnAnyFileSystem() async throws {
+    let keep = try Keep("export-room")
+    let machine = Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path)
+    try keep.add(machine)
+    keep.library.volumeHolding = { _ in volume(sparse: true, free: 0) }
+    let file = keep.folder.appendingPathComponent("Debian.notvm")
+    #expect(await keep.library.export(machine, to: file) == false)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    #expect(keep.library.problem?.contains("Not enough room") == true)
+}
