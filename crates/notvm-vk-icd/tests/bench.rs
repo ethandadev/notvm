@@ -167,11 +167,15 @@ impl Parts {
             Change::Depth => depth.depth_test_enable = vk::TRUE,
             Change::Samples => samples.rasterization_samples = vk::SampleCountFlags::TYPE_4,
             Change::Lines => raster.polygon_mode = vk::PolygonMode::LINE,
+            Change::NoDepth | Change::NoColor => {}
         }
         let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
         let formats = [FORMAT];
         let mut rendering = vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
-        let info = [vk::GraphicsPipelineCreateInfo::default()
+        if let Change::NoColor = change {
+            rendering = vk::PipelineRenderingCreateInfo::default().depth_attachment_format(vk::Format::D32_SFLOAT);
+        }
+        let mut info = [vk::GraphicsPipelineCreateInfo::default()
             .stages(&stages)
             .vertex_input_state(&input)
             .input_assembly_state(&assembly)
@@ -182,7 +186,13 @@ impl Parts {
             .color_blend_state(&blend)
             .layout(self.layout)
             .push_next(&mut rendering)];
-        // SAFETY: a good structure.
+        // A state whose attachment is not there may be left pointing at nothing.
+        match change {
+            Change::NoDepth => info[0].p_depth_stencil_state = std::ptr::dangling(),
+            Change::NoColor => info[0].p_color_blend_state = std::ptr::dangling(),
+            _ => {}
+        }
+        // SAFETY: a good structure, but for what is not to be read.
         let made = unsafe { driver.device.create_graphics_pipelines(vk::PipelineCache::null(), &info, None) };
         match made {
             Ok(pipelines) => Ok(pipelines[0]),
@@ -201,6 +211,8 @@ enum Change {
     Depth,
     Samples,
     Lines,
+    NoDepth,
+    NoColor,
 }
 
 /// The first word of a dispatchable object, where the loader puts its table.
@@ -727,6 +739,8 @@ fn what_is_not_offered_is_refused() {
         // Without a depth attachment the depth state says nothing.
         parts.pipeline(&driver, Change::Depth).unwrap();
         parts.pipeline(&driver, Change::Blend).unwrap();
+        parts.pipeline(&driver, Change::NoDepth).unwrap();
+        parts.pipeline(&driver, Change::NoColor).unwrap();
         for change in [Change::Samples, Change::Lines] {
             assert_eq!(parts.pipeline(&driver, change).map(drop), refused, "{change:?}");
         }

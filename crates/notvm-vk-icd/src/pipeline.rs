@@ -390,12 +390,12 @@ fn depth_target(
     format: vk::Format,
     state: Option<&vk::PipelineDepthStencilStateCreateInfo<'_>>,
 ) -> VkResult<Option<DepthTarget>> {
+    if format == vk::Format::UNDEFINED {
+        return Ok(None);
+    }
     if state.is_some_and(|state| state.depth_bounds_test_enable != vk::FALSE || state.stencil_test_enable != vk::FALSE)
     {
         return Err(REFUSED);
-    }
-    if format == vk::Format::UNDEFINED {
-        return Ok(None);
     }
     let format = u32::try_from(format.as_raw()).ok().and_then(Format::from_vulkan);
     let format = format.filter(|format| format.is_depth()).ok_or(REFUSED)?;
@@ -539,10 +539,13 @@ unsafe fn description(info: &vk::GraphicsPipelineCreateInfo<'_>, pass: Option<&P
         }
         (None, None) => (&[], vk::Format::UNDEFINED),
     };
+    // Without an attachment for it, Vulkan lets the pointer to a state be anything: it is not read.
     // SAFETY: see above.
-    let depth = depth_target(depth_format, unsafe { info.p_depth_stencil_state.as_ref() })?;
+    let depth_state =
+        (depth_format != vk::Format::UNDEFINED).then(|| unsafe { info.p_depth_stencil_state.as_ref() }).flatten();
+    let depth = depth_target(depth_format, depth_state)?;
     // SAFETY: see above.
-    let blend_state = unsafe { info.p_color_blend_state.as_ref() };
+    let blend_state = (!formats.is_empty()).then(|| unsafe { info.p_color_blend_state.as_ref() }).flatten();
     let blends = match blend_state {
         Some(blend) => {
             if blend.logic_op_enable != vk::FALSE {
@@ -711,6 +714,8 @@ mod tests {
             .depth_write_enable(true)
             .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
         assert_eq!(depth_target(vk::Format::UNDEFINED, Some(&state)), Ok(None));
+        let ignored = state.stencil_test_enable(true).depth_bounds_test_enable(true);
+        assert_eq!(depth_target(vk::Format::UNDEFINED, Some(&ignored)), Ok(None));
         let on = depth_target(vk::Format::D16_UNORM, Some(&state)).unwrap().unwrap();
         assert_eq!((on.format, on.test), (Format::D16Unorm, DepthDesc { compare: Compare::LessEqual, write: true }));
         let off = depth_target(vk::Format::D32_SFLOAT, Some(&state.depth_test_enable(false))).unwrap().unwrap();
