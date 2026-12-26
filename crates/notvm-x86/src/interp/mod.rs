@@ -3,6 +3,9 @@
 mod flow;
 mod int;
 mod string;
+mod x87;
+
+pub use x87::X87;
 
 use crate::decode::decode;
 use crate::flags;
@@ -116,6 +119,9 @@ impl Step<'_> {
             return done;
         }
         if let Some(done) = self.string() {
+            return done;
+        }
+        if let Some(done) = self.x87() {
             return done;
         }
         Err(Stop::Unsupported(self.insn.op))

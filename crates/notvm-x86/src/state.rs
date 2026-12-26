@@ -1,5 +1,6 @@
 //! The processor's state and what it reaches outside itself.
 
+use crate::interp::X87;
 use crate::mmu::Invalidate;
 
 pub const RAX: usize = 0;
@@ -75,6 +76,7 @@ pub struct Cpu {
     pub cr3: u64,
     /// CR4; the bits about paging are read so far.
     pub cr4: u64,
+    pub x87: X87,
 }
 
 impl Cpu {
@@ -82,19 +84,19 @@ impl Cpu {
     pub fn long64() -> Cpu {
         let mut seg = [Segment { limit: u32::MAX, ..Segment::default() }; 6];
         seg[CS].long = true;
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 1 << 10, cr3: 0, cr4: 0 }
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 1 << 10, cr3: 0, cr4: 0, x87: X87::default() }
     }
 
     /// A processor in 32-bit protected mode with flat segments.
     pub fn prot32() -> Cpu {
         let seg = [Segment { limit: u32::MAX, big: true, ..Segment::default() }; 6];
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 0, cr3: 0, cr4: 0 }
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 1, efer: 0, cr3: 0, cr4: 0, x87: X87::default() }
     }
 
     /// A processor in real mode with every segment at zero.
     pub fn real16() -> Cpu {
         let seg = [Segment { limit: 0xffff, ..Segment::default() }; 6];
-        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 0, efer: 0, cr3: 0, cr4: 0 }
+        Cpu { gpr: [0; 16], rip: 0, flags: 2, seg, cr0: 0, efer: 0, cr3: 0, cr4: 0, x87: X87::default() }
     }
 
     /// The mode, from CS and the control registers. Virtual 8086 mode is not modelled.
