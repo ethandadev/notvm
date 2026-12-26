@@ -14,8 +14,9 @@ notvm img info work.nenc
 notvm --firmware <edk2.fd> --disk work.nenc --window  # asks for the password in the terminal
 ```
 
-The disk in an imported copy is 500 GB to the guest, as a raw disk is when no `--profile` says otherwise; the size is
-kept in the file, and `disk_bytes` of a profile does not change it.
+The disk in a copy imported this way is 500 GB to the guest, or the size of the disk it was copied from if that is
+larger. The size is kept in the file, and `disk_bytes` of a profile does not change it. So a copy of a machine that the
+app made with a smaller disk is 500 GB.
 
 Tried with a Debian 13 guest on an imported disk: it boots, keeps what it writes across restarts, trims, and boots
 with the new password after `img passwd`.

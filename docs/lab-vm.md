@@ -66,8 +66,9 @@ The desktop is at display `:0`, and `DISPLAY=:0` is in the guest's environment, 
 
 ## Notes
 
-- The guest's disk is the size in `~/notvm-lab/lab.profile` (`disk_bytes`): notvm gives a machine 500 GB when its
-  profile says nothing.
+- The guest's disk is the size in `~/notvm-lab/lab.profile` (`disk_bytes`), or the raw file's if that is larger. On the
+  command line notvm gives a raw disk 500 GB when its profile says nothing; the app gives a machine made with 1.0.0 the
+  size picked for it.
 - KDE Plasma is not installed. `plasma-desktop plasma-workspace kwin-x11 kwin-wayland xwayland dbus-user-session` adds
   it (about 1 GB); name `plasmax11` or `plasma` as `autologin-session` in `/etc/lightdm/lightdm.conf.d/50-lab.conf`.
   For the Wayland session, also take `DISPLAY=:0` out of `/etc/environment`, or KWin starts as a window on an X server

@@ -163,7 +163,7 @@ A machine that has run is not changed without `--stealth`, so a suspended one re
 | CPU | Apple MIDR (`0x610f0390`, M2 Max Avalanche); no hypervisor flags. With an [Arm laptop profile](#arm-laptop-profiles) and `--midr profile`, Qualcomm's Oryon MIDR (`0x511f0010`) | `lscpu` |
 | Board | Through UEFI: a laptop profile in DMI, ACPI OEM IDs and the EFI vendor. Direct boot: DT model "ARMv8 Workstation" | `dmidecode`, `/sys/class/dmi/id` |
 | Topology | clusters of 4 cores with a shared 16 MB L2, private L1 caches | `lscpu -e` |
-| Disk | NVMe, "Samsung SSD 970 EVO Plus 500GB", sparse 500 GB | `lsblk`, `nvme id-ctrl` |
+| Disk | NVMe, "Samsung SSD 970 EVO Plus 500GB", sparse 500 GB; in the app, the size picked for a machine made with 1.0.0, named for it (250GB, 1TB and so on) where such a drive exists | `lsblk`, `nvme id-ctrl` |
 | NIC | Intel 82540EM with an Intel OUI MAC | `lspci -nn` |
 | Sensors | lid, battery (the Mac's), and a temperature and fan that follow the load | `/sys/class/thermal`, `/sys/class/hwmon` |
 | Drive health | a temperature, power-on hours, power cycles and data read and written | `smartctl -a`, `nvme smart-log` |

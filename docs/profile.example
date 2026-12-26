@@ -6,6 +6,8 @@ product_version = ThinkPad X1 Carbon Gen 11
 serial_number = PF3K7RQ2
 disk_model = Samsung SSD 970 EVO Plus 500GB
 disk_serial = S4EVNM0R603821J
+# A raw disk is this large to the guest, or as large as its file if that is larger; it is never cut short. Without this
+# line, 500107862016. A .ndisk or .nenc disk keeps its own size. The app writes this for a machine made with 1.0.0.
 disk_bytes = 500107862016
 mac = 00:1b:21:3a:5c:7e
 
