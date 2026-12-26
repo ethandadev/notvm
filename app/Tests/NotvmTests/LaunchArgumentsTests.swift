@@ -75,3 +75,12 @@ private let saved: [String] = [
     #expect(lines == saved)
     if lines != saved { for line in lines { print("    #\"\(line)\"#,") } }
 }
+
+@MainActor @Test func theVirtIOCardIsAskedForOnlyOfAMachineThatDoesNotHide() {
+    var machine = Machine(name: "Small", system: .custom, disk: "/fixture/7.img")
+    machine.hardware.network = .virtio
+    func arguments() -> String { machine.arguments(firmware: "f", capture: "c").joined(separator: " ") }
+    #expect(arguments().contains("--nic virtio"))
+    machine.stealth = true
+    #expect(!arguments().contains("virtio"))
+}

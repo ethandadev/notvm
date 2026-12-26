@@ -186,6 +186,7 @@ struct Machine: Identifiable, Codable, Equatable {
     enum Network: String, Codable, CaseIterable, Identifiable {
         case intel = "Intel Ethernet"
         case usb = "USB Ethernet"
+        case virtio = "VirtIO Ethernet"
         case none = "None"
         var id: String { rawValue }
     }
@@ -402,6 +403,8 @@ struct Machine: Identifiable, Codable, Equatable {
             case .intel: if Model.named(self.identity?.model)?.preset != nil { args += ["--nic", "intel"] }
             // The USB adapter needs USB; without it there is no network at all.
             case .usb: args += hardware.usb ? ["--nic", "usb"] : ["--no-net"]
+            // Not on a machine that hides it is virtual, which this card would tell; it has the USB one then.
+            case .virtio: if !hidden { args += ["--nic", "virtio"] }
             case .none: args.append("--no-net")
             }
             if hardware.secureBoot { args.append("--secure-boot") }
