@@ -266,7 +266,7 @@ struct Drive: Identifiable, Equatable {
 }
 
 extension Library {
-    private func driveFile(of id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).drives.json") }
+    func driveFile(of id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).drives.json") }
 
     private func driveRecord(of id: UUID) -> DriveRecord? {
         guard let run = statuses[id]?.pid else { return nil }

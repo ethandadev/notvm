@@ -748,7 +748,7 @@ final class Library {
     func forget(_ machine: Machine, trial: Bool = false) {
         let id = machine.id
         // Its screen, traffic, names and consoles.
-        for kept in [picture(of: id), capture(of: id), identityFile(of: id), launched(id)] + logFiles(of: id) {
+        for kept in [picture(of: id), capture(of: id), identityFile(of: id), launched(id), driveFile(of: id)] + logFiles(of: id) {
             try? FileManager.default.removeItem(at: kept)
         }
         (readPictures[id], consoleLooks[id]) = (nil, nil)

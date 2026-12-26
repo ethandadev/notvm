@@ -66,6 +66,15 @@ private final class Plugged {
         #expect(plugged.keep.library.drives(of: plugged.machine.id).map(\.writable) == [true])
     }
 
+    @Test func theRecordOfDrivesGoesWithTheMachine() async throws {
+        let plugged = try Plugged("forgotten")
+        await plugged.keep.library.attachDrive(try plugged.keep.file("stick.img"), to: plugged.machine.id)
+        let record = plugged.keep.library.driveFile(of: plugged.machine.id)
+        #expect(FileManager.default.fileExists(atPath: record.path))
+        plugged.keep.library.forget(plugged.machine)
+        #expect(!FileManager.default.fileExists(atPath: record.path))
+    }
+
     @Test func theDisksOfMachinesAreNotAttached() async throws {
         let plugged = try Plugged("own")
         var other = Machine(name: "Other", system: .linux, disk: try plugged.keep.file("other.img").path)
