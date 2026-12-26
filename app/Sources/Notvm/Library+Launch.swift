@@ -129,15 +129,15 @@ extension Library {
             alert(cannot, String(localized: "It is already running."))
             return false
         }
-        for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
-            alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
-                  : String(localized: "Part of notvm is missing. Download notvm again."))
-            return false
-        }
         // The app has one password to give; notvm would wait for a second, and take what is typed as it.
         if machine.system != .macos, machine.disposable != true, let second = machine.secondDisk,
            DiskPassword.isNeeded(second) {
             alert(cannot, Self.noEncryptedSecondDisk(second))
+            return false
+        }
+        for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
+            alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
+                  : String(localized: "Part of notvm is missing. Download notvm again."))
             return false
         }
         guard mayStartSent(machine, unattended: unattended) else { return false }
