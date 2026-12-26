@@ -537,7 +537,7 @@ is in the image under them. `img import` opens the whole chain and writes one fl
 the others. Choose the top image (the newest). The images under it have to be where the top one names them, and only
 there: in the folder of the image you chose, or in a folder below it, by a relative name (`base.qcow2`,
 `bases/ubuntu.qcow2`; the same goes for the file a qcow2 image keeps its data in, and a differencing VHD or VHDX must
-find its parent with the id it was made on). A name that goes up with `..`, begins at the root of the disk, is a link (or goes through a
+find its parent with the id it was made on, and also looks for it beside itself under the parent\'s own file name). A name that goes up with `..`, begins at the root of the disk, is a link (or goes through a
 folder that is a link to somewhere else), or is a protocol or device (`nbd://`, `json:`, `file:`) is turned down,
 and the error names it; copy the images together into one folder, or join them with `qemu-img convert` first. A chain
 that comes back to an image it already read, or is more than 16 images long, is turned down. A qcow2 image says in its
