@@ -140,6 +140,16 @@ fn expected(mode: Mode, bytes: &[u8], llvm: &str, i: &Insn) -> Option<&'static s
     if mode == Mode::Long64 && bytes.contains(&0x66) && matches!(i.op, Op::Jcc | Op::Jmp | Op::Call) {
         return Some("66 on a near branch: ignored as on Intel, where LLVM follows AMD");
     }
+    // 8F with a map of 8 or more in the next byte.
+    if bytes.windows(2).any(|w| w[0] == 0x8f && w[1] & 0x1f >= 8) && i.op == Op::Invalid {
+        return Some("AMD's XOP and SSE4a");
+    }
+    if i.op == Op::Vex && (word("{nf}") || (16..32).any(|n| llvm.contains(&format!("%r{n}")))) {
+        return Some("APX's EVEX forms, which this processor does not have");
+    }
+    if mode != Mode::Long64 && i.op == Op::Jcc && i.rep.is_some() {
+        return Some("LLVM drops 66 on a branch that also has F2 or F3");
+    }
     if ["xcrypt", "xsha", "xstore", "montmul"].iter().any(|w| word(w)) {
         return Some("VIA's own instructions");
     }
