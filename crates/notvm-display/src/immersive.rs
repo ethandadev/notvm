@@ -403,7 +403,8 @@ static WAKE: Mutex<Option<Wake>> = Mutex::new(None);
 
 /// A key of the system-defined kind, from the event's first number: its `NX_KEYTYPE` in the upper half, and in the
 /// lower whether it went down (0x0a) or up (0x0b) and, in the last bit, whether it is repeating. None for keys the
-/// guest is not given (the playback keys, the keyboard's light) and for repeats, which the guest makes itself.
+/// guest is not given (the playback keys, the keyboard's light). A repeat counts as a press, so that the Mac does not
+/// get it either: the keyboard drops a press of a key that is down, and the guest makes its own repeats.
 fn media_key(data: isize) -> Option<(u8, bool)> {
     let usage = match data >> 16 & 0xffff {
         0 => media::VOLUME_UP,
@@ -413,9 +414,9 @@ fn media_key(data: isize) -> Option<(u8, bool)> {
         3 => media::BRIGHTNESS_DOWN,
         _ => return None,
     };
-    let down = match (data >> 8 & 0xff, data & 1) {
-        (0x0a, 0) => true,
-        (0x0b, _) => false,
+    let down = match data >> 8 & 0xff {
+        0x0a => true,
+        0x0b => false,
         _ => return None,
     };
     Some((usage, down))
@@ -601,7 +602,7 @@ mod tests {
         assert_eq!(media_key(event(1, 0x0b)), Some((media::VOLUME_DOWN, false)));
         assert_eq!(media_key(event(7, 0x0a)), Some((media::MUTE, true)));
         assert_eq!(media_key(event(3, 0x0a)), Some((media::BRIGHTNESS_DOWN, true)));
-        assert_eq!(media_key(event(0, 0x0a) | 1), None, "a repeat");
+        assert_eq!(media_key(event(0, 0x0a) | 1), Some((media::VOLUME_UP, true)), "a repeat stays from the Mac");
         assert_eq!(media_key(event(16, 0x0a)), None, "play and pause stay with the Mac");
         assert_eq!(
             (media_code(176), media_code(144), media_code(0)),
