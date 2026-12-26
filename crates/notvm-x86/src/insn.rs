@@ -88,6 +88,10 @@ pub enum Operand {
     Rel(i64),
     /// A segment register.
     Seg(u8),
+    /// An XMM register.
+    Xmm(u8),
+    /// An MMX register, which is the low half of an x87 register.
+    Mmx(u8),
     Far {
         selector: u16,
         offset: u32,
@@ -110,4 +114,6 @@ pub struct Insn {
     /// The segment an override prefix puts in force. In 64-bit code that is only ever FS or GS.
     pub seg: Option<u8>,
     pub len: u8,
+    /// Which SIMD instruction an `Op::Simd` is.
+    pub vector: Option<crate::decode::sse::Vector>,
 }

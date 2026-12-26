@@ -1,10 +1,11 @@
 //! Bytes to instructions, in 16, 32 and 64-bit code.
 //!
-//! The integer instructions are decoded with their operands. x87, SIMD, VEX and most system
-//! instructions are read for their length only.
+//! The integer, system and SIMD instructions are decoded with their operands; x87's opcode is kept
+//! for `x87` to take apart. VEX is read for its length only.
 
 mod modrm;
 mod one;
+pub mod sse;
 mod system;
 mod two;
 pub mod x87;
@@ -46,6 +47,7 @@ pub fn decode(bytes: &[u8], mode: Mode) -> Result<Insn, Short> {
         rep: None,
         seg: None,
         len: 0,
+        vector: None,
     };
     let mut d = Decoder { bytes, at: 0, mode, rex: 0, osize_prefix: false, out };
     match d.instruction() {

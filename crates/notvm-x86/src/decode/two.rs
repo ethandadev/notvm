@@ -1,6 +1,6 @@
 //! The 0F, 0F38 and 0F3A maps, and VEX and EVEX.
 
-use super::{Decoder, Stop};
+use super::{sse, Decoder, Stop};
 use crate::insn::{Op, Operand};
 use crate::state::{Mode, FS, GS};
 
@@ -11,6 +11,8 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
         0x00..=0x03 | 0x06 | 0x08 | 0x09 | 0x0d | 0x18..=0x1e | 0x20..=0x23 | 0x30 | 0x32 | 0x33 => {
             super::system::two(d, opcode)?;
         }
+        // FXSAVE, MXCSR and the fences.
+        0xae => sse::decode(d, opcode)?,
         0x1f => {
             let m = d.modrm()?;
             let a = d.rm(&m, size);
@@ -30,32 +32,21 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
         0x34 => d.out.op = Op::Sysenter,
         0x35 => d.out.op = Op::Sysexit,
         0x37 => d.out.op = Op::Other,
-        0x38 => {
-            let third = d.byte()?;
-            let m = d.modrm()?;
-            d.out.op = Op::Simd;
-            if third == 0x82 && d.osize_prefix && d.out.rep.is_none() {
-                super::system::invalidate_pcid(d, &m);
-            }
-        }
-        0x3a => {
+        // INVPCID is the one instruction of the map that is not SIMD's.
+        0x38 if d.peek()? == 0x82 && d.osize_prefix && d.out.rep.is_none() => {
             d.byte()?;
-            d.modrm()?;
-            d.number(1)?;
-            d.out.op = Op::Simd;
+            let m = d.modrm()?;
+            super::system::invalidate_pcid(d, &m);
         }
+        0x38 => sse::map_38(d)?,
+        0x3a => sse::map_3a(d)?,
         0x40..=0x4f => {
             let m = d.modrm()?;
             let (a, b) = (d.register(m.reg, size), d.rm(&m, size));
             d.out.cc = opcode & 15;
             d.set(Op::Cmovcc, a, b);
         }
-        0x70..=0x73 | 0xc2 | 0xc4..=0xc6 => {
-            d.modrm()?;
-            d.number(1)?;
-            d.out.op = Op::Simd;
-        }
-        0x77 => d.out.op = Op::Simd,
+        0x70..=0x73 | 0x77 | 0xc2 | 0xc4..=0xc6 => sse::decode(d, opcode)?,
         0x80..=0x8f => {
             d.out.cc = opcode & 15;
             let size = if d.mode == Mode::Long64 { 4 } else { size.min(4) };
@@ -92,11 +83,6 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
             let c = if opcode & 1 == 0 { Operand::Imm(d.number(1)?) } else { Operand::Reg { n: 1, size: 1 } };
             d.out.op = if opcode < 0xa8 { Op::Shld } else { Op::Shrd };
             d.out.operands = [a, b, c];
-        }
-        // Fences, FXSAVE and the like.
-        0xae => {
-            d.modrm()?;
-            d.out.op = Op::System;
         }
         0xaf => {
             let m = d.modrm()?;
@@ -182,8 +168,7 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
         }
         // MMX and SSE.
         0x10..=0x17 | 0x28..=0x2f | 0x50..=0x6f | 0x74..=0x76 | 0x78 | 0x79 | 0x7c..=0x7f | 0xd0..=0xfe => {
-            d.modrm()?;
-            d.out.op = Op::Simd;
+            sse::decode(d, opcode)?;
         }
         _ => {}
     }

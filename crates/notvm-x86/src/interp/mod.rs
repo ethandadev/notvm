@@ -217,7 +217,9 @@ impl Step<'_> {
             }
             Operand::Imm(v) => v & flags::mask(self.insn.opsize.max(1)),
             Operand::Seg(n) => self.cpu.seg[usize::from(n)].selector.into(),
-            Operand::None | Operand::Rel(_) | Operand::Far { .. } => return Err(Stop::Unsupported(self.insn.op)),
+            Operand::None | Operand::Rel(_) | Operand::Far { .. } | Operand::Xmm(_) | Operand::Mmx(_) => {
+                return Err(Stop::Unsupported(self.insn.op))
+            }
         })
     }
 
