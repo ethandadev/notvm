@@ -143,7 +143,9 @@ Read this before relying on it.
 
 - **A TPM that unlocks the guest.** A guest that unlocks its own disk with the TPM (BitLocker, or LUKS with a TPM)
   has given that key to whoever can run this machine, which takes the password of the disk here.
-- **Files beside the disk that are not listed above**: `.identity`, `.setup`, snapshot names and the like.
+- **Files beside the disk that are not listed above**: `.identity`, `.setup`, `.fingerprint`, snapshot names and the
+  like. `.fingerprint` holds the templates the guest's driver enrolled with the reader of `--fingerprint`, as it wrote
+  them, only hex-encoded: names and IDs, which can include a user name in the guest. No image of a finger is in them.
 - **Copies from before.** Variables and TPM state that 1.0 wrote in the clear are replaced by sealed ones, not erased
   from the drive, and backups and snapshots taken earlier still hold them.
 - **Older copies put back.** Whoever can write to your files can put back an older `.nvram` or `.tpm` of the same
