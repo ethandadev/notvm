@@ -5,13 +5,22 @@ use super::facts;
 use super::json;
 use std::io::{Read, Seek, SeekFrom};
 use std::iter::Peekable;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::Chars;
 use std::time::{Duration, SystemTime};
 
+/// The file at `path`, if it is one and no link to another: a machine's process may write where logs are kept, and what
+/// it cannot read itself is not to get into a report that way. A pipe is not waited for.
+fn open(path: &Path) -> Option<std::fs::File> {
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    let file = std::fs::File::options().read(true).custom_flags(flags).open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
 /// The last `most` bytes of the file at `path`, as whole lines of plain text. None if it cannot be read.
 pub fn tail(path: &Path, most: u64) -> Option<String> {
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = open(path)?;
     let length = file.metadata().ok()?.len();
     // From a byte before, so that a line that begins just where the rest does is kept.
     let from = length.checked_sub(most + 1);
@@ -28,7 +37,7 @@ pub fn tail(path: &Path, most: u64) -> Option<String> {
 /// The first `most` bytes of the file at `path`, as plain text. None if it cannot be read.
 pub fn head(path: &Path, most: u64) -> Option<String> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(most).read_to_end(&mut bytes).ok()?;
+    open(path)?.take(most).read_to_end(&mut bytes).ok()?;
     Some(clean(&String::from_utf8_lossy(&bytes)))
 }
 
@@ -326,6 +335,18 @@ pub fn system_log() -> Option<String> {
 mod tests {
     use super::*;
     use crate::report::machine::tests::temporary;
+
+    #[test]
+    fn a_link_in_the_place_of_a_log_is_not_followed() {
+        let folder = temporary("link");
+        let (other, log) = (folder.join("other"), folder.join("log"));
+        std::fs::write(&other, "of no machine\n").unwrap();
+        std::os::unix::fs::symlink(&other, &log).unwrap();
+        assert_eq!((tail(&log, 100), head(&log, 100)), (None, None));
+        assert_eq!(tail(&other, 100).unwrap(), "of no machine\n");
+        assert_eq!(tail(&folder, 100), None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn the_end_of_a_log_is_whole_lines_of_plain_text() {
