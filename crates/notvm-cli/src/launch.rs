@@ -810,7 +810,6 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 memories.extend(screen.as_ref().map(|fb| fb.mem.bytes()));
                 saved.restore(&machine.bus, &mut memories)?
             };
-            suspend::give_memory_back();
             // Given up before the guest runs: it must never be used twice.
             let devices = machine.clone();
             let cable_after_resume = cable.clone();

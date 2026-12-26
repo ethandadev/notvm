@@ -69,7 +69,6 @@ impl Suspender {
             machine.bus.thaw();
             machine.abandon_suspend();
         }
-        suspend::give_memory_back();
         self.busy.store(false, Ordering::SeqCst);
         done
     }
