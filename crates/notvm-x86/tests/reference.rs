@@ -222,7 +222,7 @@ fn write_inputs() {
 #[ignore = "for scripts/x86-record.sh"]
 fn compare_results() {
     let data = std::fs::read(variable("X86_RESULTS")).unwrap();
-    let all: Vec<_> = data.chunks_exact(RECORD).map(file::read_full).collect();
+    let all: Vec<_> = data.as_chunks::<RECORD>().0.iter().map(|r| file::read_full(r)).collect();
     if std::env::var("X86_SAVE").is_ok() {
         std::fs::write(recorded(), file::write(&all)).unwrap();
     }
