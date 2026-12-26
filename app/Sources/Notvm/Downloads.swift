@@ -16,6 +16,8 @@ final class Downloads {
         let bytes: Int64?
         /// Fetched before, and still here.
         let kept: Bool
+        /// The signature the image has to carry, where its makers sign the image itself.
+        var seal: Signatures.Seal? = nil
 
         var size: String? { bytes.map { $0.formatted(.byteCount(style: .file)) } }
     }
@@ -358,8 +360,9 @@ final class Downloads {
         guard tasks[installer.id] == nil, case .offered(let offer) = states[installer.id], offer.kept else { return }
         do {
             try Self.removeKept(offer, in: library.installers)
-            states[installer.id] = .offered(
-                Offer(file: offer.file, url: offer.url, checksum: offer.checksum, bytes: offer.bytes, kept: false))
+            states[installer.id] = .offered(Offer(
+                file: offer.file, url: offer.url, checksum: offer.checksum, bytes: offer.bytes, kept: false,
+                seal: offer.seal))
         } catch {
             states[installer.id] = .failed(error.localizedDescription)
         }
@@ -411,7 +414,8 @@ final class Downloads {
     private func list(_ url: URL, of installer: Installer) async throws -> String {
         let list: String?
         switch signedBy(installer) {
-        case nil:
+        // Signed over the image, which is checked when it is here.
+        case nil, .image:
             list = try await text(url)
         case .detached(let suffix, let key):
             let signed = try await data(url)
@@ -474,9 +478,18 @@ final class Downloads {
             }
         }
         let file = url.lastPathComponent
+        var seal: Signatures.Seal?
+        if case .image(let suffix, let key) = signedBy(installer) {
+            // No signature, no download: fetched now, before anything large is.
+            do {
+                seal = Signatures.Seal(signature: try await data(URL(string: url.absoluteString + suffix)!), key: key)
+            } catch Failure.refused {
+                throw Failure.unsignedImage(installer.shortName)
+            }
+        }
         let bytes = try await length(of: url)
         let kept = Self.isKept(folder.appendingPathComponent(file), bytes: bytes, checksum: wanted)
-        return Offer(file: file, url: url, checksum: wanted, bytes: bytes, kept: kept)
+        return Offer(file: file, url: url, checksum: wanted, bytes: bytes, kept: kept, seal: seal)
     }
 
     /// Whether `file` is an image fetched before. One with no checksum to hold it to has to be as large as the server
@@ -502,6 +515,13 @@ final class Downloads {
             } else if !Self.isKept(destination, bytes: offer.bytes, checksum: offer.checksum) {
                 try FileManager.default.removeItem(at: destination)
             } else {
+                // A kept image is held to the signature too: its checksum came from the same server it did.
+                do {
+                    try await Self.check(destination, against: offer.seal, of: installer)
+                } catch let failure as Failure {
+                    try FileManager.default.removeItem(at: destination)
+                    throw failure
+                }
                 return destination
             }
         }
@@ -522,9 +542,21 @@ final class Downloads {
         } else if !Self.isWhole(temporary, bytes: offer.bytes) {
             throw Failure.corrupt
         }
+        try await Self.check(temporary, against: offer.seal, of: installer)
         try Task.checkCancellation()
         try FileManager.default.moveItem(at: temporary, to: destination)
         return destination
+    }
+
+    /// Throws unless `file` carries the signature of `seal`, if there is one to carry.
+    nonisolated private static func check(
+        _ file: URL, against seal: Signatures.Seal?, of installer: Installer
+    ) async throws {
+        guard let seal else { return }
+        let good = try await Task.detached {
+            try Signatures.verifies(file: file, signature: seal.signature, key: seal.key)
+        }.value
+        guard good else { throw Failure.badImage(installer.shortName) }
     }
 
     /// Ask `notvm-mac` where the newest macOS for this Mac is.
@@ -550,7 +582,8 @@ final class Downloads {
     }
 
     enum Failure: LocalizedError {
-        case refused(String), insecure(String), redirected(String), disagree(String), unsigned(String), notListed, corrupt, noMac(String)
+        case refused(String), insecure(String), redirected(String), disagree(String), unsigned(String),
+            unsignedImage(String), badImage(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
             case .noMac(let why): why.isEmpty
@@ -564,6 +597,12 @@ final class Downloads {
                 """)
             case .unsigned(let name): String(localized: """
                 The signature on \(name)’s list of checksums is not right, so nothing was downloaded. Try again later.
+                """)
+            case .unsignedImage(let name): String(localized: """
+                The signature of the \(name) image could not be fetched, so nothing was downloaded. Try again later.
+                """)
+            case .badImage(let name): String(localized: """
+                The signature on the \(name) image is not right, so it was deleted. Try again later.
                 """)
             case .notListed: String(localized: """
                 The image is no longer where it was. Try the distribution’s own page.

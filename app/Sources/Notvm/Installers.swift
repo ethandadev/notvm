@@ -168,7 +168,7 @@ struct Installer: Identifiable, Equatable, Sendable {
         return hex(hash.finalize())
     }
 
-    private static func read(_ url: URL, _ take: (Data) -> Void) throws {
+    static func read(_ url: URL, _ take: (Data) -> Void) throws {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         while let chunk = try file.read(upToCount: 1 << 20), !chunk.isEmpty { take(chunk) }
