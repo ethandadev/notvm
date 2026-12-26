@@ -1,6 +1,6 @@
-import Foundation
+import AppKit
 
-/// Making disks, the second disk, and making a disk bigger.
+/// Making disks, the second disk, making a disk bigger, and the USB drives of a running machine.
 extension Library {
     /// Give `machine` the disk the user chose as its second one, or say why not: the machine writes to it as a raw
     /// disk, which would destroy another program's image.
@@ -241,5 +241,157 @@ extension Library {
             A \(size) GB disk does not fit on “\(volume.name)”, which has \(has) GB free, after the snapshot that is taken \
             first, which there needs as much room as the disk has now. Turn that off in Settings, or free up room.
             """)
+    }
+}
+
+/// What the app has attached to, or ejected from, one run of a machine. It is kept in the library's folder, so that it
+/// is still known when the app is opened again. A run is told by its process: a machine that restarts or resumes goes
+/// on in a new one, which has the drives it was started with and no others.
+struct DriveRecord: Codable, Equatable {
+    var run: Int32
+    var attached: [String] = []
+    /// The installer image the run was started with, once ejected.
+    var ejected: String?
+}
+
+/// A USB drive that is in a running machine now.
+struct Drive: Identifiable, Equatable {
+    var path: String
+    /// The installer image the machine was started with, which the next start attaches again.
+    var installer: Bool
+    var writable: Bool
+    var id: String { path }
+}
+
+extension Library {
+    private func driveFile(of id: UUID) -> URL { folder.appendingPathComponent("\(id.uuidString).drives.json") }
+
+    private func driveRecord(of id: UUID) -> DriveRecord? {
+        guard let run = statuses[id]?.pid else { return nil }
+        let kept = (try? Data(contentsOf: driveFile(of: id)))
+            .flatMap { try? JSONDecoder().decode(DriveRecord.self, from: $0) }
+        return kept?.run == run ? kept : DriveRecord(run: run)
+    }
+
+    private func keep(_ record: DriveRecord, of id: UUID) {
+        try? JSONEncoder().encode(record).write(to: driveFile(of: id), options: .atomic)
+        stateRevision += 1
+    }
+
+    /// As the engine decides it (`usb_disk.rs`): an `.iso` is a CD, and a file that cannot be written is read-only.
+    static func isWritableDrive(_ path: String) -> Bool {
+        URL(fileURLWithPath: path).pathExtension.lowercased() != "iso" && FileManager.default.isWritableFile(atPath: path)
+    }
+
+    /// The drive images in a running machine: the installer it was started with, where the app knows of one, and what
+    /// was attached since. USB sticks of files are not among them.
+    func drives(of id: UUID) -> [Drive] {
+        _ = stateRevision
+        guard running.contains(id), let record = driveRecord(of: id) else { return [] }
+        var found: [Drive] = []
+        if let installer = launchRecord(of: id)?.installer, installer != record.ejected {
+            found.append(Drive(path: installer, installer: true, writable: Self.isWritableDrive(installer)))
+        }
+        found += record.attached.map { Drive(path: $0, installer: false, writable: Self.isWritableDrive($0)) }
+        return found
+    }
+
+    /// Why `file` is not to be attached to the running machine `id`, as far as the app can tell. The engine turns down
+    /// more: an image another program holds, another program's kind of disk, a free port that there is not.
+    func whyNotAttached(_ file: URL, to id: UUID) -> String? {
+        let name = file.lastPathComponent
+        guard Control.isOneLine(file.path) else {
+            return String(localized: "A name with a line break in it cannot be attached. Rename the file.")
+        }
+        guard !suspending.contains(id) else { return String(localized: "The machine is being suspended.") }
+        let path = Self.standardized(file.path)
+        if let owner = machines.first(where: { machine in
+            [machine.disk, machine.secondDisk].contains { $0.map(Self.standardized) == path }
+        }) {
+            return owner.id == id
+                ? String(localized: "“\(name)” is one of this machine’s own disks, which it already has.")
+                : String(localized: """
+                    “\(name)” is a disk of “\(owner.name)”. Two machines writing to one disk would destroy it.
+                    """)
+        }
+        if drives(of: id).contains(where: { Self.standardized($0.path) == path }) {
+            return String(localized: "“\(name)” is attached already.")
+        }
+        return nil
+    }
+
+    /// Plug the image `file` into the running machine as a USB drive.
+    func attachDrive(_ file: URL, to id: UUID) async {
+        guard running.contains(id), let machine = machines.first(where: { $0.id == id }) else { return }
+        let cannot = String(localized: "Cannot attach to “\(machine.name)”")
+        if let why = whyNotAttached(file, to: id) {
+            alert(cannot, why)
+            return
+        }
+        let answer = await control(machine.disk, "attach \(file.path)", 10_000)
+        guard answer == "ok" else {
+            alert(cannot, Self.driveComplaint(answer))
+            return
+        }
+        guard var record = driveRecord(of: id) else { return }
+        // The installer put back is the one it was started with again.
+        if record.ejected == file.path {
+            record.ejected = nil
+        } else {
+            record.attached.append(file.path)
+        }
+        keep(record, of: id)
+    }
+
+    /// Pull a drive out of the running machine.
+    func ejectDrive(_ drive: Drive, from id: UUID) async {
+        guard running.contains(id), let machine = machines.first(where: { $0.id == id }) else { return }
+        let answer = await control(machine.disk, "detach \(drive.path)", 10_000)
+        // One that is out already, pulled out from a terminal, only has to leave the list.
+        guard answer == "ok" || answer == "that file is not attached" else {
+            alert(String(localized: "Cannot eject from “\(machine.name)”"), Self.driveComplaint(answer))
+            return
+        }
+        guard var record = driveRecord(of: id) else { return }
+        record.attached.removeAll { $0 == drive.path }
+        if drive.installer { record.ejected = drive.path }
+        keep(record, of: id)
+    }
+
+    /// What a machine said against attaching or ejecting, in the app's words where the engine's would puzzle.
+    static func driveComplaint(_ answer: String?) -> String {
+        guard let answer else { return String(localized: "It is not responding. Try again, or use Force Stop.") }
+        if answer == "no USB port is free" { return String(localized: "No USB port is free. Eject a drive first.") }
+        if answer.hasSuffix("is in use by another notvm") {
+            return String(localized: "Another machine is using that image.")
+        }
+        return complaint(answer)
+    }
+
+    /// Ask which image to attach, and attach it.
+    func chooseDrive(for id: UUID) {
+        guard let machine = machines.first(where: { $0.id == id }), running.contains(id) else { return }
+        let panel = NSOpenPanel()
+        panel.message = String(localized: "Choose a disc or disk image to plug into “\(machine.name)”.")
+        panel.prompt = String(localized: "Attach")
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        Task { await attachDrive(file, to: id) }
+    }
+
+    /// Eject, after a warning where the machine can have written to the drive.
+    func ejectDriveWithWarning(_ drive: Drive, from id: UUID) {
+        if drive.writable {
+            let alert = NSAlert()
+            let name = (drive.path as NSString).lastPathComponent
+            alert.messageText = String(localized: "Eject “\(name)”?")
+            alert.informativeText = String(localized: """
+                Eject it inside the machine first, as with a real drive. What the system has not yet written to it is \
+                lost.
+                """)
+            alert.addButton(withTitle: String(localized: "Eject"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        Task { await ejectDrive(drive, from: id) }
     }
 }
