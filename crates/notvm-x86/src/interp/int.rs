@@ -387,7 +387,8 @@ impl Step<'_> {
         Ok(())
     }
 
-    /// Flags as of the accumulator less the destination. Memory is written either way.
+    /// Flags as of the accumulator less the destination. The destination is written either way, so
+    /// a 32-bit register loses its upper half even when the values differ.
     fn compare_exchange(&mut self) -> Done {
         let size = self.insn.opsize;
         let old = self.get_to_change(0)?;
@@ -397,9 +398,7 @@ impl Step<'_> {
         if expected == old {
             self.set(0, new)?;
         } else {
-            if matches!(self.insn.operands[0], Operand::Mem { .. }) {
-                self.set(0, old)?;
-            }
+            self.set(0, old)?;
             self.set_reg(RAX, size, old);
         }
         flags::put(&mut self.cpu.flags, STATUS, f);
