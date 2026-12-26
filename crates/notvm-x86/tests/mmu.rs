@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use notvm_x86::flags::AC;
 use notvm_x86::mmu::{check_segment, control_written, invlpg, invpcid, write_cr3, PHYSICAL_BITS};
+use notvm_x86::rows::{Row, ROWS};
 use notvm_x86::state::{CS, DS, RAX, RBX, RCX, RDI, RSP, SS};
+use notvm_x86::Invalidate;
 use notvm_x86::{step, Access, Cpu, Fault, Memory, Mmu, Mode, Physical, Ports, Segment, Stop};
 
 const PG: u64 = 1 << 31;
@@ -810,4 +812,218 @@ fn instructions_and_segment_limits() {
     let before = m.cpu.clone();
     assert_eq!(run(&mut m), Err(Stop::Fault(Fault::Ss(0))));
     assert_eq!(m.cpu, before);
+}
+
+/// Flat RAM that offers its pages to translated code, with a chip in one of them.
+struct Flat {
+    bytes: Vec<u8>,
+    watched: Vec<bool>,
+}
+
+/// The pages of [`Flat`], and the one among them where a chip is.
+const PAGES: u64 = 64;
+const CHIP_PAGE: u64 = 9;
+
+impl Flat {
+    fn new() -> Flat {
+        Flat { bytes: vec![0; (PAGES << 12) as usize], watched: vec![false; PAGES as usize] }
+    }
+
+    fn holds(&self, at: u64) -> bool {
+        at >> 12 < PAGES && at >> 12 != CHIP_PAGE
+    }
+}
+
+impl Physical for Flat {
+    fn read(&mut self, at: u64, size: u8) -> u64 {
+        if !self.holds(at) {
+            return !0 >> (64 - 8 * u32::from(size));
+        }
+        (0..u64::from(size)).fold(0, |v, i| v | u64::from(self.bytes[(at + i) as usize]) << (8 * i))
+    }
+
+    fn write(&mut self, at: u64, size: u8, value: u64) {
+        if !self.holds(at) {
+            return;
+        }
+        for i in 0..u64::from(size) {
+            self.bytes[(at + i) as usize] = (value >> (8 * i)) as u8;
+        }
+        self.watched[(at >> 12) as usize] = false;
+    }
+
+    fn host(&mut self, at: u64, write: bool) -> Option<*mut u8> {
+        let free = self.holds(at) && !(write && self.watched[(at >> 12) as usize]);
+        free.then(|| self.bytes.as_mut_ptr().wrapping_add((at & !0xfff) as usize))
+    }
+
+    fn watch(&mut self, at: u64) -> bool {
+        let holds = self.holds(at);
+        if holds {
+            self.watched[(at >> 12) as usize] = true;
+        }
+        holds
+    }
+}
+
+struct Xorshift(u64);
+
+impl Xorshift {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+/// Four levels of tables from page 1 up; the last maps linear pages from 0 and, as their rows are the same,
+/// from 4 MiB.
+const ROOT: u64 = 0x1000;
+const LEAVES: u64 = 0x4000;
+const ELSEWHERE: u64 = 0x5000;
+
+fn some_entry(random: &mut Xorshift) -> u64 {
+    // Mostly present and open, so that rows come to be.
+    let mut entry = P | (12 + random.below(PAGES - 12)) << 12;
+    if random.below(10) == 0 {
+        entry = P | random.below(PAGES + 4) << 12;
+    }
+    for (bit, one_in) in [(W, 4), (U, 4), (A, 2), (D, 2), (G, 6), (XD, 6)] {
+        if (random.below(one_in) == 0) != (bit == W || bit == U) {
+            entry |= bit;
+        }
+    }
+    if random.below(16) == 0 {
+        entry &= !P;
+    }
+    entry
+}
+
+fn some_linear(random: &mut Xorshift) -> u64 {
+    let near = [0, 0x40_0000, ROWS as u64 * 4096 * 3][random.below(3) as usize];
+    near + (random.below(8) << 12) + random.below(4096)
+}
+
+fn paged(random: &mut Xorshift) -> (Cpu, Flat) {
+    let mut ram = Flat::new();
+    ram.write(ROOT, 8, 0x2000 | P | W | U);
+    ram.write(0x2000, 8, 0x3000 | P | W | U);
+    // 0, 4 MiB and 12 MiB.
+    for (slot, table) in [(0, LEAVES), (2, ELSEWHERE), (6, LEAVES)] {
+        ram.write(0x3000 + 8 * slot, 8, table | P | W | U);
+    }
+    for i in 0..8 {
+        ram.write(LEAVES + 8 * i, 8, some_entry(random));
+        ram.write(ELSEWHERE + 8 * i, 8, some_entry(random));
+    }
+    let mut cpu = Cpu::long64();
+    cpu.cr0 |= PG;
+    cpu.cr3 = ROOT;
+    cpu.cr4 = PAE;
+    cpu.efer |= NXE;
+    (cpu, ram)
+}
+
+/// Every row says no more than `peek` does of the processor as it is. Says how many rows answered.
+fn rows_agree(cpu: &Cpu, mmu: &mut Mmu<Flat>, when: &str) -> u64 {
+    let rows = mmu.rows(cpu);
+    // SAFETY: `ROWS` of them, and nothing changes them while they are looked at.
+    let rows: Vec<Row> = unsafe { std::slice::from_raw_parts(rows, ROWS) }.to_vec();
+    let mut answered = 0;
+    for (i, row) in rows.iter().enumerate() {
+        for (page, why) in [(row.read, Access::Read), (row.write, Access::Write), (row.fetch, Access::Fetch)] {
+            if page == Row::NO {
+                continue;
+            }
+            answered += 1;
+            assert_eq!((page & 0xfff, (page >> 12) as usize % ROWS), (0, i), "{why:?} {page:x}, {when}");
+            let at = mmu.peek(cpu, page, why).unwrap_or_else(|| panic!("{why:?} {page:x} has no entry, {when}"));
+            let host = mmu.physical.host(at, why == Access::Write);
+            assert_eq!(host.map(|h| h as u64), Some(page.wrapping_add(row.offset)), "{why:?} {page:x}, {when}");
+        }
+    }
+    answered
+}
+
+#[test]
+fn rows_answer_only_as_the_tlb_would() {
+    let mut answered = 0;
+    let mut filled = 0;
+    for seed in 1..=60u64 {
+        let mut random = Xorshift(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        // Two memories that start alike: one is asked for rows before each access.
+        let (mut cpu, ram) = paged(&mut Xorshift(random.0));
+        let (_, twin) = paged(&mut random);
+        let (mut mmu, mut plain) = (Mmu::new(ram), Mmu::new(twin));
+        for step in 0..600 {
+            let when = format!("seed {seed}, step {step}");
+            let linear = some_linear(&mut random);
+            let size = [1, 2, 4, 8][random.below(4) as usize];
+            let why = [Access::Read, Access::Write, Access::ReadForWrite, Access::Fetch][random.below(4) as usize];
+            match random.below(20) {
+                0 => {
+                    let pcid = (cpu.cr3 & 0xfff) as u16;
+                    let what = match random.below(5) {
+                        0 => Invalidate::Page { linear, pcid },
+                        1 => Invalidate::Address { linear, pcid },
+                        2 => Invalidate::Context { pcid },
+                        3 => Invalidate::All,
+                        _ => Invalidate::AllButGlobal,
+                    };
+                    mmu.invalidate(what);
+                    plain.invalidate(what);
+                }
+                1 => cpu.seg[CS].selector = [0, 3][random.below(2) as usize],
+                2 => match random.below(8) {
+                    0 => cpu.cr0 ^= WP,
+                    1 => cpu.cr4 ^= SMAP,
+                    2 => cpu.cr4 ^= SMEP,
+                    3 => cpu.flags ^= AC,
+                    4 => cpu.cr4 ^= PGE,
+                    5 => cpu.cr4 ^= PCIDE,
+                    6 => cpu.cr3 = ROOT | random.below(3),
+                    _ => cpu.cr0 ^= PG,
+                },
+                // The guest changes its tables, and may or may not say so.
+                3 => {
+                    let at = [LEAVES, ELSEWHERE][random.below(2) as usize] + 8 * random.below(8);
+                    let entry = some_entry(&mut random);
+                    mmu.physical.write(at, 8, entry);
+                    plain.physical.write(at, 8, entry);
+                }
+                // Code is kept from a page.
+                4 => {
+                    let at = random.below(PAGES) << 12;
+                    assert_eq!(mmu.watch(at), plain.watch(at), "{when}");
+                }
+                n => {
+                    // Now and then a row that is asked for and never used.
+                    if mmu.fill(&cpu, linear, size, why) {
+                        filled += 1;
+                        let rows = mmu.rows(&cpu);
+                        // SAFETY: as in `rows_agree`.
+                        let row = unsafe { *rows.add((linear >> 12) as usize % ROWS) };
+                        let page = match why {
+                            Access::Read => row.read,
+                            Access::Fetch => row.fetch,
+                            _ => row.write,
+                        };
+                        assert_eq!(page, linear & !0xfff, "filled and no row, {when}");
+                    } else if n < 8 {
+                        continue;
+                    }
+                    let value = linear.wrapping_mul(0x0101_0101);
+                    let done = |mmu: &mut Mmu<Flat>, cpu: &mut Cpu| match why {
+                        Access::Write => mmu.write(cpu, linear, size, value, why).map(|()| 0),
+                        _ => mmu.read(cpu, linear, size, why),
+                    };
+                    assert_eq!(done(&mut mmu, &mut cpu.clone()), done(&mut plain, &mut cpu), "{why:?}, {when}");
+                }
+            }
+            answered += rows_agree(&cpu, &mut mmu, &when);
+            assert!(mmu.physical.bytes == plain.physical.bytes, "asking for a row changed memory, {when}");
+        }
+    }
+    assert!(filled > 1000 && answered > 20_000, "{filled} filled, {answered} answered");
 }

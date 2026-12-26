@@ -121,7 +121,7 @@ impl<P: Physical> Run<'_, P> {
         let at = self.mem.fetch_address(self.cpu, linear(self.cpu, mode)).ok()?;
         // Walking the tables marks them, and they may be where code is.
         cache.forget_written(&mut self.mem.physical);
-        let kept = cache.find(&mut self.mem.physical, at, mode)?;
+        let kept = cache.find(self.mem, at, mode)?;
         Some((mode, at, kept))
     }
 

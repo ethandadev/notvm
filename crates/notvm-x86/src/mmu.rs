@@ -58,7 +58,7 @@ pub trait Physical {
         None
     }
 
-    /// Where the 4 KiB of plain RAM that hold `at` are in this process, for translated code to read and, if
+    /// Where the 4 KiB of plain RAM that hold `at` begin in this process, for translated code to read and, if
     /// `write`, to write without asking again: they stay there as long as this memory lives. `None` where a
     /// chip is or nothing, for a write to a watched page, and from a memory that does not offer it.
     fn host(&mut self, _at: u64, _write: bool) -> Option<*mut u8> {
@@ -406,17 +406,114 @@ impl<P: Physical> Mmu<P> {
 
     /// The rows for the processor as it is now, for translated code to look addresses up in. To be asked for
     /// again whenever the privilege, the control registers or AC may have changed.
-    pub fn rows(&mut self, _cpu: &Cpu) -> *const Row {
-        self.rows.as_ptr()
+    ///
+    /// The rows hold addresses in the physical memory: they may be followed only while that memory lives, and
+    /// written through only if it was told of nothing to watch since other than by [`Mmu::watch`].
+    pub fn rows(&mut self, cpu: &Cpu) -> *const Row {
+        self.selected(cpu).as_ptr()
+    }
+
+    /// The set of rows for the processor as it is now.
+    fn selected(&mut self, cpu: &Cpu) -> &mut [Row] {
+        // Everything besides the TLB's entries that `peek` answers by.
+        let user = privilege(cpu) == 3;
+        let smap = !user && cpu.cr4 & CR4_SMAP != 0;
+        let aside = smap && cpu.flags & crate::flags::AC != 0;
+        let set = match (user, aside) {
+            (true, _) => 0,
+            (false, false) => 1,
+            (false, true) => 2,
+        };
+        // Bits 0 to 11 are the PCID; CR0.PG, CR0.WP, CR4.SMEP and CR4.SMAP keep their own places.
+        let long = cpu.efer & EFER_LMA != 0 && cpu.mode() == Mode::Long64;
+        let under = u64::from(pcid(cpu))
+            | cpu.cr0 & (CR0_PG | if user { 0 } else { CR0_WP })
+            | cpu.cr4 & if user { 0 } else { CR4_SMEP | CR4_SMAP }
+            | u64::from(long) << 32;
+        self.rows.select(set, under)
+    }
+
+    /// [`Physical::watch`], and no row writes to the page from now on. Code is kept from a page only after
+    /// this.
+    pub fn watch(&mut self, at: u64) -> bool {
+        // A page that may not be written without asking has no row that writes to it.
+        let free = self.physical.host(at, true).is_some();
+        let watched = self.physical.watch(at);
+        if watched && free {
+            if let Some(host) = self.physical.host(at, false) {
+                self.rows.protect(host as u64);
+            }
+        }
+        watched
     }
 
     /// Do for an access what makes the next one like it find its row: walk and mark the tables as the access
     /// itself would. False if there can be no row for it: it would fault, it crosses into another page, it
     /// reaches a chip or writes where code is kept from. The interpreter then does the instruction.
     ///
-    /// Not written yet: there never is one.
-    pub fn fill(&mut self, _cpu: &Cpu, _linear: u64, _size: u8, _why: Access) -> bool {
-        false
+    /// A false answer has changed nothing but rows, so that the interpreter finds what it would have found.
+    /// It is also the answer to a read for a write of a page that is not dirty yet: the instruction may not
+    /// write, and then the page must stay clean.
+    pub fn fill(&mut self, cpu: &Cpu, linear: u64, size: u8, why: Access) -> bool {
+        self.selected(cpu);
+        let request = Request::new(cpu, why);
+        let linear = linear & address_mask(cpu, request);
+        if request.implicit || (linear & 0xfff) + u64::from(size) > 0x1000 {
+            return false;
+        }
+        let (at, walk) = match paging(cpu) {
+            None => (linear, None),
+            Some(format) => {
+                if format == Paging::Long && !canonical(linear) {
+                    return false;
+                }
+                match self.cached(cpu, linear, request) {
+                    Some(at) => (at, None),
+                    None => match self.walk(cpu, format, linear, request, true) {
+                        Ok(walk) => (walk.entry.frame | linear & 0xfff, Some(walk)),
+                        Err(_) => return false,
+                    },
+                }
+            }
+        };
+        if self.physical.host(at, request.write).is_none() {
+            return false;
+        }
+        if let Some(walk) = walk {
+            if request.write && !walk.entry.dirty {
+                return false;
+            }
+            // Marking a table that code is kept from would change what is to run.
+            for (level, &entry) in walk.used[..walk.levels].iter().enumerate() {
+                let dirty = if request.store && level + 1 == walk.levels { DIRTY } else { 0 };
+                let value = self.physical.read(entry, walk.size);
+                if value | ACCESSED | dirty != value && self.physical.host(entry, true).is_none() {
+                    return false;
+                }
+            }
+            self.record(walk, request.store);
+        }
+        let page = linear & !0xfff;
+        let frame = at & !0xfff;
+        let Some(host) = self.physical.host(frame, false) else {
+            return false;
+        };
+        let readable = self.peek(cpu, page, Access::Read).is_some();
+        let writable = self.peek(cpu, page, Access::Write).is_some() && self.physical.host(frame, true).is_some();
+        let fetchable = self.peek(cpu, page, Access::Fetch).is_some();
+        let only = |may: bool| if may { page } else { Row::NO };
+        let row = Row {
+            read: only(readable),
+            write: only(writable),
+            fetch: only(fetchable),
+            offset: (host as u64).wrapping_sub(page),
+        };
+        self.selected(cpu)[(page >> 12) as usize % TLB_ENTRIES] = row;
+        match why {
+            Access::Fetch => fetchable,
+            Access::Read => readable,
+            _ => writable,
+        }
     }
 
     /// Where the byte at `linear` is, if it can be said without looking at the tables: the access then
@@ -456,7 +553,8 @@ impl<P: Physical> Mmu<P> {
             .then_some(e.frame | linear & 0xfff)
     }
 
-    fn walk(&mut self, cpu: &Cpu, format: Paging, linear: u64, request: Request) -> Result<Walk, Fault> {
+    /// With `quiet`, a table that is not plain RAM ends the walk without being read, as a fault does.
+    fn walk(&mut self, cpu: &Cpu, format: Paging, linear: u64, request: Request, quiet: bool) -> Result<Walk, Fault> {
         let (levels, size, index): (&[u32], u8, u64) = match format {
             Paging::Bits32 => (&[22, 12], 4, 0x3ff),
             Paging::Pae => (&[21, 12], 8, 0x1ff),
@@ -479,6 +577,9 @@ impl<P: Physical> Mmu<P> {
         loop {
             let shift = levels[level];
             let at = table + (linear >> shift & index) * u64::from(size);
+            if quiet && self.physical.host(at, false).is_none() {
+                return Err(request.fault(cpu, linear, 0));
+            }
             let value = self.physical.read(at, size);
             used[level] = at;
             level += 1;
@@ -533,7 +634,7 @@ impl<P: Physical> Mmu<P> {
             return Ok(Found { at, walk: None });
         }
         let id = pcid(cpu);
-        match self.walk(cpu, format, linear, request) {
+        match self.walk(cpu, format, linear, request, false) {
             Ok(walk) => Ok(Found { at: walk.entry.frame | linear & 0xfff, walk: Some(walk) }),
             Err(fault) => {
                 // A page fault forgets the address.
@@ -553,7 +654,9 @@ impl<P: Physical> Mmu<P> {
                 self.physical.write(at, walk.size, marked);
             }
         }
-        self.tlb[walk.entry.page as usize % TLB_ENTRIES] = Some(walk.entry);
+        let slot = walk.entry.page as usize % TLB_ENTRIES;
+        self.tlb[slot] = Some(walk.entry);
+        self.rows.clear(slot);
         self.changes += 1;
     }
 
@@ -577,7 +680,11 @@ impl<P: Physical> Mmu<P> {
     }
 
     fn forget(&mut self, what: Invalidate) {
-        for slot in &mut self.tlb {
+        // Also the rows of a memory without paging, which have no entries.
+        if what == Invalidate::All {
+            self.rows.clear_all();
+        }
+        for (at, slot) in self.tlb.iter_mut().enumerate() {
             let Some(e) = *slot else { continue };
             // A large page is cached in pieces, and all of them go.
             let holds = |linear: u64| (linear >> 12) >> (e.shift - 12) == e.page >> (e.shift - 12);
@@ -590,6 +697,7 @@ impl<P: Physical> Mmu<P> {
             };
             if gone {
                 *slot = None;
+                self.rows.clear(at);
                 self.changes += 1;
             }
         }

@@ -32,16 +32,61 @@ impl Row {
     pub const NONE: Row = Row { read: Row::NO, write: Row::NO, fetch: Row::NO, offset: 0 };
 }
 
-/// All the rows, at an address that stays.
-pub struct Rows(Box<[Row]>);
+/// How many sets of rows there are: user mode, supervisor mode, and supervisor mode with SMAP put aside by
+/// AC. A program that goes into the kernel and back so keeps its rows.
+const SETS: usize = 3;
+
+/// The rows of every set, each set at an address that stays.
+pub struct Rows {
+    rows: Box<[Row]>,
+    /// What each set was filled under, of what decides what the TLB answers; `NONE_YET` before.
+    under: [u64; SETS],
+    /// Whether any row was ever asked for. Until then there is nothing to clear.
+    live: bool,
+}
+
+const NONE_YET: u64 = u64::MAX;
 
 impl Rows {
     pub fn new() -> Rows {
-        Rows(vec![Row::NONE; ROWS].into_boxed_slice())
+        Rows { rows: vec![Row::NONE; SETS * ROWS].into_boxed_slice(), under: [NONE_YET; SETS], live: false }
     }
 
-    pub fn as_ptr(&self) -> *const Row {
-        self.0.as_ptr()
+    /// The set `set`, emptied first if it was filled under something else than `under`, which is not
+    /// `u64::MAX`.
+    pub(crate) fn select(&mut self, set: usize, under: u64) -> &mut [Row] {
+        self.live = true;
+        let rows = &mut self.rows[set * ROWS..][..ROWS];
+        if self.under[set] != under {
+            self.under[set] = under;
+            rows.fill(Row::NONE);
+        }
+        rows
+    }
+
+    /// The TLB's entry `slot` went or changed.
+    #[inline]
+    pub(crate) fn clear(&mut self, slot: usize) {
+        if self.live {
+            for set in 0..SETS {
+                self.rows[set * ROWS + slot] = Row::NONE;
+            }
+        }
+    }
+
+    pub(crate) fn clear_all(&mut self) {
+        if self.live {
+            self.rows.fill(Row::NONE);
+        }
+    }
+
+    /// No row may write to the page at `host` any more.
+    pub(crate) fn protect(&mut self, host: u64) {
+        for row in &mut self.rows {
+            if row.write != Row::NO && row.write.wrapping_add(row.offset) == host {
+                row.write = Row::NO;
+            }
+        }
     }
 }
 
