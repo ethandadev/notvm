@@ -26,6 +26,15 @@ if [ "$total" = 0 ]; then
     X86_INPUTS="$work/inputs" X86_CASES=12000 X86_SEED=1 run write_inputs
     "$work/record" "$work/inputs" "$work/results"
     X86_RESULTS="$work/results" X86_SAVE=1 run compare_results
+
+    # The static program, and what the same work prints built for the Mac itself.
+    if [ "$(uname)" = Darwin ]; then
+        clang -arch x86_64 -O2 -ffreestanding -fno-builtin -mno-sse -mno-mmx -mpopcnt -fno-jump-tables \
+            -fno-stack-protector -nostdlib -static -Wl,-e,_start "$root/tests/x86/program.c" -o "$work/program"
+        segedit "$work/program" -extract __TEXT __text "$root/tests/x86/recorded/program.bin"
+        clang -O2 "$root/tests/x86/program.c" -o "$work/native"
+        "$work/native" > "$root/tests/x86/recorded/program.txt"
+    fi
 else
     seed=2
     while [ "$total" -gt 0 ]; do
