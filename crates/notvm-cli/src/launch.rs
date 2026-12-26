@@ -569,7 +569,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.camera && !xhci.attach(Arc::new(UsbCamera::new())) {
             eprintln!("notvm: no USB port is free for the camera");
         }
-        if args.gamepad && !xhci.add_gamepad() {
+        if args.gamepad && !(if args.xinput { xhci.add_xinput_gamepad() } else { xhci.add_gamepad() }) {
             eprintln!("notvm: no USB port is free for the gamepad");
         }
         if args.light_sensor {

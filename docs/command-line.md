@@ -921,11 +921,19 @@ from the command line:
 Buttons: `a b x y lb rb lt rt back start guide l3 r3 up down left right`; sticks `lx= ly= rx= ry=` from -100 to 100,
 right and up positive; triggers `lt= rt=` from 0 to 100. A, B, X and Y go by where they are as the Mac names them.
 
-It is a plain HID gamepad. Linux and Windows drive it without installing anything, but **games that only speak XInput
-(many on Windows) do not see it**, and there is no rumble. A guest can tell it is virtual, so it cannot go with
-`--stealth`. A Debian 13 guest reads every button, the direction pad, sticks and triggers that `ctl gamepad` sets
-(`/dev/input`); not tried with a game, in Windows or with a real pad. The Mac's side of a controller has only been
-read from one made in software. In the app it is **Game controller**, on a machine's Input tab.
+That is a plain HID gamepad. Linux and Windows drive it without installing anything, but **games that only speak XInput
+(many on Windows) do not see it**, and it has no rumble. A Debian 13 guest reads every button, the direction pad, sticks
+and triggers that `ctl gamepad` sets (`/dev/input`).
+
+`--gamepad-kind xinput` gives an XInput pad instead, shown as an Xbox 360's wired controller, which Linux drives with
+`xpad` and Windows with its XInput driver. What a game asks of its rumble motors is played by the Mac's controller,
+with `--window` and while the window is in front, as one strength (the stronger of the two motors). `ctl gamepad` drives
+it in the same way. `--gamepad` alone, or `--gamepad-kind hid`, is the plain one. A suspended machine resumes only with
+the kind it was suspended with.
+
+A guest can tell either pad is virtual, so it cannot go with `--stealth`. Not tried with a game, in Windows or with a
+real pad; the Mac's side of a controller has only been read from one made in software. In the app it is
+**Game controller**, on a machine's Input tab.
 
 ## A fingerprint reader (Touch ID)
 
