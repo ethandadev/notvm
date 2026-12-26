@@ -50,6 +50,9 @@
   ArmPlatformLib|ArmPlatformPkg/Library/ArmPlatformLibNull/ArmPlatformLibNull.inf
   ArmVirtMemInfoLib|NotvmPkg/Library/NotvmVirtMemInfoLib/NotvmVirtMemInfoLib.inf
 
+  # ArmVirt's knows the virtual timer only, which does not run at EL2 (a machine with nested virtualization).
+  ArmGenericTimerCounterLib|NotvmPkg/Library/NotvmTimerCounterLib/NotvmTimerCounterLib.inf
+
   VirtNorFlashDeviceLib|OvmfPkg/Library/VirtNorFlashDeviceLib/VirtNorFlashDeviceLib.inf
   VirtNorFlashPlatformLib|ArmVirtPkg/Library/NorFlashKvmtoolLib/NorFlashKvmtoolLib.inf
 
