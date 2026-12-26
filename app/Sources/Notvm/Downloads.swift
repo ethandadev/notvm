@@ -431,20 +431,32 @@ final class Downloads {
             list = try await text(url)
         case .detached(let suffix, let key):
             let signed = try await data(url)
-            let signature = try await data(URL(string: url.absoluteString + suffix)!)
+            let signature = try await listSignature(URL(string: url.absoluteString + suffix)!, of: installer)
             list = Signatures.verifies(signed, signature: signature, key: key)
                 ? String(decoding: signed, as: UTF8.self) : nil
         case .clearsigned(let key):
             list = Signatures.clearsigned(try await text(url), key: key)
         case .clearsignedAt(let signed, let key):
-            list = Signatures.clearsigned(try await text(signed), key: key)
+            let message = String(decoding: try await listSignature(signed, of: installer), as: UTF8.self)
+            list = Signatures.clearsigned(message, key: key)
         case .signify(let file, let key, let holding):
             let folder = url.deletingLastPathComponent()
-            let signed = Signatures.signifyMessage(try await data(folder.appendingPathComponent(file)), key: key)
+            let message = try await listSignature(folder.appendingPathComponent(file), of: installer)
+            let signed = Signatures.signifyMessage(message, key: key)
             list = signed.flatMap { Installer.checksum(of: holding, in: $0) == nil ? nil : $0 }
         }
         guard let list else { throw Failure.unsigned(installer.shortName) }
         return list
+    }
+
+    /// The file at `url` that signs a list of checksums. A server that does not give it has answered, so what is said
+    /// is that the signature is missing.
+    private func listSignature(_ url: URL, of installer: Installer) async throws -> Data {
+        do {
+            return try await data(url)
+        } catch Failure.refused {
+            throw Failure.unsignedList(installer.shortName)
+        }
     }
 
     /// The size of what is at `url`, without fetching it.
@@ -597,7 +609,7 @@ final class Downloads {
 
     enum Failure: LocalizedError {
         case refused(String), insecure(String), redirected(String), disagree(String), unsigned(String),
-            unsignedImage(String), badImage(String), notListed, corrupt, noMac(String)
+            unsignedList(String), unsignedImage(String), badImage(String), notListed, corrupt, noMac(String)
         var errorDescription: String? {
             switch self {
             case .noMac(let why): why.isEmpty
@@ -611,6 +623,9 @@ final class Downloads {
                 """)
             case .unsigned(let name): String(localized: """
                 The signature on \(name)’s list of checksums is not right, so nothing was downloaded. Try again later.
+                """)
+            case .unsignedList(let name): String(localized: """
+                The signature of \(name)’s list of checksums could not be fetched, so nothing was downloaded. Try again later.
                 """)
             case .unsignedImage(let name): String(localized: """
                 The signature of the \(name) image could not be fetched, so nothing was downloaded. Try again later.

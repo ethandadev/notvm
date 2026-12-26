@@ -4318,6 +4318,9 @@
     "The shared folder “%@” is served to this machine over this network." : {
 
     },
+    "The signature of %@’s list of checksums could not be fetched, so nothing was downloaded. Try again later." : {
+
+    },
     "The signature of the %@ image could not be fetched, so nothing was downloaded. Try again later." : {
 
     },

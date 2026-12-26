@@ -776,6 +776,30 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     }
 }
 
+@Test(arguments: ["detached", "clearsigned elsewhere", "signify"]) @MainActor
+func aListWhoseSignatureIsNotThereIsSaidToLackIt(how: String) async throws {
+    let signer = try Signer()
+    let (listener, folder, asked) = try await server(distribution())
+    defer { listener.cancel() }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let library = library(dir)
+    library.downloads.trusts = { _ in true }
+    let rule: Signatures.Rule = switch how {
+    case "detached": .detached(suffix: ".sign", key: signer.key)
+    case "signify": .signify(file: "SHA256SUMS.sig", key: "", holding: "test-1.10.iso")
+    default: .clearsignedAt(folder.appendingPathComponent("CHECKSUM.asc"), key: signer.key)
+    }
+    library.downloads.signedBy = { _ in rule }
+    let test = installer(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+
+    #expect(library.downloads.states[test.id]
+        == .failed(Downloads.Failure.unsignedList(test.shortName).localizedDescription))
+    #expect(!asked.withLock { $0 }.contains { $0.hasSuffix("test-1.10.iso") })
+}
+
 /// An image signed by its makers: offered only with its signature, taken only if that is right, whether it has just
 /// come or was kept.
 @Test(arguments: ["right", "another key", "no signature", "kept and changed"]) @MainActor
