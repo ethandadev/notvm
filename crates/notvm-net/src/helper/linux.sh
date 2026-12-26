@@ -191,6 +191,22 @@ WantedBy=multi-user.target
 TEXT
 }
 
+# Set the clock at the chip's next second, to within a fraction of one: the chip gives whole seconds only, so a time
+# worked out from one reading is up to a second out. $1 is the chip's last reading. A stopped chip never gets there.
+set_on_the_second() {
+    tries=0
+    while [ "$tries" -lt 30 ]; do
+        sleep 0.05
+        read -r tick <"$chip" || return 0
+        if [ "$tick" != "$1" ]; then
+            date -s "@$tick" >/dev/null
+            now=$tick now_chip=$tick
+            return 0
+        fi
+        tries=$((tries + 1))
+    done
+}
+
 # Watch for time that the machine did not see go by: the clock chip, which follows the Mac, has moved on further than
 # the time the system has been running. The clock is then set on by that much, unless something else has already done
 # it. Comparing each look with the one before leaves alone a clock that was set by hand or by a time server, and a
@@ -222,11 +238,15 @@ keep_clock() {
                 if date -s "@$((now + behind))" >/dev/null; then
                     echo "notvm: the clock was $behind seconds behind, and is set"
                     now=$((now + behind))
+                    # Where the clock and the chip agreed before, it can be set to the chip again, more exactly.
+                    apart=$((last - last_chip))
+                    if [ "$apart" -ge -1 ] && [ "$apart" -le 1 ]; then set_on_the_second "$now_chip"; fi
                 fi
             fi
         fi
         last_chip=$now_chip last_up=$now_up last=$now
-        sleep 5
+        # Often, so that the clock is right within a second of waking.
+        sleep 0.5
     done
 }
 

@@ -250,9 +250,23 @@ fn lpadmin_is_found_outside_the_users_path() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// A second that only the chip saw go by, set at once and then again at the chip's next second.
+#[test]
+fn the_clock_is_set_again_at_the_chips_next_second() {
+    let set = watch_the_clock("tick", "", &[(1000, 50, 1000), (1003, 50, 1000), (1003, 50, 1003)]);
+    assert_eq!(set, ["@1003"], "a chip that does not move is set by once");
+    let set = watch_the_clock_ticking("ticks", "", &[(1000, 50, 1000), (1003, 50, 1000)], Some(1004));
+    assert_eq!(set, ["@1003", "@1004"]);
+}
+
 /// Run the clock watcher against a made-up clock chip, uptime and `date`, through the `looks` it gets: each is the
 /// chip's time, the seconds the system has been up and what `date` says. The times it set, in order.
 fn watch_the_clock(name: &str, adjtime: &str, looks: &[(i64, i64, i64)]) -> Vec<String> {
+    watch_the_clock_ticking(name, adjtime, looks, None)
+}
+
+/// As [`watch_the_clock`], with a chip that moves on to `tick` while the watcher waits for its next second.
+fn watch_the_clock_ticking(name: &str, adjtime: &str, looks: &[(i64, i64, i64)], tick: Option<i64>) -> Vec<String> {
     let (dir, path) = scratch(name, LINUX, "helper.sh");
     fs::write(dir.join("adjtime"), adjtime).unwrap();
     let bin = dir.join("bin");
@@ -266,8 +280,9 @@ fn watch_the_clock(name: &str, adjtime: &str, looks: &[(i64, i64, i64)]) -> Vec<
         .unwrap();
     }
     // Each `sleep` puts up the next look, and after the last stops the watcher.
+    let tick = tick.map_or(String::new(), |t| format!("echo {t} >{d}/chip; "));
     let sleep = format!(
-        "#!/bin/sh\nn=$(cat {d}/n); n=$((n+1)); echo $n >{d}/n\n[ -f {d}/look$n ] && . {d}/look$n || kill $PPID\n"
+        "#!/bin/sh\n[ \"$1\" = 0.05 ] && {{ {tick}exit 0; }}\nn=$(cat {d}/n); n=$((n+1)); echo $n >{d}/n\n[ -f {d}/look$n ] && . {d}/look$n || kill $PPID\n"
     );
     let date = format!("#!/bin/sh\nif [ \"$1\" = -s ]; then echo \"$2\" >>{d}/set; else cat {d}/wall; fi\n");
     for (tool, text) in [("sleep", sleep), ("date", date)] {
