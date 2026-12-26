@@ -463,7 +463,7 @@ impl Engine {
     fn display_info(&self) -> Vec<u8> {
         let mut out = vec![0u8; MAX_MONITORS * 24];
         // The place of each is left at 0, 0: the guest arranges its monitors itself.
-        for (one, m) in out.chunks_exact_mut(24).zip(&self.monitors) {
+        for (one, m) in out.as_chunks_mut::<24>().0.iter_mut().zip(&self.monitors) {
             one[8..12].copy_from_slice(&m.wanted.0.to_le_bytes());
             one[12..16].copy_from_slice(&m.wanted.1.to_le_bytes());
             one[16..20].copy_from_slice(&1u32.to_le_bytes()); // enabled
@@ -1697,7 +1697,7 @@ mod tests {
         ];
         let mut rng = Rng::new(seed);
         let screen = Arc::new(Framebuffer::new(64, 32));
-        if seed % 2 == 0 {
+        if seed.is_multiple_of(2) {
             screen.add_monitor();
         }
         let gpu = VirtioGpu::with_irq(rng.ram(), screen.clone(), Box::new(|_| {}), false);
