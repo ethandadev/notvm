@@ -2,6 +2,7 @@
 
 use crate::mmu::PHYSICAL_BITS;
 use crate::state::{Cpu, Mode};
+use crate::sys::TSC_HZ;
 
 const fn bits(of: &[u32]) -> u32 {
     let (mut v, mut i) = (0, 0);
@@ -18,6 +19,8 @@ const FEATURES_C: u32 = bits(&[0, 1, 9, 13, 17, 19, 20, 23, 25]);
 /// FXSR, SSE, SSE2.
 const FEATURES_D: u32 = bits(&[0, 2, 3, 4, 5, 6, 7, 8, 11, 13, 14, 15, 16, 17, 19, 23, 24, 25, 26]);
 const APIC: u32 = 1 << 9;
+/// Leaf 1, ECX: the local APIC's timer can wait for a value of the time-stamp counter.
+const TSC_DEADLINE: u32 = 1 << 24;
 
 /// Twelve bytes of text in three registers.
 fn text(s: &[u8; 16], at: usize) -> u32 {
@@ -26,17 +29,27 @@ fn text(s: &[u8; 16], at: usize) -> u32 {
 
 /// EAX, EBX, ECX and EDX for a leaf and subleaf.
 pub(crate) fn cpuid(cpu: &Cpu, leaf: u32, sub: u32) -> [u32; 4] {
-    const BASIC: u32 = 7;
     const EXTENDED: u32 = 0x8000_0008;
-    let apic = if cpu.sys.apic_base & (1 << 11) != 0 { APIC } else { 0 };
+    // With a local APIC come its timer and the clock's rate, so that nobody needs an older timer chip to
+    // measure them.
+    let has_apic = cpu.sys.apic_base & (1 << 11) != 0;
+    let (apic, deadline) = if has_apic { (APIC, TSC_DEADLINE) } else { (0, 0) };
+    let basic = if has_apic { 0x16 } else { 7 };
     let brand = [b"notvm x86-64 pro", b"cessor\0\0\0\0\0\0\0\0\0\0", &[0; 16]];
     match leaf {
-        0 => [BASIC, u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ntel"), u32::from_le_bytes(*b"ineI")],
+        0 => [basic, u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ntel"), u32::from_le_bytes(*b"ineI")],
         // Family 6; a CLFLUSH line of 64 bytes, one logical processor.
-        1 => [0x0006_0100, 0x0001_0800, FEATURES_C, FEATURES_D | apic],
+        1 => [0x0006_0100, 0x0001_0800, FEATURES_C | deadline, FEATURES_D | apic],
         // SMEP, INVPCID and SMAP.
         7 if sub == 0 => [0, bits(&[7, 10, 20]), 0, 0],
+        // The local APIC's timer runs on while the processor sleeps.
+        6 if has_apic => [1 << 2, 0, 0, 0],
+        // The time-stamp counter is the crystal's rate times 1 over 1.
+        0x15 if has_apic => [1, 1, TSC_HZ, 0],
+        // The base, highest and bus frequencies in MHz.
+        0x16 if has_apic => [TSC_HZ / 1_000_000, TSC_HZ / 1_000_000, 100, 0],
         2..=7 => [0; 4],
+        8..=0x16 if has_apic => [0; 4],
         0x8000_0000 => [EXTENDED, 0, 0, 0],
         0x8000_0001 => {
             // LAHF in 64-bit code; SYSCALL shows only there; NX, 1 GiB pages, RDTSCP, long mode.
@@ -54,6 +67,6 @@ pub(crate) fn cpuid(cpu: &Cpu, leaf: u32, sub: u32) -> [u32; 4] {
         EXTENDED => [PHYSICAL_BITS | 48 << 8, 0, 0, 0],
         0x8000_0005 => [0; 4],
         // Past the last leaf an Intel processor answers as for the highest basic one.
-        _ => cpuid(cpu, BASIC, sub),
+        _ => cpuid(cpu, basic, sub),
     }
 }

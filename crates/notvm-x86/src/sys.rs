@@ -18,6 +18,9 @@ pub mod attr {
     pub const FROM_REAL: u32 = 1 << 31;
 }
 
+/// How fast the time-stamp counter of a machine with a local APIC runs: one tick is a nanosecond.
+pub const TSC_HZ: u32 = 1_000_000_000;
+
 /// What GDTR and IDTR hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Table {
