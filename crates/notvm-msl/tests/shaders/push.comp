@@ -1,0 +1,13 @@
+#version 450
+// Push constants, and the built-ins of a compute shader.
+layout(local_size_x = 2, local_size_y = 2) in;
+layout(push_constant) uniform P { uint scale; vec3 offset; uint stride; mat2 m; } p;
+layout(set = 0, binding = 0, std430) buffer Out { uvec4 r[]; };
+void main() {
+    uvec3 g = gl_GlobalInvocationID;
+    vec2 t = p.m * vec2(g.xy);
+    uint at = g.y * p.stride + g.x;
+    r[at] = uvec4(g.x * p.scale + uint(p.offset.z), uint(t.x) + 100u * uint(t.y),
+                  gl_WorkGroupID.x + 10u * gl_WorkGroupID.y + 100u * gl_NumWorkGroups.x,
+                  gl_LocalInvocationID.x + 10u * gl_LocalInvocationID.y + 100u * gl_WorkGroupSize.x);
+}

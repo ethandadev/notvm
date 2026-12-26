@@ -1,0 +1,44 @@
+#version 450
+// Switches: cases that fall through, several labels, a default in the middle, breaks and
+// continues out of them.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { int r[]; };
+layout(set = 0, binding = 1, std430) readonly buffer In { int count; };
+int pick(int v) {
+    int x = 0;
+    switch (v) {
+    case 0: x += 1;
+    case 1: x += 10; break;
+    case 2:
+    case 3: x = 100; break;
+    default: x = -1; break;
+    case 4: x = 40;
+    case 5: x += 2;
+    case 6: x += 3; break;
+    case 7: return 700;
+    case 8: if (count > 100) break; x = 8; break;
+    }
+    return x;
+}
+void main() {
+    for (int i = 0; i < count; i++) r[i] = pick(i);
+    int acc = 0;
+    for (int i = 0; i < 10; i++) {
+        switch (i) {
+        case 2: continue;
+        case 7: break;
+        case 8:
+            switch (acc & 1) { case 0: acc += 1000; break; default: acc += 2000; }
+        case 9: acc += 100; break;
+        default: acc += i;
+        }
+        if (i == 7) acc += 7;
+        acc += 1;
+    }
+    r[count] = acc;
+    for (int i = 0; ; i++) {
+        switch (i) { case 0: break; case 3: acc = i; break; }
+        if (i == 3) break;
+    }
+    r[count + 1] = acc;
+}

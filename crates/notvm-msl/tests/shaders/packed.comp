@@ -1,0 +1,22 @@
+#version 450
+// Vectors of three in blocks, with scalars in the bytes after them.
+layout(local_size_x = 1) in;
+struct Item { vec3 a; float b; vec2 c; uvec3 d; int e; };
+layout(set = 0, binding = 0, std430) buffer Out {
+    vec3 sum;
+    float total;
+    Item copy[2];
+    uvec3 last;
+    uint after;
+};
+layout(set = 0, binding = 1, std430) readonly buffer In { Item item[2]; vec3 list[3]; };
+void main() {
+    sum = list[0] + list[1] + list[2];
+    total = item[0].b + item[1].b + float(item[1].e) + item[1].c.y;
+    copy[0] = item[1];
+    copy[1] = item[0];
+    copy[1].a.y = -1.0;
+    Item here = item[1];
+    last = here.d + uvec3(1u);
+    after = here.d.z;
+}
