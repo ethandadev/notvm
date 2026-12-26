@@ -14,6 +14,7 @@ mod constant;
 mod flags;
 mod int;
 mod mem;
+mod pair;
 mod system;
 
 pub use table::*;

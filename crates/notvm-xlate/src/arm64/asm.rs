@@ -195,6 +195,7 @@ mod constant;
 mod flags;
 mod int;
 mod mem;
+mod pair;
 mod system;
 
 pub use bits::*;
@@ -203,6 +204,7 @@ use branch::{Fixup, Reach};
 pub use constant::*;
 pub use int::*;
 pub use mem::*;
+pub use pair::*;
 pub use system::*;
 
 /// Instructions in the making. [`Asm::finish`] joins the branches to their labels.
