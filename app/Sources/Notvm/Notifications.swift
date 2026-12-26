@@ -10,7 +10,9 @@ enum NotificationRoute {
 
     /// Whether the notification posted under `id` is shown though the app is the one in front, which the system does
     /// not do unless told. These are posted only when the window is not on the screen to say it.
-    static func shownInFront(_ id: String) -> Bool { id == suspendAllID || id.hasSuffix(".snapshot") || id.hasSuffix(".shutdown") }
+    static func shownInFront(_ id: String) -> Bool {
+        id == suspendAllID || id.hasSuffix(".snapshot") || id.hasSuffix(".shutdown") || id.hasSuffix(".stuck")
+    }
 
     enum Action: String { case start, resume, suspend, showWindow, keepRunning }
 

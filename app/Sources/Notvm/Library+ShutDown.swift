@@ -42,7 +42,7 @@ extension Library {
             shutDownsAsked[id]?.notice = Notices.shared.post(
                 Notice(text: text, symbol: "power", actions: [force]), lasting: .seconds(86_400))
             notifyIfUnseen(machine.name, String(localized: "Did not shut down. Look at its window, or use Force Stop."),
-                           id: id.uuidString + ".shutdown")
+                           id: id.uuidString + ".stuck")
         }
     }
 

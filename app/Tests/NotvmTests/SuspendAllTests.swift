@@ -82,6 +82,8 @@ private final class Three {
         #expect(told == ["suspend-all: Left running, as they cannot be suspended: Scratch."])
         #expect(NotificationRoute.shownInFront(NotificationRoute.suspendAllID))
         #expect(NotificationRoute.shownInFront(UUID().uuidString + ".snapshot"))
+        #expect(NotificationRoute.shownInFront(UUID().uuidString + ".shutdown"))
+        #expect(NotificationRoute.shownInFront(UUID().uuidString + ".stuck"))
         #expect(!NotificationRoute.shownInFront(UUID().uuidString))
     }
 
