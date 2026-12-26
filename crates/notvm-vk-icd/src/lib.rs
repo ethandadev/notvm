@@ -1,13 +1,26 @@
 //! Our own Vulkan driver, as the Vulkan loader loads it (`docs/own-vulkan-plan.md`).
-//! **Not part of the notvm binary yet.** **A stub:** the loader finds a driver that has nothing.
+//! **Not part of the notvm binary yet.**
 //!
 //! This crate turns C into the values of [`notvm_vk`] and back, and nothing more: handles into
 //! ids, chains of structures into descriptions, errors into `VkResult`. All its `unsafe` is about
 //! pointers that Vulkan says are good. What the numbers behind them mean is checked by the core.
 
-use std::ffi::c_char;
+mod command;
+mod descriptor;
+mod device;
+mod handle;
+mod instance;
+mod physical;
+mod pipeline;
+mod refused;
+mod sync;
+mod table;
 
-use ash::vk;
+use std::ffi::{c_char, CStr};
+
+use ash::vk::{self, Handle};
+
+use crate::table::{Level, COMMANDS};
 
 /// The GPU the driver runs on.
 #[cfg(not(feature = "fake"))]
@@ -43,16 +56,50 @@ pub unsafe extern "system" fn vk_icdNegotiateLoaderICDInterfaceVersion(version: 
     vk::Result::SUCCESS
 }
 
-/// Finds a function by its name.
+fn find(name: &CStr, known: impl Fn(Level) -> bool) -> vk::PFN_vkVoidFunction {
+    let name = name.to_bytes();
+    let command = COMMANDS.iter().find(|(other, level, _)| other.as_bytes() == name && known(*level));
+    command.map(|&(_, _, function)| function)
+}
+
+/// Finds a function by its name. Without an instance only the functions that make one are found.
 ///
 /// # Safety
 /// `name` is null or a C string.
 #[no_mangle]
 pub unsafe extern "system" fn vk_icdGetInstanceProcAddr(
-    _instance: vk::Instance,
-    _name: *const c_char,
+    instance: vk::Instance,
+    name: *const c_char,
 ) -> vk::PFN_vkVoidFunction {
-    None
+    handle::or(None, || {
+        // SAFETY: the caller's promise.
+        let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) })?;
+        // The one command that finds itself before there is an instance.
+        let early = instance.as_raw() == 0 && name != c"vkGetInstanceProcAddr";
+        Some(find(name, |level| !early || level == Level::Global))
+    })
+}
+
+/// `vkGetInstanceProcAddr`, under the name by which the table finds it.
+///
+/// # Safety
+/// As [`vk_icdGetInstanceProcAddr`].
+unsafe extern "system" fn get_instance_proc_addr(
+    instance: vk::Instance,
+    name: *const c_char,
+) -> vk::PFN_vkVoidFunction {
+    // SAFETY: the caller's promise.
+    unsafe { vk_icdGetInstanceProcAddr(instance, name) }
+}
+
+/// # Safety
+/// `name` is null or a C string.
+unsafe extern "system" fn get_device_proc_addr(_device: vk::Device, name: *const c_char) -> vk::PFN_vkVoidFunction {
+    handle::or(None, || {
+        // SAFETY: the caller's promise.
+        let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) })?;
+        Some(find(name, |level| level == Level::Device))
+    })
 }
 
 #[cfg(test)]
