@@ -322,11 +322,18 @@ fn privilege() {
 
 #[test]
 fn traps() {
-    for (code, stop) in [(&[0xcc][..], Stop::Fault(Fault::Bp)), (&[0xcd, 0x80], Stop::Interrupt(0x80))] {
+    let (mut cpu, mut ram) = machine(Cpu::prot32(), &[0xcd, 0x80]);
+    assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Interrupt(0x80)));
+    assert_eq!(cpu.rip, AT + 2);
+    // INT3, with and without a prefix, INTO and INT1 save the address of what follows.
+    for (code, fault) in
+        [(&[0xcc][..], Fault::Bp), (&[0x66, 0xcc], Fault::Bp), (&[0xce], Fault::Of), (&[0xf1], Fault::Db)]
+    {
         let (mut cpu, mut ram) = machine(Cpu::prot32(), code);
-        assert_eq!(one(&mut cpu, &mut ram), Err(stop));
+        cpu.flags |= OF;
+        assert_eq!(one(&mut cpu, &mut ram), Err(Stop::Fault(fault)));
+        assert_eq!(cpu.rip, AT + code.len() as u64);
     }
-    faults(Cpu::prot32(), &[0xce], Fault::Of, |c, _| c.flags |= OF);
 }
 
 #[test]

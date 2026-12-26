@@ -43,14 +43,20 @@ impl Step<'_> {
                 Operand::Imm(n) => Err(Stop::Interrupt(n as u8)),
                 _ => Err(Fault::Ud.into()),
             },
-            Int3 => Err(Fault::Bp.into()),
-            Int1 => Err(Fault::Db.into()),
-            Into if self.flag(flags::OF) => Err(Fault::Of.into()),
+            Int3 => self.trap(Fault::Bp),
+            Int1 => self.trap(Fault::Db),
+            Into if self.flag(flags::OF) => self.trap(Fault::Of),
             Into => Ok(()),
             In => self.port_in(),
             Out => self.port_out(),
             _ => return None,
         })
+    }
+
+    /// A trap is taken with the instruction done, so what gets saved is where the next one begins.
+    fn trap(&mut self, f: Fault) -> Done {
+        self.cpu.rip = self.next;
+        Err(f.into())
     }
 
     /// Where a near jump or call goes.

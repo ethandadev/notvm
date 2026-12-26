@@ -13,7 +13,8 @@ use crate::state::{Access, Cpu, Fault, Memory, Mode, Ports, CS, RSP, SS};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
     /// The guest is to be given this exception. The processor is as it was before the instruction,
-    /// except that a repeated string instruction keeps its progress.
+    /// except that a repeated string instruction keeps its progress, and that the traps (#BP, #OF
+    /// and INT1's #DB) leave RIP after the instruction.
     Fault(Fault),
     /// HLT has run.
     Halt,
