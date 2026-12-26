@@ -43,8 +43,15 @@ enum SnapshotTree {
         return text?.isEmpty == false ? text : nil
     }
 
+    /// The one of `names` that `read` means: itself, or one that differs from it only in case. What names a snapshot
+    /// that is not there names none.
+    nonisolated static func listed(_ read: String?, in names: [String]) -> String? {
+        guard let read else { return nil }
+        return names.contains(read) ? read : names.first { $0.caseInsensitiveCompare(read) == .orderedSame }
+    }
+
     nonisolated static func parents(disk: String, names: [String]) -> [String: String] {
-        names.reduce(into: [:]) { $0[$1] = line(disk: disk, ".state/\($1).parent") }
+        names.reduce(into: [:]) { $0[$1] = listed(line(disk: disk, ".state/\($1).parent"), in: names) }
     }
 
     nonisolated static func notes(disk: String, names: [String]) -> [String: String] {
@@ -52,7 +59,9 @@ enum SnapshotTree {
     }
 
     /// The snapshot the disk comes from now.
-    nonisolated static func current(disk: String) -> String? { line(disk: disk, ".current") }
+    nonisolated static func current(disk: String, names: [String]) -> String? {
+        listed(line(disk: disk, ".current"), in: names)
+    }
 }
 
 /// The snapshots as a tree of pictures, each joined to the one it was taken from.

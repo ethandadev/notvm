@@ -178,7 +178,7 @@ struct SnapshotsView: View {
         let listed = library.snapshots[machine.id] ?? []
         (dates, parents, current) = await Task.detached {
             (listed.reduce(into: [String: Date]()) { $0[$1] = SnapshotOrder.date(disk: disk, name: $1) },
-             SnapshotTree.parents(disk: disk, names: listed), SnapshotTree.current(disk: disk))
+             SnapshotTree.parents(disk: disk, names: listed), SnapshotTree.current(disk: disk, names: listed))
         }.value
         notes = await Task.detached { SnapshotTree.notes(disk: disk, names: listed) }.value
     }

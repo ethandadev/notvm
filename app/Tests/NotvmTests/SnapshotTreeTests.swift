@@ -23,7 +23,11 @@ private func at(_ places: [SnapshotTree.Place]) -> [String] { places.map { "\($0
     try Data("a".utf8).write(to: folder.appendingPathComponent(".state/b.parent"))
     try Data("b".utf8).write(to: folder.appendingPathComponent(".current"))
     #expect(SnapshotTree.parents(disk: disk, names: ["a", "b"]) == ["b": "a"])
-    #expect(SnapshotTree.current(disk: disk) == "b")
+    #expect(SnapshotTree.current(disk: disk, names: ["a", "b"]) == "b")
+    // A parent that is gone is none, and one written in another case is the one listed.
+    #expect(SnapshotTree.parents(disk: disk, names: ["b"]).isEmpty)
+    #expect(SnapshotTree.parents(disk: disk, names: ["A", "b"]) == ["b": "A"])
+    #expect(SnapshotTree.current(disk: disk, names: ["a", "B"]) == "B")
 }
 
 @Test func renameAndNoteAreOfferedOnlyByACommandLineThatKnowsThem() {
