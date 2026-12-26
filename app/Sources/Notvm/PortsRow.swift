@@ -210,13 +210,17 @@ struct AddPortForm: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Add", action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(problem != nil)
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .actionButton(.glass)
+                        .keyboardShortcut(.cancelAction)
+                    Button("Add", action: submit)
+                        .actionButton(.prominent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(problem != nil)
+                }
             }
         }
         .padding(16)
