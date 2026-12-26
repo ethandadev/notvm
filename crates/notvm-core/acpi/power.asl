@@ -8,14 +8,14 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TP-N3H  ", 0x00000002)
 
     Scope (\_SB)
     {
-        /* Of what is asked for only the processor performance controls (bits 5 and 7) are had. */
+        /* Of what is asked for only the processor performance controls (CPPC, bits 5 and 6) are had. */
         Method (_OSC, 4, Serialized)
         {
             CreateDWordField (Arg3, Zero, CDW1)
             If (Arg0 == ToUUID ("0811B06E-4A27-44F9-8D60-3CBBC22E7B48"))
             {
                 CreateDWordField (Arg3, 4, CDW2)
-                CDW2 &= 0xA0
+                CDW2 &= 0x60
                 Return (Arg3)
             }
             CDW1 |= 4
