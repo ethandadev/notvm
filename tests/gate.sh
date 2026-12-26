@@ -75,7 +75,23 @@ mkdir -p "$M" "$LOGS"
 
 export NOTVM_LAB=$M LAB_SSH_PORT=$PORT LAB_CPUS=4 LAB_MEM=4096
 export NOTVM_BIN NOTVM_FIRMWARE
-use() { NOTVM_BIN=$(binary_of "$1"); NOTVM_FIRMWARE=$(firmware_of "$1"); } # which build runs the machine
+# lab-vm.sh leaves the machine to itself, so it is given this in the binary's place, which notes how a machine ended.
+# The .app/ in its path keeps lab-vm.sh from choosing a 3D library for it.
+SHIM=$M/gate.app/notvm
+STATUS=$M/status
+mkdir -p "$M/gate.app"
+cat >"$SHIM" <<'EOS'
+#!/bin/bash
+[ "$1" = --firmware ] || exec "$GATE_REAL" "$@"
+"$GATE_REAL" "$@"
+status=$?
+echo "$status" >"$GATE_STATUS"
+exit "$status"
+EOS
+chmod +x "$SHIM"
+export GATE_REAL GATE_STATUS=$STATUS
+# which build runs the machine
+use() { GATE_REAL=$(binary_of "$1"); NOTVM_BIN=$SHIM; NOTVM_FIRMWARE=$(firmware_of "$1"); }
 use "$APP"
 
 lab() { "$ROOT/scripts/lab-vm.sh" "$@"; }
@@ -112,13 +128,19 @@ printf 'disk_bytes = %s\n' "$(stat -f %z "$M/pristine.img")" >"$M/lab.profile"
 
 guest() { lab ssh "$@"; }
 fresh() { rm -rf "$DISK.snapshots"; lab reset; }
-start() { lab start "$@" || { tail -30 "$M/lab.log"; return 1; }; }
+start() {
+  rm -f "$STATUS"
+  lab start "$@" || { tail -30 "$M/lab.log"; return 1; }
+}
 wait_gone() { # seconds
   local end=$((SECONDS + $1))
   while [ -n "$(ours)" ]; do
     [ $SECONDS -lt "$end" ] || { echo "notvm is still running after $1 s"; tail -20 "$M/lab.log"; return 1; }
     sleep 1
   done
+  local status
+  status=$(cat "$STATUS" 2>/dev/null || echo unknown)
+  [ "$status" = 0 ] || { echo "notvm ended with status $status"; tail -20 "$M/lab.log"; return 1; }
 }
 # The guest powers itself off, and the process ends by itself: no kill.
 power_off() {
