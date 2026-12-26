@@ -63,10 +63,11 @@ struct ScreenPreview: View {
                 .accessibilityHidden(true)
             }
             if paused {
+                // Smaller on the header's little picture, which the card's size would all but cover.
                 Label("Paused", systemImage: "pause.fill")
-                    .font(.headline)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .font(badge == nil ? .subheadline.weight(.medium) : .headline)
+                    .padding(.horizontal, badge == nil ? 10 : 14)
+                    .padding(.vertical, badge == nil ? 5 : 8)
                     .glassEffect()
             } else if let badge, !running, badge != .running, badge != .paused {
                 Label(badge.title, systemImage: badge == .suspended ? "moon.zzz.fill" : "power")
