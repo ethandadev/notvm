@@ -50,6 +50,12 @@ const ATTACHED_WORDS: usize = 8;
 /// does not exist without a word, and an entry costs many times the words of the command that makes it.
 const MOST_SUBS: usize = 1024;
 
+/// The most settings a sub-context may hold, and the most objects one of them may name. A driver has a few hundred
+/// settings at the most, and names far fewer objects in each. Destroying an object looks through all of them, which a
+/// guest must not be able to make as slow as it likes.
+const MOST_SETTINGS: usize = 1024;
+const MOST_NAMED: usize = 256;
+
 /// Which setting a command replaces: the command, and what else tells settings of its kind apart.
 type Key = (u32, u32, u32);
 
@@ -66,8 +72,6 @@ struct Object {
 struct Sub {
     objects: BTreeMap<u32, Object>,
     state: BTreeMap<Key, (u64, Vec<u32>)>,
-    /// How many of the objects are dead.
-    dead: usize,
 }
 
 /// The resource an object is made over, if it is of a kind that is.
@@ -198,9 +202,7 @@ impl Context {
                 let object = self.subs.entry(self.current).or_default().objects.entry(arg).or_default();
                 if !continues {
                     self.words -= cost_of(&object.commands);
-                    let was_dead = object.dead;
                     *object = Object { seq: self.seq, ..Object::default() };
-                    self.subs.entry(self.current).or_default().dead -= was_dead as usize;
                 }
                 let object = self.subs.entry(self.current).or_default().objects.entry(arg).or_default();
                 object.commands.push(command.to_vec());
@@ -208,10 +210,8 @@ impl Context {
             }
             DESTROY_OBJECT => {
                 let sub = self.subs.entry(self.current).or_default();
-                let used = sub.state.values().any(|(_, c)| c[object_slots(c)].contains(&arg));
                 if let Some(object) = sub.objects.get_mut(&arg) {
-                    if used {
-                        sub.dead += !object.dead as usize;
+                    if sub.state.values().any(|(_, c)| c[object_slots(c)].contains(&arg)) {
                         object.dead = true;
                     } else {
                         self.words -= cost_of(&object.commands);
@@ -221,24 +221,24 @@ impl Context {
             }
             END_QUERY => {
                 let sub = self.subs.entry(self.current).or_default();
-                self.words -= sub.state.remove(&(BEGIN_QUERY, arg, 0)).map_or(0, |(_, c)| cost(&c));
+                if let Some((_, old)) = sub.state.remove(&(BEGIN_QUERY, arg, 0)) {
+                    self.words -= cost(&old);
+                    self.words -= sweep(sub, &old);
+                }
             }
             _ => {
                 let Some(key) = key(command) else { return };
                 let sub = self.subs.entry(self.current).or_default();
+                let full = !sub.state.contains_key(&key) && sub.state.len() >= MOST_SETTINGS;
+                if full || object_slots(command).len() > MOST_NAMED {
+                    self.lose();
+                    return;
+                }
                 let old = sub.state.insert(key, (self.seq, command.to_vec()));
                 self.words += cost(command);
-                self.words -= old.map_or(0, |(_, c)| cost(&c));
-                // What was destroyed while set can go once nothing uses it any more.
-                if sub.dead > 0 {
-                    let used: BTreeSet<u32> =
-                        sub.state.values().flat_map(|(_, c)| c[object_slots(c)].iter().copied()).collect();
-                    sub.objects.retain(|handle, o| {
-                        let keep = !o.dead || used.contains(handle);
-                        sub.dead -= !keep as usize;
-                        self.words -= if keep { 0 } else { cost_of(&o.commands) };
-                        keep
-                    });
+                if let Some((_, old)) = old {
+                    self.words -= cost(&old);
+                    self.words -= sweep(sub, &old);
                 }
             }
         }
@@ -250,7 +250,6 @@ impl Context {
         for sub in self.subs.values_mut() {
             sub.objects.retain(|_, o| {
                 let keep = resource_of(o) != Some(resource);
-                sub.dead -= (!keep && o.dead) as usize;
                 self.words -= if keep { 0 } else { cost_of(&o.commands) };
                 keep
             });
@@ -360,7 +359,6 @@ impl Context {
             for _ in 0..r.u32()? {
                 let (handle, seq, dead) = (r.u32()?, r.u64()?, r.bool()?);
                 let commands = (0..r.u32()?).map(|_| words(r)).collect::<Result<_, _>>()?;
-                sub.dead += dead as usize;
                 sub.objects.insert(handle, Object { seq, commands, dead });
             }
             for _ in 0..r.u32()? {
@@ -373,6 +371,21 @@ impl Context {
         }
         Ok(context)
     }
+}
+
+/// Forget the destroyed objects that `old` was the last setting to use; returns the words they cost.
+fn sweep(sub: &mut Sub, old: &[u32]) -> usize {
+    let dead = |handle: &u32| sub.objects.get(handle).is_some_and(|o| o.dead);
+    let mut gone: BTreeSet<u32> = old[object_slots(old)].iter().copied().filter(dead).collect();
+    if gone.is_empty() {
+        return 0;
+    }
+    for (_, command) in sub.state.values() {
+        command[object_slots(command)].iter().for_each(|handle| {
+            gone.remove(handle);
+        });
+    }
+    gone.iter().filter_map(|handle| sub.objects.remove(handle)).map(|o| cost_of(&o.commands)).sum()
 }
 
 /// What keeping a command costs, in words.
@@ -494,6 +507,37 @@ mod tests {
         assert!(!context.lost);
         context.attach(10, 10 * ATTACHED_WORDS);
         assert!(context.lost && context.attached.is_empty());
+    }
+
+    #[test]
+    fn a_destroyed_query_goes_when_its_measurement_ends() {
+        let mut context = Context::new(b"x");
+        context.record(
+            &[
+                command(CREATE_OBJECT, QUERY, &[7, 0, 0, 5]),
+                command(BEGIN_QUERY, 0, &[7]),
+                command(DESTROY_OBJECT, QUERY, &[7]),
+                command(END_QUERY, 0, &[7]),
+            ]
+            .concat(),
+            MOST_WORDS,
+        );
+        assert_eq!(context.held(), 0);
+    }
+
+    #[test]
+    fn settings_without_end_are_not_kept() {
+        let mut context = Context::new(b"x");
+        let viewport = |slot| command(SET_VIEWPORT, 0, &[slot]);
+        (0..MOST_SETTINGS as u32).for_each(|slot| context.record(&viewport(slot), MOST_WORDS));
+        context.record(&viewport(0), MOST_WORDS);
+        assert!(!context.lost);
+        context.record(&viewport(u32::MAX), MOST_WORDS);
+        assert!(context.lost);
+
+        let mut context = Context::new(b"x");
+        context.record(&command(SET_FRAMEBUFFER, 0, &[0; MOST_NAMED + 2]), MOST_WORDS);
+        assert!(context.lost);
     }
 
     #[test]
