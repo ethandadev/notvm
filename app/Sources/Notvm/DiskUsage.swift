@@ -63,8 +63,11 @@ struct DiskUsageSection: View {
                     Text("up to \(DiskSpace.format(usage.snapshotBytes))").monospacedDigit()
                 }
             }
-            LabeledContent("Together on this Mac") {
-                Text("up to \(DiskSpace.format(usage.actualTotal))").monospacedDigit().fontWeight(.semibold)
+            // One disk alone has been said just above.
+            if usage.parts.count > 1 || usage.snapshotCount > 0 {
+                LabeledContent("Together on this Mac") {
+                    Text("up to \(DiskSpace.format(usage.actualTotal))").monospacedDigit().fontWeight(.semibold)
+                }
             }
             if !usage.automatic.isEmpty {
                 Button("Delete the app’s own snapshots (\(usage.automatic.count))…", role: .destructive) { deleting = true }
