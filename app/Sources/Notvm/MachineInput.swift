@@ -19,6 +19,14 @@ extension Machine {
         }
     }
 
+    /// The game controller a machine is given: none, the ordinary (HID) one, or an XInput one.
+    enum GamePad: CaseIterable { case none, ordinary, xinput }
+
+    var gamePad: GamePad {
+        get { gamepad != true ? .none : xinputGamepad == true ? .xinput : .ordinary }
+        set { (gamepad, xinputGamepad) = (newValue == .none ? nil : true, newValue == .xinput ? true : nil) }
+    }
+
     /// A touchpad is a USB device that says it is virtual, so `notvm` starts neither of these with one.
     var canHaveTouchpad: Bool { hasUSB && !hidden }
     /// Whether the machine can have a USB gamepad: a hidden one cannot, as the gamepad says it is virtual.
@@ -31,7 +39,9 @@ extension Machine {
         var options: [String] = []
         if let layout = keyboard?.layout, layout != "us" { options += ["--guest-layout", layout] }
         if keyboard?.byCharacter == true { options.append("--keys-by-character") }
-        if gamepad == true, canHaveGamepad { options.append("--gamepad") }
+        if gamepad == true, canHaveGamepad {
+            options += xinputGamepad == true ? ["--gamepad-kind", "xinput"] : ["--gamepad"]
+        }
         if fingerprint == true, canHaveFingerprintReader { options.append("--fingerprint") }
         return options
     }

@@ -1,11 +1,13 @@
 //! `notvm img`: make, convert, import and describe disk images.
 use crate::password;
 use crate::snapshot;
+use notvm_core::boot::NVRAM_SIZE;
 use notvm_core::smbios::HardwareProfile;
 use notvm_devices::encrypted::{self, is_encrypted};
 use notvm_devices::image::{self, Lock};
 use notvm_devices::import::{self, Foreign, Format};
-use std::fs::File;
+use notvm_devices::sealed;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -149,10 +151,61 @@ fn convert(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
     let key = passwords.key_of(from)?;
     let password = passwords.new_for(to)?;
     let lock = password.as_deref().map(|password| Lock { password, rounds: passwords.rounds() });
-    image::convert_keyed(from, key.as_ref(), to, HardwareProfile::default().disk_bytes, lock)?;
-    snapshot::carry_state(from, to)?;
+    with_state((from, key.as_ref()), (to, password.as_deref()), |new| {
+        image::convert_keyed(from, key.as_ref(), new, HardwareProfile::default().disk_bytes, lock)
+    })?;
     note_plaintext(from, to);
     Ok(())
+}
+
+/// Make the new disk at `to` with `make`, and give it the variables, TPM and identity of the machine at `from`. What
+/// an encrypted disk's key sealed only that key opens, and an encrypted disk takes nothing in the clear: both are
+/// sealed or opened on the way, and never written as they are first. The disk has its name only once they are beside
+/// it. `from` comes with its key if it is encrypted, `to` with its password.
+fn with_state(
+    from: (&Path, Option<&encrypted::DataKey>),
+    to: (&Path, Option<&[u8]>),
+    make: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let ((from, from_key), (to, password)) = (from, to);
+    if !is_encrypted(from) && !is_encrypted(to) {
+        make(to)?;
+        return snapshot::carry_state(from, to);
+    }
+    if to.exists() {
+        return Err(io::Error::other(format!("{} already exists", to.display())));
+    }
+    // Under another name, with the ending that says its kind.
+    let mut name = std::ffi::OsString::from(".making-");
+    name.push(to.file_name().ok_or_else(|| io::Error::other(format!("{} is not a file", to.display())))?);
+    let new = to.with_file_name(name);
+    // Left by a run that was stopped.
+    let _ = fs::remove_file(&new);
+    let beside = |disk: &Path, kind: &str| {
+        let mut name = disk.as_os_str().to_owned();
+        name.push(format!(".{kind}"));
+        PathBuf::from(name)
+    };
+    let done = make(&new).and_then(|()| {
+        snapshot::carry_kinds(from, to, &["identity", "fingerprint"])?;
+        let to_key = match password {
+            Some(password) => Some(encrypted::unlock(&File::open(&new)?, password).map_err(|e| about(to, e))?),
+            None => None,
+        };
+        let old = [beside(from, "nvram"), beside(from, "tpm")];
+        let kept = [beside(to, "nvram"), beside(to, "tpm")];
+        sealed::carry(
+            ([old[0].as_path(), old[1].as_path()], from_key),
+            ([kept[0].as_path(), kept[1].as_path()], to_key.as_ref()),
+            NVRAM_SIZE as usize,
+        )?;
+        fs::rename(&new, to)
+    });
+    done.inspect_err(|_| {
+        // None of these was there before: `unused_state` saw to that.
+        let _ = fs::remove_file(&new);
+        snapshot::STATE.iter().for_each(|kind| drop(fs::remove_file(beside(to, kind))));
+    })
 }
 
 /// Nothing is removed: say what is still there in the clear.
@@ -186,14 +239,16 @@ fn import(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
     snapshot::unused_state(to)?;
     let password = passwords.new_for(to)?;
     let lock = password.as_deref().map(|password| Lock { password, rounds: passwords.rounds() });
-    source.copy_locked(to, HardwareProfile::default().disk_bytes, lock).map_err(|e| about(from, e))?;
-    note_plaintext(from, to);
+    let copy =
+        |new: &Path| source.copy_locked(new, HardwareProfile::default().disk_bytes, lock).map_err(|e| about(from, e));
     match source.format() {
         // A raw disk may be one of notvm's machines', with its UEFI variables and TPM beside it. Nothing beside
         // another program's image is one of those.
-        Format::Raw => snapshot::carry_state(from, to),
-        Format::Qcow2 | Format::Vmdk => Ok(()),
+        Format::Raw => with_state((from, None), (to, password.as_deref()), copy)?,
+        Format::Qcow2 | Format::Vmdk => copy(to)?,
     }
+    note_plaintext(from, to);
+    Ok(())
 }
 
 fn describe(disk: &Path) -> io::Result<()> {
@@ -351,6 +406,57 @@ mod tests {
         create(&over, Some(1 << 20), Some(&plain)).unwrap();
         // It carries what is underneath it, which is the same machine, so it has the same identity.
         assert_eq!(fs::read(dir.join("b.ndisk.identity")).unwrap(), fs::read(dir.join("a.ndisk.identity")).unwrap());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_imported_or_converted_machine_keeps_variables_and_a_tpm_that_its_disk_opens() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-carry-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (plain, one, two, back) = (dir.join("a.img"), dir.join("b.nenc"), dir.join("c.nenc"), dir.join("d.img"));
+        fs::write(&plain, vec![0u8; 1 << 20]).unwrap();
+        fs::write(dir.join("a.img.nvram"), b"variables").unwrap();
+        fs::write(dir.join("a.img.tpm"), b"tpm state").unwrap();
+        let passwords = Passwords { from: password::From::Given(b"a password".to_vec()), rounds: Some(1000) };
+        let state = |disk: &str| {
+            let file = File::open(dir.join(disk)).unwrap();
+            let key = encrypted::unlock(&file, b"a password").unwrap();
+            let (nvram, tpm) = (dir.join("opened.nvram"), dir.join("opened.tpm"));
+            let files = [dir.join(format!("{disk}.nvram")), dir.join(format!("{disk}.tpm"))];
+            assert!(files.iter().all(|f| sealed::is_sealed(&fs::read(f).unwrap())), "{disk}");
+            let from = [files[0].as_path(), files[1].as_path()];
+            sealed::carry((from, Some(&key)), ([&nvram, &tpm], None), NVRAM_SIZE as usize).unwrap();
+            (fs::read(nvram).unwrap()[..9].to_vec(), fs::read(tpm).unwrap())
+        };
+        let expected = (b"variables".to_vec(), b"tpm state".to_vec());
+        import(&plain, &one, &passwords).unwrap();
+        assert_eq!(state("b.nenc"), expected);
+        convert(&one, &two, &passwords).unwrap();
+        assert_eq!(state("c.nenc"), expected);
+        convert(&two, &back, &passwords).unwrap();
+        assert_eq!(&fs::read(dir.join("d.img.nvram")).unwrap()[..9], b"variables");
+        assert_eq!(fs::read(dir.join("d.img.tpm")).unwrap(), b"tpm state");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A conversion that fails after the variables were sealed leaves no disk, and nothing of the source's state as
+    /// it was: it is never copied to the new disk's side as it is.
+    #[test]
+    fn a_conversion_that_fails_leaves_nothing_beside_the_new_disk() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-fails-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("a.img");
+        fs::write(&plain, vec![0u8; 1 << 20]).unwrap();
+        fs::write(dir.join("a.img.nvram"), b"variables").unwrap();
+        // Sealed, beside a disk that is not encrypted: refused.
+        fs::write(dir.join("a.img.tpm"), b"NOTVMSLD and no key").unwrap();
+        fs::write(dir.join("a.img.identity"), b"who").unwrap();
+        let passwords = Passwords { from: password::From::Given(b"a password".to_vec()), rounds: Some(1000) };
+        assert!(import(&plain, &dir.join("b.nenc"), &passwords).is_err());
+        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["a.img", "a.img.identity", "a.img.nvram", "a.img.tpm"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 

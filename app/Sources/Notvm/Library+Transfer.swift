@@ -142,11 +142,6 @@ extension Library {
         return files
     }
 
-    private static func ending(of disk: String) -> String {
-        let named = (disk as NSString).pathExtension
-        return diskEndings.contains(named) ? named : "img"
-    }
-
     /// The settings as they go: names instead of paths, and nothing that is this Mac's.
     private func transferredSettings(_ machine: Machine) -> Machine {
         var settings = machine

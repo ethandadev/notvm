@@ -17,7 +17,8 @@ pub const V1_0: u32 = 2;
 /// its own also has the battery's `_BIX` (cycle count, wear) and the processors' `_CPC`.
 pub const V1_1: u32 = 3;
 /// A machine of an Arm laptop profile has an OEM drive, a Qualcomm host bridge and USB controller, no Intel display
-/// function, and its network on USB. Its sound controller stays Intel's. No other machine is shown anything new.
+/// function, and its network on USB. Its sound controller stays Intel's. A machine that shows Intel's quiet display
+/// function (`--stealth` without `--gpu`) has the sound controller 8086:9ca0; no other machine is shown anything new.
 pub const V1_2: u32 = 4;
 /// The newest revision this version knows.
 pub const CURRENT: u32 = V1_2;

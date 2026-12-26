@@ -14,7 +14,9 @@ final class Keep {
 
     init(_ name: String, machines: [Machine] = []) throws {
         // Tests run side by side, and another's notices are not to push this one's out before it looks for them.
+        // Nor is one to go because its time is up before the test gets to look, on a Mac with much else to do.
         Notices.shared.most = .max
+        Notices.shared.lapses = false
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("keep-\(name)-\(UUID().uuidString)").resolvingSymlinksInPath()
         let lib = folder.appendingPathComponent("lib")

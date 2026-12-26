@@ -53,7 +53,7 @@ extension Library {
     /// The size a new machine's disk gets when none is picked.
     var newDiskGigabytes: Int {
         DiskVolume.defaultGigabytes(
-            setting: Settings.newDisk, chosen: (16...1024).contains(UserDefaults.standard.integer(forKey: Settings.disk)),
+            setting: Settings.newDisk, chosen: (16...1024).contains(UserDefaults.app.integer(forKey: Settings.disk)),
             on: diskVolume)
     }
 

@@ -68,7 +68,7 @@ import Testing
 
 @Test func anArmLaptopStartsWithItsOwnSizeCutToThisMac() {
     let size = Settings.newSize(for: "ThinkPad T14s Gen 6")
-    #expect(size.cpus >= 1 && size.cpus <= min(12, ProcessInfo.processInfo.processorCount) || UserDefaults.standard.integer(forKey: Settings.cpus) != 0)
+    #expect(size.cpus >= 1 && size.cpus <= min(12, ProcessInfo.processInfo.processorCount) || UserDefaults.app.integer(forKey: Settings.cpus) != 0)
     #expect(size.memoryGB >= 1)
     // Any other laptop, and no laptop, are as they were.
     #expect(Settings.newSize(for: "Dell XPS 15") == (Settings.newCPUs, Settings.newMemory))

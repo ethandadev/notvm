@@ -25,7 +25,7 @@ extension Library {
         alert.addButton(withTitle: String(localized: "Cancel"))
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        UserDefaults.standard.set(name, forKey: SnapshotOrder.restoredKey(machine.id))
+        UserDefaults.app.set(name, forKey: SnapshotOrder.restoredKey(machine.id))
         await snapshot("restore", name, of: machine)
     }
 }
