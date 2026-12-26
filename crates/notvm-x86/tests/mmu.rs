@@ -1027,3 +1027,26 @@ fn rows_answer_only_as_the_tlb_would() {
     }
     assert!(filled > 1000 && answered > 20_000, "{filled} filled, {answered} answered");
 }
+
+#[test]
+fn a_row_is_not_filled_by_marking_a_watched_table() {
+    // The bit the walk would set in the last table, and the access that sets it.
+    for (missing, why) in [(A, Access::Read), (D, Access::Write)] {
+        let (cpu, mut ram) = paged(&mut Xorshift(1));
+        let entry = (P | W | U | A | D | 12 << 12) & !missing;
+        ram.write(LEAVES, 8, entry);
+        let mut mmu = Mmu::new(ram);
+        assert!(mmu.watch(LEAVES));
+        let (bytes, changes) = (mmu.physical.bytes.clone(), mmu.changes());
+
+        assert!(!mmu.fill(&cpu, 0, 8, why), "{why:?}");
+        assert_eq!(mmu.physical.bytes, bytes, "{why:?}");
+        assert_eq!(mmu.changes(), changes, "{why:?}");
+        assert!(mmu.physical.watched[(LEAVES >> 12) as usize], "{why:?}");
+
+        // A write of the guest's own takes the watch away, and then the walk may mark.
+        mmu.physical.write(LEAVES, 8, entry);
+        assert!(mmu.fill(&cpu, 0, 8, why), "{why:?}");
+        assert_eq!(mmu.physical.read(LEAVES, 8), entry | missing, "{why:?}");
+    }
+}
