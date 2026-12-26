@@ -147,3 +147,19 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     try #require(cards.count == 2)
     #expect(abs(cards[0].frame.maxY - cards[1].frame.maxY) < 1)
 }
+
+/// The panel of the large preview is as high as what it holds, so that the space round the screen is even.
+@MainActor
+@Test func theLargePreviewHugsItsScreen() async throws {
+    let keep = try Keep("hugs")
+    let machine = try machine(keep)
+    keep.library.pose(machine.id, .init(running: true))
+    let view = LargePreview(preview: Preview(machine: machine.id, order: [machine.id]))
+        .environment(keep.library)
+    let window = try await window(of: view, width: 900, height: 840)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    let close = try #require(found.first { $0.words.hasPrefix("Close") })
+    let screen = try #require(found.first { $0.words.hasPrefix("No picture of") })
+    #expect(close.frame.minY - screen.frame.maxY < 24)
+}

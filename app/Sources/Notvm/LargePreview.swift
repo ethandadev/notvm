@@ -138,10 +138,11 @@ struct LargePreview: View {
         // True when anything inside has the focus.
         .focused($onButton)
         .padding(16)
-        .frame(maxWidth: 920, maxHeight: 680)
         // Round with the screen inside: its 12 and the 16 of padding.
         .floatingGlass(.rect(cornerRadius: Corner.float), tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
         .shadow(color: .black.opacity(0.25), radius: 30, y: 16)
+        // Outside the panel, which is only as large as what it holds: the space round the screen is then even.
+        .frame(maxWidth: 920, maxHeight: 680)
         .focusSection()
         .padding(32)
         .focusable()
@@ -182,7 +183,6 @@ struct LargePreview: View {
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
         .clipShape(.rect(cornerRadius: Corner.panel))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(picture == nil ? "No picture of \(machine.name)" : "Screen of \(machine.name)")
         .accessibilityValue(when ?? "")
