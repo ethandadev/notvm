@@ -419,6 +419,10 @@ private func arguments(_ machine: Machine) -> [String] {
 @Test func linksNameAVerbAndAMachine() {
     #expect(MachineLink(URL(string: "notvm://start/Debian")!) == MachineLink(URL(string: "notvm://start/Debian")!))
     #expect(MachineLink(URL(string: "notvm://pause/My%20Mac")!)?.machine == "My Mac")
+    // A name is written in the address once, as `notvm run` writes it, and read back once.
+    #expect(MachineLink(URL(string: "notvm://start/50%25%20off")!)?.machine == "50% off")
+    #expect(MachineLink(URL(string: "notvm://start/100%2525")!)?.machine == "100%25")
+    #expect(MachineLink(URL(string: "notvm://start/Work%2FHome")!)?.machine == "Work/Home")
     #expect(MachineLink(URL(string: "notvm://stop/Debian")!)?.verb == .stop)
     #expect(MachineLink(URL(string: "notvm://resume/Debian")!)?.verb == .resume)
     #expect(MachineLink(URL(string: "notvm://screenshot/Debian")!)?.verb == .screenshot)
