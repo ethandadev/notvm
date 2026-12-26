@@ -43,6 +43,12 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::{Arc, Mutex};
 
+/// Raise the event that has the guest look at its power again (`GED1` in `power.asl`).
+fn tell_power() {
+    Gic::set_spi(32 + boot::POWER_CHANGE_SPI, true);
+    Gic::set_spi(32 + boot::POWER_CHANGE_SPI, false);
+}
+
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1).collect::<Vec<_>>();
     if let Some(text) = help_for(&arguments) {
@@ -352,14 +358,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         // At rest as far as the ear goes, while the machine is muted.
         notvm_display::fan_noise::play(move || if notvm_core::sound::muted() { 0 } else { fan() });
     }
-    bus.add(
-        boot::BATTERY_BASE,
-        0x1000,
-        Arc::new(Mutex::new(battery.shown_as(&args.profile).telling(|| {
-            Gic::set_spi(32 + boot::POWER_CHANGE_SPI, true);
-            Gic::set_spi(32 + boot::POWER_CHANGE_SPI, false);
-        }))),
-    );
+    bus.add(boot::BATTERY_BASE, 0x1000, Arc::new(Mutex::new(battery.shown_as(&args.profile).telling(tell_power))));
 
     if args.firmware.is_some() {
         let nvram = nvram_flash(&args)?;
@@ -761,11 +760,19 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Given up before the guest runs: it must never be used twice.
             let devices = machine.clone();
             let cable_after_resume = cable.clone();
+            let shows_power = notvm_core::acpi::shows_power(&args.profile);
             Boot::Saved(
                 processors,
                 Box::new(move || {
                     std::fs::remove_file(path).map_err(|e| e.to_string())?;
                     devices.bus.thaw();
+                    // The adapter may have gone or come, and the battery aged, while it was suspended.
+                    if shows_power {
+                        std::thread::spawn(|| {
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            tell_power();
+                        });
+                    }
                     // The guest's clock is behind by the time it was saved, and its network is not what it left:
                     // as after the Mac's sleep, a cable that goes and comes back makes it ask again.
                     if let Some(cable) = cable_after_resume {
