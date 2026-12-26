@@ -380,6 +380,9 @@ private struct OverviewCard: View {
         }
         return Button {
             if running {
+                // Start was in this place a moment ago: the second click of a double-click on it is not for Shut Down.
+                let since = library.since[machine.id] ?? .distantPast
+                guard Date.now.timeIntervalSince(since) > NSEvent.doubleClickInterval else { return }
                 library.shutDown(machine.id)
             } else if template {
                 Task { await library.duplicateAnnounced(machine) }

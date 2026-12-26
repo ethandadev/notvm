@@ -347,3 +347,54 @@ private final class Number { var value = 4 }
     #expect(found.contains { $0.words.contains("sets aside the whole disk") })
     #expect(found.contains { $0.role == "AXIncrementor" && $0.words.contains("\(keep.library.newDiskGigabytes) GB") })
 }
+
+/// A card's round button shuts the machine down with one click. Start is in the same place just before, so the second
+/// click of a double-click on it must not.
+@MainActor
+@Test func aCardsButtonShutsDownWithOneClickButNotRightAfterStart() async throws {
+    let keep = try Keep("card-button")
+    let machine = try machine(keep)
+    var pressed = 0
+    keep.library.powerButton = { _, _ in pressed += 1 }
+    let window = FrontWindow(contentRect: NSRect(x: -30000, y: -30000, width: 700, height: 600),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    listen()
+    window.contentView = NSHostingView(
+        rootView: OverviewView().environment(keep.library).frame(width: 700, height: 600))
+    window.orderBack(nil)
+    defer {
+        window.orderOut(nil)
+        window.contentView = NSView()
+    }
+    var beforeClick: @MainActor () -> Void = {}
+    func click(_ name: String) async throws {
+        try await Task.sleep(for: .milliseconds(1300))
+        beforeClick()
+        let found = Element(object: try #require(window.contentView)).all
+        let button = try #require(found.first { $0.role == "AXButton" && $0.words.hasPrefix(name) }, "no \(name)")
+        let frame = window.convertFromScreen(button.frame)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: frame.midX, y: frame.midY), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+    }
+    func run(since: Date) {
+        keep.library.pose(machine.id, .init(
+            running: true, pid: 4242, usage: [Usage(cores: 0.2, memory: 1 << 30)], since: since))
+    }
+    // Started at the moment of the click.
+    beforeClick = { run(since: .now) }
+    run(since: .now)
+    try await click("Shut down")
+    #expect(pressed == 0)
+    beforeClick = {}
+    run(since: Date(timeIntervalSinceNow: -60))
+    try await click("Shut down")
+    #expect(pressed == 1)
+}
