@@ -340,6 +340,8 @@ struct Machine: Identifiable, Codable, Equatable {
         if let model = identity?.model, Model.named(model) != nil { clean.identity = Identity(model: model) }
         clean.stealth = stealth == true ? true : nil
         if system == .custom { clean.custom = custom }
+        // The system on the disk was made for this size. No more than 16 TiB: an archive is not to be believed further.
+        clean.diskBytes = diskBytes.flatMap { (1...(1 << 44)).contains($0) ? $0 : nil }
         return clean
     }
 
