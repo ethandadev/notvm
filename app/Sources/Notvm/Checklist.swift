@@ -41,13 +41,17 @@ struct Checklist: Equatable {
     static func installed(_ machine: Machine, diskUsed: Int64?, running: Bool) -> Bool {
         let used = diskUsed ?? 0
         if used >= installedFrom { return true }
-        guard !running, let file = machine.installer.map({ URL(fileURLWithPath: $0).lastPathComponent }) else {
-            return false
-        }
-        return smallSystems.contains { small in
+        guard !running, let from = smallSystem(machine.installer) else { return false }
+        return used >= from
+    }
+
+    /// What the system on the installer at `path` is installed from, where it is one of the small ones.
+    static func smallSystem(_ path: String?) -> Int64? {
+        guard let file = path.map({ URL(fileURLWithPath: $0).lastPathComponent }) else { return nil }
+        return smallSystems.first { small in
             let pattern = Installer.all.first { $0.name.hasPrefix(small.installer) }?.pattern
-            return used >= small.installedFrom && pattern.map { file.wholeMatch(of: try! Regex($0)) != nil } == true
-        }
+            return pattern.map { file.wholeMatch(of: try! Regex($0)) != nil } == true
+        }?.installedFrom
     }
 
     private static func key(_ id: UUID) -> String { "checklistInstalled.\(id.uuidString)" }
@@ -227,8 +231,9 @@ enum Health {
     }
 
     /// About what an installed system takes of this Mac's disk, going by the desktop ones.
-    static func installNeed(_ system: Machine.System) -> Int64? {
-        switch system {
+    static func installNeed(_ system: Machine.System, installer: String? = nil) -> Int64? {
+        if Checklist.smallSystem(installer) != nil { return nil }
+        return switch system {
         case .windows: 25_000_000_000
         case .linux: 8_000_000_000
         case .macos, .custom: nil
@@ -383,7 +388,7 @@ struct HealthStrip: View {
                 diskExists: FileManager.default.fileExists(atPath: disk),
                 newestSnapshot: Health.newestSnapshot(of: disk, named: names))
             if toInstall, sparse, !Checklist.installed(machine, diskUsed: space?.used, running: running) {
-                facts.installNeed = Health.installNeed(machine.system)
+                facts.installNeed = Health.installNeed(machine.system, installer: machine.installer)
             }
             return facts
         }.value

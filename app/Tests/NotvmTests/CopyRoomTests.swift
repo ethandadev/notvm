@@ -48,3 +48,8 @@ private func volume(sparse: Bool, free: Int64?) -> DiskVolume {
     facts.macFree = 100 << 30
     #expect(Health.problems(facts).isEmpty)
 }
+
+@Test func aSmallSystemIsNotToldItNeedsADesktopsRoom() {
+    #expect(Health.installNeed(.linux, installer: "/x/alpine-standard-3.23.0-aarch64.iso") == nil)
+    #expect(Health.installNeed(.linux, installer: "/x/debian.iso") == Health.installNeed(.linux))
+}
