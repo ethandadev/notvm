@@ -61,8 +61,11 @@ fn says(command: Command) -> Step {
 }
 
 macro_rules! cmd {
-    ($name:ident { $($body:tt)* }) => {
-        Command::$name(Box::new($name { $($body)* ..Default::default() }))
+    // Some commands have every field named.
+    // Field by field, so that a comma that is or is not there makes no difference.
+    ($name:ident { $($field:ident $(: $value:expr)?),* $(,)? }) => {
+        #[allow(clippy::needless_update)]
+        Command::$name(Box::new($name { $($field $(: $value)?,)* ..Default::default() }))
     };
 }
 
@@ -218,15 +221,9 @@ fn wait(n: &Names) -> [Step; 3] {
     let device = (n.of)(DEVICE);
     let fences = vec![(n.of)(FENCE)];
     [
-        asks(cmd!(GetFenceStatus { device: device, fence: (n.of)(FENCE) })),
-        asks(cmd!(WaitForFences {
-            device: device,
-            fence_count: 1,
-            fences: fences.clone(),
-            wait_all: 1,
-            timeout: u64::MAX,
-        })),
-        says(cmd!(ResetFences { device: device, fence_count: 1, fences: fences })),
+        asks(cmd!(GetFenceStatus { device, fence: (n.of)(FENCE) })),
+        asks(cmd!(WaitForFences { device, fence_count: 1, fences: fences.clone(), wait_all: 1, timeout: u64::MAX })),
+        says(cmd!(ResetFences { device, fence_count: 1, fences })),
     ]
 }
 
@@ -321,9 +318,9 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
     ];
     let physical = (n.of)(PHYSICAL);
     let instance = (n.of)(INSTANCE);
-    steps.push(asks(cmd!(EnumeratePhysicalDevices { instance: instance })));
+    steps.push(asks(cmd!(EnumeratePhysicalDevices { instance })));
     steps.push(asks(cmd!(EnumeratePhysicalDevices {
-        instance: instance,
+        instance,
         physical_device_count: 1,
         physical_devices: Some(1),
         physical_devices_ids: vec![PHYSICAL],
@@ -366,10 +363,10 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         },
         device: (n.new)(DEVICE),
     })));
-    steps.push(says(cmd!(GetDeviceQueue2 { device: device, queue: QUEUE })));
-    steps.push(asks(cmd!(CreateFence { device: device, fence: (n.new)(FENCE) })));
+    steps.push(says(cmd!(GetDeviceQueue2 { device, queue: QUEUE })));
+    steps.push(asks(cmd!(CreateFence { device, fence: (n.new)(FENCE) })));
     steps.push(asks(cmd!(CreateImage {
-        device: device,
+        device,
         create_info: VkImageCreateInfo {
             image_type: 1,
             format: BGRA,
@@ -383,12 +380,12 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         image: (n.new)(IMAGE),
     })));
     steps.push(asks(cmd!(GetImageMemoryRequirements2 {
-        device: device,
+        device,
         info: VkImageMemoryRequirementsInfo2 { image: (n.of)(IMAGE), ..Default::default() },
     })));
     steps.push(memory(n, 4 << 20, 0, IMAGE_MEMORY));
     steps.push(asks(cmd!(BindImageMemory2 {
-        device: device,
+        device,
         bind_info_count: 1,
         bind_infos: vec![VkBindImageMemoryInfo {
             image: (n.of)(IMAGE),
@@ -397,7 +394,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         }],
     })));
     steps.push(asks(cmd!(CreateImageView {
-        device: device,
+        device,
         create_info: VkImageViewCreateInfo {
             image: (n.of)(IMAGE),
             view_type: 1,
@@ -413,7 +410,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         view: (n.new)(VIEW),
     })));
     steps.push(says(cmd!(CreateDescriptorSetLayout {
-        device: device,
+        device,
         create_info: VkDescriptorSetLayoutCreateInfo {
             binding_count: 1,
             bindings: vec![VkDescriptorSetLayoutBinding {
@@ -427,7 +424,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         set_layout: (n.new)(SET_LAYOUT),
     })));
     steps.push(says(cmd!(CreatePipelineLayout {
-        device: device,
+        device,
         create_info: VkPipelineLayoutCreateInfo {
             set_layout_count: 1,
             set_layouts: vec![(n.of)(SET_LAYOUT)],
@@ -445,7 +442,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
     buffer_with_memory(n, &mut steps, 65536, 0x80, (VERTEX_BUFFER, VERTEX_MEMORY));
     buffer_with_memory(n, &mut steps, 131072, 0x10, (UNIFORM_BUFFER, UNIFORM_MEMORY));
     steps.push(says(cmd!(CreateDescriptorPool {
-        device: device,
+        device,
         create_info: VkDescriptorPoolCreateInfo {
             max_sets: 1,
             pool_size_count: 1,
@@ -455,7 +452,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         descriptor_pool: (n.new)(DESCRIPTOR_POOL),
     })));
     steps.push(asks(cmd!(AllocateDescriptorSets {
-        device: device,
+        device,
         allocate_info: VkDescriptorSetAllocateInfo {
             descriptor_pool: (n.of)(DESCRIPTOR_POOL),
             descriptor_set_count: 1,
@@ -465,7 +462,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         descriptor_sets: vec![(n.new)(DESCRIPTOR_SET)],
     })));
     steps.push(says(cmd!(UpdateDescriptorSets {
-        device: device,
+        device,
         descriptor_write_count: 1,
         descriptor_writes: vec![VkWriteDescriptorSet {
             dst_set: (n.of)(DESCRIPTOR_SET),
@@ -476,12 +473,12 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         }],
     })));
     steps.push(asks(cmd!(CreateCommandPool {
-        device: device,
+        device,
         create_info: VkCommandPoolCreateInfo { flags: 2, ..Default::default() },
         command_pool: (n.new)(COMMAND_POOL),
     })));
     steps.push(asks(cmd!(AllocateCommandBuffers {
-        device: device,
+        device,
         allocate_info: VkCommandBufferAllocateInfo {
             command_pool: (n.of)(COMMAND_POOL),
             command_buffer_count: 1,
@@ -490,7 +487,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
         command_buffers: vec![(n.new)(COMMAND_BUFFER)],
     })));
     steps.push(asks(cmd!(CreateQueryPool {
-        device: device,
+        device,
         create_info: VkQueryPoolCreateInfo { query_type: 2, query_count: 2, ..Default::default() },
         query_pool: (n.new)(QUERY_POOL),
     })));
@@ -498,7 +495,7 @@ pub fn bench(n: &Names, draws: u64) -> Vec<Step> {
     steps.push(submit(n));
     steps.extend(wait(n));
     steps.push(asks(cmd!(GetQueryPoolResults {
-        device: device,
+        device,
         query_pool: (n.of)(QUERY_POOL),
         query_count: 2,
         data_size: 16,
