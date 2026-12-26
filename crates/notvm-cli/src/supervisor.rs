@@ -112,10 +112,9 @@ fn unlock(disk: Option<&Path>, file: Option<&File>, sealing: &Sealing, keep: boo
         encrypted::size_of(file).map_err(about(disk))?;
         let password = sealing.password.existing()?;
         let key = encrypted::unlock(file, &password).map_err(about(disk))?;
-        if keep {
-            let (nvram, tpm) = (sealing.nvram, sealing.tpm);
-            sealed::prepare(file, &key, &password, nvram, sealing.flash_size, tpm, encrypted::rounds)?;
-            // Read again: the header may say more than it did.
+        let (nvram, tpm) = (sealing.nvram, sealing.tpm);
+        if keep && sealed::prepare(file, &key, &password, nvram, sealing.flash_size, tpm, encrypted::rounds)? {
+            // Read again: the header says more than it did.
             keys.extend_from_slice(&encrypted::unlock(file, &password).map_err(about(disk))?);
         } else {
             keys.extend_from_slice(&key);

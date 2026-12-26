@@ -339,7 +339,8 @@ fn seal_flash(path: &Path, key: &Sealer, size: usize) -> io::Result<()> {
 
 /// Before a machine with an encrypted disk starts: seal the variables and the TPM's state that 1.0 left in the
 /// clear, then have the disk's header say so. Stopped at any point, the next start finishes it. `disk` is open for
-/// writing and held by nobody else, `key` is what `password` unlocked it to.
+/// writing and held by nobody else, `key` is what `password` unlocked it to. True if the header was rewritten, so
+/// that `key` no longer says what it says.
 pub fn prepare(
     disk: &File,
     key: &DataKey,
@@ -348,22 +349,23 @@ pub fn prepare(
     flash_size: usize,
     tpm: &Path,
     rounds: impl FnOnce() -> u32,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let (bytes, _, done) = encrypted::parts(key)?;
     let key = Sealer::new(bytes);
     let about = |path: &Path, e: io::Error| Error::new(e.kind(), format!("{}: {e}", path.display()));
     if done {
         // Made now if it is not there, whole: a first write by the machine, cut off, would leave neither slot.
-        return match nvram.exists() {
-            true => Ok(()),
-            false => seal_flash(nvram, &key, flash_size).map_err(|e| about(nvram, e)),
-        };
+        if !nvram.exists() {
+            seal_flash(nvram, &key, flash_size).map_err(|e| about(nvram, e))?;
+        }
+        return Ok(false);
     }
     seal_flash(nvram, &key, flash_size).map_err(|e| about(nvram, e))?;
     if let Some(state) = read_whole(tpm).map_err(|e| about(tpm, e))?.filter(|s| !s.is_empty() && !is_sealed(s)) {
         key.seal(Purpose::Tpm, &state).and_then(|s| replace(tpm, &s)).map_err(|e| about(tpm, e))?;
     }
-    encrypted::set_state_sealed(disk, password, rounds())
+    encrypted::set_state_sealed(disk, password, rounds())?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -469,7 +471,7 @@ mod tests {
         let unlock = || encrypted::unlock(&file, b"a password").unwrap();
         assert!(!encrypted::parts(&unlock()).unwrap().2);
         let run = || prepare(&file, &unlock(), b"a password", &nvram, 256, &tpm, || 1000).unwrap();
-        run();
+        assert!(run(), "the header says more now");
         let unlocked = unlock();
         let (bytes, _, done) = encrypted::parts(&unlocked).unwrap();
         assert!(done);
@@ -478,7 +480,7 @@ mod tests {
         assert_eq!((&image[..9], image[9]), (&b"variables"[..], 0xff));
         assert_eq!(key.open(Purpose::Tpm, &fs::read(&tpm).unwrap()).unwrap(), b"tpm state");
         let (first, second) = (fs::read(&nvram).unwrap(), fs::read(&tpm).unwrap());
-        run();
+        assert!(!run(), "nothing to do, so the key need not be derived again");
         assert_eq!((fs::read(&nvram).unwrap(), fs::read(&tpm).unwrap()), (first, second));
         // Stopped between the files and the header: finished the next time, nothing sealed twice.
         encrypted::clear_flags(&file, b"a password", 1000);
