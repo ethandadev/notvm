@@ -2898,6 +2898,9 @@
     "Remove" : {
 
     },
+    "Remove %@ from this machine?" : {
+
+    },
     "Remove and Keep Disk" : {
 
     },
@@ -4671,6 +4674,9 @@
 
     },
     "x86-64 Programs: %@" : {
+
+    },
+    "x86-64 programs will no longer run in it until it is set up again." : {
 
     },
     "you are." : {
