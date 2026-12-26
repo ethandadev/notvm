@@ -117,10 +117,6 @@ impl<G: Gpu> CommandList<G> {
 
 /// The open rendering.
 struct Pass {
-    area: Rect,
-    /// The smallest width and height of its attachments.
-    width: u32,
-    height: u32,
     colors: [Option<PixelFormat>; caps::MAX_COLOR_TARGETS],
 }
 
@@ -397,7 +393,7 @@ impl<G: Gpu> Recorder<G> {
         if colors.len() > caps::MAX_COLOR_TARGETS {
             return Err(Error::Invalid("number of attachments"));
         }
-        let mut pass = Pass { area, width: u32::MAX, height: u32::MAX, colors: Default::default() };
+        let mut pass = Pass { colors: Default::default() };
         let at = self.list.attachments.len() as u32;
         for (number, color) in colors.iter().enumerate() {
             let view = objects.views.get(color.view)?;
@@ -413,8 +409,6 @@ impl<G: Gpu> Recorder<G> {
             if !whole && (color.load != Load::Load || !color.store) {
                 return Err(Error::Unsupported("clearing or discarding a part of an attachment"));
             }
-            pass.width = pass.width.min(desc.width);
-            pass.height = pass.height.min(desc.height);
             pass.colors[number] = view.format.pixel();
             let image = &view.image;
             let place = self.keep(Arc::as_ptr(image) as usize, || Kept::Image(image.clone()));
@@ -546,11 +540,10 @@ impl<G: Gpu> Recorder<G> {
         if pipeline.viewport.or(self.viewport).is_none() {
             return Err(Error::Invalid("draw without a viewport"));
         }
-        let scissor = pipeline.scissor.or(self.scissor).ok_or(Error::Invalid("draw without a scissor"))?;
-        if !inside(scissor, pass.width, pass.height) {
-            return Err(Error::Range);
+        // It may be larger than the attachments: the encoder clips it to the area of the rendering.
+        if pipeline.scissor.or(self.scissor).is_none() {
+            return Err(Error::Invalid("draw without a scissor"));
         }
-        debug_assert!(inside(pass.area, pass.width, pass.height));
         self.ready = true;
         Ok(pipeline)
     }
