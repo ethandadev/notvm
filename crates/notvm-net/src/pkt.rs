@@ -202,6 +202,26 @@ pub fn ipv6_packet(src: Ipv6Addr, dst: Ipv6Addr, next: u8, hop_limit: u8, l4: &[
     p
 }
 
+/// An IPv6 packet made by [`ipv6_packet`] that is longer than [`MTU`], as fragments that are not.
+pub fn ipv6_fragments(packet: &[u8], id: u32) -> Vec<Vec<u8>> {
+    let size = (MTU - 48) & !7;
+    let chunks = packet[40..].chunks(size);
+    let last = chunks.len() - 1;
+    chunks
+        .enumerate()
+        .map(|(i, part)| {
+            let mut p = packet[..40].to_vec();
+            p[4..6].copy_from_slice(&((8 + part.len()) as u16).to_be_bytes());
+            p[6] = PROTO_FRAGMENT6;
+            p.extend_from_slice(&[packet[6], 0]);
+            p.extend_from_slice(&((i * size) as u16 | u16::from(i < last)).to_be_bytes());
+            p.extend_from_slice(&id.to_be_bytes());
+            p.extend_from_slice(part);
+            p
+        })
+        .collect()
+}
+
 /// An ICMPv6 message with its checksum filled in: `msg` starts with the type and code, then two bytes for the sum.
 pub fn icmpv6_message(src: Ipv6Addr, dst: Ipv6Addr, msg: &[u8]) -> Vec<u8> {
     let mut m = msg.to_vec();

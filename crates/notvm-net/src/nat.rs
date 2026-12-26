@@ -648,7 +648,17 @@ impl Nat {
         // As `send_ip`: on a network of the guest's own, what comes from beyond it has been through routers.
         let far = self.0.lan.get().is_some_and(|lan| !lan.on_link6(src));
         let hop_limit = if far { 64 - hops6(src) } else { 64 };
-        self.send_frame(ETH_IPV6, &ipv6_packet(src, dst, next, hop_limit, l4));
+        // More than a packet can say the length of.
+        if l4.len() > 65535 {
+            return;
+        }
+        let packet = ipv6_packet(src, dst, next, hop_limit, l4);
+        if packet.len() <= MTU {
+            return self.send_frame(ETH_IPV6, &packet);
+        }
+        for fragment in ipv6_fragments(&packet, self.fragment_id()) {
+            self.send_frame(ETH_IPV6, &fragment);
+        }
     }
 
     /// Send `l4` from `src` to the guest at `to`, over whichever IP they are addresses of.
