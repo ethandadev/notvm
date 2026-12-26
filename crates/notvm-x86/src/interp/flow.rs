@@ -202,31 +202,44 @@ impl Step<'_> {
         Err(Stop::Halt)
     }
 
-    /// Whether IN and OUT are allowed. The TSS's bitmap, which can allow them above IOPL, is not
-    /// modelled yet.
-    pub(super) fn may_use_ports(&self) -> Result<(), Fault> {
-        let privilege = u64::from(self.cpu.seg[CS].selector & 3);
-        if self.mode == Mode::Real16 || privilege <= (self.cpu.flags & flags::IOPL) >> 12 {
-            Ok(())
-        } else {
-            Err(Fault::Gp(0))
+    /// Whether IN and OUT may touch `size` ports from `port`: by IOPL, or above it by the bitmap in
+    /// a 32 or 64-bit TSS.
+    pub(super) fn may_use_ports(&mut self, port: u16, size: u8) -> Result<(), Stop> {
+        if self.mode == Mode::Real16 || u64::from(self.cpu.cpl()) <= (self.cpu.flags & flags::IOPL) >> 12 {
+            return Ok(());
         }
+        let denied = Stop::Fault(Fault::Gp(0));
+        let tr = self.cpu.sys.tr;
+        let mut core = self.core();
+        if tr.attr & 8 == 0 || tr.limit < 0x67 {
+            return Err(denied);
+        }
+        let at = core.tss(0x66, 2)? + u64::from(port / 8);
+        // Two bytes are read, so that four ports across a byte's end are all seen.
+        if at + 1 > u64::from(tr.limit) {
+            return Err(denied);
+        }
+        let bits = core.tss(at, 2)?;
+        if bits >> (port % 8) & ((1 << size) - 1) != 0 {
+            return Err(denied);
+        }
+        Ok(())
     }
 
     fn port_in(&mut self) -> Done {
-        self.may_use_ports()?;
         let port = self.get(1)? as u16;
+        self.may_use_ports(port, self.insn.opsize)?;
         let v = self.ports.input(port, self.insn.opsize);
         self.set(0, v.into())
     }
 
     fn port_out(&mut self) -> Done {
-        self.may_use_ports()?;
         // The immediate port is a byte; the operand size cuts only the value.
         let port = match self.insn.operands[0] {
             Operand::Imm(n) => n as u16,
             _ => self.get(0)? as u16,
         };
+        self.may_use_ports(port, self.insn.opsize)?;
         let v = self.get(1)? as u32;
         self.ports.output(port, self.insn.opsize, v);
         Ok(())

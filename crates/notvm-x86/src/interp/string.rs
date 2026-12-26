@@ -17,7 +17,7 @@ impl Step<'_> {
     /// interrupts and faults find the progress in rCX, rSI and rDI.
     fn repeat(&mut self) -> Done {
         if matches!(self.insn.op, Op::Ins | Op::Outs) {
-            self.may_use_ports()?;
+            self.may_use_ports(self.reg(RDX, 2) as u16, self.insn.opsize)?;
         }
         let adsize = self.insn.adsize;
         if self.insn.rep.is_none() {
