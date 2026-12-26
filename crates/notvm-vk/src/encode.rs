@@ -2,14 +2,15 @@
 //!
 //! State is set when a draw needs it and only when it is not set already. A pass starts with no
 //! pipeline, viewport, scissor or culling ([`notvm_mtl::Frame::begin_pass`]); the addresses in the
-//! table stay. A root is uploaded only when its bytes differ from the one the table names.
+//! table stay. A root is written, straight where the GPU reads it, only when a command changed a
+//! value of it or the pipeline's layout.
 
 mod passes;
 
 use std::any::Any;
 use std::sync::Arc;
 
-use notvm_msl::layout::{vertex_buffer_index, MAX_PUSH, MAX_SETS, ROOT_BUFFER};
+use notvm_msl::layout::{vertex_buffer_index, Layout, MAX_PUSH, MAX_SETS, ROOT_BUFFER};
 use notvm_mtl::api::Stages;
 use notvm_mtl::{Frame, Gpu};
 
@@ -17,9 +18,6 @@ use crate::memory::Writer;
 use crate::pipeline::State;
 use crate::record::{BoundSet, CommandList, Kept, Op};
 use crate::{caps, Cull, Error, Rect, Result, Viewport};
-
-/// The most bytes of a root: the addresses of the sets, the dynamic offsets, the push constants.
-const MAX_ROOT: usize = (MAX_SETS * 8 + caps::MAX_DYNAMIC as usize * 4).next_multiple_of(16) + MAX_PUSH as usize;
 const VERTEX_BUFFERS: usize = caps::MAX_VERTEX_BUFFERS as usize;
 
 /// A list ready for the GPU, with everything that must live until the GPU is done.
@@ -42,7 +40,7 @@ struct Bound<'a, G: Gpu> {
     scissor: Option<Rect>,
     blend_color: Option<[f32; 4]>,
     area: Rect,
-    /// Whether something of a root may have changed since the last draw.
+    /// Whether the table's root may not be the one the next draw needs.
     changed: bool,
 
     set_pipeline: Option<u32>,
@@ -51,12 +49,11 @@ struct Bound<'a, G: Gpu> {
     set_scissor: Option<Rect>,
     set_blend_color: Option<[f32; 4]>,
     set_vertex: [u64; VERTEX_BUFFERS],
-    root: [u8; MAX_ROOT],
-    /// 0 before the first root.
-    root_size: usize,
+    /// The layout the table's root was written for.
+    root_layout: Option<&'a Layout>,
 }
 
-impl<G: Gpu> Bound<'_, G> {
+impl<'a, G: Gpu> Bound<'a, G> {
     fn new() -> Self {
         Self {
             pipeline: None,
@@ -74,8 +71,31 @@ impl<G: Gpu> Bound<'_, G> {
             set_scissor: None,
             set_blend_color: None,
             set_vertex: [0; VERTEX_BUFFERS],
-            root: [0; MAX_ROOT],
-            root_size: 0,
+            root_layout: None,
+        }
+    }
+
+    fn bind_pipeline(&mut self, number: u32, pipeline: &'a State<G>) {
+        self.pipeline = Some((number, pipeline));
+        // Pipelines of one layout nearly always share it.
+        let same = |of: &Layout| std::ptr::eq(of, &*pipeline.layout) || *of == *pipeline.layout;
+        self.changed |= !self.root_layout.is_some_and(same);
+    }
+
+    /// Takes the sets from number `first`. Binding what is bound changes no root.
+    fn bind_sets(&mut self, list: &CommandList<G>, first: u32, sets: &[BoundSet]) {
+        let offsets = |set: &BoundSet| &list.offsets[set.at as usize..(set.at + set.len) as usize];
+        for (bound, set) in self.sets[first as usize..][..sets.len()].iter_mut().zip(sets) {
+            self.changed |= bound.address != set.address || offsets(bound) != offsets(set);
+            *bound = *set;
+        }
+    }
+
+    fn bind_push(&mut self, offset: u32, data: &[u8]) {
+        let bound = &mut self.push[offset as usize..][..data.len()];
+        if *bound != *data {
+            bound.copy_from_slice(data);
+            self.changed = true;
         }
     }
 
@@ -132,7 +152,6 @@ impl<G: Gpu> Bound<'_, G> {
             }
         }
         if self.changed {
-            self.changed = false;
             self.root(list, pipeline, frame, uploads)?;
         }
         Ok(())
@@ -141,34 +160,34 @@ impl<G: Gpu> Bound<'_, G> {
     fn root(
         &mut self,
         list: &CommandList<G>,
-        pipeline: &State<G>,
+        pipeline: &'a State<G>,
         frame: &mut G::Frame,
         uploads: &mut Writer<G>,
     ) -> Result<()> {
-        let layout = &pipeline.layout;
+        let layout = &*pipeline.layout;
         let size = layout.root_size() as usize;
+        // A pipeline without a root leaves it to be written for the next one.
         if size == 0 {
             return Ok(());
         }
-        let mut root = [0; MAX_ROOT];
-        let bytes = root.get_mut(..size).ok_or(Error::Invalid("root size"))?;
-        for (set, bound) in (0..layout.sets().len() as u32).zip(&self.sets) {
-            let at = layout.set_offset(set).unwrap_or_default() as usize;
-            bytes[at..at + 8].copy_from_slice(&bound.address.to_le_bytes());
-            let mut at = layout.dynamic_offset(set).unwrap_or_default() as usize;
-            for offset in &list.offsets[bound.at as usize..(bound.at + bound.len) as usize] {
-                bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
-                at += 4;
+        let address = uploads.push_with(size, |root| {
+            let sets = layout.sets().len();
+            let (at, len) = (layout.push_offset() as usize, layout.push_size() as usize);
+            let mut dynamic = sets * 8;
+            for (set, bound) in self.sets[..sets].iter().enumerate() {
+                root[set * 8..][..8].copy_from_slice(&bound.address.to_le_bytes());
+                for offset in &list.offsets[bound.at as usize..(bound.at + bound.len) as usize] {
+                    root[dynamic..][..4].copy_from_slice(&offset.to_le_bytes());
+                    dynamic += 4;
+                }
             }
-        }
-        let (at, len) = (layout.push_offset() as usize, layout.push_size() as usize);
-        bytes[at..at + len].copy_from_slice(&self.push[..len]);
-        if self.root_size != size || self.root[..size] != *bytes {
-            let address = uploads.push(bytes)?;
-            frame.set_address(Stages::Both, ROOT_BUFFER, address);
-            self.root = root;
-            self.root_size = size;
-        }
+            root[dynamic..at].fill(0);
+            root[at..at + len].copy_from_slice(&self.push[..len]);
+            root[at + len..].fill(0);
+        })?;
+        frame.set_address(Stages::Both, ROOT_BUFFER, address);
+        self.changed = false;
+        self.root_layout = Some(layout);
         Ok(())
     }
 }
@@ -201,22 +220,17 @@ pub fn encode<G: Gpu>(list: &CommandList<G>, mut frame: G::Frame, mut uploads: W
                 let Some(Kept::Pipeline(pipeline)) = list.keep.get(number as usize) else {
                     return Err(Error::Invalid("pipeline in a list"));
                 };
-                bound.pipeline = Some((number, pipeline));
-                bound.changed = true;
+                bound.bind_pipeline(number, pipeline);
             }
             Op::Vertex { first, at, len } => {
                 let addresses = &list.addresses[at as usize..(at + len) as usize];
                 bound.vertex[first as usize..][..len as usize].copy_from_slice(addresses);
             }
             Op::Sets { first, at, len } => {
-                let sets = &list.sets[at as usize..(at + len) as usize];
-                bound.sets[first as usize..][..len as usize].copy_from_slice(sets);
-                bound.changed = true;
+                bound.bind_sets(list, first, &list.sets[at as usize..(at + len) as usize]);
             }
             Op::Push { offset, at, len } => {
-                let data = &list.bytes[at as usize..(at + len) as usize];
-                bound.push[offset as usize..][..len as usize].copy_from_slice(data);
-                bound.changed = true;
+                bound.bind_push(offset, &list.bytes[at as usize..(at + len) as usize]);
             }
             Op::Viewport(viewport) => bound.viewport = Some(viewport),
             Op::Scissor(scissor) => bound.scissor = Some(scissor),

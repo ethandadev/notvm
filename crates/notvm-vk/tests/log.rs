@@ -141,3 +141,41 @@ fn what_does_not_change_is_not_set_again() {
     assert_eq!(count(|call| matches!(call, Call::SetAddress(_, 0, _))), 1);
     assert_eq!(count(|call| matches!(call, Call::Draw(_))), 4);
 }
+
+#[test]
+fn a_root_is_written_only_when_a_value_of_it_changes() {
+    let scene = common::scene(Spy::new(), |_, _| {}).unwrap();
+    let device = &scene.device;
+    let mut buffer = CommandBuffer::default();
+    device.begin(&mut buffer, false).unwrap();
+    let area = Rect { x: 0, y: 0, width: common::WIDTH, height: common::HEIGHT };
+    let colors = [Attachment { view: scene.view, load: Load::Load, store: true }];
+    let sets = [scene.set];
+    device.push(&mut buffer, Cmd::BeginRendering { area, colors: &colors, depth: None });
+    device.push(&mut buffer, Cmd::BindPipeline(scene.pipelines[0]));
+    device.push(&mut buffer, Cmd::BindVertex { first: 0, buffers: &[(Some(scene.vertices), 0)] });
+    // Before each draw: a pipeline, a dynamic offset and a byte of the push constants.
+    let draws = [(0, 0, 0), (1, 0, 0), (1, 16, 0), (0, 16, 0), (0, 16, 7), (0, 16, 7), (1, 0, 0)];
+    for (pipeline, offset, byte) in draws {
+        device.push(&mut buffer, Cmd::BindPipeline(scene.pipelines[pipeline]));
+        let dynamic_offsets = &[offset];
+        device.push(&mut buffer, Cmd::BindSets { layout: scene.layout, first: 0, sets: &sets, dynamic_offsets });
+        device.push(&mut buffer, Cmd::Push { layout: scene.layout, offset: 60, data: &[byte, 0, 0, 0] });
+        device.push(&mut buffer, Cmd::Draw { vertices: 3, instances: 1, first_vertex: 0, first_instance: 0 });
+    }
+    device.push(&mut buffer, Cmd::EndRendering);
+    device.end(&mut buffer).unwrap();
+    submit(&scene, &mut buffer);
+    let (roots, _) = without_roots(&device.gpu().log());
+    // One for the first draw, and one for each of the draws 3, 5 and 7.
+    let got: Vec<_> = roots.iter().map(|&at| device.gpu().bytes(at, 80)).collect();
+    let pool = u64::from_le_bytes(got[0][..8].try_into().unwrap());
+    let expected = [(0u32, 0u8), (16, 0), (16, 7), (0, 0)].map(|(offset, byte)| {
+        let mut root = pool.to_le_bytes().to_vec();
+        root.extend(offset.to_le_bytes());
+        root.resize(80, 0);
+        root[16 + 60] = byte;
+        root
+    });
+    assert_eq!(got, expected);
+}
