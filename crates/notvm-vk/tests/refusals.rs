@@ -301,3 +301,36 @@ fn pools_run_out_and_free_only_their_own() {
     let many = device.create_set_layout(vec![binding]).unwrap();
     assert!(device.create_pipeline_layout(&[many], 0).is_err());
 }
+
+#[test]
+fn values_that_run_on_are_written_where_the_layout_says() {
+    let device = Device::new(common::spy::Spy::new()).unwrap();
+    let binding = |number, count| Binding { number, kind: DescriptorKind::UniformBufferDynamic, count };
+    let other = Binding { number: 0, kind: DescriptorKind::StorageBufferDynamic, count: 2 };
+    let layout = device.create_set_layout(vec![other, binding(1, 1), binding(2, 0), binding(4, 2)]).unwrap();
+    let pipeline_layout = device.create_pipeline_layout(&[layout], 0).unwrap();
+    let pool = device.create_pool(&PoolDesc { max_sets: 1, descriptors: 5 }).unwrap();
+    let set = device.allocate_sets(pool, &[layout]).unwrap()[0];
+    let buffer = device.create_buffer(&BufferDesc { size: 1024 }).unwrap();
+    let memory = device.allocate(1024).unwrap();
+    device.bind_buffer(buffer, memory, 0).unwrap();
+    let value = |offset| Value::Buffer { buffer, range: Range::new(offset, 16) };
+    let values = [value(0), value(16), value(32)];
+    device.write_sets(&[Write { set, binding: 1, element: 0, values: &values }]).unwrap();
+    let heaps = device.gpu().heaps();
+    let written = device.gpu().bytes(heaps[0], 5 * 16);
+    let words: Vec<u64> = written.as_chunks().0.iter().map(|word| u64::from_le_bytes(*word)).collect();
+    assert_eq!(words, [0, 0, 0, 0, heaps[1], 16, heaps[1] + 16, 16, heaps[1] + 32, 16]);
+    // Each place has its own largest offset: 1008, 992 and 976, and 0 for the unwritten.
+    let bind = |offsets: [u32; 5]| {
+        let mut buffer = CommandBuffer::default();
+        device.begin(&mut buffer, false).unwrap();
+        let command = Cmd::BindSets { layout: pipeline_layout, first: 0, sets: &[set], dynamic_offsets: &offsets };
+        device.push(&mut buffer, command);
+        device.end(&mut buffer)
+    };
+    assert_eq!(bind([0, 0, 1008, 992, 976]), Ok(()));
+    for offsets in [[16, 0, 0, 0, 0], [0, 0, 1024, 0, 0], [0, 0, 0, 1008, 0], [0, 0, 0, 0, 992]] {
+        assert_eq!(bind(offsets), Err(Error::Range), "{offsets:?}");
+    }
+}
