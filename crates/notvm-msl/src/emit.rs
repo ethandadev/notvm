@@ -809,15 +809,17 @@ impl<'m, 'a> Writer<'m, 'a> {
                 let mut moving = String::new();
                 for &i in indices {
                     let (constant, value) = self.index(body, i)?;
+                    // One member is asked for, not the parts of all of them.
+                    if let Type::Struct { .. } = self.m.ty(shape.ty)? {
+                        let i = constant.ok_or(missing("a member chosen at run time"))?;
+                        let (offset, member) = Types::member(self.m, shape.ty, i)?;
+                        fixed += u64::from(offset);
+                        shape = member;
+                        length = None;
+                        continue;
+                    }
                     let (stride, next, len) = match Types::parts(self.m, shape)? {
-                        Parts::Struct { members } => {
-                            let i = constant.ok_or(missing("a member chosen at run time"))?;
-                            let &(offset, member) = members.get(i as usize).ok_or(missing("no such member"))?;
-                            fixed += u64::from(offset);
-                            shape = member;
-                            length = None;
-                            continue;
-                        }
+                        Parts::Struct { .. } => return Err(missing("no such member")),
                         Parts::Array { elem, len, stride } => (stride, elem, len),
                         Parts::Matrix { column, cols, between } => (between, column, Some(cols)),
                         Parts::Vector { elem, n } => (shape.step, Shape::of(elem), Some(n)),
