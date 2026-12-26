@@ -316,8 +316,10 @@ mod tests {
     fn a_fex_set_up_that_fails_takes_its_ppa_off_again() {
         assert!(X86_SCRIPT.contains(r#"$APT update || fex_failed "#));
         assert!(X86_SCRIPT.contains(r#"fex-emu-binfmt64 || fex_failed "#));
-        assert!(X86_SCRIPT.contains(r#"$SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
-  die "#));
+        assert!(X86_SCRIPT.contains(
+            r#"$SUDO rm -f "$FEX_SOURCES" "$FEX_KEYRING"
+  die "#
+        ));
     }
 
     #[test]
@@ -348,6 +350,30 @@ mod tests {
         std::fs::remove_file(dir.join("x86_64")).unwrap();
         std::fs::remove_dir(&dir).unwrap();
         assert_eq!(found, ("x86_64\n".to_string(), String::new()));
+    }
+
+    /// The script's own `remove` for FEX, with stand-ins for dpkg-query and apt-get: what was run, and whether it
+    /// ended well.
+    fn remove_fex(packages: &str, apt: &str) -> (bool, String) {
+        let start = X86_SCRIPT.find("\nremove() {").unwrap();
+        let function = &X86_SCRIPT[start..start + X86_SCRIPT[start..].find("\n}\n").unwrap() + 3];
+        let script = format!(
+            "set -eu\ndpkg-query() {{ printf '{packages}'; }}\napt() {{ echo \"apt $*\"; {apt}\n}}\n\
+             apt-get() {{ :; }}\nreload_binfmt() {{ :; }}\nsay() {{ echo \"$*\"; }}\nsudo_() {{ echo \"$*\"; }}\n\
+             APT=apt SUDO=sudo_ ENGINE=fex FEX_SOURCES=list FEX_KEYRING=key\n{function}\nremove"
+        );
+        // bash, not sh: a function may have a hyphen in its name there.
+        let out = Command::new("/bin/bash").args(["-c", &script]).output().unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    }
+
+    #[test]
+    fn removing_fex_takes_off_what_is_installed_and_says_when_it_could_not() {
+        let installed = "ii  fex-emu-armv8.4\\nrc  fex-emu-armv8.2\\nun  fex-emu-wine\\n";
+        let (good, ran) = remove_fex(installed, ":");
+        assert!(good && ran.contains("apt remove fex-emu-armv8.4\n") && ran.contains("rm -f list key"), "{ran}");
+        let (good, ran) = remove_fex(installed, "return 100");
+        assert!(!good && !ran.contains("rm -f"), "{ran}");
     }
 
     #[test]
