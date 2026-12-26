@@ -1139,9 +1139,8 @@ final class Library {
         }
         if owns(machine) {
             for suffix in [""] + Self.besideDisk where Self.exists(URL(fileURLWithPath: machine.disk + suffix)) {
-                let file = URL(fileURLWithPath: machine.disk + suffix)
-                // Not every drive has a Trash. The disk was seen above to have nothing on it.
-                do { try moveToTrash(file) } catch { try? FileManager.default.removeItem(at: file) }
+                // Seen above to have nothing on it: in the Trash, trials would only pile up.
+                try? FileManager.default.removeItem(atPath: machine.disk + suffix)
             }
         }
         let id = machine.id

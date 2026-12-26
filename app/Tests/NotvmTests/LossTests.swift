@@ -61,11 +61,19 @@ import Testing
 
 @MainActor @Test(arguments: [false, true]) func anUntouchedTrialIsStillThrownAway(noTrash: Bool) throws {
     let keep = try Keep("trial")
-    if noTrash { keep.library.moveToTrash = { _ in throw CocoaError(.featureUnsupported) } }
+    var trashed: [String] = []
+    keep.library.moveToTrash = {
+        if noTrash { throw CocoaError(.featureUnsupported) }
+        trashed.append($0.lastPathComponent)
+        try FileManager.default.removeItem(at: $0)
+    }
     let machine = try trial(keep)
+    trashed = []
     #expect(keep.library.isUntouchedTrial(machine))
     for _ in 0..<12 { keep.library.apply([:]) }
     #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+    // Deleted, as the app says: in the Trash they would only pile up, each as large as a disk.
+    #expect(trashed.isEmpty)
 }
 
 @MainActor @Test(arguments: ["snapshots", "name", "disk", "settings"]) func aTrialThatMayBeMoreIsKept(sign: String) throws {
