@@ -1,4 +1,4 @@
-//! A native window showing the guest's framebuffer.
+//! A native window showing the guest's framebuffer, and another for each monitor it has beside the first.
 //!
 //! The framebuffer says when its picture changes. Frames made by the GPU are shown as they are, others are copied;
 //! before the guest has a display driver, nothing can be noticed, so it is copied about 120 times a second. macOS only
@@ -14,6 +14,7 @@ mod mackeys;
 mod pace;
 pub mod place;
 pub mod record;
+mod screen;
 mod shortcuts;
 mod text;
 mod touches;
@@ -24,19 +25,18 @@ pub use input::{Finger, Input, MOST_FINGERS, POINTER_MAX, TOUCH_HEIGHT, TOUCH_WI
 pub use shortcuts::{Chord, Shortcuts};
 pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 
+use desktop::Desktop;
 use immersive::{Fit, Immersive};
-use input::{guest_position, Action, Translator};
-use layer::Layer;
+use input::{guest_position, on_picture, Action, Translator};
 use notvm_core::fb::Framebuffer;
-use pace::{Pacer, Quiet};
 use place::{Keeper, Kept, Monitor, Place};
+use screen::Screen;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use view::{Area, Zoom};
-use vsync::Vsync;
+use view::Zoom;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
@@ -65,17 +65,20 @@ pub const IMMERSIVE_OFF: u8 = 2;
 
 struct App<I> {
     input: Translator<I>,
-    fb: Arc<Framebuffer>,
+    /// One for each of the guest's monitors, the first first.
+    screens: Vec<Screen>,
+    /// The window that last had the keyboard or the pointer, which the shortcuts and the mouse's capture act on.
+    current: usize,
     title: String,
     fullscreen: bool,
     on_close: Box<dyn FnMut() -> String>,
     /// Pause the guest, or let it run again, and say whether it is now paused.
     on_pause: Box<dyn FnMut() -> bool>,
-    window: Option<(Window, Layer)>,
-    /// Take the files dropped on the window together, and say what to tell the user about them.
+    /// Take the files dropped on a window together, and say what to tell the user about them.
     on_drop: Box<dyn FnMut(Vec<PathBuf>) -> String>,
     /// The files of a drop so far: each comes as an event of its own, all before the loop waits again.
     dropped: Vec<PathBuf>,
+    /// Immersive mode, which is the first monitor's.
     immersive: Option<Immersive>,
     /// Enter immersive mode once this time has come.
     enter_at: Option<Instant>,
@@ -88,60 +91,50 @@ struct App<I> {
     windowed: Option<(u32, u32)>,
     /// What immersive mode last fitted to.
     fit: Option<Fit>,
-    hint_until: Option<Instant>,
+    /// Until when the words over a window stay, and which window.
+    hint_until: Option<(Instant, usize)>,
     looked: Instant,
     ticked: Instant,
-    /// The picture being read and the one last shown.
-    frame: Vec<u32>,
-    shown: Vec<u32>,
-    next_frame: Instant,
-    /// Keeps pictures to the screen's refresh.
-    pacer: Pacer,
-    /// Says when the screen refreshes; without it the pacer counts from the pictures.
-    vsync: Option<Vsync>,
-    /// The size the window was last resized to, and when, until the guest has been told.
-    resized: Option<(PhysicalSize<u32>, Instant)>,
-    /// The framebuffer's change count when it was last shown.
-    seen: Option<u64>,
-    /// For a picture that cannot say when it changes.
-    quiet: Quiet,
-    /// The window shows a frame of the GPU's rather than `shown`.
-    showing_surface: bool,
-    /// The size of the picture on show, for placing the pointer on it.
-    picture: (u32, u32),
+    /// A window of several has lost the keyboard, which another of them may be about to get.
+    blurred: bool,
     /// Wakes the loop, for the fingers on the trackpad.
     wake: winit::event_loop::EventLoopProxy<()>,
-    zoom: Zoom,
-    /// Where the window's place is kept, and what was read from there.
+    /// Where the windows' places are kept, and what was read from there.
     keeper: Option<Keeper>,
     kept: Kept,
-    /// The window was moved, resized or zoomed at this time, and its place is still to be kept.
-    moved_at: Option<Instant>,
 }
 
 impl<I: Input> App<I> {
-    /// Hold or free the host pointer to match the input state, and say how to change it in the title.
+    /// Hold or free the host pointer to match the input state, and say how to change it in the titles.
     fn update_capture(&self) {
-        let Some((window, _)) = &self.window else { return };
-        if self.input.absolute() {
-            // The guest draws its own pointer where the Mac's is.
-            window.set_cursor_visible(false);
-            window.set_title(&self.title);
-            return;
+        let absolute = self.input.absolute();
+        let captured = !absolute && self.input.captured();
+        for (number, screen) in self.screens.iter().enumerate() {
+            let Some((window, _)) = &screen.window else { continue };
+            let title = screen::title(&self.title, number);
+            if absolute {
+                // The guest draws its own pointer where the Mac's is, but for on a monitor it shows nothing on.
+                window.set_cursor_visible(!screen.in_use());
+                window.set_title(&title);
+                continue;
+            }
+            let held = captured && number == self.current;
+            let mode = if held { CursorGrabMode::Locked } else { CursorGrabMode::None };
+            // Only one window can hold the pointer, and letting another go would let go of it.
+            if held || number == self.current {
+                if let Err(e) = window.set_cursor_grab(mode) {
+                    eprintln!("notvm: cannot capture the mouse: {e}");
+                }
+            }
+            window.set_cursor_visible(!held);
+            let what = if self.input.touchpad() { "trackpad" } else { "mouse" };
+            let hint = if captured {
+                format!("Control+Command releases the {what}")
+            } else {
+                format!("click to capture the {what}")
+            };
+            window.set_title(&format!("{title} - {hint}"));
         }
-        let captured = self.input.captured();
-        let mode = if captured { CursorGrabMode::Locked } else { CursorGrabMode::None };
-        if let Err(e) = window.set_cursor_grab(mode) {
-            eprintln!("notvm: cannot capture the mouse: {e}");
-        }
-        window.set_cursor_visible(!captured);
-        let what = if self.input.touchpad() { "trackpad" } else { "mouse" };
-        let hint = if captured {
-            format!("Control+Command releases the {what}")
-        } else {
-            format!("click to capture the {what}")
-        };
-        window.set_title(&format!("{} - {hint}", self.title));
     }
 
     /// The first time the mouse is captured, say over the picture how to have it back.
@@ -155,68 +148,53 @@ impl<I: Input> App<I> {
             (keeper.tell)("told");
         }
         let what = if self.input.touchpad() { "trackpad" } else { "mouse" };
-        self.hint(format!("Press ⌃⌘ (Control+Command) to release the {what}"));
+        self.hint(self.current, format!("Press ⌃⌘ (Control+Command) to release the {what}"));
     }
 
     fn set_zoom(&mut self, zoom: Zoom) {
-        if self.immersive.is_some() {
+        let number = self.current;
+        if self.immersive.is_some() && number == 0 {
             return;
         }
-        self.zoom = zoom;
-        if let Some((window, _)) = &self.window {
-            self.resized = Some((window.inner_size(), Instant::now()));
+        let screen = &mut self.screens[number];
+        screen.zoom = zoom;
+        if let Some((window, _)) = &screen.window {
+            screen.resized = Some((window.inner_size(), Instant::now()));
         }
-        self.moved_at = Some(Instant::now());
-        self.lay_out();
-        self.hint(zoom.words().to_string());
+        screen.moved_at = Some(Instant::now());
+        self.lay_out(number);
+        self.hint(number, zoom.words().to_string());
     }
 
-    /// Where the picture shows, in the window's pixels.
-    fn picture_area(&self, size: PhysicalSize<u32>) -> Area {
-        // The picture starts below the strip beside a notch.
-        let top = self.fit.map_or(0.0, |f| f.top * f.scale);
-        let area = Area { x: 0.0, y: top, width: f64::from(size.width), height: f64::from(size.height) - top };
-        view::shown(area, self.picture, self.zoom_in(area))
+    /// What immersive mode fitted the window of `number` to, which is only ever the first.
+    fn fit_of(&self, number: usize) -> Option<Fit> {
+        self.fit.filter(|_| number == 0)
     }
 
-    /// The zoom in force in `area`.
-    fn zoom_in(&self, area: Area) -> Zoom {
-        if self.immersive.is_some() {
-            Zoom::Fit
-        } else {
-            self.zoom.in_area(area, self.picture)
-        }
+    fn immersed(&self, number: usize) -> bool {
+        number == 0 && self.immersive.is_some()
     }
 
-    /// Put the picture's layer where the pointer takes it to be.
-    fn lay_out(&self) {
-        let Some((window, layer)) = &self.window else { return };
-        let size = window.inner_size();
-        let whole = Area { x: 0.0, y: 0.0, width: f64::from(size.width), height: f64::from(size.height) };
-        if self.zoom_in(whole) == Zoom::Fit {
-            layer.arrange(self.fit.map_or(0.0, |f| f.top));
-        } else {
-            let area = self.picture_area(size);
-            let scale = window.scale_factor();
-            layer.frame(area.x / scale, area.y / scale, area.width / scale, area.height / scale);
+    fn lay_out(&self, number: usize) {
+        self.screens[number].lay_out(self.fit_of(number), self.immersed(number));
+    }
+
+    /// Note a picture's size, and lay it out again if that has changed.
+    fn pictured(&mut self, number: usize, size: (u32, u32)) {
+        if self.screens[number].picture != size {
+            self.screens[number].picture = size;
+            self.lay_out(number);
         }
     }
 
-    /// Note the picture's size, and lay it out again if that has changed.
-    fn pictured(&mut self, size: (u32, u32)) {
-        if self.picture != size {
-            self.picture = size;
-            self.lay_out();
-        }
-    }
-
-    /// Keep where the window is, unless it fills a screen, which is not a place to come back to.
-    fn keep_place(&mut self) {
-        let Some((window, _)) = &self.window else { return };
-        if self.immersive.is_some() || self.enter_at.is_some() || window.fullscreen().is_some() {
+    /// Keep where a window is, unless it fills a screen, which is not a place to come back to.
+    fn keep_place(&mut self, number: usize) {
+        if self.immersed(number) || (number == 0 && self.enter_at.is_some()) {
             return;
         }
-        if window.is_minimized() == Some(true) {
+        let screen = &self.screens[number];
+        let Some((window, _)) = &screen.window else { return };
+        if window.fullscreen().is_some() || window.is_minimized() == Some(true) {
             return;
         }
         let (Some(monitor), Ok(corner)) = (window.current_monitor(), window.outer_position()) else { return };
@@ -226,9 +204,9 @@ impl<I: Input> App<I> {
         let on = measured(&monitor);
         let all = all_measured(window.available_monitors());
         let on = all.into_iter().find(|m| (m.x, m.y) == (on.x, on.y)).unwrap_or(on);
-        let place = Place::of(0, &on, (corner.x, corner.y), (size.width, size.height), self.zoom);
+        let place = Place::of(number, &on, (corner.x, corner.y), (size.width, size.height), screen.zoom);
         let line = place.line();
-        for line in [line, Place::screen_line((self.fb.width, self.fb.height))] {
+        for line in [line, Place::screen_line((screen.fb.width, screen.fb.height))] {
             self.kept.take(&line);
             if let Some(keeper) = &self.keeper {
                 (keeper.tell)(&line);
@@ -237,11 +215,12 @@ impl<I: Input> App<I> {
     }
 
     fn act(&mut self, action: Action) {
+        let number = self.current;
         match action {
             Action::ReleaseMouse => self.update_capture(),
             Action::Paste => self.paste(),
             Action::FullScreen => {
-                if let Some((window, _)) = &self.window {
+                if let Some((window, _)) = &self.screens[number].window {
                     let full = window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
                     window.set_fullscreen(full);
                 }
@@ -253,36 +232,35 @@ impl<I: Input> App<I> {
                 let paused = (self.on_pause)();
                 self.hint_until = None;
                 let resume = format!("Paused. {} carries on.", self.shortcuts.pause.symbols());
-                self.say(paused.then_some(resume));
+                for screen in &self.screens {
+                    screen.say(paused.then_some(resume.as_str()));
+                }
             }
             Action::ShutDown => {
                 self.title = (self.on_close)();
                 self.update_capture();
                 let again = format!("Shutting down. {} again cuts the power.", self.shortcuts.shut_down.symbols());
-                self.hint(again);
+                self.hint(number, again);
             }
             Action::CopyScreen => {
-                if let Err(e) = copy_picture(&self.fb) {
+                if let Err(e) = copy_picture(&self.screens[number].fb) {
                     eprintln!("notvm: cannot copy the screen: {e}");
                 }
             }
         }
     }
 
-    fn say(&self, text: Option<String>) {
-        if let Some((window, layer)) = &self.window {
-            layer.say(text.as_deref(), window.scale_factor());
+    /// Say something over a window for a few seconds.
+    fn hint(&mut self, number: usize, text: String) {
+        if let Some((_, before)) = self.hint_until.filter(|&(_, before)| before != number) {
+            self.screens[before].say(None);
         }
-    }
-
-    /// Say something for a few seconds.
-    fn hint(&mut self, text: String) {
-        self.hint_until = Some(Instant::now() + HINT);
-        self.say(Some(text));
+        self.hint_until = Some((Instant::now() + HINT, number));
+        self.screens[number].say(Some(&text));
     }
 
     fn enter(&mut self) {
-        let Some((window, _)) = &self.window else { return };
+        let Some((window, _)) = &self.screens[0].window else { return };
         if self.immersive.is_some() {
             return;
         }
@@ -297,10 +275,11 @@ impl<I: Input> App<I> {
             eprintln!("notvm: cannot enter immersive mode: no display");
             return;
         }
+        self.current = 0;
         self.input.set_immersive(true);
         self.update_capture();
-        self.windowed = Some(self.fb.picture_size());
-        self.resized = None;
+        self.windowed = Some(self.screens[0].fb.picture_size());
+        self.screens[0].resized = None;
         self.refit();
         self.explain();
     }
@@ -320,7 +299,7 @@ impl<I: Input> App<I> {
                  System Settings › Privacy & Security › Accessibility.",
             );
         }
-        self.hint(text);
+        self.hint(0, text);
     }
 
     fn leave(&mut self) {
@@ -330,12 +309,12 @@ impl<I: Input> App<I> {
         self.fit = None;
         // The size the guest had, without waiting for the window to settle.
         if let Some((width, height)) = self.windowed.take() {
-            self.fb.resize(width, height);
+            self.screens[0].fb.resize(width, height);
         }
         self.input.set_immersive(false);
-        self.lay_out();
+        self.lay_out(0);
         self.hint_until = None;
-        self.say(None);
+        self.screens[0].say(None);
         self.update_capture();
     }
 
@@ -343,11 +322,11 @@ impl<I: Input> App<I> {
     fn refit(&mut self) {
         let Some(fit) = self.immersive.as_mut().and_then(Immersive::fit) else { return };
         self.fit = Some(fit);
-        if let Some((_, layer)) = &self.window {
+        if let Some((_, layer)) = &self.screens[0].window {
             layer.arrange(fit.top);
         }
         // At once: there is no dragging of a window's edge to wait out.
-        self.fb.resize(fit.width, fit.height);
+        self.screens[0].fb.resize(fit.width, fit.height);
     }
 
     /// The things to do as time passes.
@@ -373,7 +352,7 @@ impl<I: Input> App<I> {
         let look = now - self.looked >= LOOK;
         if look {
             self.looked = now;
-            self.pace_to_screen();
+            self.screens.iter_mut().for_each(Screen::pace_to_screen);
         }
         if look && self.immersive.is_some() {
             self.refit();
@@ -381,22 +360,15 @@ impl<I: Input> App<I> {
                 immersive.retry_keyboard();
             }
         }
-        if self.moved_at.is_some_and(|at| now >= at + STAY) {
-            self.moved_at = None;
-            self.keep_place();
+        for number in 0..self.screens.len() {
+            if self.screens[number].moved_at.is_some_and(|at| now >= at + STAY) {
+                self.screens[number].moved_at = None;
+                self.keep_place(number);
+            }
         }
-        if self.hint_until.is_some_and(|until| now >= until) {
+        if let Some((_, number)) = self.hint_until.filter(|&(until, _)| now >= until) {
             self.hint_until = None;
-            self.say(None);
-        }
-    }
-
-    /// Take the refresh rate of the screen the window is on, where it says, and have the guest's monitor do the same.
-    fn pace_to_screen(&mut self) {
-        let rate = self.window.as_ref().and_then(|(window, _)| window.current_monitor()?.refresh_rate_millihertz());
-        if let Some(rate) = rate.filter(|&rate| rate > 0) {
-            self.pacer.set_period(Duration::from_secs(1000) / rate);
-            self.fb.set_screen_rate(rate);
+            self.screens[number].say(None);
         }
     }
 
@@ -411,75 +383,217 @@ impl<I: Input> App<I> {
             Err(e) => eprintln!("notvm: cannot paste: {e}"),
         }
     }
-}
 
-impl<I: Input> App<I> {
     /// The user did something, which the screen is likely to answer: look at it soon again.
     fn stir(&mut self) {
         let now = Instant::now();
-        self.quiet.stir(now);
-        self.next_frame = self.next_frame.min(now + FRAME);
+        self.screens.iter_mut().for_each(|screen| screen.stir(now));
     }
-}
 
-impl<I: Input> ApplicationHandler for App<I> {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+    fn number_of(&self, id: WindowId) -> Option<usize> {
+        self.screens.iter().position(|s| s.window.as_ref().is_some_and(|(w, _)| w.id() == id))
+    }
+
+    /// The pointer is at `position` in the window of `number`, or beyond it.
+    fn pointed(&mut self, number: usize, position: (f64, f64)) {
+        if self.screens.len() == 1 {
+            let screen = &self.screens[0];
+            let Some((window, _)) = &screen.window else { return };
+            let area = screen.picture_area(window.inner_size(), self.fit, self.immersive.is_some());
+            let picture = (f64::from(screen.picture.0), f64::from(screen.picture.1));
+            let at = (position.0 - area.x, position.1 - area.y);
+            self.input.moved(guest_position((area.width, area.height), picture, at));
             return;
         }
+        // Dragged out of its window, the pointer may be over another of the machine's, which then says where it is.
+        let Some((number, position)) = self.under(number, position) else { return };
+        let screen = &self.screens[number];
+        let Some((window, _)) = &screen.window else { return };
+        let size = window.inner_size();
+        let area = screen.picture_area(size, self.fit_of(number), self.immersed(number));
+        let within =
+            (0.0..f64::from(size.width)).contains(&position.0) && (0.0..f64::from(size.height)).contains(&position.1);
+        let picture = (f64::from(screen.picture.0), f64::from(screen.picture.1));
+        let (at, scale) = on_picture((area.width, area.height), picture, (position.0 - area.x, position.1 - area.y));
+        if let Some(place) = Desktop::read(&self.screens[0].fb).pointer(number, at, scale, within) {
+            self.input.moved(place);
+        }
+    }
+
+    /// Which window the pointer is over, and where in it: the one that said so if it is within it, or else another of
+    /// the machine's that it is over, or else still the one that said so, beyond its edge.
+    fn under(&self, number: usize, position: (f64, f64)) -> Option<(usize, (f64, f64))> {
+        let from = &self.screens[number];
+        let (window, _) = from.window.as_ref()?;
+        let size = window.inner_size();
+        let within =
+            (0.0..f64::from(size.width)).contains(&position.0) && (0.0..f64::from(size.height)).contains(&position.1);
+        if within {
+            return Some((number, position));
+        }
+        let (Some(here), scale) = (from.content(), window.scale_factor()) else { return Some((number, position)) };
+        // In points from the main screen's corner, which every window's place is counted from.
+        let at = (here.x + position.0 / scale, here.y + position.1 / scale);
+        for (other, screen) in self.screens.iter().enumerate().filter(|&(other, _)| other != number) {
+            let Some((theirs, _)) = &screen.window else { continue };
+            // One that fills the display this one is on is on a Space of its own, out of sight.
+            let hidden = theirs.is_minimized() == Some(true)
+                || (theirs.fullscreen().is_some() && theirs.current_monitor() == window.current_monitor());
+            let Some(area) = screen.content().filter(|_| !hidden) else { continue };
+            let (x, y) = (at.0 - area.x, at.1 - area.y);
+            if (0.0..area.width).contains(&x) && (0.0..area.height).contains(&y) {
+                let scale = theirs.scale_factor();
+                return Some((other, (x * scale, y * scale)));
+            }
+        }
+        Some((number, position))
+    }
+
+    /// The window of `number` got the keyboard, or lost it.
+    fn focused(&mut self, number: usize, focused: bool) {
+        let immersed = self.immersed(number);
+        if let Some(immersive) = self.immersive.as_mut().filter(|_| immersed) {
+            immersive.focus(focused);
+        }
+        if focused {
+            self.current = number;
+        }
+        // Going from one of the machine's windows to another is not leaving it: the keys held stay held.
+        if self.screens.len() > 1 && !focused {
+            self.blurred = true;
+            return;
+        }
+        if focused && std::mem::take(&mut self.blurred) {
+            if self.immersive.is_some() {
+                self.input.set_immersive(number == 0);
+            }
+        } else {
+            self.input.release_all();
+            self.input.focus(focused);
+            if self.immersive.is_some() {
+                self.input.set_immersive(focused && number == 0);
+            }
+        }
+        self.update_capture();
+    }
+
+    /// The keyboard has gone from the machine's windows altogether.
+    fn left(&mut self) {
+        if !std::mem::take(&mut self.blurred) {
+            return;
+        }
+        self.input.release_all();
+        self.input.focus(false);
+        if self.immersive.is_some() {
+            self.input.set_immersive(false);
+        }
+        self.update_capture();
+    }
+
+    /// Open the window of the guest's monitor `number`, and say whether it has a display of the Mac's to itself.
+    fn open(&mut self, event_loop: &ActiveEventLoop, number: usize) {
+        let screen = &self.screens[number];
+        let size = (screen.fb.width, screen.fb.height);
         // One window pixel per guest pixel, which on a Retina display is half the size in points.
         let attributes = Window::default_attributes()
-            .with_title(&self.title)
-            .with_inner_size(PhysicalSize::new(self.fb.width, self.fb.height));
+            .with_title(screen::title(&self.title, number))
+            .with_inner_size(PhysicalSize::new(size.0, size.1));
         let window = event_loop.create_window(attributes).expect("cannot open a window");
         let monitors = all_measured(event_loop.available_monitors());
         let scale = window.scale_factor();
         let bar = f64::from(window.outer_size().height.saturating_sub(window.inner_size().height)) / scale;
-        if let Some((monitor, place)) = self.kept.open(0, &monitors, bar, (self.fb.width, self.fb.height)) {
+        let mut own = number == 0;
+        if let Some((monitor, place)) = self.kept.open(number, &monitors, bar, size) {
             // The size first, since a new size can move the corner.
             let _ = window.request_inner_size(LogicalSize::new(place.width, place.height));
             window.set_outer_position(LogicalPosition::new(monitor.x + place.x, monitor.y + place.y));
-            self.zoom = place.zoom;
+            self.screens[number].zoom = place.zoom;
+            let taken = self.screens[..number].iter().any(|s| {
+                let on = s.window.as_ref().and_then(|(w, _)| w.current_monitor());
+                on.is_some_and(|m| {
+                    let m = measured(&m);
+                    (m.x, m.y) == (monitor.x, monitor.y)
+                })
+            });
+            own |= !taken;
+        } else if number > 0 {
+            if let Some((on, corner, first)) = self.first_window(&monitors) {
+                let size = window.inner_size().to_logical::<f64>(scale);
+                let size = (size.width, size.height);
+                let (_, at, alone) = place::beside(&monitors, (on, corner, first), number, size);
+                window.set_outer_position(LogicalPosition::new(at.0, at.1));
+                own = alone;
+            }
         }
-        // Only now: the size and place above are a window's, and full screen then opens on that monitor.
-        if self.fullscreen {
+        // Only now: the size and place above are a window's, and full screen then opens on that monitor. Two on one
+        // display would each want it to itself.
+        if self.fullscreen && own {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
-        let mut layer = Layer::new(&window, self.fb.width, self.fb.height).expect("cannot draw in the window");
-        let (width, height) = self.fb.read_pixels(&mut self.shown);
-        self.picture = (width, height);
-        layer.show(&self.shown, width, height);
-        // `NOTVM_VSYNC=0` paces without the display link, to compare.
-        if std::env::var_os("NOTVM_VSYNC").is_none_or(|v| v != "0") {
-            self.vsync = Vsync::new(&window);
-        }
+        self.screens[number].show_first(window);
+        let Some((window, _)) = &self.screens[number].window else { return };
         // Dead keys and input methods are the Mac's, and the guest is typed what they made.
         window.set_ime_allowed(self.by_character);
         if self.input.touchpad() {
             let wake = self.wake.clone();
-            if let Err(e) = touches::install(&window, move || {
+            if let Err(e) = touches::install(window, move || {
                 let _ = wake.send_event(());
             }) {
                 eprintln!("notvm: the trackpad's fingers cannot be had: {e}");
             }
         }
-        self.window = Some((window, layer));
-        self.pace_to_screen();
+        // The other windows hear of the pointer too, not only the one with the keyboard.
+        if self.screens.len() > 1 {
+            layer::follow_pointer(window);
+        }
+    }
+
+    /// The first window's monitor among `monitors`, its corner and its size, in points.
+    fn first_window(&self, monitors: &[Monitor]) -> Option<place::First> {
+        let (window, _) = self.screens[0].window.as_ref()?;
+        let on = measured(&window.current_monitor()?);
+        let on = monitors.iter().position(|m| (m.x, m.y) == (on.x, on.y))?;
+        let scale = window.scale_factor();
+        let corner = window.outer_position().ok()?.to_logical::<f64>(scale);
+        let size = window.outer_size().to_logical::<f64>(scale);
+        Some((on, (corner.x, corner.y), (size.width, size.height)))
+    }
+}
+
+impl<I: Input> ApplicationHandler for App<I> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.screens[0].window.is_some() {
+            return;
+        }
+        for number in 0..self.screens.len() {
+            self.open(event_loop, number);
+        }
+        // The first is the one in front.
+        if let Some((window, _)) = self.screens[0].window.as_ref().filter(|_| self.screens.len() > 1) {
+            window.focus_window();
+        }
+        self.screens.iter_mut().for_each(Screen::pace_to_screen);
         self.update_capture();
     }
 
-    fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(number) = self.number_of(id) else { return };
         // The window being redrawn is not the user.
         if !matches!(event, WindowEvent::RedrawRequested) {
             self.stir();
         }
         match event {
+            // Any of the windows is the machine's: closing it asks the machine to shut down.
             WindowEvent::CloseRequested => {
                 self.title = (self.on_close)();
                 self.update_capture();
             }
-            WindowEvent::DroppedFile(path) => self.dropped.push(path),
+            WindowEvent::DroppedFile(path) => {
+                self.current = number;
+                self.dropped.push(path);
+            }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+                self.current = number;
                 if let Some(code) = mackeys::key_code(event.physical_key) {
                     let typed = match event.key_without_modifiers() {
                         Key::Character(c) => c.chars().next(),
@@ -507,7 +621,16 @@ impl<I: Input> ApplicationHandler for App<I> {
                     MouseButton::Middle => 4,
                     _ => return,
                 };
-                if self.input.button(bit, state == ElementState::Pressed) {
+                let down = state == ElementState::Pressed;
+                // A press on a monitor the guest shows nothing on would land wherever its pointer was left.
+                if down && self.input.absolute() && !self.screens[number].in_use() {
+                    return;
+                }
+                // The capture goes to the window clicked.
+                if down && !self.input.captured() {
+                    self.current = number;
+                }
+                if self.input.button(bit, down) {
                     self.update_capture();
                     self.explain_capture();
                 }
@@ -522,32 +645,15 @@ impl<I: Input> ApplicationHandler for App<I> {
                 self.input.scroll(-x, y);
             }
             WindowEvent::PinchGesture { delta, phase, .. } => self.input.pinch(delta, phase),
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some((window, _)) = &self.window {
-                    let area = self.picture_area(window.inner_size());
-                    self.input.moved(guest_position(
-                        (area.width, area.height),
-                        (f64::from(self.picture.0), f64::from(self.picture.1)),
-                        (position.x - area.x, position.y - area.y),
-                    ));
-                }
-            }
+            WindowEvent::CursorMoved { position, .. } => self.pointed(number, (position.x, position.y)),
             // In immersive mode the display says what size the guest should be, not the window.
-            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 && self.immersive.is_none() => {
-                self.resized = Some((size, Instant::now()));
-                self.moved_at = Some(Instant::now());
-                self.lay_out();
+            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 && !self.immersed(number) => {
+                self.screens[number].resized = Some((size, Instant::now()));
+                self.screens[number].moved_at = Some(Instant::now());
+                self.lay_out(number);
             }
-            WindowEvent::Moved(_) => self.moved_at = Some(Instant::now()),
-            WindowEvent::Focused(focused) => {
-                self.input.release_all();
-                self.input.focus(focused);
-                if let Some(immersive) = &mut self.immersive {
-                    immersive.focus(focused);
-                    self.input.set_immersive(focused);
-                }
-                self.update_capture();
-            }
+            WindowEvent::Moved(_) => self.screens[number].moved_at = Some(Instant::now()),
+            WindowEvent::Focused(focused) => self.focused(number, focused),
             _ => {}
         }
     }
@@ -560,9 +666,10 @@ impl<I: Input> ApplicationHandler for App<I> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.left();
         if !self.dropped.is_empty() {
             let what = (self.on_drop)(std::mem::take(&mut self.dropped));
-            self.hint(what);
+            self.hint(self.current, what);
         }
         let now = Instant::now();
         if let Some(fingers) = touches::take() {
@@ -570,57 +677,23 @@ impl<I: Input> ApplicationHandler for App<I> {
             self.stir();
         }
         self.tend(now);
-        if let Some((size, _)) = self.resized.filter(|(_, at)| now - *at >= SETTLE) {
-            self.resized = None;
-            // Without an adapter that can change, the picture is scaled to the window, as before.
-            let (width, height) = self.zoom.guest_size(size.width, size.height);
-            self.fb.resize(width, height);
+        // The loop sleeps until the earliest of the windows' turns, so that a still one costs no wake-ups.
+        let mut wake: Option<Instant> = None;
+        let mut lit = false;
+        for number in 0..self.screens.len() {
+            let screen = &mut self.screens[number];
+            screen.settle(now);
+            let (next, picture) = screen.draw(now);
+            lit |= screen.lit_changed();
+            wake = Some(wake.map_or(next, |other| other.min(next)));
+            self.pictured(number, picture);
         }
-        let changes = self.fb.changes();
-        // A change that can be noticed is shown at once, unless one was in this refresh of the screen already.
-        let due = if changes.is_some() { changes != self.seen } else { now >= self.next_frame };
-        if let Some((at, period)) = self.vsync.as_mut().and_then(|v| v.poll(now)) {
-            self.pacer.tick(at, period);
+        if lit {
+            self.update_capture();
         }
-        let held = self.pacer.wait(now).filter(|_| due);
-        let mut shown = false;
-        let mut picture = self.picture;
-        if let Some((_, layer)) = self.window.as_mut().filter(|_| due && held.is_none()) {
-            self.next_frame = now + FRAME;
-            self.seen = changes;
-            if let Some(surface) = self.fb.surface() {
-                picture = self.fb.picture_size();
-                layer.show_surface(&surface);
-                shown = true;
-                self.showing_surface = true;
-            } else {
-                let (width, height) = self.fb.read_pixels(&mut self.frame);
-                if self.frame != self.shown || self.showing_surface {
-                    std::mem::swap(&mut self.frame, &mut self.shown);
-                    picture = (width, height);
-                    layer.show(&self.shown, width, height);
-                    shown = true;
-                    self.showing_surface = false;
-                }
-            }
-            if changes.is_none() {
-                if shown {
-                    self.quiet.stir(now);
-                }
-                self.next_frame = now + self.quiet.wait(now, FRAME);
-            }
+        if let Some(wake) = wake {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
         }
-        self.pictured(picture);
-        if shown {
-            self.pacer.shown(now);
-            if let Some(vsync) = &mut self.vsync {
-                vsync.shown(now);
-            }
-        }
-        // A change wakes the loop by itself; without that, the picture is read again when the next frame is due.
-        let wait = if changes.is_some() { now + IDLE } else { self.next_frame.max(now + Duration::from_millis(1)) };
-        // One held back is shown when its turn comes, whether or not anything wakes the loop.
-        event_loop.set_control_flow(ControlFlow::WaitUntil(held.unwrap_or(wait)));
     }
 }
 
@@ -692,8 +765,8 @@ pub struct Looks {
     pub remote: Arc<AtomicU8>,
 }
 
-/// Show `fb` in a window until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
-/// when the user closes the window or presses the shortcut to shut down; if it returns, what it returns becomes the
+/// Show `fb` in a window, and each monitor beside it in another, until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
+/// when the user closes a window or presses the shortcut to shut down; if it returns, what it returns becomes the
 /// window's title. `on_pause` is called for the shortcut to pause, and `on_drop` with the files dropped on the window together.
 pub fn run(
     fb: Arc<Framebuffer>,
@@ -706,10 +779,13 @@ pub fn run(
     // No application menu: its shortcuts (Command+Q and friends) belong to the guest.
     let event_loop = EventLoop::builder().with_default_menu(false).build().map_err(|e| e.to_string())?;
     let wake = event_loop.create_proxy();
-    let proxy = wake.clone();
-    fb.listen(Box::new(move || {
-        let _ = proxy.send_event(());
-    }));
+    let monitors: Vec<Arc<Framebuffer>> = std::iter::once(fb.clone()).chain(fb.other_monitors()).collect();
+    for monitor in &monitors {
+        let proxy = wake.clone();
+        monitor.listen(Box::new(move || {
+            let _ = proxy.send_event(());
+        }));
+    }
     let mut translator = Translator::new(input);
     translator.set_shortcuts(looks.shortcuts);
     translator.set_swap_command(looks.swap_command);
@@ -718,11 +794,11 @@ pub fn run(
     let keeper = place::keeper();
     let kept = keeper.as_ref().map(|k| place::read(&k.file)).unwrap_or_default();
     let mut app = App {
-        zoom: Zoom::Fit,
         keeper,
         kept,
-        moved_at: None,
         input: translator,
+        screens: monitors.into_iter().enumerate().map(|(n, fb)| Screen::new(fb, n == 0, now)).collect(),
+        current: 0,
         on_pause: Box::new(on_pause),
         on_drop: Box::new(on_drop),
         dropped: Vec::new(),
@@ -739,21 +815,10 @@ pub fn run(
         hint_until: None,
         looked: now,
         ticked: now,
-        fb,
+        blurred: false,
         title: looks.title,
         fullscreen: looks.fullscreen && !looks.immersive,
         on_close: Box::new(on_close),
-        window: None,
-        frame: Vec::new(),
-        shown: Vec::new(),
-        next_frame: Instant::now(),
-        pacer: Pacer::new(FRAME),
-        vsync: None,
-        resized: None,
-        seen: None,
-        quiet: Quiet::new(now),
-        showing_surface: false,
-        picture: (0, 0),
         wake: wake.clone(),
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())

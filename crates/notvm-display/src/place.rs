@@ -217,17 +217,15 @@ fn cap(places: &mut Vec<Place>) {
     });
 }
 
+/// Where the first window is: which of the Mac's monitors it is on, its corner and its size.
+pub type First = (usize, (f64, f64), (f64, f64));
+
 /// Where the window of the machine's monitor `nth` first opens, when nowhere is kept for it: on a monitor of the
 /// Mac's of its own if there is one, after the first window's, and in its middle; on the only one, to the right of the
 /// first window as far as there is room, and otherwise a step down and right of it, so that each can be taken hold of.
-/// `first` is the first window's monitor among `monitors`, its corner and its size. Says which monitor, the corner,
+/// `first` is counted among `monitors`. Says which monitor, the corner,
 /// and whether the window has that monitor to itself, as full screen needs.
-pub fn beside(
-    monitors: &[Monitor],
-    first: (usize, (f64, f64), (f64, f64)),
-    nth: usize,
-    size: (f64, f64),
-) -> (usize, (f64, f64), bool) {
+pub fn beside(monitors: &[Monitor], first: First, nth: usize, size: (f64, f64)) -> (usize, (f64, f64), bool) {
     let (on, corner, first_size) = first;
     if nth < monitors.len() {
         let other = (on + nth) % monitors.len();

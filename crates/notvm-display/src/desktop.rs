@@ -75,9 +75,8 @@ impl Desktop {
     /// The tablet's place for the middle of a pixel of `monitor`, so that rounding in the guest lands on it.
     pub fn pixel(&self, monitor: usize, (x, y): (u32, u32)) -> Option<(u16, u16)> {
         let area = self.area(monitor)?;
-        let middle = |at: u32, size: u32| {
-            ((u64::from(at) * 2 + 1) * u64::from(POINTER_MAX) / (u64::from(size) * 2)) as u16
-        };
+        let middle =
+            |at: u32, size: u32| ((u64::from(at) * 2 + 1) * u64::from(POINTER_MAX) / (u64::from(size) * 2)) as u16;
         Some((middle(area.x + x, self.width), middle(area.y + y, self.height)))
     }
 
