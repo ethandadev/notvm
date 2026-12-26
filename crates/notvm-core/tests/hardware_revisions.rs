@@ -4,7 +4,7 @@
 //! no use for) on a checkout of the v0.9.0 tag; a machine without a revision stored has to read exactly that.
 //! `fixtures/hardware_v1_0.txt` is what a machine made now is shown. To make either again, run
 //! `NOTVM_DUMP_HARDWARE=1 cargo test -p notvm-core --test hardware_revisions -- --nocapture` and keep the lines that
-//! start with `fixture `.
+//! start with `fixture `. `fixtures/hardware_v1_1.txt` is the same for 1.1.
 
 use notvm_core::hardware;
 use notvm_core::smbios::{self, HardwareProfile};
@@ -84,10 +84,10 @@ fn a_machine_made_now_shows_the_new_hardware() {
     check(hardware::V1_0, include_str!("fixtures/hardware_v1_0.txt"));
 }
 
-/// What changed for 1.1 is the NVMe drive's alone (`notvm-devices`): the tables are those of 1.0.
+/// The power tables: `_BIX` here, and the NVMe drive's changes are in `notvm-devices`.
 #[test]
-fn a_machine_with_the_hardware_of_1_1_has_the_tables_of_1_0() {
-    check(hardware::V1_1, include_str!("fixtures/hardware_v1_0.txt"));
+fn a_machine_with_the_hardware_of_1_1_has_the_power_tables() {
+    check(hardware::V1_1, include_str!("fixtures/hardware_v1_1.txt"));
 }
 
 #[test]

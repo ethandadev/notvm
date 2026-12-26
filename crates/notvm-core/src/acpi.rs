@@ -10,6 +10,8 @@ const DSDT_AML: &[u8] = include_bytes!("../acpi/dsdt.aml");
 /// plain one reports 49.5 Ah at 11.5 V (570 Wh), which no laptop has.
 const DSDT_OWN_AML: &[u8] = include_bytes!("../acpi/dsdt-thinkpad-x1-carbon-11.aml");
 const TPM_AML: &[u8] = include_bytes!("../acpi/tpm.aml");
+/// From hardware 1.1 on: the battery's `_BIX` and the `_OSC` that goes with `_CPC` (`acpi/power.asl`).
+const POWER_AML: &[u8] = include_bytes!("../acpi/power.aml");
 const OEM_ID: &[u8; 6] = b"LENOVO";
 const OEM_TABLE_ID: &[u8; 8] = b"TP-N3H  ";
 const CREATOR_ID: &[u8; 4] = b"INTL";
@@ -257,10 +259,18 @@ pub fn tables(cpus: u32, tpm: bool) -> Vec<Vec<u8>> {
     all
 }
 
+/// Whether the machine is shown the power tables of hardware 1.1: `_BIX` and the processors' `_CPC`.
+pub fn shows_power(profile: &crate::smbios::HardwareProfile) -> bool {
+    profile.has_own_hardware() && profile.hardware >= crate::hardware::V1_1
+}
+
 /// The same tables for a machine that passes for one of the Arm laptops (see [`crate::laptops`]): its OEM IDs in every
 /// header and its battery in the DSDT. A machine with no laptop gets exactly what [`tables`] makes.
 pub fn tables_for(cpus: u32, tpm: bool, profile: &crate::smbios::HardwareProfile) -> Vec<Vec<u8>> {
     let mut all = tables(cpus, tpm);
+    if shows_power(profile) {
+        all.push(POWER_AML.to_vec());
+    }
     if profile.laptop.is_none() && profile.has_own_hardware() {
         for t in &mut all {
             if t.starts_with(b"DSDT") {
@@ -492,6 +502,19 @@ mod tests {
             assert!(!log.contains("Error"), "{name}: {log}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn from_1_1_a_machine_with_an_identity_has_the_power_table() {
+        let mut p = crate::smbios::HardwareProfile::default();
+        p.personalize(9);
+        let count = |p: &crate::smbios::HardwareProfile| {
+            tables_for(4, false, p).iter().filter(|t| t.windows(4).any(|w| w == b"_BIX")).count()
+        };
+        p.set_hardware(crate::hardware::V1_0);
+        assert_eq!(count(&p), 0);
+        p.set_hardware(crate::hardware::V1_1);
+        assert_eq!(count(&p), 1);
     }
 
     #[test]
