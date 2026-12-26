@@ -222,7 +222,11 @@ struct X86SetupPage: View {
                     Button("Remove") { confirmingRemove = true }
                 }
                 .disabled(!ready)
-                if !running { Text("Start the machine first.").foregroundStyle(.secondary) }
+                if !running {
+                    Text("Start the machine first.").foregroundStyle(.secondary)
+                } else if !setup.isRunning && !Machine.isLoginName(setup.user) {
+                    Text("Type your user name in the machine first.").foregroundStyle(.secondary)
+                }
                 if !X86Setup.canSetUp(machine) {
                     Text("Setting up needs the internet, which a machine limited to this Mac does not reach.")
                         .foregroundStyle(.secondary)
