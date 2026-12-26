@@ -195,8 +195,8 @@ fn takes(flag: &str) -> Option<Takes> {
         | "--no-setup-screen" => Takes::Nothing,
         "--mem" | "--cpus" | "--net-down" | "--net-up" | "--cores" | "--nic" | "--pointer" | "--guest-layout"
         | "--unicode-input" | "--forward" | "--bridge" | "--host-port" | "--serial-baud" | "--usb" | "--screen"
-        | "--dpi" | "--refresh" | "--shortcuts" | "--midr" | "--share-quota" | "--share-file-max" | "--clock"
-        | "--clock-run" => Takes::Kept,
+        | "--dpi" | "--refresh" | "--monitors" | "--shortcuts" | "--midr" | "--share-quota" | "--share-file-max"
+        | "--clock" | "--clock-run" => Takes::Kept,
         "--kernel" | "--initrd" | "--disk" | "--second-disk" | "--firmware" | "--nvram" | "--serial-socket"
         | "--pcap" | "--vm-network" | "--usb-image" | "--screenshot" | "--profile" | "--install" => {
             Takes::Path { extension: true }

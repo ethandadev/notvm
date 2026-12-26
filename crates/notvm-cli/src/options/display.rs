@@ -6,6 +6,12 @@ use super::{refuse, Args};
 pub(super) fn take(a: &mut Args, k: &str, val: &mut dyn FnMut() -> String) -> bool {
     match k {
         "--gpu" => a.gpu = true,
+        "--monitors" => {
+            a.monitors = val().parse().ok().filter(|n| (1..=4).contains(n)).unwrap_or_else(|| {
+                eprintln!("notvm: --monitors needs a number from 1 to 4");
+                std::process::exit(2);
+            })
+        }
         "--no-usb-display" => a.no_usb_display = true,
         "--dpi" => {
             a.dpi = Some(val().parse().unwrap_or_else(|_| {

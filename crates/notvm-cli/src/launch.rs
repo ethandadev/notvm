@@ -183,6 +183,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The framebuffer is a second, separate mapping; it stays alive as long as the machine runs.
     let screen = args.screen.map(|(w, h)| Arc::new(Framebuffer::new(w, h)));
     if let Some(fb) = &screen {
+        (1..args.monitors).for_each(|_| _ = fb.add_monitor());
+    }
+    if let Some(fb) = &screen {
         unsafe { vm.map(fb.mem.host_ptr(), fb.mem.base, fb.mem.size, HV_MEMORY_READ | HV_MEMORY_WRITE)? };
     }
 
@@ -312,6 +315,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         cpus: args.cpus,
         memory_mb: args.mem_mb as u64,
         screen: args.screen.unwrap_or_default(),
+        monitors: args.monitors,
         firmware: args.firmware.is_some(),
         tpm: bootcfg.tpm,
         accelerated: std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1"),

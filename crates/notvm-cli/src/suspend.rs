@@ -22,6 +22,10 @@ const VERSION: u32 = 4;
 const WITH_HARDWARE_1_1: u32 = 5;
 /// The same again for [`V1_2`] or later, which 1.1.0 does not have: it would take the hardware for [`V1_1`]'s.
 const WITH_HARDWARE_1_2: u32 = 6;
+/// The layout for a machine with more than one monitor, whatever its hardware: the header says how many, and the
+/// display adapter's state has each. No release that reads it lacks [`V1_2`]; hardware newer than that needs another
+/// number here too. A machine with one monitor is written as before.
+const WITH_MONITORS: u32 = 7;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
@@ -36,6 +40,8 @@ pub struct Shape {
     pub memory_mb: u64,
     /// The screen's size, or nothing for a machine without one.
     pub screen: (u32, u32),
+    /// How many monitors the display adapter has, each of that size at the start.
+    pub monitors: u32,
     pub firmware: bool,
     pub tpm: bool,
     /// 3D acceleration and Vulkan, as asked for.
@@ -152,12 +158,16 @@ pub fn write_after(
         })?;
         header.bool(second.is_some());
         second.unwrap_or_default().iter().for_each(|&v| header.u64(v));
+        if shape.monitors > 1 {
+            header.u32(shape.monitors);
+        }
         // Last, where `low_memory` looks for it.
         header.0.extend_from_slice(&low.0);
         let _ = fs::remove_file(&partial);
         let mut file = File::options().write(true).create_new(true).mode(0o600).open(&partial)?;
         file.write_all(MAGIC)?;
         let version = match hardware {
+            _ if shape.monitors > 1 => WITH_MONITORS,
             V1_2.. => WITH_HARDWARE_1_2,
             V1_1.. => WITH_HARDWARE_1_1,
             _ => VERSION,
@@ -192,7 +202,7 @@ pub fn low_memory(disk: &Path) -> Option<u64> {
     }
     let header = read_part(&mut file).ok()?;
     let last = header.len().checked_sub(8)?;
-    [WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND]
+    [WITH_MONITORS, WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND]
         .iter()
         .any(|v| start[8..] == v.to_le_bytes())
         .then(|| u64::from_le_bytes(header[last..].try_into().unwrap()))
@@ -220,7 +230,7 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
     let version = u32::from_le_bytes(start[8..].try_into().unwrap());
     if start[..8] != MAGIC[..]
-        || ![WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER].contains(&version)
+        || ![WITH_MONITORS, WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER].contains(&version)
     {
         return Err(refuse("another version of notvm wrote it"));
     }
@@ -233,6 +243,7 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
             cpus: r.u32()?,
             memory_mb: r.u64()?,
             screen: (r.u32()?, r.u32()?),
+            monitors: 1,
             firmware: r.bool()?,
             tpm: r.bool()?,
             accelerated: r.bool()?,
@@ -242,9 +253,12 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
         };
         let then = [r.u64()?, r.u64()?, r.u64()?];
         let second = match version {
-            VERSION | WITH_HARDWARE_1_1 | WITH_HARDWARE_1_2 => Some((r.bool()?, [r.u64()?, r.u64()?])),
+            VERSION | WITH_HARDWARE_1_1 | WITH_HARDWARE_1_2 | WITH_MONITORS => Some((r.bool()?, [r.u64()?, r.u64()?])),
             _ => None,
         };
+        if version == WITH_MONITORS {
+            shape.monitors = r.u32()?;
+        }
         if version != OLDER {
             shape.low_mb = r.u64()?;
         }
@@ -252,6 +266,9 @@ pub fn open(disk: &Path, shape: &Shape) -> Result<Option<Saved>, String> {
     })()
     .map_err(|e| refuse(&e))?;
     let (was, then, second) = saved;
+    if was.monitors != shape.monitors {
+        return Err(refuse(&format!("the machine was suspended with --monitors {}", was.monitors)));
+    }
     if was != (Shape { second: None, ..shape.clone() }) {
         return Err(refuse(&format!(
             "the machine was suspended with {} processors and {} MiB, or another screen, firmware or 3D setting",
@@ -323,6 +340,7 @@ mod tests {
             cpus: 1,
             memory_mb: 1,
             screen: (0, 0),
+            monitors: 1,
             firmware: true,
             tpm: false,
             accelerated: false,
@@ -385,6 +403,7 @@ mod tests {
             cpus: 1,
             memory_mb: 1,
             screen: (0, 0),
+            monitors: 1,
             firmware: true,
             tpm: false,
             accelerated: false,
@@ -430,6 +449,36 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_with_two_monitors_has_a_version_of_its_own_and_wakes_with_two() {
+        let dir = std::env::temp_dir().join(format!("notvm-suspend-monitors-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let disk = dir.join("disk.img");
+        fs::write(&disk, "a disk").unwrap();
+        let shape = Shape {
+            cpus: 1,
+            memory_mb: 1,
+            screen: (640, 480),
+            monitors: 2,
+            firmware: true,
+            tpm: false,
+            accelerated: false,
+            vulkan: false,
+            low_mb: 256,
+            second: None,
+        };
+        let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
+        for hardware in [V0_9, V1_0, V1_1, V1_2] {
+            write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
+            assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], 7u32.to_le_bytes());
+            assert_eq!(low_memory(&disk), Some(256));
+            assert!(open(&disk, &shape).unwrap().is_some());
+        }
+        let one = Shape { monitors: 1, ..shape };
+        assert!(open(&disk, &one).err().unwrap().contains("--monitors 2"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_machine_shown_newer_hardware_is_written_as_what_older_releases_refuse() {
         let dir = std::env::temp_dir().join(format!("notvm-suspend-hardware-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -439,6 +488,7 @@ mod tests {
             cpus: 1,
             memory_mb: 1,
             screen: (0, 0),
+            monitors: 1,
             firmware: true,
             tpm: false,
             accelerated: false,
