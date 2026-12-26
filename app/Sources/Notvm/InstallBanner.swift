@@ -73,43 +73,22 @@ struct InstalledBanner: View {
     }
 
     private var banner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.title2)
-                .foregroundStyle(.green)
-                .symbolEffect(.bounce, value: bounces)
-                .accessibilityHidden(true)
+        PageBanner(symbol: "checkmark.circle.fill", color: .green, symbolFont: .title2, bounces: bounces,
+                   dismiss: { state = InstallBanner.State.answered.rawValue }) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Finished installing?").font(.headline)
                 Text(InstallBanner.advice(snapshots: !(library.snapshots[machine.id] ?? []).isEmpty))
                     .font(.callout).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            Spacer(minLength: 0)
+        } actions: {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
                 VStack(alignment: .trailing, spacing: 8) { buttons }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            Button {
-                state = InstallBanner.State.answered.rawValue
-            } label: {
-                Image(systemName: "xmark").font(.caption.weight(.semibold))
-                    .frame(width: 20, height: 20)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.panel))
-        .contrastEdge(.rect(cornerRadius: Corner.panel))
-        .buttonBorderShape(.capsule)
-        .accessibilityElement(children: .contain)
         .onAppear {
             // The tick bounces the first time it is seen, and not on coming back to the page.
             guard state == InstallBanner.State.due.rawValue else { return }

@@ -112,3 +112,45 @@ private struct ShareAnchor: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) { sheet.anchor = view }
 }
+
+/// A banner at the top of a machine's page: a symbol, what there is to say, what can be done about it and a way to put
+/// it away.
+struct PageBanner<Words: View, Actions: View>: View {
+    let symbol: String
+    let color: Color
+    var symbolFont: Font?
+    /// Changing it bounces the symbol.
+    var bounces = 0
+    var dismiss: (() -> Void)?
+    @ViewBuilder let words: Words
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(symbolFont)
+                .foregroundStyle(color)
+                .symbolEffect(.bounce, value: bounces)
+                .accessibilityHidden(true)
+            words.frame(maxWidth: .infinity, alignment: .leading)
+            actions
+            if let dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold))
+                        .frame(width: 20, height: 20)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.panel))
+        .contrastEdge(.rect(cornerRadius: Corner.panel))
+        .buttonBorderShape(.capsule)
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -407,14 +407,11 @@ struct HealthStrip: View {
         _ symbol: String, _ color: Color, _ text: LocalizedStringResource, fix: (Health.Fix, () -> Void)? = nil,
         dismiss: (() -> Void)? = nil
     ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .foregroundStyle(color)
-                .accessibilityHidden(true)
+        PageBanner(symbol: symbol, color: color, dismiss: dismiss) {
             // No fixed height: the split view asks the page for its height at its narrowest, where words that may not
             // be cut stand one to a line, and the page came out taller than the window.
             Text(text).font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        } actions: {
             if let (fix, perform) = fix {
                 Button(fix.title, action: perform)
                     .buttonStyle(.bordered)
@@ -424,26 +421,7 @@ struct HealthStrip: View {
                     .help(fix.refused ?? "")
                     .accessibilityHint(fix.refused ?? "")
             }
-            if let dismiss {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark").font(.caption.weight(.semibold))
-                        .frame(width: 20, height: 20)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Dismiss")
-                .accessibilityLabel("Dismiss")
-            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Corner.panel))
-        .contrastEdge(.rect(cornerRadius: Corner.panel))
-        .buttonBorderShape(.capsule)
-        .accessibilityElement(children: .contain)
         .transition(.moving(.rise, still: still))
     }
 
