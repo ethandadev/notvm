@@ -400,7 +400,9 @@ struct HealthStrip: View {
             Image(systemName: symbol)
                 .foregroundStyle(color)
                 .accessibilityHidden(true)
-            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            // No fixed height: the split view asks the page for its height at its narrowest, where words that may not
+            // be cut stand one to a line, and the page came out taller than the window.
+            Text(text).font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let (fix, perform) = fix {
                 Button(fix.title, action: perform)
