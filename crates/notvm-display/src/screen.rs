@@ -3,7 +3,7 @@
 use crate::desktop::takes_pointer;
 use crate::immersive::Fit;
 use crate::layer::Layer;
-use crate::pace::{Pacer, Quiet};
+use crate::pace::{Meter, Pacer, Quiet};
 use crate::view::{self, Area, Zoom};
 use crate::vsync::Vsync;
 use crate::{FRAME, IDLE, SETTLE};
@@ -22,6 +22,10 @@ pub struct Screen {
     frame: Vec<u32>,
     shown: Vec<u32>,
     next_frame: Instant,
+    /// Times the pictures, where `NOTVM_FRAME_TIMES` asks for it.
+    meter: Option<Meter>,
+    /// When the change that is waiting was first noticed.
+    due_since: Option<Instant>,
     /// Keeps pictures to the screen's refresh.
     pacer: Pacer,
     /// Says when the screen refreshes; without it the pacer counts from the pictures.
@@ -62,6 +66,8 @@ impl Screen {
             frame: Vec::new(),
             shown: Vec::new(),
             next_frame: now,
+            meter: std::env::var_os("NOTVM_FRAME_TIMES").map(|_| Meter::default()),
+            due_since: None,
             pacer: Pacer::new(FRAME),
             vsync: None,
             resized: None,
@@ -184,6 +190,9 @@ impl Screen {
         if let Some((at, period)) = self.vsync.as_mut().and_then(|v| v.poll(now)) {
             self.pacer.tick(at, period);
         }
+        if due {
+            self.due_since.get_or_insert(now);
+        }
         let held = self.pacer.wait(now).filter(|_| due);
         let mut shown = false;
         let mut picture = self.picture;
@@ -213,10 +222,17 @@ impl Screen {
             }
         }
         if shown {
+            let since = self.due_since.unwrap_or(now);
+            if let Some(report) = self.meter.as_mut().and_then(|m| m.shown(&self.pacer, now, since, changes)) {
+                eprintln!("notvm: {report}");
+            }
             self.pacer.shown(now);
             if let Some(vsync) = &mut self.vsync {
                 vsync.shown(now);
             }
+        }
+        if due && held.is_none() {
+            self.due_since = None;
         }
         // A change wakes the loop by itself; without that, the picture is read again when the next frame is due.
         let wait =
