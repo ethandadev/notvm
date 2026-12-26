@@ -22,6 +22,7 @@ extension Library {
         remove(id)
         guard !machines.contains(where: { $0.id == id }) else { return nil }
         lastRemoved = RemovedMachine(machine: machine, index: index)
+        TakenOff.machines.append(machine)
         return lastRemoved
     }
 
