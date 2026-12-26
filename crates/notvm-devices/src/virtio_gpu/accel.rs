@@ -55,9 +55,10 @@ fn estimated_bytes(a: &ResourceArgs) -> u128 {
     let (w, h, d) = (u128::from(a.width.max(1)), u128::from(a.height.max(1)), u128::from(a.depth.max(1)));
     let layers = u128::from(a.array_size.max(1)) * if matches!(a.target, CUBE | CUBE_ARRAY) { 6 } else { 1 };
     let (bytes, rest) = if a.target == BUFFER { (1, 1) } else { (4, h * d) };
-    let one = w * bytes * rest * layers * u128::from(a.nr_samples.max(1));
+    // The product of numbers as large as these can be does not fit in 128 bits.
+    let one = [bytes, rest, layers, u128::from(a.nr_samples.max(1))].into_iter().fold(w, u128::saturating_mul);
     if a.last_level > 0 {
-        one + one / 3
+        one.saturating_add(one / 3)
     } else {
         one
     }
@@ -546,6 +547,10 @@ mod tests {
         let mut cube = texture(4096, 4096, 1);
         cube.target = 4;
         assert!(estimated_bytes(&cube) > estimated_bytes(&texture(4096, 4096, 1)) * 5);
+        // Every number as large as it can be, whose product does not fit in 128 bits.
+        let mut most = texture(u32::MAX, u32::MAX, u32::MAX);
+        (most.target, most.array_size, most.nr_samples, most.last_level) = (4, u32::MAX, u32::MAX, 1);
+        assert_eq!(may_host(&none, &most), Err(ERR_NO_MEMORY));
         let mut samples = texture(4096, 4096, 1);
         samples.nr_samples = u32::MAX;
         assert_eq!(may_host(&none, &samples), Err(ERR_NO_MEMORY));
