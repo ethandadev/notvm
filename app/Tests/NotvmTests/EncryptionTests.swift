@@ -181,6 +181,26 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: picture.path))
 }
 
+@Test @MainActor func picturesAnAppThatQuitLeftOfAnEncryptedMachineGo() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make())
+    let temporary = FileManager.default.temporaryDirectory
+    let left = [fixture.library.picture(of: machine.id)] + ["dock", "float", "look"].map {
+        temporary.appendingPathComponent("notvm-\($0)-\(machine.id.uuidString).png")
+    }
+    for file in left { try Data([1]).write(to: file) }
+    setenv("NOTVM_LIBRARY", fixture.dir.path, 1)
+    let next = Library()
+    #expect(next.machines.contains { $0.id == machine.id })
+    #expect(!left.contains { FileManager.default.fileExists(atPath: $0.path) })
+    // One this app did not start, seen running and then gone.
+    next.apply([machine.id: try #require(Control.Status("running 4242 \(machine.disk)"))])
+    for file in left { try Data([1]).write(to: file) }
+    next.apply([:])
+    next.apply([:])
+    #expect(!left.contains { FileManager.default.fileExists(atPath: $0.path) })
+}
+
 /// An encrypted machine through an export and an import with notvm itself, which has to be built first:
 ///
 ///     NOTVM_CLI=$PWD/../target/debug/notvm swift test --filter anExportedEncryptedMachineOpens

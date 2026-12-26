@@ -243,6 +243,8 @@ final class Library {
         // Pictures a notice was showing when the app was quit, or that were being shared.
         try? FileManager.default.removeItem(at: shots)
         for machine in machines {
+            // One of an encrypted machine was left by an app that quit or crashed while it was being taken.
+            discardLeftPictures(of: machine)
             pictures[machine.id] = NSImage(contentsOf: picture(of: machine.id))
         }
         firstLook = Task {
@@ -953,6 +955,16 @@ final class Library {
 
     func picture(of id: UUID) -> URL {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).png")
+    }
+
+    /// Delete whatever pictures of an encrypted machine's screen are lying about: the library's, and those of the Dock
+    /// icon, the floating window and the large preview in the temporary folder.
+    private func discardLeftPictures(of machine: Machine) {
+        let temporary = FileManager.default.temporaryDirectory
+        let passing = ["dock", "float", "look"].map {
+            temporary.appendingPathComponent("notvm-\($0)-\(machine.id.uuidString).png")
+        }
+        for file in [picture(of: machine.id)] + passing { DiskPassword.discardPicture(file, of: machine.disk) }
     }
 
     func watch(_ on: Bool) {
@@ -1703,6 +1715,7 @@ final class Library {
                 noteOpenPorts(of: id)
             }
             for id in running.subtracting(found) {
+                if let machine = machines.first(where: { $0.id == id }) { discardLeftPictures(of: machine) }
                 settleLaunchRecord(of: id)
                 sticksMayBeIn.remove(id)
                 dismissStickNotices(of: id)
