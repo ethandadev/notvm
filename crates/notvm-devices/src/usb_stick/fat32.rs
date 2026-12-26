@@ -191,7 +191,9 @@ fn long_entries(name: &str, short: &[u8; 11]) -> Vec<[u8; 32]> {
 
 /// A folder's entries: `own` first, then its children's.
 fn folder_entries(children: &[Node], places: &[Place], own: Vec<[u8; 32]>) -> Vec<u8> {
-    let mut taken: HashSet<[u8; 11]> = children.iter().filter_map(|c| exact_short(c.name())).collect();
+    // In capitals, as names are looked for: a short name made for one is not to be what another is called.
+    let mut taken: HashSet<[u8; 11]> =
+        children.iter().filter_map(|c| exact_short(&c.name().to_ascii_uppercase())).collect();
     let mut tried = Tried::new();
     let mut out: Vec<u8> = own.concat();
     for (child, place) in children.iter().zip(places) {
@@ -397,6 +399,13 @@ mod tests {
         let places: Vec<Place> = nodes.iter().map(|_| Place { first: 0, count: 0, children: Vec::new() }).collect();
         let entries = folder_entries(&nodes, &places, Vec::new());
         entries.chunks(32).filter(|e| e[11] != ATTR_LONG_NAME).map(|e| e[..11].try_into().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_made_name_is_not_what_another_file_is_called() {
+        // Looked for without regard to case, "longna~1.txt" is to find that file and not the other.
+        let made = shorts(["longname.txt", "longna~1.txt"].into_iter().map(String::from));
+        assert_eq!(made, [*b"LONGNA~2TXT", *b"LONGNA~3TXT"]);
     }
 
     #[test]
