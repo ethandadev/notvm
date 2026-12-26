@@ -41,7 +41,8 @@ const FREE_TABLE: u64 = 16 << 20;
 pub enum Image {
     Raw(File),
     Cow(Box<Cow>),
-    Encrypted(Box<Encrypted>),
+    /// Its cipher takes one thread at a time, also to read.
+    Encrypted(Box<Mutex<Encrypted>>),
 }
 
 impl From<File> for Image {
@@ -475,6 +476,12 @@ fn data_start(size: u64) -> u64 {
     (TABLE + clusters(size) as u64 * 8).next_multiple_of(CLUSTER)
 }
 
+/// An encrypted disk, this thread's until it lets go. One that panicked leaves nothing half done that the next
+/// would trip over: the lock is taken all the same.
+fn cipher(disk: &Mutex<Encrypted>) -> std::sync::MutexGuard<'_, Encrypted> {
+    disk.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl Image {
     /// Open `path` for reading and writing. `file` is the open (and locked) file, which may be a copy of the one at
     /// `path`; a backing file is looked for beside `path`.
@@ -486,7 +493,9 @@ impl Image {
     /// never found underneath another image.
     pub fn open_with(file: File, path: &Path, key: Option<&encrypted::DataKey>) -> io::Result<Image> {
         match key {
-            Some(key) if encrypted::is_encrypted(path) => Ok(Image::Encrypted(Box::new(Encrypted::open(file, key)?))),
+            Some(key) if encrypted::is_encrypted(path) => {
+                Ok(Image::Encrypted(Box::new(Mutex::new(Encrypted::open(file, key)?))))
+            }
             _ => Image::open(file, path),
         }
     }
@@ -549,7 +558,7 @@ impl Image {
         match self {
             Image::Raw(file) => Ok(file.metadata()?.len()),
             Image::Cow(cow) => Ok(cow.size),
-            Image::Encrypted(disk) => Ok(disk.size()),
+            Image::Encrypted(disk) => Ok(cipher(disk).size()),
         }
     }
 
@@ -573,7 +582,7 @@ impl Image {
         match self {
             Image::Raw(file) => next_in_file(file, off),
             Image::Cow(cow) => cow.next_data(off),
-            Image::Encrypted(disk) => Ok(disk.next_data(off)),
+            Image::Encrypted(disk) => Ok(cipher(disk).next_data(off)),
         }
     }
 
@@ -582,7 +591,7 @@ impl Image {
         match self {
             Image::Raw(file) => read_zero_filled(file, buf, off),
             Image::Cow(cow) => cow.read(buf, off),
-            Image::Encrypted(disk) => disk.read(buf, off),
+            Image::Encrypted(disk) => cipher(disk).read(buf, off),
         }
     }
 
@@ -590,7 +599,18 @@ impl Image {
         match self {
             Image::Raw(file) => write_at(file, buf, off),
             Image::Cow(cow) => cow.write(buf, off),
-            Image::Encrypted(disk) => disk.write(buf, off),
+            Image::Encrypted(disk) => cipher(disk).write(buf, off),
+        }
+    }
+
+    /// Write `buf` at `off` if that changes nothing but the disk's contents, so that any number of threads can do it,
+    /// and read, at once: every raw disk, and an `.ndisk` where all of it has room already. `None` is for
+    /// [`Image::write`].
+    pub fn write_shared(&self, buf: &[u8], off: u64) -> Option<io::Result<()>> {
+        match self {
+            Image::Raw(file) => Some(write_at(file, buf, off)),
+            Image::Cow(cow) => cow.write_in_place(buf, off),
+            Image::Encrypted(_) => None,
         }
     }
 
@@ -599,7 +619,7 @@ impl Image {
         match self {
             Image::Raw(file) => zero_range(file, off, len, deallocate),
             Image::Cow(cow) => cow.write_zeroes(off, len, deallocate),
-            Image::Encrypted(disk) => disk.write_zeroes(off, len, deallocate),
+            Image::Encrypted(disk) => cipher(disk).write_zeroes(off, len, deallocate),
         }
     }
 
@@ -608,7 +628,7 @@ impl Image {
         match self {
             Image::Raw(file) => barrier(file),
             Image::Cow(cow) => cow.flush(),
-            Image::Encrypted(disk) => disk.flush(),
+            Image::Encrypted(disk) => cipher(disk).flush(),
         }
     }
 
@@ -619,7 +639,7 @@ impl Image {
                 punch(file, off, len);
             }
             Image::Cow(cow) => cow.discard(off, len),
-            Image::Encrypted(disk) => disk.discard(off, len),
+            Image::Encrypted(disk) => cipher(disk).discard(off, len),
         }
     }
 }
@@ -701,6 +721,17 @@ impl Cow {
     fn set(&mut self, cluster: usize, entry: u64) {
         self.table[cluster] = entry;
         self.dirty.insert(cluster / PAGE_ENTRIES);
+    }
+
+    fn write_in_place(&self, buf: &[u8], off: u64) -> Option<io::Result<()>> {
+        let has_room = |(cluster, ..): (usize, u64, usize, usize)| {
+            !matches!(self.table.get(cluster), None | Some(&(ABSENT | ZEROS)))
+        };
+        (self.check(off, buf.len()).is_ok() && pieces(off, buf.len()).all(has_room)).then(|| {
+            pieces(off, buf.len()).try_for_each(|(cluster, within, from, n)| {
+                write_at(&self.file, &buf[from..from + n], self.table[cluster] + within)
+            })
+        })
     }
 
     fn write(&mut self, buf: &[u8], off: u64) -> io::Result<()> {
