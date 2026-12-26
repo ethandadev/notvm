@@ -287,6 +287,27 @@ fn strides_that_mean_nothing_do_not_multiply_the_output() {
 }
 
 #[test]
+fn a_wide_structure_costs_no_more_for_each_use() {
+    const MEMBERS: u32 = 10_000;
+    const USES: u32 = 20_000;
+    let mut declarations = vec![(22, vec![5, 32]), (21, vec![8, 32, 0]), (43, vec![8, 9, 0]), (32, vec![10, 12, 5])];
+    let mut block = vec![7];
+    for i in 0..MEMBERS {
+        declarations.push((72, vec![7, i, 35, i * 4]));
+        block.push(5);
+    }
+    declarations.push((30, block));
+    declarations.extend(buffer_of(7));
+    // Access chains, and loads of the whole structure.
+    let mut body: Vec<(u16, Vec<u32>)> = (0..USES).map(|i| (65, vec![10, 100 + i, 90, 9])).collect();
+    body.extend((0..USES / 4).map(|i| (61, vec![7, 50_000 + i, 90])));
+    let words = module(5, &[], &declarations, &body);
+    let began = Instant::now();
+    hand(&words, Stage::Compute, &one_buffer()).unwrap();
+    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+}
+
+#[test]
 fn spoiled_shaders_are_refused_or_translated_in_proportion() {
     let number = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok());
     let seconds = number("NOTVM_HOSTILE_SECONDS");
