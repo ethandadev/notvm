@@ -463,7 +463,7 @@ fn a_descriptor_reads_only_parts_beside_it() {
     check("RW many ZERO", "cannot read");
     check("RW 8", "cannot read");
     check("RW 8 FLAT short.vmdk", "cannot read");
-    check("RW 8 VMFSSPARSE \"short.vmdk\"", "kind");
+    check("RW 8 SESPARSE \"short.vmdk\"", "kind");
     check("NOACCESS 8 ZERO", "does not read");
     check("", "no parts");
     check(&"RW 1 ZERO\n".repeat(MAX_EXTENTS + 1), "does not read");
@@ -602,6 +602,52 @@ fn reads_qcow2_with_its_data_in_another_file() {
     refused(&dir.file("s.qcow2", &data_apart("s.qcow2").0), "comes back");
 }
 
+/// A `COWD` file of 16 sectors, built byte by byte from VMware's layout: a header of four sectors, the grain directory
+/// in sector 4, its table from sector 5, and sectors 3 and 9 of the disk written after it.
+fn cowd_image() -> Vec<u8> {
+    let mut c = vec![0; 39 * 512];
+    put(&mut c, 0, b"COWD");
+    for (at, value) in [(4, 1u32), (8, 3), (12, 16), (16, 1), (20, 4), (24, 1), (28, 39)] {
+        put(&mut c, at, &value.to_le_bytes());
+    }
+    put(&mut c, 4 * 512, &5u32.to_le_bytes());
+    for (n, (grain, byte)) in [(3, 0xc3u8), (9, 0xc9)].into_iter().enumerate() {
+        put(&mut c, 5 * 512 + grain * 4, &(37 + n as u32).to_le_bytes());
+        put(&mut c, (37 + n) * 512, &[byte; 512]);
+    }
+    c
+}
+
+/// The descriptors and the flat disk that a [`cowd_image`] is a snapshot of, as ESXi lays them out.
+fn esxi(dir: &Dir) -> (PathBuf, Vec<u8>) {
+    let base = pattern(16 * 512);
+    dir.file("m-flat.vmdk", &base);
+    dir.file(
+        "m.vmdk",
+        vmdk_text("aaaa1111", None).replace("RW 128 SPARSE \"x.vmdk\"", "RW 16 VMFS \"m-flat.vmdk\"").as_bytes(),
+    );
+    dir.file("m-000001-delta.vmdk", &cowd_image());
+    let top = vmdk_text("bbbb2222", Some(("m.vmdk", "aaaa1111")))
+        .replace("RW 128 SPARSE \"x.vmdk\"", "RW 16 VMFSSPARSE \"m-000001-delta.vmdk\"");
+    let mut disk = base;
+    disk[3 * 512..4 * 512].fill(0xc3);
+    disk[9 * 512..10 * 512].fill(0xc9);
+    (dir.file("m-000001.vmdk", top.as_bytes()), disk)
+}
+
+#[test]
+fn reads_an_esxi_snapshot_over_its_disk() {
+    let dir = Dir::new("cowd");
+    let (top, disk) = esxi(&dir);
+    assert!(read_all(&top).unwrap() == disk);
+    assert!(copies(&dir, &top) == disk);
+    refused(&dir.0.join("m-000001-delta.vmdk"), "Choose the .vmdk file that names it");
+    let mut other = cowd_image();
+    put(&mut other, 12, &32u32.to_le_bytes());
+    dir.file("m-000001-delta.vmdk", &other);
+    refused(&top, "not the size");
+}
+
 #[test]
 fn damage_is_an_error_and_never_a_panic() {
     let dir = Dir::new("damage");
@@ -618,10 +664,12 @@ fn damage_is_an_error_and_never_a_panic() {
         ("v.vmdk", over_vmdk(&dir).0),
         ("x.qcow2", subclusters(None).0),
         ("e.qcow2", data_apart("d.data").0),
+        ("c.vmdk", std::fs::read(esxi(&dir).0).unwrap()),
     ];
     dir.file("d.data", &data_apart("d.data").1);
     // The images that the others sit on: now and then one of these is damaged instead, or as well.
-    let under = ["base.qcow2", "mid.vmdk", "base.vmdk", "base-flat.vmdk", "p.vmdk", "d.data"];
+    let under =
+        ["base.qcow2", "mid.vmdk", "base.vmdk", "base-flat.vmdk", "p.vmdk", "d.data", "m.vmdk", "m-000001-delta.vmdk"];
     let clean: Vec<Vec<u8>> = under.iter().map(|n| std::fs::read(dir.0.join(n)).unwrap()).collect();
     let mut hurt = None;
     for seed in crate::fuzz::seeds("importers", 3000) {

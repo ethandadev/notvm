@@ -84,8 +84,8 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         ("a VMDK image", import)
     } else if head.starts_with(crate::encrypted::MAGIC) {
         ("an encrypted notvm disk under another name", "name it to end in .nenc")
-    } else if head.starts_with(b"COWD") {
-        ("an ESXi snapshot disk", raw)
+    } else if head.starts_with(cowd::MAGIC) {
+        ("an ESXi snapshot disk", import)
     } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
         ("a VHD or VHDX image", raw)
     } else {
@@ -990,9 +990,10 @@ fn descriptor(file: &File, path: &Path, chain: &mut Chain) -> io::Result<(Vec<Ex
                 let from = from.ok_or_else(|| bad("a part of the disk is shorter than the descriptor says"))?;
                 Part::Flat(file, from)
             }
-            "SPARSE" => {
+            "SPARSE" | "VMFSSPARSE" => {
                 let (file, _) = open(rest)?;
-                let (mut blocks, embedded) = sparse(file, true)?;
+                let (mut blocks, embedded) =
+                    if kind == "SPARSE" { sparse(file, true)? } else { (cowd::open(file)?, None) };
                 // A part that says it sits on something has to say the same as the descriptor does.
                 if embedded.is_some_and(|d| d.parent.is_some() && d.parent != described.parent) {
                     return Err(unsupported("a part of the disk sits on another file than the rest of it"));
@@ -1085,8 +1086,11 @@ impl Foreign {
                 size,
                 described.cid,
             )
-        } else if head.starts_with(b"COWD") {
-            return Err(unsupported("this is an ESXi snapshot disk (COWD), which notvm does not read"));
+        } else if head.starts_with(cowd::MAGIC) {
+            return Err(unsupported(
+                "this is the part of an ESXi snapshot that holds its changes. Choose the .vmdk file that names it, \
+                 usually the one without \"-delta\" in its name, with the disk it was made from beside it",
+            ));
         } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
             return Err(unsupported("VHD and VHDX disks are not read; convert it first: qemu-img convert -O raw"));
         } else if ending == "vmdk" && head.starts_with(b"# Disk DescriptorFile") {
@@ -1202,6 +1206,7 @@ impl Source for Foreign {
     }
 }
 
+mod cowd;
 #[cfg(test)]
 mod tests;
 mod zstd;
