@@ -13,6 +13,7 @@ mod bits;
 mod branch;
 mod constant;
 mod flags;
+mod fp;
 mod int;
 mod mem;
 mod pair;
