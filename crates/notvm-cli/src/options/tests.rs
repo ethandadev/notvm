@@ -25,6 +25,13 @@ fn help_is_given_where_it_is_asked_for() {
 }
 
 #[test]
+fn the_usage_names_every_request_to_a_running_machine() {
+    let line = USAGE.lines().find(|line| line.contains("notvm ctl <disk>")).unwrap();
+    let named: Vec<&str> = line.split_whitespace().nth(3).unwrap().split('|').collect();
+    assert_eq!(named, crate::control::VERBS);
+}
+
+#[test]
 fn each_machine_on_a_network_between_machines_has_an_address_of_its_own() {
     let mac = |pid_or_disk: &str| address_of(pid_or_disk);
     assert_eq!(mac("/a.img"), mac("/a.img"));

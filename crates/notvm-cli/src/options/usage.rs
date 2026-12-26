@@ -14,7 +14,7 @@ pub(crate) const USAGE: &str = "usage: notvm --kernel <Image> [--initrd <file>] 
        notvm guest x86-setup --ssh <user>@<host>[:<port>] | <disk> --user <name> [--engine box64|fex] [--yes]
        notvm --version
        notvm --help   or   notvm <command> --help
-       notvm ctl <disk> status|shutdown|stop|pause|resume|fork|attach|detach|record|resize|forward|replug|pressure|log|type|key|move|click|screenshot …";
+       notvm ctl <disk> status|address|ports|helper|mute|unplugged|shutdown|stop|pause|resume|suspend|fork|attach|detach|usb-stick|replug|pressure|immersive|log|resize|type|key|click|doubleclick|rightclick|forward|send|move|push|screenshot|record|gamepad|touch|finger …";
 
 /// Say which option was not understood. The line about it comes last, where the app looks for a reason.
 pub(crate) fn refuse(option: &str) -> ! {
