@@ -680,6 +680,7 @@ impl<I: Input> ApplicationHandler for App<I> {
             }
             WindowEvent::Moved(_) => self.screens[number].moved_at = Some(Instant::now()),
             WindowEvent::Focused(focused) => self.focused(number, focused),
+            WindowEvent::Occluded(hidden) => self.screens[number].hidden = hidden,
             _ => {}
         }
     }

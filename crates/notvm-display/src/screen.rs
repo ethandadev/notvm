@@ -41,6 +41,8 @@ pub struct Screen {
     pub moved_at: Option<Instant>,
     /// Whether the guest showed something here when last looked.
     lit: bool,
+    /// None of the window can be seen, so no picture is read for it.
+    pub hidden: bool,
 }
 
 /// What the window of monitor `number` is called, the machine being called `title`.
@@ -70,6 +72,7 @@ impl Screen {
             zoom: Zoom::Fit,
             moved_at: None,
             lit: false,
+            hidden: false,
         }
     }
 
@@ -176,7 +179,8 @@ impl Screen {
         // The first monitor alone can be drawn on without saying so, by firmware and early boot.
         let polled = changes.is_none() && self.first;
         // A change that can be noticed is shown at once, unless one was in this refresh of the screen already.
-        let due = if polled { now >= self.next_frame } else { changes != self.seen };
+        // `seen` stays behind while hidden, so that the newest picture is shown as soon as it is not.
+        let due = !self.hidden && if polled { now >= self.next_frame } else { changes != self.seen };
         if let Some((at, period)) = self.vsync.as_mut().and_then(|v| v.poll(now)) {
             self.pacer.tick(at, period);
         }
@@ -215,7 +219,8 @@ impl Screen {
             }
         }
         // A change wakes the loop by itself; without that, the picture is read again when the next frame is due.
-        let wait = if polled { self.next_frame.max(now + Duration::from_millis(1)) } else { now + IDLE };
+        let wait =
+            if polled && !self.hidden { self.next_frame.max(now + Duration::from_millis(1)) } else { now + IDLE };
         // One held back is shown when its turn comes, whether or not anything wakes the loop.
         (held.unwrap_or(wait), picture)
     }
@@ -224,6 +229,15 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_out_of_sight_is_not_read_for() {
+        let now = Instant::now();
+        // Before a driver the first is read again and again, which a hidden one is not.
+        let mut screen = Screen::new(Arc::new(Framebuffer::new(64, 64)), true, now);
+        screen.hidden = true;
+        assert_eq!(screen.draw(now).0, now + IDLE);
+    }
 
     #[test]
     fn the_first_window_is_out_of_use_while_only_another_monitor_is_lit() {
