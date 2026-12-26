@@ -154,14 +154,17 @@ fn all_zeros(buf: &[u8]) -> bool {
 /// Whether all of `[off, off+len)` is inside the file and in a hole of it.
 fn is_hole(file: &File, off: u64, len: u64) -> bool {
     let Some(end) = off.checked_add(len) else { return false };
-    tells_holes(file)
+    // Data is the usual answer, so that is asked first.
+    next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
+        && tells_holes(file)
         && file.metadata().is_ok_and(|m| end <= m.len())
-        && next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
 }
 
 /// Write `buf` at `off`. Zeros over a hole are there already, and writing them would only take up room.
 pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
-    if all_zeros(buf) && is_hole(file, off, buf.len() as u64) {
+    // Its beginning tells most data from zeros, and all of it is only read where there is a hole to keep.
+    let starts_blank = all_zeros(&buf[..buf.len().min(128)]);
+    if starts_blank && is_hole(file, off, buf.len() as u64) && all_zeros(buf) {
         return Ok(());
     }
     file.write_all_at(buf, off)
