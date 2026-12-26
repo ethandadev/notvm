@@ -380,7 +380,7 @@ impl Step<'_> {
             0xc000_0101 => cpu.seg[GS].base,
             0xc000_0102 => cpu.sys.kernel_gs_base,
             0xc000_0103 => cpu.sys.tsc_aux,
-            _ => return Err(Fault::Gp(0).into()),
+            other => self.ports.read_msr(cpu.sys.tsc, other).ok_or(Fault::Gp(0))?,
         };
         self.set_pair(v);
         Ok(())
@@ -426,6 +426,7 @@ impl Step<'_> {
             0xc000_0101 => cpu.seg[GS].base = address()?,
             0xc000_0102 => cpu.sys.kernel_gs_base = address()?,
             0xc000_0103 => cpu.sys.tsc_aux = v & mask(4),
+            other if self.ports.write_msr(cpu.sys.tsc, other, v) => {}
             _ => return Err(gp.into()),
         }
         Ok(())

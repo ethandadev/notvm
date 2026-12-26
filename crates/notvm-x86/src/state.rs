@@ -170,8 +170,19 @@ pub trait Memory {
     }
 }
 
-/// The I/O port space.
+/// The I/O port space, and the model-specific registers that belong to a chip and not to the processor.
 pub trait Ports {
     fn input(&mut self, port: u16, size: u8) -> u32;
     fn output(&mut self, port: u16, size: u8, value: u32);
+
+    /// RDMSR of a register the processor does not have itself; `None` is #GP. `tsc` is the time-stamp
+    /// counter now.
+    fn read_msr(&mut self, _tsc: u64, _number: u32) -> Option<u64> {
+        None
+    }
+
+    /// WRMSR of one; false is #GP.
+    fn write_msr(&mut self, _tsc: u64, _number: u32, _value: u64) -> bool {
+        false
+    }
 }
