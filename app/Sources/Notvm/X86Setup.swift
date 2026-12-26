@@ -252,6 +252,7 @@ struct X86SetupPage: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 460, minHeight: 360)
+        .roundControls()
         .confirmationDialog("Remove \(setup.engine.name) from this machine?", isPresented: $confirmingRemove) {
             Button("Remove", role: .destructive) { run(.remove) }
         } message: {
