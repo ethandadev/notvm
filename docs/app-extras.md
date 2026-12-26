@@ -146,6 +146,19 @@ On a running Linux or Windows machine:
 
 Fork, drives and the address were tried with Debian guests, without a window; the rest only in tests.
 
+## Send to Another Mac
+
+**Send to Another Mac…** in the File menu copies a machine that is shut down or suspended straight to another Mac running
+notvm on the same network. Only while that window is open does notvm look for other Macs or can be found by them. The
+receiving Mac shows a six-digit code, which you type on the sending one; what follows is encrypted. If the connection
+drops, sending again goes on from what already arrived.
+
+The original stays, and its page says where the machine was sent. Do not run both: they are the same machine to a
+network. A saved state goes along only to the same chip and version of notvm; otherwise you are asked whether to send the
+machine as if its power had been cut. What cannot go, such as a second disk outside the library, is named first.
+
+This was tried in tests between two libraries on one Mac, not between two Macs, and its window has not been looked at.
+
 ## Input and Network
 
 The Input tab has the keyboard layout inside the machine, the trackpad as a touchpad, a game controller and a
