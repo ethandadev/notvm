@@ -1027,8 +1027,9 @@ Start the copy with the same options as the original (processors, memory, screen
   suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
 - A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
   memory is written, as for a suspend. A shared folder is the same folder for both.
-- Forking a running machine has been tried with a Debian 13 guest without a screen: both carried on. Not with a screen,
-  a shared folder or Windows.
+- Forking a running machine has been tried with Debian 13 guests, without a screen and with one (no window), and with
+  a read-only drive attached, which the fork does not have: both carried on. Not with a window, 3D, a shared folder or
+  Windows.
 
 To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
 exits. Reboots inside the guest keep the changes.
