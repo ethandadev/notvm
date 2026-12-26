@@ -81,7 +81,6 @@ struct CommandPalette: View {
     @Environment(Connections.self) private var connections: Connections?
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.accessibilityReduceMotion) private var still
     @State private var query = ""
     @State private var chosen = 0
     @FocusState private var typing: Bool
@@ -92,56 +91,52 @@ struct CommandPalette: View {
         let shown = PaletteCommand.shown(PaletteCommand.all(in: library, hooks: hooks), for: query)
         // What Return would do now.
         let current = shown.indices.contains(chosen) ? shown[chosen].title : nil
-        ZStack(alignment: .top) {
-            // Over the toolbar too, so that the whole window steps back.
-            Color.black.opacity(0.12)
-                .contentShape(.rect)
-                .onTapGesture { close() }
-                .accessibilityHidden(true)
-                .ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField("Search actions and machines", text: $query)
-                        .textFieldStyle(.plain)
-                        .focused($typing)
-                        .accessibilityHint(current.map { Text("Return chooses “\($0)”.") } ?? Text("No matches"))
-                        .onSubmit { run(shown) }
-                        // Nothing else in the palette takes the keyboard, and what is behind it must not. Both ways:
-                        // Shift-Tab arrives as a key of its own.
-                        .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { _ in .handled }
-                        .onKeyPress(.downArrow) { move(1, among: shown.count) }
-                        .onKeyPress(.upArrow) { move(-1, among: shown.count) }
-                        .onKeyPress(.escape) {
-                            close()
-                            return .handled
-                        }
-                        .accessibilityValue(Text(PaletteSearch.resultCount(shown.count)))
-                    if !query.isEmpty {
-                        Text(PaletteSearch.resultCount(shown.count))
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
+        // Asked that, it has an answer of its own and says it itself, not that nothing matches.
+        let asked = shown.isEmpty && PaletteQuestion.asks(query)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Search actions and machines", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($typing)
+                    .accessibilityHint(current.map { Text("Return chooses “\($0)”.") } ?? Text(asked ? "" : "No matches"))
+                    .onSubmit { run(shown) }
+                    // Nothing else in the palette takes the keyboard, and what is behind it must not. Both ways:
+                    // Shift-Tab arrives as a key of its own.
+                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { _ in .handled }
+                    .onKeyPress(.downArrow) { move(1, among: shown.count) }
+                    .onKeyPress(.upArrow) { move(-1, among: shown.count) }
+                    .onKeyPress(.escape) {
+                        close()
+                        return .handled
                     }
-                }
-                .font(.title3)
-                .padding(16)
-                Divider()
-                if shown.isEmpty {
-                    Text("No action or machine matches that. Try fewer or different words.")
+                    .accessibilityValue(Text(PaletteSearch.resultCount(shown.count)))
+                if !query.isEmpty {
+                    Text(PaletteSearch.resultCount(shown.count))
+                        .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .padding(24)
-                } else {
-                    list(shown)
+                        .accessibilityHidden(true)
                 }
             }
-            .frame(width: 520)
-            // Glass enough to sit over the window, and opaque enough to be read over anything in it.
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.82), in: .rect(cornerRadius: 20))
-            .glassEffect(.regular, in: .rect(cornerRadius: 20))
-            .shadow(color: .black.opacity(0.22), radius: 30, y: 16)
-            .padding(.top, 70)
+            .font(.title3)
+            .padding(16)
+            Divider()
+            if asked {
+                PaletteScene()
+            } else if shown.isEmpty {
+                Text("No action or machine matches that. Try fewer or different words.")
+                    .foregroundStyle(.secondary)
+                    .padding(24)
+            } else {
+                list(shown)
+            }
         }
+        .frame(width: 520)
+        // Glass enough to sit over the window, and tinted enough to be read over anything in it.
+        .floatingGlass(.rect(cornerRadius: 20), tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
+        .shadow(color: .black.opacity(0.22), radius: 30, y: 16)
+        .padding(.top, 70)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             typing = true
             if case .palette(let words) = library.asked { query = words }
@@ -149,6 +144,7 @@ struct CommandPalette: View {
         .onChange(of: query) { chosen = 0 }
         // The focus stays in the field while the arrows move the choice, so VoiceOver is told what is chosen.
         .onChange(of: current) { _, title in
+            guard title != nil || !PaletteQuestion.asks(query) else { return }
             AccessibilityNotification.Announcement(title ?? String(localized: "No matches")).post()
         }
         .onExitCommand { close() }
@@ -182,10 +178,10 @@ struct CommandPalette: View {
                             .padding(.vertical, 8)
                             .contentShape(.rect)
                             .background(place == chosen ? Color.accentColor.opacity(0.30) : .clear,
-                                        in: .rect(cornerRadius: 10))
+                                        in: .rect(cornerRadius: 12))
                             .overlay {
                                 if place == chosen {
-                                    RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.55), lineWidth: 1)
                                 }
                             }
                         }
@@ -235,6 +231,6 @@ struct CommandPalette: View {
     }
 
     private func close() {
-        withAnimation(still ? nil : .flow) { library.closePalette() }
+        library.closePalette()
     }
 }

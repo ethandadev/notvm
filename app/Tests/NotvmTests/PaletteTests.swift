@@ -114,7 +114,7 @@ func palettePictures() async throws {
     keep.library.page = .machine(machine.id)
     for (words, name) in [("", "palette"), ("screen size", "palette-sizes")] {
         keep.library.asked = .palette(words)
-        try await ActionPictures.draw(CommandPalette().environment(keep.library), width: 700, height: 500, name: name)
+        try await ActionPictures.draw(CommandPalette().environment(keep.library).environment(\.stillFrame, true), width: 700, height: 500, name: name)
     }
 }
 

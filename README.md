@@ -26,9 +26,9 @@ If notvm is useful to you, a [star on GitHub](https://github.com/ethandadev/notv
 
 <br><br>
 
-<a href="https://github.com/ethandadev/notvm/releases/download/v1.0.0/notvm-film.mp4"><img src="docs/images/film.jpg" width="860" alt="Watch the notvm film: a laptop on black under the words It just thinks it is"></a>
+<a href="https://github.com/ethandadev/notvm/raw/main/app/Resources/Film.mp4"><img src="docs/images/film.jpg" width="860" alt="Watch the notvm film: a laptop on black under the words It just thinks it is"></a>
 
-<a href="https://github.com/ethandadev/notvm/releases/download/v1.0.0/notvm-film.mp4">Watch the film (52.5 seconds)</a>
+<a href="https://github.com/ethandadev/notvm/raw/main/app/Resources/Film.mp4">Watch the film (53 seconds)</a>
 
 </div>
 
@@ -67,6 +67,21 @@ You need an M1 or newer Mac on macOS 26. For Windows, bring your own Windows 11 
 </tr>
 </table>
 
+## Which systems work
+
+| System | Tested so far |
+|---|---|
+| **Debian 13** | Works: installed, and tested the most |
+| **Arch Linux ARM** | Works, with a KDE Plasma desktop and 3D |
+| **OpenBSD 8.0** | Works: installed, text only |
+| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried |
+| **Ubuntu 26.04, Fedora 45, FreeBSD 15.2** | Their ready-made images boot, with network and disk. Installers and desktops not tried |
+| **NixOS 26.11, Alpine** | Boot to a shell. Not installed |
+| **macOS** | Not proven: no installation finished in a test yet |
+| **Systems for Intel PCs** | Don't run |
+
+Only ARM (arm64) systems run. [The details, and which apps and games were tried](docs/compatibility.md)
+
 ## Updating
 
 **Check for Updates…**, in the notvm menu, asks for the newest release and offers to install it. notvm can also look once a day by itself: it asks you about that once, after the welcome, and **Settings ▸ General** changes your answer. A check is one anonymous request to GitHub for the newest release, with nothing else sent.
@@ -102,7 +117,7 @@ An update is installed only if it is signed by the same developer as your copy, 
 </tr>
 <tr>
 <td valign="top"><b>Smooth on ProMotion</b><br>A Linux machine is told the refresh rate of the screen its window is on, up to 120 Hz.</td>
-<td valign="top"><b>More systems</b><br>Debian, Ubuntu, Fedora, NixOS, FreeBSD and OpenBSD have been booted, as well as Arch and Windows. <a href="docs/compatibility.md">Apps and games tried in Linux</a>.</td>
+<td valign="top"><b>More systems</b><br>Linux, Windows 11 ARM, FreeBSD and OpenBSD. <a href="#which-systems-work">How far each was tested</a>, and <a href="docs/compatibility.md">which apps and games run</a>.</td>
 </tr>
 <tr>
 <td valign="top"><b>Feel like a laptop</b><br>Your trackpad as a <a href="docs/touchpad.md">touchpad</a> with scrolling, pinch and swipes, other keyboard layouts, and a <a href="docs/fingerprint.md">fingerprint reader</a> answered by Touch ID.</td>

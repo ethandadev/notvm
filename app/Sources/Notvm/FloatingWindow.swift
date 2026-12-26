@@ -93,7 +93,6 @@ final class FloatingPanel: NSPanel {
 /// What the floating window shows: the machine's name and state, and its screen.
 struct FloatingView: View {
     @Environment(Library.self) private var library
-    @Environment(\.accessibilityReduceMotion) private var still
     /// A screen, and the pointer over it, for a picture of the app.
     var posed: NSImage?
     var posedHover = false
@@ -145,7 +144,7 @@ struct FloatingView: View {
             .overlay(alignment: .bottom) { controls(for: machine, running: running, paused: paused) }
         }
         .ignoresSafeArea()
-        .onHover { over in withAnimation(still ? nil : .easeOut(duration: 0.15)) { hovering = over } }
+        .onHover { over in withAnimation(.fade) { hovering = over } }
         .task(id: "\(machine.id) \(running) \(paused)") { await watch(machine, running: running, paused: paused) }
     }
 
@@ -163,7 +162,7 @@ struct FloatingView: View {
                 .focused($focused)
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.glass)
+        .buttonStyle(OverScreenButtonStyle())
         .padding(8)
         // Never quite gone, which would take the buttons from VoiceOver with it.
         .opacity(shown ? 1 : 0.011)
@@ -186,5 +185,20 @@ struct FloatingView: View {
                                                        lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
             try? await Task.sleep(for: Library.floatingInterval(underPressure: pressed))
         }
+    }
+}
+
+/// A round button over the machine's picture: a dark disc, not glass, which would be worked out again with each picture.
+private struct OverScreenButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white.opacity(configuration.isPressed ? 0.6 : 1))
+            .frame(width: 28, height: 28)
+            .background(.black.opacity(opaque ? 1 : configuration.isPressed ? 0.9 : 0.72), in: .circle)
+            .contentShape(.circle)
+            .contentShape(.focusEffect, .circle)
+            .contrastEdge(Circle(), color: .white)
     }
 }

@@ -31,7 +31,7 @@ struct MachinePageDrop: ViewModifier {
                     DropHighlight(words: String(localized: "Drop to send to “\(machine.name)”")).transition(.opacity)
                 }
             }
-            .animation(still ? nil : .flow, value: dropping)
+            .animation(.fade, value: dropping)
             .confirmationDialog(
                 "What is “\(asked?.lastPathComponent ?? "")” for?",
                 isPresented: Binding(get: { asked != nil }, set: { if !$0 { asked = nil } }),

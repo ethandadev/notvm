@@ -327,9 +327,9 @@ struct HealthStrip: View {
             Announcements.say(words)
         }
         .padding(.top, shown.isEmpty && failure == nil && !waiting ? 0 : 8)
-        .animation(still ? nil : .flow, value: shown)
-        .animation(still ? nil : .flow, value: waiting)
-        .animation(still ? nil : .flow, value: failure)
+        .animation(.moves(still: still), value: shown)
+        .animation(.moves(still: still), value: waiting)
+        .animation(.moves(still: still), value: failure)
         .task(id: machine.id) { gone = Health.dismissed(machine.id) }
         // Again when the machine starts or stops, and when its disk has been made bigger, so that no banner stays up
         // saying what is no longer so.
@@ -425,7 +425,7 @@ struct HealthStrip: View {
         .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
         .contrastEdge(.rect(cornerRadius: 10))
         .accessibilityElement(children: .contain)
-        .transition(.rise)
+        .transition(.moving(.rise, still: still))
     }
 
     private static let waitingWords: LocalizedStringResource = "Changes are waiting. Restart, or shut the machine down and start it, to apply them. Suspending it undoes changes to the hardware."

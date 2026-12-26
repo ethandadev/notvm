@@ -39,3 +39,69 @@ struct WarningLabel: View {
         }
     }
 }
+
+/// The dimming behind what floats over the window, over the toolbar too, so that the whole of it steps back. A view of
+/// its own, so that it only fades while the panel over it grows.
+struct Scrim: View {
+    let shade: Double
+    let close: () -> Void
+
+    var body: some View {
+        Color.black.opacity(shade)
+            .contentShape(.rect)
+            .onTapGesture(perform: close)
+            .accessibilityHidden(true)
+            .ignoresSafeArea()
+    }
+}
+
+/// Liquid Glass for what floats over the window. Opaque with a hairline under Reduce Transparency, and in a picture of
+/// the app, where glass is not drawn.
+private struct FloatingGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.stillFrame) private var stillFrame
+
+    func body(content: Content) -> some View {
+        Group {
+            // Not `.identity` glass for the opaque form: what is under a glass effect of any kind is not drawn in its
+            // own colours in a picture.
+            if reduceTransparency || stillFrame {
+                content
+                    .background(Color(nsColor: .windowBackgroundColor), in: shape)
+                    .overlay { shape.strokeBorder(.separator).allowsHitTesting(false) }
+            } else {
+                content.glassEffect(.regular.tint(tint), in: shape)
+            }
+        }
+        .contrastEdge(shape)
+    }
+}
+
+extension View {
+    func floatingGlass(_ shape: some InsettableShape, tint: Color? = nil) -> some View {
+        modifier(FloatingGlass(shape: shape, tint: tint))
+    }
+}
+
+/// A bar that floats over the top of what scrolls, which fades softly as it passes under. In a picture of the app it
+/// is a plain inset: offscreen the system's edge effect is drawn over the whole of what scrolls, and hides it.
+private struct FloatingBar<Bar: View>: ViewModifier {
+    let bar: Bar
+    @Environment(\.stillFrame) private var stillFrame
+
+    func body(content: Content) -> some View {
+        if stillFrame {
+            content.safeAreaInset(edge: .top, spacing: 0) { bar }
+        } else {
+            content
+                .safeAreaBar(edge: .top, spacing: 0) { bar }
+                .scrollEdgeEffectStyle(.soft, for: .top)
+        }
+    }
+}
+
+extension View {
+    func floatingBar(@ViewBuilder _ bar: () -> some View) -> some View { modifier(FloatingBar(bar: bar())) }
+}

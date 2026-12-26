@@ -10,6 +10,7 @@ struct ScreenPreview: View {
     var open: (() -> Void)?
     /// Whether a picture-less screen says the machine's name. Off where the name is written right beside it.
     var named = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var running: Bool { library.running.contains(machine.id) }
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
@@ -79,8 +80,9 @@ struct ScreenPreview: View {
         }
         .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
         .clipShape(.rect(cornerRadius: 10))
-        .animation(.flow, value: paused)
-        .animation(.smooth(duration: 0.6), value: running)
+        // Only light and colour change here, but a spring is for what moves.
+        .animation(reduceMotion ? .fade : .flow, value: paused)
+        .animation(.settle, value: running)
     }
 }
 
@@ -182,7 +184,7 @@ struct OverviewView: View {
                             ForEach(Array(group.machines.enumerated()), id: \.element.id) { order, machine in
                                 OverviewCard(machine: machine, state: state(of: machine),
                                              order: groups.flatMap { $0.machines.map(\.id) })
-                                    .tilts(by: 5, lift: 1.015, corner: 16, casts: false)
+                                    .tilts(by: 5, lift: 1.015, corner: 22, casts: false)
                                     .arrives(order)
                             }
                         }
@@ -191,7 +193,7 @@ struct OverviewView: View {
                 .padding(20)
             }
         }
-        .animation(reduceMotion ? nil : .flow, value: groups.flatMap { $0.machines.map(\.id) })
+        .animation(.moves(still: reduceMotion), value: groups.flatMap { $0.machines.map(\.id) })
         // The focus stays in the field, so VoiceOver is told what the search left.
         .onChange(of: found.count) { _, count in
             guard filtering else { return }
@@ -264,12 +266,16 @@ private struct OverviewCard: View {
         // True when anything inside has the focus.
         .focused($onButton)
         .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        // Content, not something that floats over it: a fill and a hairline, not glass.
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.separator).allowsHitTesting(false) }
+        .contrastEdge(.rect(cornerRadius: 22))
         // One card to move through, named for the machine and what it is doing, with its buttons inside.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(machine.name), \(state.title)")
         // Reached by the keyboard as one thing: Return opens its page, Space looks at its screen.
         .focusable()
+        .contentShape(.focusEffect, .rect(cornerRadius: 22))
         // Left to a button inside that has the keyboard.
         .onKeyPress(.return) {
             guard !onButton else { return .ignored }

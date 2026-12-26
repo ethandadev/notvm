@@ -1200,10 +1200,10 @@ impl Xhci {
     }
 
     /// Show the hardware of this revision (`notvm_core::hardware`): from [`notvm_core::hardware::V1_0`] the controller
-    /// is a PCIe 3.0 x1 endpoint, as an Intel PCH's are, and before it has no PCI Express capability, as v0.9.0 had.
+    /// has the PCI Express capability of an integrated endpoint, and before it none, as v0.9.0 had.
     pub fn set_hardware(&mut self, revision: u32) {
         if revision >= notvm_core::hardware::V1_0 && !self.pcie {
-            self.cfg.add_pcie_endpoint(3, 1);
+            self.cfg.add_pcie_integrated_endpoint();
             self.pcie = true;
         }
     }
@@ -2294,7 +2294,7 @@ mod revision_tests {
     }
 
     #[test]
-    fn a_controller_of_the_current_revision_is_a_pcie_endpoint() {
+    fn a_controller_of_the_current_revision_is_a_pcie_integrated_endpoint() {
         check(notvm_core::hardware::V1_0, include_str!("../../tests/fixtures/xhci_v1_0.txt"));
     }
 }

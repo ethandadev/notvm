@@ -539,14 +539,15 @@ These readers were written from the formats' descriptions. What they were tried 
 - **zstd**: the decoder was checked against output of the real `zstd` 1.6.0 program, which is built on the library
   qemu uses: 13 frames in the source tree (all kinds of blocks, literals and tables, with and without checksums), and
   100 frames of real files (programs, a word list) at 10 settings each, from `--fast` to `--ultra -22`, all of which
-  came back byte for byte. The qcow2 images around such frames were **built by hand**: no qemu is installed here, so
-  no zstd-compressed qcow2 image made by qemu itself has been read.
+  came back byte for byte. The qcow2 images around such frames were **built by hand**.
 - **zlib** clusters and VMDK's compressed grains: against Python's zlib (as before).
 - **Backing files and VMDK parents**: **only against images built by hand** by the tests, following the formats'
   descriptions: chains of up to 17 images, loops, names that leave the folder, links, wrong and missing formats, and
-  parents that were damaged. None was made by QEMU, VMware or VirtualBox.
-- Of whole files made by other programs, only Debian's compressed qcow2 cloud image has been imported (and booted to
-  its login prompt, earlier); none from VMware or VirtualBox.
+  parents that were damaged. Of these, one chain has also been read as qemu made it (below); no VMDK parent has.
+- Of whole files made by other programs: Debian's compressed qcow2 cloud image (booted to its login prompt), and
+  images of a 1 GB ext4 disk written by `qemu-img` 10.0.13, whose imports had the SHA-256 of the original: qcow2 plain,
+  with zlib and with zstd, a chain of three qcow2 files, and VMDK monolithicSparse and streamOptimized. None from VMware
+  or VirtualBox.
 
 Check that an imported system starts before you delete the original. A system installed for an Intel or AMD computer
 does not start on an Apple silicon Mac, whatever its format; one set up for another hypervisor's devices may need
@@ -794,7 +795,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 
 - A real USB device handed through cannot be saved: on resume the guest sees it unplugged and plugged in again.
   Eject a real drive in the guest before suspending.
-- Quit programs that use Vulkan first. Suspend says so if one is running.
+- Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
+  running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
 - A machine on an [encrypted disk](#encrypted-disks) cannot be suspended: the file would hold its memory in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again,
@@ -821,8 +823,8 @@ with a hardware cursor. The video keeps the size the screen had at the start (at
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
 killed, that part file is left and cannot be played. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
-changing its resolution and shutting down while it recorded; not with 3D. The sound has been tried only with made-up
-samples in the tests (AVFoundation reads back one sound and one video track of the same length), not with a guest.
+changing its resolution and shutting down while it recorded; not with 3D. The sound was tried with a
+guest playing a quiet 440 Hz tone: 8 seconds of both tracks, with the tone in the sound track.
 
 ## Game controllers
 

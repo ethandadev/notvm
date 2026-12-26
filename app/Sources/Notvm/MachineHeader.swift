@@ -33,9 +33,9 @@ struct MachineHeader: View {
         .frame(height: compact ? 160 : 232)
         .onGeometryChange(for: Bool.self) { $0.size.width < 660 } action: { narrow = $0 }
         // Starting, stopping and pausing change what is here: it moves there, and does not jump.
-        .animation(still ? nil : .flow, value: running)
-        .animation(still ? nil : .flow, value: paused)
-        .animation(still ? nil : .flow, value: suspended)
+        .animation(.moves(still: still), value: running)
+        .animation(.moves(still: still), value: paused)
+        .animation(.moves(still: still), value: suspended)
         // Behind the toolbar too, which has no title or background of its own on this page.
         .background { Glow(machine: machine).ignoresSafeArea(edges: .top) }
         .onAppear { if library.asked == .discardSavedState { discarding = true } }
@@ -65,7 +65,7 @@ struct MachineHeader: View {
                     .disabled(busy)
                     .help(suspended ? "Resume" : "Start")
                     .accessibilityLabel(suspended ? "Resume \(machine.name)" : "Start \(machine.name)")
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .transition(.moving(.scale(scale: 0.6).combined(with: .opacity), still: still))
                 }
             }
             .tilts()
@@ -91,12 +91,12 @@ struct MachineHeader: View {
                 // One small line, so that the hardware is seen in a window of the usual size too.
                 if !(running && machine.hasControls) { Specs(machine: machine, line: true) }
             } else if running && machine.hasControls {
-                Graphs(machine: machine).transition(.rise)
+                Graphs(machine: machine).transition(.moving(.rise, still: still))
             } else {
-                Specs(machine: machine).transition(.rise)
+                Specs(machine: machine).transition(.moving(.rise, still: still))
             }
             actions
-            if running && machine.hasControls { tools.transition(.rise) }
+            if running && machine.hasControls { tools.transition(.moving(.rise, still: still)) }
         }
     }
 
@@ -262,6 +262,7 @@ struct MachineHeader: View {
 
 /// The hardware of a machine that is off, at a glance.
 private struct Specs: View {
+    @Environment(\.accessibilityReduceMotion) private var still
     let machine: Machine
     /// Plain text on a single line, for a header with little height.
     var line = false
@@ -285,7 +286,7 @@ private struct Specs: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .accessibilityElement(children: .combine)
-            .transition(.rise)
+            .transition(.moving(.rise, still: still))
         } else {
             chips(space)
         }
@@ -428,7 +429,7 @@ private struct Glow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .mask { LinearGradient(colors: [.black, .clear], startPoint: .center, endPoint: .bottom) }
-            .animation(still ? nil : .smooth(duration: 0.8), value: live)
+            .animation(.moves(.settle, still: still), value: live)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

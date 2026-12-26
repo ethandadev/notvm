@@ -2033,6 +2033,9 @@
     "No window opens when notvm starts at login. Needs the menu bar item." : {
 
     },
+    "Nobody’s here yet. When they are, please don’t tell them." : {
+
+    },
     "None" : {
 
     },
@@ -2783,6 +2786,9 @@
     "Shared folder" : {
 
     },
+    "Shh. It can hear you." : {
+
+    },
     "Shift" : {
 
     },
@@ -2986,6 +2992,9 @@
 
     },
     "So a long install isn’t cut short." : {
+
+    },
+    "So are you." : {
 
     },
     "Software Update" : {
@@ -4073,6 +4082,32 @@
     },
     "“%@” stopped with an error" : {
 
+    },
+    "“%@” thinks it’s a %@, and it’s doing a great job." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” thinks it’s a %2$@, and it’s doing a great job."
+          }
+        }
+      }
+    },
+    "“%@” thinks it’s a Mac, and on a Mac it’s doing a great job." : {
+
+    },
+    "“%@” thinks it’s a real laptop, and it’s doing a great job." : {
+
+    },
+    "“%@” thinks it’s an %@, and it’s doing a great job." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” thinks it’s an %2$@, and it’s doing a great job."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -97,12 +97,9 @@ struct MachineView: View {
     var body: some View {
         VStack(spacing: 0) {
             MachineHeader(machine: machine, compact: pageHeight < 780)
-            SlidingPicker(values: tabs, selection: $tab) { $0.title }
-                .padding(.horizontal, 20)
+            // Above the tabs, not between them and the settings, which scroll under the tabs.
             InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
-            // Where the settings are cut off as they scroll under the tabs.
-            Divider().padding(.top, 4)
             ScrollViewReader { scroll in
                 Form {
                     // Where what it was started with is known, the banner above says when something waits.
@@ -149,7 +146,7 @@ struct MachineView: View {
                 .onChange(of: tab) { pageLeft = nil }
                 // Each section is a view of its own, so that one rises in as the other leaves.
                 .id(tab)
-                .transition(.rise)
+                .transition(.moving(.rise, still: still))
                 .task(id: showingDisk) {
                     guard showingDisk else { return }
                     // Once the tab has come in.
@@ -157,6 +154,12 @@ struct MachineView: View {
                     scroll.scrollTo(Self.diskRow, anchor: .center)
                     showingDisk = false
                 }
+            }
+            // The tabs float over the settings, which fade as they scroll under them.
+            .floatingBar {
+                SlidingPicker(values: tabs, selection: $tab) { $0.title }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 4)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }

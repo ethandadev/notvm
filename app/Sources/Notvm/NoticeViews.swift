@@ -30,8 +30,11 @@ struct NoticeRow: View {
                     .buttonStyle(.link)
                     .focused($focused, equals: "action " + action.title)
             }
-            Button("Dismiss", systemImage: "xmark") { notices.dismiss(notice.id) }
-                .labelStyle(.iconOnly)
+            // The size is the label's own: a frame round a plain button does not widen what it answers to.
+            Button { notices.dismiss(notice.id) } label: {
+                Image(systemName: "xmark").frame(width: 20, height: 20).contentShape(.circle)
+            }
+                .accessibilityLabel("Dismiss")
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .font(.caption)
@@ -40,7 +43,7 @@ struct NoticeRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, notice.picture == nil ? 9 : 7)
         // A capsule for one line, and still a tidy shape for three.
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .floatingGlass(RoundedRectangle(cornerRadius: 18, style: .circular))
         .onHover { over in
             if over { notices.hold(notice.id, for: .pointer) } else { notices.release(notice.id, for: .pointer) }
         }

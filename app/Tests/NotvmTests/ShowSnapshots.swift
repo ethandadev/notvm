@@ -74,6 +74,7 @@ func showPictures() async throws {
     try await pictures.draw("look-running", 800, 560) {
         LargePreview(preview: Preview(machine: machine.id, order: order), posed: (screen, nil))
             .environment(keep.library)
+            .environment(\.stillFrame, true)
     }
     keep.library.apply([:])
     keep.library.apply([:])
@@ -81,6 +82,7 @@ func showPictures() async throws {
         LargePreview(preview: Preview(machine: machine.id, order: order),
                      posed: (screen, Date(timeIntervalSince1970: 1_790_000_000)))
             .environment(keep.library)
+            .environment(\.stillFrame, true)
     }
     keep.library.pose(machine.id, .init(running: true))
     keep.library.showFloating = { _ in }

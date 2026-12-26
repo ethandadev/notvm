@@ -539,9 +539,7 @@ struct ViewMenuItems: View {
         Divider()
         Button("Command Palette…") {
             openWindow(id: "main")
-            withAnimation(.flow) {
-                if library.showingPalette { library.closePalette() } else { library.openPalette() }
-            }
+            if library.showingPalette { library.closePalette() } else { library.openPalette() }
         }
         .keyboardShortcut("k")
     }
@@ -670,7 +668,8 @@ struct ContentView: View {
             // Under the search field, which keeps its own spaces.
             .onKeyPress(.space) { previewSelected(among: (pinned + others).map(\.id)) }
             .searchable(text: $library.machineQuery, placement: .sidebar, prompt: "Search machines")
-            .animation(reduceMotion ? nil : .flow, value: shown.map(\.id))
+            // Both lists, so that a pinned row travels from one to the other.
+            .animation(.moves(still: reduceMotion), value: [pinned.map(\.id), others.map(\.id)])
             .onKeyPress(.return) { openSelected() }
             .onKeyPress(SidebarState.f2) { renameSelected() }
             .onDeleteCommand {
@@ -695,8 +694,8 @@ struct ContentView: View {
             }
             }
             .id(library.page)
-            .transition(.rise)
-            .animation(reduceMotion ? nil : .flow, value: library.page)
+            .transition(.moving(.rise, still: reduceMotion))
+            .animation(.moves(still: reduceMotion), value: library.page)
             .accessibilityHidden(true, isEnabled: covered)
         }
         .onAppear {
@@ -706,18 +705,36 @@ struct ContentView: View {
             if !onboarded { library.welcoming = true }
         }
         .overlay(alignment: .bottom) { WorkingNotes() }
+        // Each over its own dimming, which only fades. Neither takes a click once it has begun to leave.
         .overlay {
-            if let preview = library.previewing {
-                LargePreview(preview: preview)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+            ZStack {
+                if library.previewing != nil {
+                    Scrim(shade: 0.35) { library.closePreview() }.transition(.opacity)
+                }
+                if let preview = library.previewing {
+                    LargePreview(preview: preview)
+                        .transition(.moving(.opacity.combined(with: .scale(scale: 0.96)), still: reduceMotion))
+                        .zIndex(1)
+                }
             }
+            .allowsHitTesting(library.previewing != nil)
+            .animation(reduceMotion ? .fade : .flow, value: library.previewing == nil)
         }
-        .animation(.flow, value: library.previewing == nil)
         .overlay {
-            if library.showingPalette {
-                CommandPalette()
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            ZStack {
+                if library.showingPalette {
+                    // Over the toolbar too, so that the whole window steps back.
+                    Scrim(shade: 0.12) { library.closePalette() }.transition(.opacity)
+                }
+                if library.showingPalette {
+                    CommandPalette()
+                        .transition(.moving(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
+                                            still: reduceMotion))
+                        .zIndex(1)
+                }
             }
+            .allowsHitTesting(library.showingPalette)
+            .animation(reduceMotion ? .fade : .flow, value: library.showingPalette)
         }
         .sheet(isPresented: $library.welcoming, onDismiss: {
             // Also for an image opened while the welcome was up and not taken by it.
@@ -854,36 +871,59 @@ struct Warnings: ViewModifier {
 
 /// What takes a while and has no page to show it on, at the foot of the window.
 struct WorkingNotes: View {
+    /// One thing under way. Told apart by what it says and which of those saying it this is, not by its place in the
+    /// list, so that the one that finishes is the one that leaves.
+    struct Working: Hashable {
+        let message: String
+        let number: Int
+    }
+
+    static func keyed(_ messages: [String]) -> [Working] {
+        var said: [String: Int] = [:]
+        return messages.map { message in
+            said[message, default: 0] += 1
+            return Working(message: message, number: said[message, default: 1])
+        }
+    }
+
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var still
     private let notices = Notices.shared
+    @Namespace private var glass
 
     var body: some View {
-        VStack(spacing: 8) {
-            ForEach(notices.items) { notice in
-                NoticeRow(notice: notice)
-                    .transition(.rise)
-                    .onAppear { AccessibilityNotification.Announcement(notice.spoken).post() }
-            }
-
-            let saving = library.suspendingAllAt.map { [String(localized: "Suspending “\($0)”…")] } ?? []
-            ForEach(Array((library.working + saving).enumerated()), id: \.offset) { _, message in
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(message).lineLimit(1).truncationMode(.middle)
+        // Closer than the stack spaces them, so that the capsules do not run into one another.
+        GlassEffectContainer(spacing: 4) {
+            VStack(spacing: 8) {
+                ForEach(notices.items) { notice in
+                    NoticeRow(notice: notice)
+                        .glassEffectID(notice.id, in: glass)
+                        .glassEffectTransition(still ? .identity : .materialize)
+                        .transition(.moving(.opacity, still: still))
+                        .onAppear { AccessibilityNotification.Announcement(notice.spoken).post() }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .glassEffect(.regular, in: .capsule)
-                .accessibilityElement(children: .combine)
-                .transition(.rise)
+
+                let saving = library.suspendingAllAt.map { [String(localized: "Suspending “\($0)”…")] } ?? []
+                ForEach(Self.keyed(library.working + saving), id: \.self) { note in
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(note.message).lineLimit(1).truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .floatingGlass(Capsule(style: .circular))
+                    .accessibilityElement(children: .combine)
+                    .glassEffectID(note, in: glass)
+                    .glassEffectTransition(still ? .identity : .materialize)
+                    .transition(.moving(.opacity, still: still))
+                }
             }
         }
         .padding(.horizontal, 40)
         .padding(.bottom, 20)
-        .animation(still ? nil : .flow, value: library.working)
-        .animation(still ? nil : .flow, value: library.suspendingAllAt)
-        .animation(still ? nil : .flow, value: notices.items.map(\.id))
+        .animation(.moves(still: still), value: library.working)
+        .animation(.moves(still: still), value: library.suspendingAllAt)
+        .animation(.moves(still: still), value: notices.items.map(\.id))
     }
 }
 

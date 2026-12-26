@@ -9,7 +9,7 @@ The adapter is a deliberate trade-off for a working desktop. The shared folder (
 With `--stealth` the adapter is left out unless it is asked for ([below](#stealth-with-3d)).
 
 **New hardware applies to new machines.** The hardware details that 1.0.0 added (the laptop's battery, caches and boot
-status in SMBIOS, the NVMe drive's Samsung identify data and PCI Express link, the xHCI controller's link, the graphics'
+status in SMBIOS, the NVMe drive's Samsung identify data, the PCI Express capability of the drive and the xHCI controller, the graphics'
 name) are for machines created with 1.0.0 or later. A machine that existed before keeps the 0.9.0 hardware, so that
 Windows' activation and a suspended machine see no change. The machine's hardware revision decides, and one line opts an
 old machine in ([The hardware revision](#the-hardware-revision)).
@@ -216,7 +216,10 @@ keeps its firmware tables to the byte (the default machine's pinned hash did not
   boot status.
 - ACPI: a DSDT whose battery is 57 Wh in mWh with a model (`02DL029`) and serial.
 - NVMe (hardware revision 2; a machine that has run keeps its old drive data): Samsung's subsystem NQN, NVMe 1.3 and the optional admin commands a 970 EVO Plus lists; a
-  PCI Express capability (8 GT/s x4) on the drive and (8 GT/s x1) on the xHCI controller.
+  PCI Express capability on the drive and the xHCI controller. It first said a regular Endpoint with a link (8 GT/s, x4
+  and x1), which Windows 11's installer would not start on the root bus with no root port above it (no USB, so no
+  keyboard and no disc); it now says a Root Complex Integrated Endpoint, which has no link and shows no link speed. A
+  real laptop's drive is behind a root port and shows one: that is a tell this leaves.
 - GPU (`--gpu`, with an identity file or a laptop profile): the guest's OpenGL renderer string and Vulkan device name
   are the machine's own graphics (Intel Iris Xe, RPL-P, the PCI ID 8086:a7a1 the `--stealth` display function already
   carries; or an Adreno for the Arm laptops) and Vulkan's vendor and device ID follow. The Vulkan names need
@@ -251,7 +254,7 @@ The `glmark2` score of that run is not recorded here: the same day the GPU's wai
 1af4:1050, and a CPU-type device in Vulkan's list.
 
 **The scorecard has not been rerun since the last PCI Express and NVMe fixes.** The 24 / 9 / 8 above was taken before the
-PCI Express capability's speed list (8 GT/s listed among the speeds it supports) and the NVMe `VS` register (1.3, as
+PCI Express capability (now an integrated endpoint's, with no link) and the NVMe `VS` register (1.3, as
 identify says) were fixed, and no scorecard has been run on a machine with them. `pcie-cap` and `nvme-id` may read
 differently now, and the other checks are those of that run.
 
