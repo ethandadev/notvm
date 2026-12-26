@@ -44,6 +44,8 @@ DefinitionBlock ("", "SSDT", 2, "LENOVO", "TP-N3H  ", 0x00000002)
                 If (Arg0 == 44)
                 {
                     Notify (\_SB.ADP1, 0x80)
+                    /* A machine carried on from a suspend may hold another full capacity: _BIX again. */
+                    Notify (\_SB.BAT0, 0x81)
                     Notify (\_SB.BAT0, 0x80)
                 }
             }

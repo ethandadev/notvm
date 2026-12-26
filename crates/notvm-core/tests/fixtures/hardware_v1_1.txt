@@ -66,7 +66,7 @@ acpi own cpus1 tpmfalse 4 SPCR 80 2dd4cc0326eedcc5b01a8d35c323f90c
 acpi own cpus1 tpmfalse 5 PPTT 180 ee18404e870f2e294ffb1ee4423088a0
 acpi own cpus1 tpmfalse 6 SSDT 362 0479cf683be7195d5fe97d2fd14485d4
 acpi own cpus1 tpmfalse 7 DSDT 1242 2b6546acb593608daa8db281f05638d0
-acpi own cpus1 tpmfalse 8 SSDT 558 abc1994c434bf7530c5ed42fac23849a
+acpi own cpus1 tpmfalse 8 SSDT 571 799bd6ec533cde315d9bdb4ec4adedae
 acpi own cpus1 tpmtrue 0 FACP 276 533266537b16fea92b8f972c6090e790
 acpi own cpus1 tpmtrue 1 APIC 188 5cca2c5aa2aa79b1536c0fc7fe67602c
 acpi own cpus1 tpmtrue 2 GTDT 104 76a0b3d38b3719a3c3a1420b6bdde6d2
@@ -77,7 +77,7 @@ acpi own cpus1 tpmtrue 6 SSDT 362 0479cf683be7195d5fe97d2fd14485d4
 acpi own cpus1 tpmtrue 7 DSDT 1242 2b6546acb593608daa8db281f05638d0
 acpi own cpus1 tpmtrue 8 TPM2 52 d082f31ddf65c29f8366f8f762a1b48e
 acpi own cpus1 tpmtrue 9 SSDT 118 da526e26fede32a7e275181f030669ca
-acpi own cpus1 tpmtrue 10 SSDT 558 abc1994c434bf7530c5ed42fac23849a
+acpi own cpus1 tpmtrue 10 SSDT 571 799bd6ec533cde315d9bdb4ec4adedae
 acpi own cpus4 tpmfalse 0 FACP 276 533266537b16fea92b8f972c6090e790
 acpi own cpus4 tpmfalse 1 APIC 428 262e32f2aeac2d158ac9107c3b7466ec
 acpi own cpus4 tpmfalse 2 GTDT 104 76a0b3d38b3719a3c3a1420b6bdde6d2
@@ -86,7 +86,7 @@ acpi own cpus4 tpmfalse 4 SPCR 80 2dd4cc0326eedcc5b01a8d35c323f90c
 acpi own cpus4 tpmfalse 5 PPTT 408 535da28a7d18dfff42fa0c108cd880a2
 acpi own cpus4 tpmfalse 6 SSDT 1316 e816138827dcf7636ea87fad2e713582
 acpi own cpus4 tpmfalse 7 DSDT 1242 2b6546acb593608daa8db281f05638d0
-acpi own cpus4 tpmfalse 8 SSDT 558 abc1994c434bf7530c5ed42fac23849a
+acpi own cpus4 tpmfalse 8 SSDT 571 799bd6ec533cde315d9bdb4ec4adedae
 acpi own cpus4 tpmtrue 0 FACP 276 533266537b16fea92b8f972c6090e790
 acpi own cpus4 tpmtrue 1 APIC 428 262e32f2aeac2d158ac9107c3b7466ec
 acpi own cpus4 tpmtrue 2 GTDT 104 76a0b3d38b3719a3c3a1420b6bdde6d2
@@ -97,7 +97,7 @@ acpi own cpus4 tpmtrue 6 SSDT 1316 e816138827dcf7636ea87fad2e713582
 acpi own cpus4 tpmtrue 7 DSDT 1242 2b6546acb593608daa8db281f05638d0
 acpi own cpus4 tpmtrue 8 TPM2 52 d082f31ddf65c29f8366f8f762a1b48e
 acpi own cpus4 tpmtrue 9 SSDT 118 da526e26fede32a7e275181f030669ca
-acpi own cpus4 tpmtrue 10 SSDT 558 abc1994c434bf7530c5ed42fac23849a
+acpi own cpus4 tpmtrue 10 SSDT 571 799bd6ec533cde315d9bdb4ec4adedae
 acpi own cpus8 tpmfalse 0 FACP 276 533266537b16fea92b8f972c6090e790
 acpi own cpus8 tpmfalse 1 APIC 748 5eced61b64064e5d343c4c73739d16e4
 acpi own cpus8 tpmfalse 2 GTDT 104 76a0b3d38b3719a3c3a1420b6bdde6d2
@@ -106,7 +106,7 @@ acpi own cpus8 tpmfalse 4 SPCR 80 2dd4cc0326eedcc5b01a8d35c323f90c
 acpi own cpus8 tpmfalse 5 PPTT 760 5772f19f8d5296b586b9035497a2e8b8
 acpi own cpus8 tpmfalse 6 SSDT 2588 b9adbe2433384c3b722f2c0d00e059ea
 acpi own cpus8 tpmfalse 7 DSDT 1242 2b6546acb593608daa8db281f05638d0
-acpi own cpus8 tpmfalse 8 SSDT 558 abc1994c434bf7530c5ed42fac23849a
+acpi own cpus8 tpmfalse 8 SSDT 571 799bd6ec533cde315d9bdb4ec4adedae
 acpi own cpus8 tpmtrue 0 FACP 276 533266537b16fea92b8f972c6090e790
 acpi own cpus8 tpmtrue 1 APIC 748 5eced61b64064e5d343c4c73739d16e4
 acpi own cpus8 tpmtrue 2 GTDT 104 76a0b3d38b3719a3c3a1420b6bdde6d2
@@ -117,7 +117,7 @@ acpi own cpus8 tpmtrue 6 SSDT 2588 b9adbe2433384c3b722f2c0d00e059ea
 acpi own cpus8 tpmtrue 7 DSDT 1242 2b6546acb593608daa8db281f05638d0
 acpi own cpus8 tpmtrue 8 TPM2 52 d082f31ddf65c29f8366f8f762a1b48e
 acpi own cpus8 tpmtrue 9 SSDT 118 da526e26fede32a7e275181f030669ca
-acpi own cpus8 tpmtrue 10 SSDT 558 abc1994c434bf7530c5ed42fac23849a
+acpi own cpus8 tpmtrue 10 SSDT 571 799bd6ec533cde315d9bdb4ec4adedae
 smbios laptop-surface-laptop-7 entry 24 44f0549c842f20d7f4d52bee752d152e
 smbios laptop-surface-laptop-7 table 749 eaaae56a82933802439d57a447b64d37
 gpu laptop-surface-laptop-7 Some("Adreno X1-45") Some("5143:43052c01")
@@ -186,7 +186,7 @@ acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 4 SPCR 80 0fd4d03393e3879f300d51
 acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 5 PPTT 180 4e1c540cd8c729f34c98763842b00a12
 acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 6 SSDT 362 837bbd7d932695b338147fc17079829e
 acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 7 DSDT 1247 2b5b971b051308e73fd2064b7c742404
-acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 8 SSDT 558 adde12e55ca0c62153086af82355c9a0
+acpi own-laptop-surface-laptop-7 cpus1 tpmfalse 8 SSDT 571 83307bdf32d0ef334bf257dc2f032b60
 acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 0 FACP 276 e716f4650d8ae2a3b40402b87935df9a
 acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 1 APIC 188 5282789ecb3ad653e0ce112547702776
 acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 2 GTDT 104 0c045ef5d1fae5b91e312db0ab9cf890
@@ -197,7 +197,7 @@ acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 6 SSDT 362 837bbd7d932695b338147f
 acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 7 DSDT 1247 2b5b971b051308e73fd2064b7c742404
 acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 8 TPM2 52 c4652bad394efcb97787ba2ffb7bb6e0
 acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 9 SSDT 118 9c7adcd5f658f9b11241c942a63678d4
-acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 10 SSDT 558 adde12e55ca0c62153086af82355c9a0
+acpi own-laptop-surface-laptop-7 cpus1 tpmtrue 10 SSDT 571 83307bdf32d0ef334bf257dc2f032b60
 acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 0 FACP 276 e716f4650d8ae2a3b40402b87935df9a
 acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 1 APIC 428 02bc7a930999578bab591baa852909f2
 acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 2 GTDT 104 0c045ef5d1fae5b91e312db0ab9cf890
@@ -206,7 +206,7 @@ acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 4 SPCR 80 0fd4d03393e3879f300d51
 acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 5 PPTT 408 75a187495c0e2b21a305fd54466acd1c
 acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 6 SSDT 1316 9a76232f0f0bb921d40106bd82cce488
 acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 7 DSDT 1247 2b5b971b051308e73fd2064b7c742404
-acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 8 SSDT 558 adde12e55ca0c62153086af82355c9a0
+acpi own-laptop-surface-laptop-7 cpus4 tpmfalse 8 SSDT 571 83307bdf32d0ef334bf257dc2f032b60
 acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 0 FACP 276 e716f4650d8ae2a3b40402b87935df9a
 acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 1 APIC 428 02bc7a930999578bab591baa852909f2
 acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 2 GTDT 104 0c045ef5d1fae5b91e312db0ab9cf890
@@ -217,7 +217,7 @@ acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 6 SSDT 1316 9a76232f0f0bb921d4010
 acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 7 DSDT 1247 2b5b971b051308e73fd2064b7c742404
 acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 8 TPM2 52 c4652bad394efcb97787ba2ffb7bb6e0
 acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 9 SSDT 118 9c7adcd5f658f9b11241c942a63678d4
-acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 10 SSDT 558 adde12e55ca0c62153086af82355c9a0
+acpi own-laptop-surface-laptop-7 cpus4 tpmtrue 10 SSDT 571 83307bdf32d0ef334bf257dc2f032b60
 acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 0 FACP 276 e716f4650d8ae2a3b40402b87935df9a
 acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 1 APIC 748 e084267a8a2ebb5f44f042d7970e0a2e
 acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 2 GTDT 104 0c045ef5d1fae5b91e312db0ab9cf890
@@ -226,7 +226,7 @@ acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 4 SPCR 80 0fd4d03393e3879f300d51
 acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 5 PPTT 760 7336e8859ba3c4b7b5cc5b8d81e198c2
 acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 6 SSDT 2588 b8ad091c04b213c5b926ba6da7dab3b4
 acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 7 DSDT 1247 2b5b971b051308e73fd2064b7c742404
-acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 8 SSDT 558 adde12e55ca0c62153086af82355c9a0
+acpi own-laptop-surface-laptop-7 cpus8 tpmfalse 8 SSDT 571 83307bdf32d0ef334bf257dc2f032b60
 acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 0 FACP 276 e716f4650d8ae2a3b40402b87935df9a
 acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 1 APIC 748 e084267a8a2ebb5f44f042d7970e0a2e
 acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 2 GTDT 104 0c045ef5d1fae5b91e312db0ab9cf890
@@ -237,7 +237,7 @@ acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 6 SSDT 2588 b8ad091c04b213c5b926b
 acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 7 DSDT 1247 2b5b971b051308e73fd2064b7c742404
 acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 8 TPM2 52 c4652bad394efcb97787ba2ffb7bb6e0
 acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 9 SSDT 118 9c7adcd5f658f9b11241c942a63678d4
-acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 10 SSDT 558 adde12e55ca0c62153086af82355c9a0
+acpi own-laptop-surface-laptop-7 cpus8 tpmtrue 10 SSDT 571 83307bdf32d0ef334bf257dc2f032b60
 smbios laptop-thinkpad-t14s-gen-6 entry 24 1c4f7fb3747e72f775090ce3a52041be
 smbios laptop-thinkpad-t14s-gen-6 table 633 5330af4fbd81c810d8c336e1fbbc5b31
 gpu laptop-thinkpad-t14s-gen-6 Some("Adreno X1-85") Some("5143:43052c01")
@@ -306,7 +306,7 @@ acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 4 SPCR 80 2deba5a6f9596c9f6cd
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 5 PPTT 180 1cbf066a84d33d9fcd70a3afe816a052
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 6 SSDT 362 42a0faa37fe519792d28ce5f1927caa0
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 7 DSDT 1241 a1a3da3c6527b539b195f645dc54b4be
-acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 8 SSDT 558 b6d3ea16468d6ed91d1baf3c015be7ec
+acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmfalse 8 SSDT 571 6fdf7fefe9b7d7df33088987a6406820
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 0 FACP 276 420bc5f083fd3fed25655e80e1cadcb8
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 1 APIC 188 29c43d7378beb67710e272dea13d3f0e
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 2 GTDT 104 78c9d653a27f0babd8f4046ee55d7886
@@ -317,7 +317,7 @@ acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 6 SSDT 362 42a0faa37fe519792d2
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 7 DSDT 1241 a1a3da3c6527b539b195f645dc54b4be
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 8 TPM2 52 b7c5965046f84eb16bcf79de59bc630c
 acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 9 SSDT 118 f69c798d402798cf1430576a15be4d56
-acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 10 SSDT 558 b6d3ea16468d6ed91d1baf3c015be7ec
+acpi own-laptop-thinkpad-t14s-gen-6 cpus1 tpmtrue 10 SSDT 571 6fdf7fefe9b7d7df33088987a6406820
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 0 FACP 276 420bc5f083fd3fed25655e80e1cadcb8
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 1 APIC 428 c18290427572acfd0ab62a10ce51c170
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 2 GTDT 104 78c9d653a27f0babd8f4046ee55d7886
@@ -326,7 +326,7 @@ acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 4 SPCR 80 2deba5a6f9596c9f6cd
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 5 PPTT 408 91d2bda05ad02f775127ad55bf21f126
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 6 SSDT 1316 7f98f95c7f356dc5fbd3e37e31c58660
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 7 DSDT 1241 a1a3da3c6527b539b195f645dc54b4be
-acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 8 SSDT 558 b6d3ea16468d6ed91d1baf3c015be7ec
+acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmfalse 8 SSDT 571 6fdf7fefe9b7d7df33088987a6406820
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 0 FACP 276 420bc5f083fd3fed25655e80e1cadcb8
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 1 APIC 428 c18290427572acfd0ab62a10ce51c170
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 2 GTDT 104 78c9d653a27f0babd8f4046ee55d7886
@@ -337,7 +337,7 @@ acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 6 SSDT 1316 7f98f95c7f356dc5fb
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 7 DSDT 1241 a1a3da3c6527b539b195f645dc54b4be
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 8 TPM2 52 b7c5965046f84eb16bcf79de59bc630c
 acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 9 SSDT 118 f69c798d402798cf1430576a15be4d56
-acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 10 SSDT 558 b6d3ea16468d6ed91d1baf3c015be7ec
+acpi own-laptop-thinkpad-t14s-gen-6 cpus4 tpmtrue 10 SSDT 571 6fdf7fefe9b7d7df33088987a6406820
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 0 FACP 276 420bc5f083fd3fed25655e80e1cadcb8
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 1 APIC 748 692be5d4e9afac2f8f4f9214b2453e7a
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 2 GTDT 104 78c9d653a27f0babd8f4046ee55d7886
@@ -346,7 +346,7 @@ acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 4 SPCR 80 2deba5a6f9596c9f6cd
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 5 PPTT 760 187ef97c708248a9c537adc59778ca28
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 6 SSDT 2588 bf54bd28ed90e7132c2ec89d890a2cbe
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 7 DSDT 1241 a1a3da3c6527b539b195f645dc54b4be
-acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 8 SSDT 558 b6d3ea16468d6ed91d1baf3c015be7ec
+acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmfalse 8 SSDT 571 6fdf7fefe9b7d7df33088987a6406820
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 0 FACP 276 420bc5f083fd3fed25655e80e1cadcb8
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 1 APIC 748 692be5d4e9afac2f8f4f9214b2453e7a
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 2 GTDT 104 78c9d653a27f0babd8f4046ee55d7886
@@ -357,7 +357,7 @@ acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 6 SSDT 2588 bf54bd28ed90e7132c
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 7 DSDT 1241 a1a3da3c6527b539b195f645dc54b4be
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 8 TPM2 52 b7c5965046f84eb16bcf79de59bc630c
 acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 9 SSDT 118 f69c798d402798cf1430576a15be4d56
-acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 10 SSDT 558 b6d3ea16468d6ed91d1baf3c015be7ec
+acpi own-laptop-thinkpad-t14s-gen-6 cpus8 tpmtrue 10 SSDT 571 6fdf7fefe9b7d7df33088987a6406820
 smbios laptop-dell-xps-13-9345 entry 24 cf7cb3d943839927ec735d07e1e04a1e
 smbios laptop-dell-xps-13-9345 table 533 221b56cd16f51b97eb9bbe67d26351f8
 gpu laptop-dell-xps-13-9345 Some("Adreno X1-85") Some("5143:43052c01")
@@ -426,7 +426,7 @@ acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 4 SPCR 80 d8171d24fdd697ab03759d
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 5 PPTT 180 37edd3ae92ace77b424c059797a67b4e
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 6 SSDT 362 91bdfca7b1e08ccdca1f3c5e451a518c
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 7 DSDT 1242 c6bb44e6d45f2bd1040a21f6366dee58
-acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 8 SSDT 558 96717057b04a0cb5928ae425de9b0300
+acpi own-laptop-dell-xps-13-9345 cpus1 tpmfalse 8 SSDT 571 705dd2d1eae5704bb9d397210c115134
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 0 FACP 276 ed6e1bc3832ce17f85dad0487423bdfa
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 1 APIC 188 b4244c867e91cedb05aff93e976f1b3a
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 2 GTDT 104 79ca1ac5912a8919a499fd0065070f7c
@@ -437,7 +437,7 @@ acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 6 SSDT 362 91bdfca7b1e08ccdca1f3c
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 7 DSDT 1242 c6bb44e6d45f2bd1040a21f6366dee58
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 8 TPM2 52 feb02dd649cfec0d290aec41ebc7c3f0
 acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 9 SSDT 118 986da245170909611deb1d72e5f76988
-acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 10 SSDT 558 96717057b04a0cb5928ae425de9b0300
+acpi own-laptop-dell-xps-13-9345 cpus1 tpmtrue 10 SSDT 571 705dd2d1eae5704bb9d397210c115134
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 0 FACP 276 ed6e1bc3832ce17f85dad0487423bdfa
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 1 APIC 428 1a8085e9916e61ab95c0408132ba0256
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 2 GTDT 104 79ca1ac5912a8919a499fd0065070f7c
@@ -446,7 +446,7 @@ acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 4 SPCR 80 d8171d24fdd697ab03759d
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 5 PPTT 408 12894c97c74f73c9a22ce701cbe10ad0
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 6 SSDT 1316 ce7e354457e41d99b42ae3912756404c
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 7 DSDT 1242 c6bb44e6d45f2bd1040a21f6366dee58
-acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 8 SSDT 558 96717057b04a0cb5928ae425de9b0300
+acpi own-laptop-dell-xps-13-9345 cpus4 tpmfalse 8 SSDT 571 705dd2d1eae5704bb9d397210c115134
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 0 FACP 276 ed6e1bc3832ce17f85dad0487423bdfa
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 1 APIC 428 1a8085e9916e61ab95c0408132ba0256
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 2 GTDT 104 79ca1ac5912a8919a499fd0065070f7c
@@ -457,7 +457,7 @@ acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 6 SSDT 1316 ce7e354457e41d99b42ae
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 7 DSDT 1242 c6bb44e6d45f2bd1040a21f6366dee58
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 8 TPM2 52 feb02dd649cfec0d290aec41ebc7c3f0
 acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 9 SSDT 118 986da245170909611deb1d72e5f76988
-acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 10 SSDT 558 96717057b04a0cb5928ae425de9b0300
+acpi own-laptop-dell-xps-13-9345 cpus4 tpmtrue 10 SSDT 571 705dd2d1eae5704bb9d397210c115134
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 0 FACP 276 ed6e1bc3832ce17f85dad0487423bdfa
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 1 APIC 748 14b111d1a07ca1e3e65193b0fd7c3aee
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 2 GTDT 104 79ca1ac5912a8919a499fd0065070f7c
@@ -466,7 +466,7 @@ acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 4 SPCR 80 d8171d24fdd697ab03759d
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 5 PPTT 760 154307795fb006f35cb0ec65e2a9a882
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 6 SSDT 2588 8180d85640ed1735d3ec891a66959d40
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 7 DSDT 1242 c6bb44e6d45f2bd1040a21f6366dee58
-acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 8 SSDT 558 96717057b04a0cb5928ae425de9b0300
+acpi own-laptop-dell-xps-13-9345 cpus8 tpmfalse 8 SSDT 571 705dd2d1eae5704bb9d397210c115134
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 0 FACP 276 ed6e1bc3832ce17f85dad0487423bdfa
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 1 APIC 748 14b111d1a07ca1e3e65193b0fd7c3aee
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 2 GTDT 104 79ca1ac5912a8919a499fd0065070f7c
@@ -477,4 +477,4 @@ acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 6 SSDT 2588 8180d85640ed1735d3ec8
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 7 DSDT 1242 c6bb44e6d45f2bd1040a21f6366dee58
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 8 TPM2 52 feb02dd649cfec0d290aec41ebc7c3f0
 acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 9 SSDT 118 986da245170909611deb1d72e5f76988
-acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 10 SSDT 558 96717057b04a0cb5928ae425de9b0300
+acpi own-laptop-dell-xps-13-9345 cpus8 tpmtrue 10 SSDT 571 705dd2d1eae5704bb9d397210c115134
