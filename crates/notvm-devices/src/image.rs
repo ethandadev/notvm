@@ -169,7 +169,7 @@ pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
 
 /// Write zeros over `[off, end)`, leaving alone what is a hole already.
 fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
-    static ZERO: [u8; 1 << 20] = [0; 1 << 20];
+    let mut zeros = Vec::new();
     let holes = tells_holes(file);
     let mut at = off;
     while at < end {
@@ -184,8 +184,9 @@ fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
             }
         }
         while at < to {
-            let n = (to - at).min(ZERO.len() as u64);
-            file.write_all_at(&ZERO[..n as usize], at)?;
+            let n = (to - at).min(1 << 20);
+            zeros.resize(zeros.len().max(n as usize), 0);
+            file.write_all_at(&zeros[..n as usize], at)?;
             at += n;
         }
     }
