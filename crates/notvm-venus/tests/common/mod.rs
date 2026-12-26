@@ -612,5 +612,44 @@ pub fn chained() -> Vec<Step> {
             ..Default::default()
         }],
     });
-    vec![asks(allocate), asks(semaphore), asks(submit), says(barrier)]
+    // Outputs with arrays whose length word comes after the count: Mesa asks both ways.
+    let properties = cmd!(GetPhysicalDeviceProperties2 {
+        physical_device: PHYSICAL,
+        properties: VkPhysicalDeviceProperties2 {
+            next: vec![VkPhysicalDeviceProperties2Next::PhysicalDeviceVulkan14Properties(Box::new(
+                VkPhysicalDeviceVulkan14Properties {
+                    copy_src_layout_count: 2,
+                    copy_src_layouts: vec![0; 2],
+                    copy_dst_layout_count: 1,
+                    copy_dst_layouts: vec![0; 1],
+                    ..Default::default()
+                },
+            ))],
+            ..Default::default()
+        },
+    });
+    let modifiers = |count, filled: usize| {
+        cmd!(GetPhysicalDeviceFormatProperties2 {
+            physical_device: PHYSICAL,
+            format: 37,
+            format_properties: VkFormatProperties2 {
+                next: vec![VkFormatProperties2Next::DrmFormatModifierPropertiesListEXT(Box::new(
+                    VkDrmFormatModifierPropertiesListEXT {
+                        drm_format_modifier_count: count,
+                        drm_format_modifier_properties: vec![Default::default(); filled],
+                    },
+                ))],
+                ..Default::default()
+            },
+        })
+    };
+    vec![
+        asks(allocate),
+        asks(semaphore),
+        asks(submit),
+        says(barrier),
+        asks(properties),
+        asks(modifiers(0, 0)),
+        asks(modifiers(2, 2)),
+    ]
 }

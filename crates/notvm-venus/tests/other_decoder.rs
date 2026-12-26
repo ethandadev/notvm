@@ -43,6 +43,12 @@ fn fields(command: &Command) -> Option<String> {
         }
         Command::GetPhysicalDeviceProperties2(c) => {
             f!("physical" c.physical_device, "chain" list(c.properties.next.iter().map(|n| n.stype())));
+            for n in &c.properties.next {
+                if let VkPhysicalDeviceProperties2Next::PhysicalDeviceVulkan14Properties(p) = n {
+                    f!("src" p.copy_src_layout_count, "src_room" p.copy_src_layouts.len(),
+                       "dst" p.copy_dst_layout_count, "dst_room" p.copy_dst_layouts.len());
+                }
+            }
         }
         Command::GetPhysicalDeviceFeatures2(c) => {
             f!("physical" c.physical_device, "chain" list(c.features.next.iter().map(|n| n.stype())));
@@ -227,6 +233,15 @@ fn fields(command: &Command) -> Option<String> {
         }
         Command::WaitForFences(c) => {
             f!("fences" list(&c.fences), "all" c.wait_all, "timeout" c.timeout);
+        }
+        Command::GetPhysicalDeviceFormatProperties2(c) => {
+            f!("physical" c.physical_device, "format" c.format,
+               "chain" list(c.format_properties.next.iter().map(|n| n.stype())));
+            for n in &c.format_properties.next {
+                if let VkFormatProperties2Next::DrmFormatModifierPropertiesListEXT(m) = n {
+                    f!("modifiers" m.drm_format_modifier_count, "room" m.drm_format_modifier_properties.len());
+                }
+            }
         }
         Command::GetQueryPoolResults(c) => {
             f!("pool" c.query_pool, "first" c.first_query, "count" c.query_count, "size" c.data_size,
