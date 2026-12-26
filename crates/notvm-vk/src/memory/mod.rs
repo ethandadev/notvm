@@ -252,4 +252,44 @@ mod tests {
         drop(memory);
         drop(slice);
     }
+
+    /// `cargo test --release -p notvm-vk --lib a_thousand -- --ignored --nocapture`
+    #[test]
+    #[ignore = "it times the Mac's GPU"]
+    fn a_thousand_allocations_and_the_next_frame_on_the_macs_gpu() {
+        use notvm_mtl::metal::Metal;
+        use notvm_mtl::Frame;
+
+        let Ok(gpu) = Metal::new() else {
+            eprintln!("no GPU with Metal 4 here: nothing timed");
+            return;
+        };
+        let gpu = Arc::new(gpu);
+        let memory = Arc::new(Memory::new(gpu.clone()));
+        let queue = crate::queue::Queue::new(gpu, memory.clone()).unwrap();
+        let uploads = Uploads::new(memory.clone());
+        // A frame with nothing in it: what the allocations add is what is timed.
+        let frame = || {
+            let mut frame = queue.frame().unwrap();
+            frame.begin().unwrap();
+            frame.end().unwrap();
+            let work = crate::encode::Encoded { frame, uploads: uploads.writer(), keep: Vec::new() };
+            let number = queue.submit(vec![work]).unwrap();
+            assert!(queue.wait(number, 1_000_000_000).unwrap());
+        };
+        frame();
+        // The second round is in the memory of the first, which has to be zeroed.
+        for round in ["new memory", "used memory"] {
+            let start = std::time::Instant::now();
+            let slices: Vec<_> = (0..1000).map(|_| memory.alloc(64 << 10).unwrap()).collect();
+            let allocated = start.elapsed();
+            frame();
+            println!(
+                "1,000 allocations of 64 KB in {round}: {allocated:.2?}, with the next frame {:.2?}",
+                start.elapsed()
+            );
+            drop(slices);
+            frame();
+        }
+    }
 }
