@@ -20,8 +20,13 @@ final class TransferWindow {
     private(set) var progress: Double?
     private(set) var busy = false
     private(set) var arrived: UUID?
-    /// Why the saved state cannot go, while the person is asked whether to send the machine without it.
-    private(set) var asking: String?
+    struct Question {
+        var title: LocalizedStringKey
+        var yes: LocalizedStringKey
+        var why: String
+    }
+    /// What would be left behind, while the person is asked whether to send the machine without it.
+    private(set) var asking: Question?
 
     private var browser: NWBrowser?
     private var listener: NWListener?
@@ -148,12 +153,17 @@ final class TransferWindow {
         work = Task {
             var used = false
             do {
-                try await link.start()
                 try await library.sendMachine(
                     machine, over: link, code: code,
+                    connect: { try await link.start() },
+                    leaveBehind: { [weak self] why in
+                        guard let self else { return false }
+                        return await ask(Question(title: "Send it without all of it?", yes: "Send It", why: why))
+                    },
                     shutDown: { [weak self] why in
                         guard let self else { return false }
-                        return await ask(why)
+                        return await ask(Question(
+                            title: "Send it without its saved state?", yes: "Send It Shut Down", why: why))
                     },
                     progress: { [weak self] in self?.show($0, String(localized: "Sending…")) },
                     sent: { [weak self] name in
@@ -198,8 +208,8 @@ final class TransferWindow {
         (progress, status) = (done, words)
     }
 
-    private func ask(_ why: String) async -> Bool {
-        asking = why
+    private func ask(_ question: Question) async -> Bool {
+        asking = question
         return await withCheckedContinuation { answer = $0 }
     }
 
@@ -247,13 +257,13 @@ struct TransferView: View {
         }
         .onChange(of: side) { transfer.open(side, library: library) }
         .confirmationDialog(
-            "Send it without its saved state?",
+            transfer.asking?.title ?? "",
             isPresented: Binding(get: { transfer.asking != nil }, set: { if !$0 { transfer.reply(false) } })
         ) {
-            Button("Send It Shut Down") { transfer.reply(true) }
+            Button(transfer.asking?.yes ?? "") { transfer.reply(true) }
             Button("Cancel", role: .cancel) { transfer.reply(false) }
         } message: {
-            Text(transfer.asking ?? "")
+            Text(transfer.asking?.why ?? "")
         }
     }
 

@@ -107,9 +107,9 @@ extension Library {
     }
 
     /// What an export of `machine` cannot take with it, each as the question before it says it. None, mostly.
-    func exportWarnings(for machine: Machine) -> [String] {
+    func exportWarnings(for machine: Machine, savedState: Bool = true) -> [String] {
         var warnings: [String] = []
-        if isSuspended(machine) {
+        if savedState && isSuspended(machine) {
             warnings.append(String(localized:
                 "The saved state is not included. The machine will start as if its power had been cut."))
         }
