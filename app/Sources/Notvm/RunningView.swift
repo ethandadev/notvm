@@ -432,7 +432,7 @@ private struct OverviewCard: View {
 
 extension DiskSpace {
     /// What the disk takes of its size, "12 GB of 64 GB".
-    var ofSize: String { String(localized: "\(Self.format(used)) of \(Self.capacity(size))") }
+    var ofSize: String { String(localized: "\(Self.capacity(used)) of \(Self.capacity(size))") }
 }
 
 /// What is under a card's name: the figures of a machine at work, or else what it is. A view of its own, because what
