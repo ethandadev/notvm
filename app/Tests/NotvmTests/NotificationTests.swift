@@ -55,3 +55,27 @@ import UserNotifications
     library.perform(.page(id))
     #expect(library.page == .machine(id))
 }
+
+@MainActor @Test func aMachineTooBusyToAnswerIsNotTakenForAStoppedOne() throws {
+    let keep = try Keep("slow")
+    let machine = try keep.add(Machine(name: "Debian", system: .linux, disk: try keep.file("a.img").path))
+    let library = keep.library
+    var said: [String] = []
+    var alive = true
+    library.notify = { _, body, _ in said.append(body) }
+    library.appIsInFront = { false }
+    library.isMachine = { $0 == 4242 && alive }
+
+    library.apply([machine.id: try #require(Control.Status("running 4242 \(machine.disk)"))])
+    let since = library.since[machine.id]
+    for _ in 0..<5 { library.apply([:]) }
+    #expect(library.running == [machine.id])
+    #expect(library.since[machine.id] == since)
+    #expect(said.isEmpty)
+
+    // Its process gone, it has stopped, and that is said once.
+    alive = false
+    library.apply([:])
+    #expect(library.running.isEmpty)
+    #expect(said.count == 1)
+}

@@ -2180,6 +2180,8 @@ final class Library {
 
     private var polling = false
     private var missed: [UUID: Int] = [:]
+    /// Whether a pid is a machine's process at this moment; tests say.
+    @ObservationIgnored var isMachine: @MainActor (Int32) -> Bool = { Control.isMachine($0) }
 
     /// Whether a notification is wanted now: the person asked to be told, and is not looking at the app.
     private var tells: Bool {
@@ -2435,9 +2437,11 @@ final class Library {
             if processes[machine.id]?.isRunning == true {
                 answers[machine.id] = statuses[machine.id]
             } else if running.contains(machine.id) {
-                // A machine seen running has to miss two answers in a row before it counts as stopped.
+                // A machine seen running has to miss two answers in a row before it counts as stopped, and never does
+                // while the process that last answered is there: on a busy Mac an answer can take seconds.
                 missed[machine.id, default: 0] += 1
-                if missed[machine.id]! < 2 { answers[machine.id] = statuses[machine.id] }
+                let alive = statuses[machine.id].map { isMachine($0.pid) } ?? false
+                if missed[machine.id]! < 2 || alive { answers[machine.id] = statuses[machine.id] }
             }
         }
         for (id, _) in asked { missed[id] = nil }
