@@ -76,12 +76,17 @@ impl Scene {
     /// Clears to blue, draws over everything with `write_mask`, and copies the picture out.
     fn draw(&mut self, write_mask: u8, indexed: bool, value: u64) -> Vec<u8> {
         let pipeline = pipeline(&self.gpu, write_mask);
+        self.draw_with(&pipeline, indexed, value)
+    }
+
+    /// The same with a pipeline of the caller's.
+    fn draw_with(&mut self, pipeline: &metal::Pipeline, indexed: bool, value: u64) -> Vec<u8> {
         let address = self.gpu.heap_address(&self.heap);
         let area = Rect { x: 0, y: 0, width: SIDE, height: SIDE };
         self.frame.begin().unwrap();
         let load = Load::Clear([0.0, 0.0, 1.0, 1.0]);
         self.frame.begin_pass(&[ColorAttachment { texture: &self.texture, load, store: true }]);
-        self.frame.set_pipeline(&pipeline);
+        self.frame.set_pipeline(pipeline);
         self.frame.set_address(0, address + COLOUR);
         self.frame.set_address(1, address + VERTICES);
         let topology = Topology::Triangles;
@@ -123,6 +128,26 @@ fn a_triangle_is_drawn_and_vulkans_mask_bits_are_turned_round() {
         assert!(picture.as_chunks::<4>().0.iter().all(|pixel| *pixel == want), "mask {mask}: {:?}", &picture[..4]);
     }
     assert_eq!(scene.gpu.completed(&scene.queue), Ok(4));
+}
+
+#[test]
+fn a_pipeline_without_a_fragment_function_draws_nothing() {
+    let Some(gpu) = metal() else { return };
+    let mut scene = scene(gpu);
+    let library = scene.gpu.new_library(COLOR).unwrap();
+    let pipeline = scene
+        .gpu
+        .new_pipeline(&PipelineDesc {
+            vertex: Function { library: &library, name: "vertex_main" },
+            fragment: None,
+            buffers: &[],
+            attributes: &[],
+            topology: Topology::Triangles,
+            colors: &[ColorTarget { format: PixelFormat::RGBA8Unorm, write_mask: 15 }],
+        })
+        .unwrap();
+    let picture = scene.draw_with(&pipeline, false, 1);
+    assert!(picture.as_chunks::<4>().0.iter().all(|pixel| *pixel == [0, 0, 255, 255]), "{:?}", &picture[..4]);
 }
 
 #[test]
