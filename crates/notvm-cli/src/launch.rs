@@ -110,6 +110,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     check_cpus(args.cpus, notvm_hv::max_vcpu_count()?)?;
     if args.nested {
         check_nested(notvm_hv::el2_supported()?, args.gdb.is_some())?;
+        // Which firmware it is cannot be told without unpacking it, and an older one says nothing when it stops.
+        if args.firmware.is_some() {
+            eprintln!(
+                "notvm: --nested needs a UEFI firmware built since it was added; an older one stops at \"Press \
+                 ESCAPE for boot options\" (scripts/build-firmware.sh builds a new one)"
+            );
+        }
     }
     if args.mem_mb < 128 {
         return Err("--mem is in MiB, and takes 128 or more".into());
