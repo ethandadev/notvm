@@ -40,11 +40,14 @@ def fetch(path, keep=True):
     try:
         with urllib.request.urlopen(MIRROR + "/" + path, timeout=60) as answer:
             data = answer.read(LIMIT + 1 - fetched)
+            length = answer.headers.get("Content-Length")
     except (OSError, http.client.HTTPException) as error:
         stop(f"{name} could not be fetched: {error}")
     fetched += len(data)
     if fetched > LIMIT:
         stop("more than 100 MB would be fetched; something is wrong")
+    if length is not None and len(data) != int(length):
+        stop(f"{name} came cut off: {len(data)} of {length} bytes")
     if keep:
         os.makedirs(os.path.dirname(store), exist_ok=True)
         with open(store + ".part", "wb") as f:
@@ -53,14 +56,26 @@ def fetch(path, keep=True):
     return data
 
 
-def streams(data):
+def refuse(path, why):
+    """A kept file that fails its check goes, so that the next run fetches it again."""
+    store = os.path.join(out, "download", os.path.basename(path))
+    if os.path.exists(store):
+        os.remove(store)
+    stop(why)
+
+
+def streams(data, kept=None):
     """The gzip streams an .apk or an APKINDEX is made of, as they are."""
     parts = []
     while data:
         unpack = zlib.decompressobj(31)
-        unpack.decompress(data)
+        try:
+            unpack.decompress(data)
+        except zlib.error:
+            pass  # not gzip at all: it has no end either
         if not unpack.eof:
-            stop("a download ends in the middle of a gzip stream")
+            why = "a download is cut off or is not gzip"
+            refuse(kept, why) if kept else stop(why)
         parts.append(data[: len(data) - len(unpack.unused_data)])
         data = unpack.unused_data
     return parts
@@ -85,7 +100,7 @@ if not root_name or not root_sum:
     stop("latest-releases.yaml names no file or no sha256 for the minirootfs")
 root = fetch("releases/x86_64/" + root_name[1])
 if hashlib.sha256(root).hexdigest() != root_sum[1]:
-    stop(root_name[1] + " does not have the published sha256")
+    refuse(root_name[1], root_name[1] + " does not have the published sha256")
 
 keys = {}
 with whole(root) as tar:
@@ -95,7 +110,7 @@ with whole(root) as tar:
             keys[name.rsplit("/", 1)[1]] = tar.extractfile(member).read()
 
 # The index, against its signature with a key of that root.
-index = fetch("main/x86_64/APKINDEX.tar.gz")
+index = fetch("main/x86_64/APKINDEX.tar.gz", keep=False)
 parts = streams(index)
 if len(parts) != 2:
     stop("APKINDEX.tar.gz is not a signature and an index")
@@ -129,16 +144,16 @@ if package is None or not re.fullmatch(r"[\w.]+-r\d+", package.get("V", "")):
     stop("the index lists no linux-virt")
 apk_name = "linux-virt-" + package["V"] + ".apk"
 apk = fetch("main/x86_64/" + apk_name)
-parts = streams(apk)
+parts = streams(apk, apk_name)
 if len(parts) != 3:
-    stop(apk_name + " is not a signature, a control part and data")
+    refuse(apk_name, apk_name + " is not a signature, a control part and data")
 if package.get("C") != "Q1" + base64.b64encode(hashlib.sha1(parts[1]).digest()).decode():
-    stop(apk_name + " does not have the checksum the index gives")
+    refuse(apk_name, apk_name + " does not have the checksum the index gives")
 with members(parts[1]) as tar:
     info = tar.extractfile(".PKGINFO").read().decode()
 data_hash = re.search(r"(?m)^datahash = ([0-9a-f]{64})$", info)
 if not data_hash or hashlib.sha256(parts[2]).hexdigest() != data_hash[1]:
-    stop("the data of " + apk_name + " does not have the hash .PKGINFO gives")
+    refuse(apk_name, "the data of " + apk_name + " does not have the hash .PKGINFO gives")
 kernel = None
 with members(parts[2]) as tar:
     for member in tar:
@@ -211,7 +226,7 @@ write("vmlinuz", kernel)
 write("initramfs", gzip.compress(bytes(archive), mtime=0))
 write("version", (apk_name + "\n" + root_name[1] + "\n").encode())
 # Nothing else is wanted: the rest of the package and the other downloads go.
-for name in (apk_name, "APKINDEX.tar.gz", root_name[1]):
+for name in (apk_name, root_name[1]):
     os.remove(os.path.join(out, "download", name))
 os.rmdir(os.path.join(out, "download"))
 print("wrote", out + "/vmlinuz", "and", out + "/initramfs", "from", apk_name, "and", root_name[1])
