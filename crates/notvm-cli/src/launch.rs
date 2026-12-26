@@ -2,11 +2,11 @@
 
 use crate::{
     actions, at_most, broker, capture, check_cpus, check_disks, check_nested, completions, config, confine, control,
-    forward, gdb, guest, help_for, img, log_start, make_stage, nvram_flash, open_tpm, parse_args, password,
-    percent_encode, press_power_button, privileges, put_on_bridge, raw_mode, readable, replug_after_route_change,
-    replug_after_sleep, report, restore_terminal, save_screenshot, scorecard, second_serial, serial_device,
-    serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, usage, usb_mac, usb_type, yes_no, Offers,
-    Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
+    end_quietly_if_cut_off, forward, gdb, guest, help_for, img, log_start, make_stage, nvram_flash, open_tpm,
+    parse_args, password, percent_encode, press_power_button, privileges, put_on_bridge, raw_mode, readable,
+    replug_after_route_change, replug_after_sleep, report, restore_terminal, save_screenshot, scorecard, second_serial,
+    serial_device, serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, usage, usb_mac, usb_type,
+    yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
 };
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -51,8 +51,12 @@ fn tell_power() {
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    // Not for the process that relays a running machine's network.
+    if arguments.first().map(String::as_str) != Some(privileges::RELAY_COMMAND) {
+        end_quietly_if_cut_off();
+    }
     if let Some(text) = help_for(&arguments) {
-        // Not `println`, which panics where the reader, such as `head`, has gone.
+        // Help that has been cut off is still a success.
         let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("{text}\n").as_bytes());
         return Ok(());
     }
@@ -96,6 +100,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     }
     let args = parse_args(arguments);
+    // From here on it is a machine, which is left as it is when its log's reader goes away.
+    drop(std::panic::take_hook());
     // Before the supervisor, whose own lines it covers too.
     notvm_core::log::set_debug(args.verbose || notvm_core::log::wanted(std::env::var("NOTVM_LOG").ok().as_deref()));
     check_cpus(args.cpus, notvm_hv::max_vcpu_count()?)?;

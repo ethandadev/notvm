@@ -390,6 +390,28 @@ fn main() {
     }
 }
 
+/// Whether a panic's message is `println!` or `eprintln!` finding that its reader has gone.
+fn cut_off(message: &str) -> bool {
+    message.starts_with("failed printing to ") && message.ends_with(&format!("(os error {})", libc::EPIPE))
+}
+
+/// A command whose reader goes away, as `head` does, ends as other Unix tools do: by the signal for it, saying nothing,
+/// where `println!` would panic and leave a crash report. The signal itself stays ignored, so that a write to a child
+/// or a socket that has gone is still an error. A machine does not keep this: `std::panic::take_hook` takes it off.
+fn end_quietly_if_cut_off() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info.payload().downcast_ref::<String>().is_some_and(|message| cut_off(message)) {
+            // SAFETY: gives the signal back its usual effect, which ends the process.
+            unsafe {
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+                libc::raise(libc::SIGPIPE);
+            }
+        }
+        default(info);
+    }));
+}
+
 /// Whether the files a machine is made from can be read, so that a mistyped name is said at once, by name, before
 /// anything is made beside it.
 fn readable(what: &str, path: &str) -> Result<(), String> {
