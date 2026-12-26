@@ -14,6 +14,7 @@ struct ScreenPreview: View {
 
     private var running: Bool { library.running.contains(machine.id) }
     private var paused: Bool { library.statuses[machine.id]?.paused == true }
+    private var suspending: Bool { library.suspending.contains(machine.id) }
     private var clickable: Bool { running || open != nil }
 
     var body: some View {
@@ -62,9 +63,9 @@ struct ScreenPreview: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .accessibilityHidden(true)
             }
-            if paused {
+            if paused || suspending {
                 // Smaller on the header's little picture, which the card's size would all but cover.
-                Label("Paused", systemImage: "pause.fill")
+                Label(suspending ? "Suspending…" : "Paused", systemImage: suspending ? "moon.zzz.fill" : "pause.fill")
                     .font(badge == nil ? .subheadline.weight(.medium) : .headline)
                     .padding(.horizontal, badge == nil ? 10 : 14)
                     .padding(.vertical, badge == nil ? 5 : 8)
