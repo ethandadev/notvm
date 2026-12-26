@@ -230,3 +230,10 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     for part in ["16 GB", "Stick", "FAT32", "4 GB"] { #expect(said.contains(part), "\(said)") }
     #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
 }
+
+/// On any volume but the startup one macOS answers 0 to the first question, whatever is free.
+@MainActor @Test func theRoomOnAnExternalDriveIsNotNone() {
+    #expect(Health.macFree(important: 0, plain: 30 << 30) == 30 << 30)
+    #expect(Health.macFree(important: 40 << 30, plain: 30 << 30) == 40 << 30)
+    #expect(Health.macFree(important: nil, plain: nil) == nil)
+}

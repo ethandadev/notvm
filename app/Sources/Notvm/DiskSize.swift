@@ -91,11 +91,9 @@ struct DiskVolume: Equatable, Sendable {
         }
         let values = try? there.resourceValues(forKeys: [
             .volumeSupportsSparseFilesKey, .volumeLocalizedNameKey, .volumeLocalizedFormatDescriptionKey,
-            .volumeAvailableCapacityKey, .volumeMaximumFileSizeKey,
+            .volumeMaximumFileSizeKey,
         ])
-        // `macFree` counts what the Mac could free up itself, and is 0 for any volume but the startup one.
-        let free = [Health.macFree(at: there.path), values?.volumeAvailableCapacity.map(Int64.init)]
-            .compactMap { $0 }.max()
+        let free = Health.macFree(at: there.path)
         return DiskVolume(
             name: values?.volumeLocalizedName ?? "", format: values?.volumeLocalizedFormatDescription ?? "",
             sparse: values?.volumeSupportsSparseFiles ?? true, free: free,

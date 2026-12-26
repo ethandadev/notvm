@@ -264,9 +264,15 @@ enum Health {
 
     /// What the Mac's disk under `path` has free, counting what it could free up itself.
     static func macFree(at path: String) -> Int64? {
-        let url = URL(fileURLWithPath: path)
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage
+        let values = try? URL(fileURLWithPath: path).resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        return macFree(important: values?.volumeAvailableCapacityForImportantUsage,
+                       plain: values?.volumeAvailableCapacity)
+    }
+
+    /// The first counts what the Mac could free up itself, and is 0 for any volume but the startup one.
+    static func macFree(important: Int64?, plain: Int?) -> Int64? {
+        [important, plain.map(Int64.init)].compactMap { $0 }.max()
     }
 
     /// The last time a snapshot of the disk was made, from its files.
