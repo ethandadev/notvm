@@ -40,6 +40,16 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+STEPS="boot reboot suspend snapshot sandbox second_disk 3d update update_v09"
+only() { [[ $ONLY == *,$1,* ]]; }
+if [ -n "$ONLY" ]; then
+  for step in $(echo "$ONLY" | tr ',' ' '); do
+    [[ " $STEPS " == *" $step "* ]] || die "no step '$step' (the steps: $STEPS)"
+  done
+  if only 3d; then THREE_D=1; fi
+  if [ -z "$FROM" ] && { only update || only update_v09; }; then die "the update steps need --from <notvm.app>"; fi
+fi
+
 if [ -n "$QUICK" ]; then
   NOTVM=${BINARY:-$ROOT/target/release/notvm}
   [ -x "$NOTVM" ] || die "no notvm at $NOTVM (./build.sh makes one)"
@@ -291,8 +301,10 @@ step_update_v09() { update; }
 # ---- run them ----------------------------------------------------------------------------------------------------
 
 FAILED=0
+RAN=0
 run() { # step
-  [ -z "$ONLY" ] || [[ $ONLY == *,$1,* ]] || return 0
+  [ -z "$ONLY" ] || only "$1" || return 0
+  RAN=$((RAN + 1))
   local began=$SECONDS status
   # Not in `if` or `||`, where bash would leave `set -e` out.
   (
@@ -324,5 +336,6 @@ elif [ -z "$NO_UPDATE" ] && [ -z "$ONLY" ]; then
   echo "FAIL update: no --from <last release's notvm.app> (--no-update leaves it out)"
   FAILED=1
 fi
+if [ $RAN = 0 ]; then echo "gate: no step ran"; FAILED=1; fi
 if [ $FAILED = 0 ]; then echo "gate: every step that ran is ok"; else echo "gate: do not release"; fi
 exit $FAILED
