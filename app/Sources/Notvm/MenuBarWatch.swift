@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UserNotifications
 
 /// The look at the running machines, once a second, for what the menu bar and a machine's page show: which are busy,
 /// and which are to be shut down later.
@@ -27,7 +28,10 @@ final class MenuBarWatch {
         watch.postWarning(of: machine, in: library)
     }
     /// Takes that back.
-    @ObservationIgnored var unwarn: @MainActor (UUID) -> Void = { _ in }
+    @ObservationIgnored var unwarn: @MainActor (UUID) -> Void = { id in
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id.uuidString + ".shutdown"])
+    }
 
     /// Begin looking. Safe to call again.
     func start(_ library: Library) {
