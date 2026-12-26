@@ -140,7 +140,7 @@ enum IntentLibrary {
     @MainActor
     static func start(_ machine: Machine, in library: Library) throws {
         let before = library.problemsRaised
-        guard library.start(machine) else { throw failure(of: machine, in: library, since: before) }
+        guard library.start(machine, unattended: true) else { throw failure(of: machine, in: library, since: before) }
     }
 
     /// Take a snapshot of the machine, or throw with what the app says of why not.
