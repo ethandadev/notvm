@@ -78,6 +78,19 @@ const STRINGS: &[u8] = b"\xfc\xbe\0\0\x20\0\xbf\0\0\x30\0\xb9\0\0\x01\0\xf3\xa4\
 /// mov ecx, 100000; again: add rax, rcx; mov [0x20000], rax; dec ecx; jnz again; jmp back
 const STORE: &[u8] = b"\xb9\xa0\x86\x01\0\x48\x01\xc8\x48\x89\x04\x25\0\0\x02\0\xff\xc9\x75\xf1\xeb\xea";
 
+/// again: mov [0x1f00], eax, 60 times; jmp again. Every store is into the page the code is in.
+const OWN_PAGE: [u8; 425] = {
+    let mut code = [0; 425];
+    let mut i = 0;
+    while i < 60 * 7 {
+        code[i] = [0x89, 0x04, 0x25, 0x00, 0x1f, 0, 0][i % 7];
+        i += 1;
+    }
+    // jmp -425
+    (code[420], code[421], code[422], code[423], code[424]) = (0xe9, 0x57, 0xfe, 0xff, 0xff);
+    code
+};
+
 /// Identity paging of all of RAM in 4 KiB pages.
 fn page(ram: &mut Ram, cpu: &mut Cpu) {
     let mut put = |at: u64, value: u64| ram.write(at, 8, value);
@@ -119,8 +132,14 @@ fn measure(engine: fn() -> Box<dyn Engine<Ram>>, code: &[u8], paging: bool, budg
 }
 
 fn main() {
-    let loops: [(&str, &[u8]); 5] =
-        [("integer", INTEGER), ("memory", MEMORY), ("calls", CALLS), ("strings", STRINGS), ("store", STORE)];
+    let loops: [(&str, &[u8]); 6] = [
+        ("integer", INTEGER),
+        ("memory", MEMORY),
+        ("calls", CALLS),
+        ("strings", STRINGS),
+        ("store", STORE),
+        ("own page", &OWN_PAGE),
+    ];
     let only: Vec<String> = std::env::args().skip(1).collect();
     println!("{:<8} {:<6} {:>9} {:>9} {:>6}", "loop", "paging", "Stepper", "Blocks", "times");
     for (name, code) in loops {

@@ -128,6 +128,7 @@ impl<P: Physical> Run<'_, P> {
             let exit = settle(self.cpu, self.mem, self.signals, result);
             // The instruction may have written over the ones that follow it.
             let stale = cache.forget_written(&mut self.mem.physical) && !cache.holds(&kept);
+            cache.rewritten = stale;
             if exit.is_some() || failed || stale || self.cpu.rip != next {
                 return exit;
             }

@@ -11,6 +11,9 @@ use crate::state::Mode;
 
 /// The longest run of instructions kept together.
 const LONGEST: usize = 64;
+/// The same after a block has written over its own page: more would be decoded only to be dropped by
+/// the next such write.
+const REWRITTEN: usize = 2;
 /// How many instructions are kept in all; when there is no room, everything goes. One takes less than
 /// 200 bytes.
 const INSTRUCTIONS: usize = 1 << 17;
@@ -41,6 +44,8 @@ pub(super) struct Cache {
     instructions: Vec<(Insn, Fast)>,
     slots: Vec<Slot>,
     versions: Vec<u64>,
+    /// The last instruction run from a block wrote to the block's page. The next decode takes it.
+    pub rewritten: bool,
 }
 
 impl fmt::Debug for Cache {
@@ -139,8 +144,9 @@ impl Cache {
             self.slots.fill(EMPTY);
         }
         let from = self.instructions.len();
+        let longest = if core::mem::take(&mut self.rewritten) { REWRITTEN } else { LONGEST };
         let mut offset = at as usize & 0xfff;
-        while offset < bytes.len() && self.instructions.len() - from < LONGEST {
+        while offset < bytes.len() && self.instructions.len() - from < longest {
             let Ok(insn) = decode(&bytes[offset..], mode) else { break };
             let fast = if mode == Mode::Long64 { classify(&insn) } else { Fast::No };
             self.instructions.push((insn, fast));
@@ -156,4 +162,37 @@ impl Cache {
 
 fn page(at: u64) -> usize {
     (at >> 12) as usize % VERSIONS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RAM of one page of NOPs.
+    struct Nops([u8; 4096]);
+
+    impl Physical for Nops {
+        fn read(&mut self, _: u64, _: u8) -> u64 {
+            0x90
+        }
+        fn write(&mut self, _: u64, _: u8, _: u64) {}
+        fn ram(&self, _: u64) -> Option<&[u8; 4096]> {
+            Some(&self.0)
+        }
+        fn watch(&mut self, _: u64) -> bool {
+            true
+        }
+        fn written(&mut self) -> Option<u64> {
+            None
+        }
+    }
+
+    #[test]
+    fn little_is_decoded_once_after_a_block_wrote_over_itself() {
+        let (mut cache, mut memory) = (Cache::default(), Nops([0x90; 4096]));
+        let mut length = |cache: &mut Cache, at| cache.find(&mut memory, at, Mode::Long64).map(|k| k.to - k.from);
+        cache.rewritten = true;
+        assert_eq!(length(&mut cache, 0), Some(REWRITTEN));
+        assert_eq!(length(&mut cache, 0x100), Some(LONGEST));
+    }
 }
