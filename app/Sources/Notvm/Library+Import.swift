@@ -95,7 +95,7 @@ extension Library {
 
     /// The second disk an export of `machine` takes with it: one the library keeps, as a file of its own, whose name
     /// is free in the archive. One from elsewhere could be any size and on any drive.
-    private func exportedSecondDisk(of machine: Machine) -> URL? {
+    func exportedSecondDisk(of machine: Machine) -> URL? {
         guard let second = machine.secondDisk, isInDisks(second) else { return nil }
         let file = URL(fileURLWithPath: second)
         let main = URL(fileURLWithPath: machine.disk).lastPathComponent
@@ -239,7 +239,7 @@ extension Library {
     }
 
     /// What is kept beside a disk that goes into an export with it, and is taken from one that is imported.
-    private nonisolated static let exportedBeside = [".nvram", ".tpm", ".identity", ".setup"] + macFiles
+    nonisolated static let exportedBeside = [".nvram", ".tpm", ".identity", ".setup"] + macFiles
 
     /// A machine from a file that `export` made, with its files kept among the app's disks.
     func importMachine(from file: URL) async -> UUID? {
@@ -265,7 +265,13 @@ extension Library {
         guard await run(URL(fileURLWithPath: "/usr/bin/tar"), ["-x", "-f", file.path, "-C", staging.path]) != nil else {
             return nil
         }
-        let refused = String(localized: "\(file.lastPathComponent) is not a machine exported by notvm.")
+        return await adopt(staging: staging, from: file.lastPathComponent)
+    }
+
+    /// The machine of what is in `staging`, laid out as an export unpacks, with its files moved among the app's disks.
+    /// `source` names where it came from, for what is said when it is refused.
+    func adopt(staging: URL, from source: String) async -> UUID? {
+        let refused = String(localized: "\(source) is not a machine exported by notvm.")
         // A bare name of a file in the archive, never a way to somewhere else.
         func bare(_ name: String) -> Bool { !name.isEmpty && !name.contains("/") && !name.hasPrefix(".") }
         guard let data = try? Data(contentsOf: staging.appendingPathComponent(Self.exportedSettings)),
@@ -306,7 +312,7 @@ extension Library {
         for name in parts where decoded.system != .macos && (name as NSString).pathExtension.lowercased() == "ndisk" {
             guard let info = await tool(["img", "info", staging.appendingPathComponent(name).path]) else { return nil }
             guard !info.contains("on top of") else {
-                problem = String(localized: "\(file.lastPathComponent) holds a disk on top of another image, which notvm does not open.")
+                problem = String(localized: "\(source) holds a disk on top of another image, which notvm does not open.")
                 return nil
             }
         }
