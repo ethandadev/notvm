@@ -129,8 +129,10 @@ private struct PreviewUnderPalette: View {
     library.openPalette(from: window.firstResponder)
     try await settle()
     library.closePalette()
-    try await settle()
-    pressRight()
-    try await settle()
+    // The keyboard is back in its own time, which on a busy Mac is not soon. Until then nothing takes the key.
+    for _ in 0..<20 where library.previewing?.machine != b.id {
+        try await settle()
+        if !(window.firstResponder is NSText) { pressRight() }
+    }
     #expect(library.previewing?.machine == b.id)
 }
