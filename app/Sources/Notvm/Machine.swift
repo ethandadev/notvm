@@ -113,6 +113,11 @@ struct Machine: Identifiable, Codable, Equatable {
     var offline: Bool?
     /// Host-only or the private network between machines. Nil is the usual network.
     var reach: Reach?
+    /// What the keyboard is taken for, where not a US one typing by place.
+    var keyboard: Keyboard?
+    /// A USB gamepad fed from the Mac's game controller, and a fingerprint reader that asks for Touch ID. Nil is none.
+    var gamepad: Bool?
+    var fingerprint: Bool?
     /// Speed limits, in megabits a second.
     var downloadLimit: Int?
     var uploadLimit: Int?
@@ -293,10 +298,11 @@ struct Machine: Identifiable, Codable, Equatable {
     }
 
     /// What `notvm` has not been tried with inside the sandbox, and so leaves out of it unless told (see
-    /// `docs/sandbox.md`): the microphone and the camera, which macOS asks permission for, and Vulkan.
+    /// `docs/sandbox.md`): the microphone, the camera and Touch ID, which macOS asks permission for, and Vulkan.
     var hasNotBeenTriedInTheSandbox: Bool {
         (sound && microphone == true) || (camera == true && hasUSB)
             || (system != .windows && graphics && acceleration && vulkan == true)
+            || (fingerprint == true && canHaveFingerprintReader)
     }
 
     /// The window and the 3D acceleration of every machine here run in the sandbox, so that a machine that gets out of its
@@ -420,6 +426,7 @@ struct Machine: Identifiable, Codable, Equatable {
         // Neither does anything without its hardware: the sound card for one, USB for the other.
         if sound, microphone == true { args.append("--microphone") }
         if camera == true, hasUSB { args.append("--camera") }
+        args += inputOptions
         if system != .windows, !hidden, returnMemory == true { args.append("--balloon") }
         if let installer { args += ["--usb-image", installer] }
         if let secondDisk, disposable != true { args += ["--second-disk", secondDisk] }

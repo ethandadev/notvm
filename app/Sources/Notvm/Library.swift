@@ -1231,6 +1231,7 @@ final class Library {
         kept.fullScreen = now.fullScreen
         kept.immersive = now.immersive
         kept.immersion = now.immersion
+        kept.keyboard = now.keyboard
         kept.disk = now.disk
         // The list's, always: a record can be from before an earlier version dropped it and ran the machine without.
         (kept.diskBytes, kept.diskGrown, kept.diskGrownMost) = (now.diskBytes, now.diskGrown, now.diskGrownMost)

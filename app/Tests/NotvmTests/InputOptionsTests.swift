@@ -1,0 +1,31 @@
+import Foundation
+import Testing
+
+@testable import Notvm
+
+private func machine(_ system: Machine.System = .linux) -> Machine {
+    var machine = Machine(name: "a", system: system, disk: "/tmp/a.img")
+    machine.keyboard = Machine.Keyboard(layout: "de", byCharacter: true)
+    (machine.gamepad, machine.fingerprint) = (true, true)
+    return machine
+}
+
+@Test func theInputOptionsAreAsNotvmTakesThem() {
+    #expect(machine().inputOptions == ["--guest-layout", "de", "--keys-by-character", "--gamepad", "--fingerprint"])
+    #expect(Machine(name: "b", system: .linux, disk: "/tmp/b.img").inputOptions.isEmpty)
+    let args = machine().arguments(firmware: "/f", capture: "/c")
+    #expect(args.contains("--gamepad") && args.contains("--fingerprint"))
+    // Touch ID has not been tried inside the sandbox, so the app does not insist on it.
+    #expect(!args.contains("--sandbox"))
+}
+
+@Test func aMachineIsNotOfferedWhatItCannotHave() {
+    #expect(!machine(.windows).inputOptions.contains("--fingerprint"))
+    var hidden = machine()
+    hidden.stealth = true
+    #expect(!hidden.inputOptions.contains("--gamepad"))
+    var bare = machine(.custom)
+    bare.hardware.usb = false
+    #expect(!bare.inputOptions.contains("--gamepad") && !bare.inputOptions.contains("--fingerprint"))
+    #expect(machine(.macos).arguments(firmware: "/f", capture: "/c").allSatisfy { !$0.hasPrefix("--g") })
+}
