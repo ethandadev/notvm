@@ -326,7 +326,9 @@ impl Shared {
 
     fn discard_disk(&self, off: u64, len: u64) {
         match &self.raw {
-            Some(file) => image::punch(file, off, len),
+            Some(file) => {
+                image::punch(file, off, len);
+            }
             None => self.disk.lock().unwrap().discard(off, len),
         }
     }

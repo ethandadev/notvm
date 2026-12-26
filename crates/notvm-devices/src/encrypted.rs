@@ -346,6 +346,22 @@ impl Encrypted {
         Ok(())
     }
 
+    /// Make `len` bytes at `off` read as zeros. A cluster that holds nothing does already.
+    pub(crate) fn write_zeroes(&mut self, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
+        self.check(off, usize::try_from(len).map_err(|_| Error::from(ErrorKind::InvalidInput))?)?;
+        for (cluster, _, from, n) in pieces(off, len as usize) {
+            if !self.present(cluster) {
+                continue;
+            }
+            if deallocate && n as u64 == CLUSTER {
+                self.discard(off + from as u64, CLUSTER);
+            } else {
+                self.write(&vec![0; n], off + from as u64)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The data reaches the drive before the map that says it is there.
     pub(crate) fn flush(&mut self) -> io::Result<()> {
         barrier(&self.file)?;
@@ -486,6 +502,10 @@ pub(crate) mod tests {
             let off = rng.next() % size;
             let len = (rng.next() % (3 * CLUSTER)).min(size - off) as usize;
             match rng.next() % 8 {
+                7 => {
+                    disk.write_zeroes(off, len as u64, step % 2 == 0).unwrap();
+                    model[off as usize..off as usize + len].fill(0);
+                }
                 0 => {
                     disk.discard(off, len as u64);
                     // Only whole clusters are given up.

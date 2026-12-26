@@ -116,12 +116,13 @@ pub(crate) fn barrier(file: &File) -> io::Result<()> {
 }
 
 /// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
-pub(crate) fn punch(file: &File, off: u64, len: u64) {
-    let Ok(file_len) = file.metadata().map(|m| m.len()) else { return };
+/// Whether there was such a block and the file system did.
+pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
+    let Ok(file_len) = file.metadata().map(|m| m.len()) else { return false };
     let start = off.next_multiple_of(HOST_PAGE);
     let end = off.saturating_add(len).min(file_len) / HOST_PAGE * HOST_PAGE;
     if start >= end {
-        return;
+        return false;
     }
     let hole = libc::fpunchhole_t {
         fp_flags: 0,
@@ -130,7 +131,7 @@ pub(crate) fn punch(file: &File, off: u64, len: u64) {
         fp_length: (end - start) as libc::off_t,
     };
     // SAFETY: the structure is the one this request takes, and the descriptor is open.
-    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) };
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
 }
 
 /// Whether the file system of `file` says truly where the file has holes. Only of APFS is that taken for granted: a
@@ -164,6 +165,44 @@ pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
         return Ok(());
     }
     file.write_all_at(buf, off)
+}
+
+/// Write zeros over `[off, end)`, leaving alone what is a hole already.
+fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
+    static ZERO: [u8; 1 << 20] = [0; 1 << 20];
+    let holes = tells_holes(file);
+    let mut at = off;
+    while at < end {
+        let mut to = end;
+        if holes {
+            let Some(data) = next_in_file(file, at)?.filter(|&data| data < end) else { break };
+            at = data;
+            // SAFETY: an open descriptor. As in `next_in_file`, moving its offset is harmless.
+            let hole = unsafe { libc::lseek(file.as_raw_fd(), at as libc::off_t, libc::SEEK_HOLE) };
+            if hole > 0 && hole as u64 > at {
+                to = end.min(hole as u64);
+            }
+        }
+        while at < to {
+            let n = (to - at).min(ZERO.len() as u64);
+            file.write_all_at(&ZERO[..n as usize], at)?;
+            at += n;
+        }
+    }
+    Ok(())
+}
+
+/// Make `len` bytes at `off` read as zeros. With `deallocate` their whole host blocks are given back where the file
+/// system can; what is left is written over with zeros, and what was a hole stays one. The file does not get longer:
+/// past its end everything reads as zeros already.
+fn zero_range(file: &File, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
+    let end = off.saturating_add(len).min(file.metadata()?.len());
+    let (start, stop) = (off.next_multiple_of(HOST_PAGE), end / HOST_PAGE * HOST_PAGE);
+    if deallocate && start < stop && punch(file, start, stop - start) {
+        zero_data(file, off, start)?;
+        return zero_data(file, stop, end);
+    }
+    zero_data(file, off, end)
 }
 
 fn invalid(what: &str) -> Error {
@@ -519,6 +558,15 @@ impl Image {
         }
     }
 
+    /// Make `len` bytes at `off` read as zeros, and with `deallocate` give back the room they took where that can be.
+    pub fn write_zeroes(&mut self, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
+        match self {
+            Image::Raw(file) => zero_range(file, off, len, deallocate),
+            Image::Cow(cow) => cow.write_zeroes(off, len, deallocate),
+            Image::Encrypted(disk) => disk.write_zeroes(off, len, deallocate),
+        }
+    }
+
     /// Everything written so far reaches the drive before anything written from now on.
     pub fn flush(&mut self) -> io::Result<()> {
         match self {
@@ -531,7 +579,9 @@ impl Image {
     /// The guest no longer needs `len` bytes at `off`: free what can be freed. It does not rely on what they read as.
     pub fn discard(&mut self, off: u64, len: u64) {
         match self {
-            Image::Raw(file) => punch(file, off, len),
+            Image::Raw(file) => {
+                punch(file, off, len);
+            }
             Image::Cow(cow) => cow.discard(off, len),
             Image::Encrypted(disk) => disk.discard(off, len),
         }
@@ -623,7 +673,11 @@ impl Cow {
             let data = &buf[from..from + n];
             let entry = self.table[cluster];
             if entry != ABSENT && entry != ZEROS {
-                self.file.write_all_at(data, entry + within)?;
+                write_at(&self.file, data, entry + within)?;
+                continue;
+            }
+            // Zeros where zeros are read already: nothing to keep.
+            if all_zeros(data) && self.is_blank(off + from as u64, n)? {
                 continue;
             }
             // A new cluster is written whole: what is around the new data comes from underneath, and nothing of a
@@ -639,6 +693,43 @@ impl Cow {
             });
             self.file.write_all_at(&whole, at)?;
             self.set(cluster, at);
+        }
+        Ok(())
+    }
+
+    /// Whether `len` bytes at `off`, within a cluster that has nothing of its own, read as zeros already.
+    fn is_blank(&self, off: u64, len: usize) -> io::Result<bool> {
+        match self.table[(off / CLUSTER) as usize] {
+            ZEROS => Ok(true),
+            ABSENT if self.under.is_none() => Ok(true),
+            ABSENT => {
+                let mut below = vec![0; len];
+                self.read_under(&mut below, off)?;
+                Ok(all_zeros(&below))
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn write_zeroes(&mut self, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
+        self.check(off, usize::try_from(len).map_err(|_| invalid("too long a range"))?)?;
+        for (cluster, within, from, n) in pieces(off, len as usize) {
+            let at = off + from as u64;
+            let (entry, whole) = (self.table[cluster], n as u64 == CLUSTER);
+            if entry == ZEROS || entry == ABSENT && self.under.is_none() {
+                continue;
+            }
+            if whole && (deallocate || entry == ABSENT) {
+                if entry != ABSENT {
+                    punch(&self.file, entry, CLUSTER);
+                    self.freed.push(entry);
+                }
+                self.set(cluster, ZEROS);
+            } else if entry != ABSENT {
+                zero_range(&self.file, entry + within, n as u64, deallocate)?;
+            } else if !self.is_blank(at, n)? {
+                self.write(&vec![0; n], at)?;
+            }
         }
         Ok(())
     }
@@ -1046,6 +1137,98 @@ mod tests {
     }
 
     #[test]
+    fn a_range_written_with_zeros_reads_as_zeros_and_gives_back_what_it_can() {
+        const M: u64 = 1 << 20;
+        let dir = directory("zero-range");
+        let mut image = Image::Raw(raw(&dir, 64 * M));
+        image.write(&vec![0xab; 4 << 20], 0).unwrap();
+        // Where the file has data next: blocks are not counted, APFS keeps some ahead of a writer for a while.
+        let data = |image: &Image, at: u64| next_in_file(image.raw_file().unwrap(), at).unwrap();
+        image.flush().unwrap();
+        // Ends that are not on the host's blocks.
+        image.write_zeroes(512, M, true).unwrap();
+        assert_eq!(bytes(&image, 0, 512), [0xab; 512]);
+        assert_eq!(bytes(&image, 512, 1 << 20), vec![0; 1 << 20]);
+        assert_eq!(bytes(&image, M + 512, 512), [0xab; 512]);
+        assert_eq!(data(&image, 4096), Some(M), "the whole blocks inside are a hole");
+        // Asked to keep the room.
+        image.write_zeroes(2 * M, M, false).unwrap();
+        assert_eq!(bytes(&image, 2 * M, 1 << 20), vec![0; 1 << 20]);
+        assert_eq!(data(&image, 2 * M), Some(2 * M));
+        // Over a hole, either way, nothing is taken up.
+        for deallocate in [false, true] {
+            image.write_zeroes(32 * M + 512, 2 * M, deallocate).unwrap();
+            assert_eq!(data(&image, 32 * M), None);
+        }
+        // Parts of one block.
+        image.write_zeroes(3 * M + 512, 1024, true).unwrap();
+        assert_eq!(bytes(&image, 3 * M, 2048), [[0xab; 512], [0; 512], [0; 512], [0xab; 512]].concat());
+        // To the end and past it: the file is as long as before.
+        image.write(&[1; 4096], 64 * M - 4096).unwrap();
+        image.write_zeroes(64 * M - 512, 4096, true).unwrap();
+        assert_eq!(bytes(&image, 64 * M - 1024, 1024), [[1; 512], [0; 512]].concat());
+        image.write_zeroes(65 * M, M, true).unwrap();
+        assert_eq!(image.size().unwrap(), 64 * M);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zeros_in_a_copy_that_shares_its_blocks_leave_the_first_alone() {
+        let dir = directory("zero-clone");
+        let file = raw(&dir, 1 << 20);
+        file.write_all_at(&[7; 1 << 20], 0).unwrap();
+        file.sync_all().unwrap();
+        // How a snapshot is taken.
+        std::fs::copy(dir.join("a.img"), dir.join("b.img")).unwrap();
+        let mut image = open(&dir.join("a.img")).unwrap();
+        image.write_zeroes(100, 500_000, true).unwrap();
+        assert_eq!(bytes(&image, 100, 500_000), vec![0; 500_000]);
+        assert_eq!(std::fs::read(dir.join("b.img")).unwrap(), vec![7; 1 << 20]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn zeros_take_no_room_in_an_image_and_hide_what_is_underneath() {
+        let dir = directory("zero-image");
+        std::fs::write(dir.join("base.img"), [vec![1; 3 * CLUSTER as usize], vec![0; CLUSTER as usize]].concat())
+            .unwrap();
+        create(&dir.join("top.ndisk"), 1 << 24, Some(Path::new("base.img"))).unwrap();
+        create(&dir.join("alone.ndisk"), 1 << 24, None).unwrap();
+        for (name, under) in [("alone.ndisk", 0), ("top.ndisk", 1)] {
+            let path = dir.join(name);
+            let mut image = open(&path).unwrap();
+            let length = || std::fs::metadata(&path).unwrap().len();
+            let empty = length();
+            // Zeros where zeros are read already, written or asked for.
+            image.write(&vec![0; 1 << 20], 4 * CLUSTER).unwrap();
+            image.write(&[0; 512], 3 * CLUSTER + 512).unwrap();
+            for deallocate in [false, true] {
+                image.write_zeroes(3 * CLUSTER + 512, 1 << 20, deallocate).unwrap();
+            }
+            assert_eq!(length(), empty, "{name}");
+            // Part of a cluster over the backing file's data, and whole ones.
+            image.write_zeroes(512, 1024, true).unwrap();
+            assert_eq!(bytes(&image, 0, 2048), [[under; 512], [0; 512], [0; 512], [under; 512]].concat());
+            image.write_zeroes(CLUSTER, CLUSTER, false).unwrap();
+            image.write(&vec![0; CLUSTER as usize], 2 * CLUSTER).unwrap();
+            assert_eq!(bytes(&image, CLUSTER, 2 * CLUSTER as usize), vec![0; 2 * CLUSTER as usize], "{name}");
+            // Over what the image itself holds, part of it and all of it.
+            image.write(&vec![5; 2 * CLUSTER as usize], 8 * CLUSTER).unwrap();
+            image.write_zeroes(8 * CLUSTER + 512, 512, true).unwrap();
+            assert_eq!(bytes(&image, 8 * CLUSTER, 1536), [[5; 512], [0; 512], [5; 512]].concat());
+            image.write_zeroes(8 * CLUSTER, 2 * CLUSTER, true).unwrap();
+            assert_eq!(bytes(&image, 8 * CLUSTER, 2 * CLUSTER as usize), vec![0; 2 * CLUSTER as usize]);
+            assert!(image.write_zeroes((1 << 24) - 512, 1024, true).is_err(), "past the end");
+            image.flush().unwrap();
+            drop(image);
+            let image = open(&path).unwrap();
+            assert_eq!(bytes(&image, CLUSTER, 2 * CLUSTER as usize), vec![0; 2 * CLUSTER as usize], "{name}");
+            assert_eq!(bytes(&image, 0, 1024), [[under; 512], [0; 512]].concat());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn leaves_the_image_underneath_alone() {
         let dir = directory("under");
         let base = dir.join("base.img");
@@ -1119,6 +1302,10 @@ mod tests {
             let at = rng.below(SIZE as u64) as usize;
             let len = (rng.below(200_000) as usize + 1).min(SIZE - at);
             match rng.below(10) {
+                9 if rng.below(2) == 0 => {
+                    image.write_zeroes(at as u64, len as u64, rng.below(2) == 0).unwrap();
+                    model[at..at + len].fill(0);
+                }
                 0..4 => {
                     let data = rng.bytes(len);
                     image.write(&data, at as u64).unwrap();
