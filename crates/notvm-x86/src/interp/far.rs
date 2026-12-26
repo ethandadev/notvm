@@ -111,7 +111,7 @@ impl Core<'_> {
                     }
                     stack.commit(self.cpu);
                 } else {
-                    let (_, ss, sp) = self.inner_stack(level)?;
+                    let (new_ss, ss, sp) = self.inner_stack(level)?;
                     let mut parameters = [0; 31];
                     let count = (gate.low >> 32) as usize & 31;
                     for p in &mut parameters[..count] {
@@ -119,7 +119,7 @@ impl Core<'_> {
                     }
                     self.load_code(d, level)?;
                     self.cpu.seg[SS] = ss;
-                    let mut stack = Stack::new(&ss, sp);
+                    let mut stack = Stack::inner(new_ss, &ss, sp);
                     stack.push(self, size, old_ss)?;
                     stack.push(self, size, old_sp)?;
                     for &p in parameters[..count].iter().rev() {

@@ -114,16 +114,23 @@ pub(super) struct Stack {
     pub sp: u64,
     /// 2, 4 or 8 bytes of RSP are in use.
     width: u8,
+    /// What #SS names when a push finds no room: the selector of a stack just switched to.
+    code: u32,
 }
 
 impl Stack {
     pub fn new(segment: &Segment, sp: u64) -> Stack {
-        Stack { segment: *segment, sp, width: if segment.big { 4 } else { 2 } }
+        Stack { segment: *segment, sp, width: if segment.big { 4 } else { 2 }, code: 0 }
     }
 
     /// The 64-bit stack, which has no base.
     pub fn flat(sp: u64) -> Stack {
-        Stack { segment: Segment::default(), sp, width: 8 }
+        Stack { segment: Segment::default(), sp, width: 8, code: 0 }
+    }
+
+    /// The stack of a more privileged level, taken from the TSS.
+    pub fn inner(selector: u16, segment: &Segment, sp: u64) -> Stack {
+        Stack { code: u32::from(selector & 0xfffc), ..Stack::new(segment, sp) }
     }
 
     /// Where the next `size` bytes are, if the stack reaches them.
@@ -138,7 +145,7 @@ impl Stack {
 
     pub fn push(&mut self, core: &mut Core, size: u8, value: u64) -> Result<(), Fault> {
         self.sp = self.sp.wrapping_sub(size.into());
-        let at = self.address(size).ok_or(Fault::Ss(core.ext))?;
+        let at = self.address(size).ok_or(Fault::Ss(self.code | core.ext))?;
         core.mem.write(core.cpu, at, size, value & mask(size), Access::Write)
     }
 

@@ -181,10 +181,10 @@ impl Core<'_> {
         let mut stack = if level < cpl {
             let old_ss = u64::from(self.cpu.seg[SS].selector);
             let old_sp = self.stack().sp;
-            let (_, ss, sp) = self.inner_stack(level)?;
+            let (new_ss, ss, sp) = self.inner_stack(level)?;
             self.load_code(d, level)?;
             self.cpu.seg[SS] = ss;
-            let mut stack = Stack::new(&ss, sp);
+            let mut stack = Stack::inner(new_ss, &ss, sp);
             stack.push(self, size, old_ss)?;
             stack.push(self, size, old_sp)?;
             stack

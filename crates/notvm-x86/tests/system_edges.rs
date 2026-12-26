@@ -372,6 +372,26 @@ fn a_return_to_ring_three_keeps_the_base_under_a_null_fs() {
     assert_eq!((cpu.cpl(), cpu.seg[FS].base, cpu.seg[GS].base), (3, 0x5000, 0x5000));
 }
 
+#[test]
+fn an_inner_stack_without_room_is_named_in_the_stack_fault() {
+    // int 0x20, and lcall 0x33:0 through a call gate, from ring 3 to a stack that ends at 0xfff.
+    for code in [&[0xcd, 0x20][..], &[0x9a, 0, 0, 0, 0, 0x33, 0]] {
+        let (mut cpu, mut ram) = machine(Cpu::prot32(), code);
+        let table = [(1, 0x00cf_9a00_0000_ffffu64), (5, 0x0040_9200_0000_0fff), (6, 0x0000_ec00_0008_1000)];
+        for (n, d) in table {
+            ram.put(0x2000 + 8 * n, &d.to_le_bytes());
+        }
+        ram.put(0x4000 + 8 * 0x20, &0x0000_ee00_0008_1000u64.to_le_bytes());
+        ram.put(0x3004, &0x5000u32.to_le_bytes());
+        ram.put(0x3008, &0x28u16.to_le_bytes());
+        (cpu.sys.gdtr.base, cpu.sys.gdtr.limit) = (0x2000, 55);
+        (cpu.sys.idtr.base, cpu.sys.idtr.limit) = (0x4000, 0x7ff);
+        (cpu.sys.tr.base, cpu.sys.tr.limit, cpu.sys.tr.attr) = (0x3000, 0x67, 0x8b);
+        cpu.seg[CS].selector = 0x1b;
+        assert_eq!(step(&mut cpu, &mut ram, &mut NoPorts), Err(Stop::Fault(Fault::Ss(0x28))), "{code:02x?}");
+    }
+}
+
 /// Random system instructions and events on random tables: an answer, and never a panic.
 #[test]
 fn random_system_state_never_panics() {
