@@ -53,6 +53,10 @@ extension Library {
     func takeSnapshotAnnounced(of machine: Machine, named name: String? = nil, fromMenuBar: Bool = false) async {
         if snapshots[machine.id] == nil { await loadSnapshots(machine) }
         let before = snapshots[machine.id]?.count ?? 0
+        if let why = whyNoRoomToCopy([machine.disk], into: URL(fileURLWithPath: machine.disk).deletingLastPathComponent()) {
+            problem = why
+            return
+        }
         if let name { await snapshot("save", name, of: machine) } else { await takeSnapshot(of: machine) }
         guard (snapshots[machine.id]?.count ?? 0) > before else { return }
         let id = machine.id
@@ -79,6 +83,12 @@ extension Library {
     /// Duplicate a machine, go to the copy, and say what it is called.
     @discardableResult
     func duplicateAnnounced(_ machine: Machine) async -> UUID? {
+        // A second disk from elsewhere is not copied, and takes no room.
+        let copied = [machine.disk] + [machine.secondDisk].compactMap { $0 }.filter(isInDisks)
+        if let why = whyNoRoomToCopy(copied, into: disks) {
+            problem = why
+            return nil
+        }
         guard let id = await duplicate(machine) else { return nil }
         page = .machine(id)
         if let copy = machines.first(where: { $0.id == id }) {

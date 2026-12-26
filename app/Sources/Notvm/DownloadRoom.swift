@@ -44,3 +44,41 @@ struct RoomNote: View {
         }
     }
 }
+
+/// Whether what a snapshot, a copy or an export writes fits where it goes.
+enum CopyRoom {
+    /// Left free beyond it.
+    static let spare: Int64 = 100_000_000
+
+    /// What is kept beside a disk that goes into a snapshot or a copy of it.
+    static let beside = ["", ".nvram", ".tpm", ".identity", ".setup"] + Library.macFiles
+
+    /// The room `files` take: their whole length where a copy is written out, and only what they hold where empty
+    /// parts are left out. A file that is not there takes none.
+    static func bytes(_ files: [String], held: Bool) -> Int64 {
+        files.reduce(0) { sum, file in
+            var found = stat()
+            guard stat(file, &found) == 0 else { return sum }
+            return Downloads.adding(sum, held ? Int64(found.st_blocks) * 512 : Int64(found.st_size))
+        }
+    }
+
+    /// Why `needed` bytes do not fit on `volume`, or nil where they do or that cannot be told.
+    static func refusal(needed: Int64, on volume: DiskVolume) -> String? {
+        guard let free = volume.free, free < Downloads.adding(needed, spare) else { return nil }
+        let needs = needed.formatted(.byteCount(style: .file))
+        let has = max(0, free).formatted(.byteCount(style: .file))
+        return String(localized: "Not enough room on “\(volume.name)”: this needs \(needs) and \(has) is free.")
+    }
+}
+
+extension Library {
+    /// Why the disks cannot be copied into `folder`, or nil where they can. On APFS a copy shares its room with what it
+    /// is a copy of, so nothing is asked there.
+    func whyNoRoomToCopy(_ disks: [String], into folder: URL) -> String? {
+        let volume = self.volume(of: folder)
+        guard !volume.sparse else { return nil }
+        let files = disks.flatMap { disk in CopyRoom.beside.map { disk + $0 } }
+        return CopyRoom.refusal(needed: CopyRoom.bytes(files, held: false), on: volume)
+    }
+}
