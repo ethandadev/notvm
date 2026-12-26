@@ -261,7 +261,9 @@ extension MachineView {
             Text("In the machine, open “My Shared Files” in Finder.")
                 .font(.caption).foregroundStyle(.secondary)
         } else if !machine.hasNetwork {
-            Text("The folder is shared over the network, which this machine has none of.")
+            Text(machine.reach == .machines && machine.isConnected
+                 ? "The folder is shared over the usual network, which a machine on the private one is not on."
+                 : "The folder is shared over the network, which this machine has none of.")
                 .font(.caption).foregroundStyle(.secondary)
         } else {
             let address = machine.shareAddress ?? "http://, then the router’s address as the machine shows it"
@@ -277,7 +279,9 @@ extension MachineView {
     /// What to run inside the machine for the clipboard and files.
     @ViewBuilder private var helperHelp: some View {
         if !machine.hasNetwork {
-            Text("The clipboard and files are shared over the network, which this machine has none of.")
+            Text(machine.reach == .machines && machine.isConnected
+                 ? "The clipboard and files are shared over the usual network, which a machine on the private one is not on."
+                 : "The clipboard and files are shared over the network, which this machine has none of.")
                 .font(.caption).foregroundStyle(.secondary)
         } else {
             VStack(alignment: .leading, spacing: 4) {
@@ -296,7 +300,11 @@ extension MachineView {
 
     /// Where the machine adds the printer. A hidden one is on a network of its own.
     private var printerHelp: String {
-        if !machine.hasNetwork { return "Printing goes over the network, which this machine has none of." }
+        if !machine.hasNetwork {
+            return machine.reach == .machines && machine.isConnected
+                ? "Printing goes over the usual network, which a machine on the private one is not on."
+                : "Printing goes over the network, which this machine has none of."
+        }
         if machine.hidden { return "Start the machine, then add the printer at the address the Console tab shows." }
         return "In the machine, add a network printer at ipp://10.0.2.2:631/ipp/print"
     }
