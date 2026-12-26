@@ -1,0 +1,41 @@
+# GitHub is short of Macs, and a job that waited for one in vain fails without having run. Start such a job again, at
+# most twice, and only while its commit is still the newest of its branch: an older one would take the place of the
+# run that waits for the newer (see `concurrency` in ci.yml). A job that failed for any other reason stays failed.
+name: Retry CI without a runner
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          newest=$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)
+          [ "$newest" = "$SHA" ] || { echo "$BRANCH has moved on"; exit 0; }
+          for job in $(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id'); do
+            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q "was not acquired by Runner"
+            then
+              gh api --method POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+              exit 0
+            fi
+          done
+          echo "every job that failed had a runner"
