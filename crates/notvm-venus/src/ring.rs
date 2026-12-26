@@ -105,6 +105,12 @@ impl Ring {
         self.memory.store(self.head_at, self.head)
     }
 
+    /// Whether all up to the guest's sequence number is done: the number counts bytes like
+    /// `head`, and only its low 32 bits mean anything.
+    pub(crate) fn reached(&self, seqno: u64) -> bool {
+        self.head.wrapping_sub(seqno as u32) as i32 >= 0
+    }
+
     /// Sets status bits. Whoever sets [`IDLE`] before sleeping must look at the ring once more.
     pub fn set_status(&self, bits: u32) -> Result<(), Error> {
         self.memory.set_bits(self.status_at, bits)

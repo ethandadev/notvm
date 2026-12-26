@@ -138,6 +138,11 @@ impl<D: Driver, R: Resources> Context<D, R> {
         result
     }
 
+    /// Whether a ring has done all up to `seqno`.
+    pub(crate) fn ring_reached(&self, id: u64, seqno: u64) -> Result<bool, Error> {
+        Ok(self.rings.get(&id).ok_or(Error::Handle(id))?.reached(seqno))
+    }
+
     /// Marks a ring idle before its reader sleeps. Poll once more afterwards.
     pub fn set_idle(&self, id: u64) -> Result<(), Error> {
         self.rings.get(&id).ok_or(Error::Handle(id))?.set_status(ring::IDLE)

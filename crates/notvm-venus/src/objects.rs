@@ -85,10 +85,15 @@ impl<D: Driver, R: Resources> Context<D, R> {
                     false => Outcome::Stall,
                 });
             }
-            // The ring is run here and now, so that what follows sees what it did.
+            // The ring is run here and now, so that what follows sees what it did. virglrenderer
+            // blocks until the number is reached; we have no other thread to get there, so a
+            // ring that stops short of it (empty, or at a virtqueue wait) ends the context.
             Command::WaitRingSeqnoMESA(c) => {
                 self.manages_rings(source)?;
                 self.poll_ring(c.ring)?;
+                if !self.ring_reached(c.ring, c.seqno)? {
+                    return Err(Error::Invalid("ring sequence number not reached"));
+                }
                 return Ok(Outcome::Done(None));
             }
             _ => {}
