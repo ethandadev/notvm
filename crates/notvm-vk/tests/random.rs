@@ -7,7 +7,7 @@ mod common;
 use common::spy::Spy;
 use common::{Scene, HEIGHT, WIDTH};
 use notvm_vk::descriptor::Set;
-use notvm_vk::objects::{Buffer, View};
+use notvm_vk::objects::{Allocation, Buffer, View};
 use notvm_vk::*;
 
 /// xorshift64*.
@@ -57,18 +57,27 @@ struct World {
     sets: Vec<Id<Set<Spy>>>,
     /// Every id of a destroyed object stays in the lists, to be named again.
     views: Vec<Id<View<Spy>>>,
+    /// Where every buffer that had memory is or was, as address and size.
+    ranges: Vec<(u64, u64)>,
 }
 
 impl World {
+    fn range(&mut self, memory: Id<Allocation<Spy>>, size: u64) {
+        let device = &self.scene.device;
+        let address = device.gpu().address_of(device.map(memory).unwrap().0);
+        self.ranges.push((address, size));
+    }
+
     fn buffer(&mut self) -> Result<Id<Buffer<Spy>>> {
         let device = &self.scene.device;
         let buffer = device.create_buffer(&BufferDesc { size: SIZE })?;
         if !self.random.once_in(16) {
             let memory = device.allocate(SIZE)?;
             device.bind_buffer(buffer, memory, 0)?;
+            self.range(memory, SIZE);
             // The buffer keeps the memory.
             if self.random.once_in(4) {
-                device.free(memory)?;
+                self.scene.device.free(memory)?;
             }
         }
         Ok(buffer)
@@ -193,12 +202,19 @@ impl World {
         self.scene.device.push(buffer, command);
     }
 
+    /// Every address lies in memory that is, and all but the roots in one buffer's range.
     fn check(&self, what: &str) -> usize {
-        let named = self.scene.device.gpu().take_named();
+        let gpu = self.scene.device.gpu();
+        let (named, roots) = (gpu.take_named(), gpu.take_roots());
         for &(address, length) in &named {
-            assert!(self.scene.device.gpu().alive(address, length), "{what}: {address:#x} and {length} bytes");
+            let within = |&(start, size): &(u64, u64)| address >= start && address + length <= start + size;
+            let buffer = self.ranges.iter().any(within);
+            assert!(buffer && gpu.alive(address, length), "{what}: {address:#x} and {length} bytes");
         }
-        named.len()
+        for &root in &roots {
+            assert!(gpu.alive(root, 1), "{what}: a root at {root:#x}");
+        }
+        named.len() + roots.len()
     }
 }
 
@@ -207,7 +223,16 @@ fn random_command_buffers_never_reach_outside() {
     let scene = common::scene(Spy::new(), |_, _| {}).unwrap();
     let views = vec![scene.view];
     let sets = vec![scene.set; 4];
-    let mut world = World { scene, random: Random(0x9e37_79b9_7f4a_7c15), buffers: Vec::new(), sets, views };
+    let random = Random(0x9e37_79b9_7f4a_7c15);
+    let mut world = World { scene, random, buffers: Vec::new(), sets, views, ranges: Vec::new() };
+    let memories = [
+        (world.scene.vertices_memory, 65536),
+        (world.scene.uniforms_memory, 131_072),
+        (world.scene.picture_memory, u64::from(WIDTH * HEIGHT * 4)),
+    ];
+    for (memory, size) in memories {
+        world.range(memory, size);
+    }
     for _ in 0..16 {
         let buffer = world.buffer().unwrap();
         world.buffers.push(buffer);

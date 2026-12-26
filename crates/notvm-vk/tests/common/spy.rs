@@ -23,6 +23,7 @@ pub struct Spy {
     fake: Fake,
     seen: Mutex<Seen>,
     named: Arc<Mutex<Vec<Named>>>,
+    roots: Arc<Mutex<Vec<u64>>>,
     pub compiled: AtomicUsize,
     /// How long a compile takes, so that threads meet in it.
     pub compile_time: Duration,
@@ -42,6 +43,7 @@ impl Spy {
             fake: Fake::new(),
             seen: Mutex::default(),
             named: Arc::default(),
+            roots: Arc::default(),
             compiled: AtomicUsize::new(0),
             compile_time: Duration::ZERO,
             busy: AtomicBool::new(false),
@@ -52,9 +54,31 @@ impl Spy {
         self.fake.log()
     }
 
-    /// The addresses of the heaps made so far.
-    pub fn heaps(&self) -> Vec<u64> {
-        self.seen.lock().unwrap().heaps.iter().map(|heap| heap.0).collect()
+    /// The GPU address of a place the processor sees, as [`notvm_vk::Device::map`] says it.
+    pub fn address_of(&self, host: usize) -> u64 {
+        let seen = self.seen.lock().unwrap();
+        let found = seen.heaps.iter().find_map(|(start, size, heap)| {
+            let from = host.checked_sub(self.fake.heap_host_address(&*heap.upgrade()?))?;
+            (from < *size as usize).then(|| start + from as u64)
+        });
+        found.expect("no heap there")
+    }
+
+    /// The first page of a heap that begins with these bytes. For memory that no call names, such
+    /// as a pool's.
+    pub fn page_with(&self, wanted: &[u8]) -> u64 {
+        let heaps = self.seen.lock().unwrap().heaps.clone();
+        for (start, size, heap) in heaps {
+            let Some(heap) = heap.upgrade() else { continue };
+            let mut bytes = vec![0; wanted.len()];
+            for offset in (0..size).step_by(notvm_mtl::PAGE as usize) {
+                self.fake.read(&heap, offset, &mut bytes).unwrap();
+                if bytes == wanted {
+                    return start + offset;
+                }
+            }
+        }
+        panic!("no page begins with these bytes")
     }
 
     pub fn pipelines(&self) -> Vec<u64> {
@@ -89,7 +113,12 @@ impl Spy {
         bytes
     }
 
-    /// The addresses given to frames since the last call.
+    /// The addresses of roots given to frames since the last call.
+    pub fn take_roots(&self) -> Vec<u64> {
+        std::mem::take(&mut self.roots.lock().unwrap())
+    }
+
+    /// The other addresses given to frames since the last call.
     pub fn take_named(&self) -> Vec<Named> {
         std::mem::take(&mut self.named.lock().unwrap())
     }
@@ -172,7 +201,7 @@ impl Gpu for Spy {
     }
 
     fn new_frame(&self) -> Result<Frames> {
-        Ok(Frames { frame: self.fake.new_frame()?, named: self.named.clone() })
+        Ok(Frames { frame: self.fake.new_frame()?, named: self.named.clone(), roots: self.roots.clone() })
     }
 
     fn commit(&self, queue: &Self::Queue, frames: &[&Frames], value: u64) -> Result<()> {
@@ -195,6 +224,7 @@ impl Gpu for Spy {
 pub struct Frames {
     frame: fake::Frames,
     named: Arc<Mutex<Vec<Named>>>,
+    roots: Arc<Mutex<Vec<u64>>>,
 }
 
 impl Frames {
@@ -242,7 +272,11 @@ impl Frame<Spy> for Frames {
     }
 
     fn set_address(&mut self, index: u32, address: u64) {
-        self.name(address, 1);
+        if index == notvm_msl::layout::ROOT_BUFFER {
+            self.roots.lock().unwrap().push(address);
+        } else {
+            self.name(address, 1);
+        }
         self.frame.set_address(index, address);
     }
 
