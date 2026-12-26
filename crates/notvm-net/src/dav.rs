@@ -2,13 +2,16 @@
 //! and macOS can all open one with what they come with, so it needs no driver and nothing that says "virtual".
 //!
 //! It listens on the loopback address, and answers only connections the NAT says are its own, so that no other
-//! program on the host can use it to get at the folder. Nothing outside the folder is reached, by name or by link.
+//! program on the host can use it to get at the folder. Nothing outside the folder is reached, by name or by link:
+//! every file is opened by the folder's descriptor (see [`crate::folder`]).
 
+use crate::folder::{self, Folder, Place, Refused, Stat};
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::ffi::{CString, OsStr};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::{Component, Path, PathBuf};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -23,7 +26,7 @@ const IDLE: Duration = Duration::from_secs(300);
 const CONNECTIONS: usize = 64;
 
 struct Share {
-    root: PathBuf,
+    folder: Folder,
     writable: bool,
     /// The source ports of connections the NAT has made here.
     ours: Mutex<HashSet<u16>>,
@@ -179,39 +182,42 @@ fn reply(to: &mut TcpStream, status: &str, headers: &[(&str, &str)], body: &[u8]
 }
 
 impl Share {
-    /// The file `target` names, inside the folder. `None` for anything that leads out of it.
-    fn find(&self, target: &str) -> Option<PathBuf> {
+    /// The path `target` names, from the folder. `None` for one that is not text or has a NUL in it.
+    fn path(target: &str) -> Option<PathBuf> {
         // A whole address, as `Destination` headers have, or only its path.
         let path = match target.find("://") {
             Some(at) => target[at + 3..].find('/').map_or("/", |slash| &target[at + 3 + slash..]),
             None => target,
         };
         let path = decode(path.split(['?', '#']).next()?)?;
-        let mut found = self.root.clone();
-        for part in Path::new(path.trim_start_matches('/')).components() {
-            match part {
-                Component::Normal(name) => found.push(name),
-                Component::CurDir => {}
-                _ => return None,
-            }
-        }
-        // A link may point anywhere: what exists of the path has to lead back into the folder.
-        let mut existing = found.as_path();
-        while existing.symlink_metadata().is_err() {
-            existing = existing.parent()?;
-        }
-        existing.canonicalize().ok()?.starts_with(&self.root).then_some(found)
+        Some(Path::new(path.trim_start_matches('/')).components().collect())
     }
 
-    fn entry(&self, path: &Path, about: &fs::Metadata) -> String {
-        let relative = path.strip_prefix(&self.root).unwrap_or(Path::new("")).to_string_lossy();
-        let mut href = encode(&format!("/{relative}"));
+    /// Where `path` leads, with a link at its end left as it is. A link that leads out of the folder, or nowhere, is
+    /// refused wherever it is.
+    fn find(&self, path: &Path) -> Result<Place, Refused> {
+        let place = self.folder.walk(path, false)?;
+        if place.stat().is_ok_and(|about| about.is_link()) && self.followed(path).is_none() {
+            return Err(Refused::Outside);
+        }
+        Ok(place)
+    }
+
+    /// Where `path` leads through every link, and what is there.
+    fn followed(&self, path: &Path) -> Option<(Place, Stat)> {
+        let place = self.folder.walk(path, true).ok()?;
+        let about = place.stat().ok()?;
+        Some((place, about))
+    }
+
+    fn entry(&self, relative: &Path, about: &Stat) -> String {
+        let text = relative.to_string_lossy();
+        let mut href = encode(&format!("/{text}"));
         if about.is_dir() && !href.ends_with('/') {
             href.push('/');
         }
-        let name = path.file_name().map(|n| xml(&n.to_string_lossy())).unwrap_or_default();
-        let name = if path == self.root { String::new() } else { name };
-        let modified = http_time(about.modified().unwrap_or(UNIX_EPOCH));
+        let name = relative.file_name().map(|n| xml(&n.to_string_lossy())).unwrap_or_default();
+        let modified = http_time(UNIX_EPOCH + Duration::from_secs(about.modified()));
         let kind = if about.is_dir() {
             "<D:resourcetype><D:collection/></D:resourcetype>".to_string()
         } else {
@@ -225,16 +231,14 @@ impl Share {
         )
     }
 
-    fn list(&self, path: &Path, children: bool) -> io::Result<String> {
-        let about = fs::metadata(path)?;
+    fn list(&self, path: &Path, place: &Place, about: &Stat, children: bool) -> io::Result<String> {
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
-        out.push_str(&self.entry(path, &about));
+        out.push_str(&self.entry(path, about));
         if about.is_dir() && children {
-            for child in fs::read_dir(path)?.flatten() {
-                let at = child.path();
+            for child in folder::names(place.dir(), place.name())? {
+                let at = path.join(OsStr::from_bytes(child.as_bytes()));
                 // Links that lead out of the folder, or nowhere, are left out.
-                let inside = at.canonicalize().is_ok_and(|real| real.starts_with(&self.root));
-                if let (true, Ok(about)) = (inside, fs::metadata(&at)) {
+                if let Some((_, about)) = self.followed(&at) {
                     out.push_str(&self.entry(&at, &about));
                 }
             }
@@ -255,61 +259,93 @@ impl Share {
         if changes && !self.writable {
             return reply(out, "403 Forbidden", &[], b"");
         }
-        let Some(path) = self.find(&request.target) else { return reply(out, "403 Forbidden", &[], b"") };
-        let missing = fs::symlink_metadata(&path).is_err();
+        let Some(path) = Share::path(&request.target) else { return reply(out, "403 Forbidden", &[], b"") };
+        let place = match self.find(&path) {
+            Ok(place) => place,
+            Err(Refused::Outside) => return reply(out, "403 Forbidden", &[], b""),
+            // A folder on the way is not there.
+            Err(Refused::Missing) => {
+                let status = match method {
+                    "PUT" | "MKCOL" | "LOCK" => "409 Conflict",
+                    "UNLOCK" => "204 No Content",
+                    _ => "404 Not Found",
+                };
+                return reply(out, status, &[], b"");
+            }
+        };
+        let missing = place.stat().is_err();
         match method {
-            "PROPFIND" if missing => reply(out, "404 Not Found", &[], b""),
             "PROPFIND" => {
+                let Some((place, about)) = self.followed(&path) else { return reply(out, "404 Not Found", &[], b"") };
                 let children = request.header("Depth") != Some("0");
-                let list = self.list(&path, children)?;
+                let list = self.list(&path, &place, &about, children)?;
                 let kind = [("Content-Type", "application/xml; charset=utf-8")];
                 reply(out, "207 Multi-Status", &kind, list.as_bytes())
             }
             "GET" | "HEAD" => self.send(request, &path, out),
             "PUT" => {
-                if path.is_dir() || !path.parent().is_some_and(Path::is_dir) {
+                if place.is_folder_itself() || self.followed(&path).is_some_and(|(_, about)| about.is_dir()) {
                     return reply(out, "409 Conflict", &[], b"");
                 }
                 // Under another name until it is whole, so that a broken transfer leaves the old file.
-                let mut part = path.clone().into_os_string();
-                part.push(format!(".{}.{}.part", std::process::id(), PARTS.fetch_add(1, Ordering::Relaxed)));
-                let written = write_new(Path::new(&part), body);
-                if let Err(e) = written.and_then(|_| fs::rename(&part, &path)) {
-                    let _ = fs::remove_file(&part);
+                let mut part = place.name().to_bytes().to_vec();
+                part.extend(format!(".{}.{}.part", std::process::id(), PARTS.fetch_add(1, Ordering::Relaxed)).bytes());
+                let part = CString::new(part)?;
+                let written = folder::create_new(place.dir(), &part).and_then(|mut file| io::copy(body, &mut file));
+                let named = written.and_then(|_| folder::rename(place.dir(), &part, place.dir(), place.name()));
+                if let Err(e) = named {
+                    let _ = folder::unlink(place.dir(), &part, false);
                     return Err(e);
                 }
                 reply(out, if missing { "201 Created" } else { "204 No Content" }, &[], b"")
             }
             "MKCOL" if !missing => reply(out, "405 Method Not Allowed", &[], b""),
-            "MKCOL" => match fs::create_dir(&path) {
+            "MKCOL" => match folder::make_dir(place.dir(), place.name()) {
                 Ok(()) => reply(out, "201 Created", &[], b""),
                 Err(_) => reply(out, "409 Conflict", &[], b""),
             },
             "DELETE" if missing => reply(out, "404 Not Found", &[], b""),
-            "DELETE" if path == self.root => reply(out, "403 Forbidden", &[], b""),
+            "DELETE" if place.is_folder_itself() => reply(out, "403 Forbidden", &[], b""),
             "DELETE" => {
-                remove(&path)?;
+                folder::remove(place.dir(), place.name(), 0)?;
                 reply(out, "204 No Content", &[], b"")
             }
             "COPY" | "MOVE" => {
-                let to = request.header("Destination").and_then(|d| self.find(d));
-                let Some(to) = to else { return reply(out, "403 Forbidden", &[], b"") };
-                if missing {
-                    return reply(out, "404 Not Found", &[], b"");
-                }
-                if path == self.root || to == self.root || to.starts_with(&path) || path.starts_with(&to) {
+                let destination = request.header("Destination").and_then(Share::path);
+                let Some(to) = destination else { return reply(out, "403 Forbidden", &[], b"") };
+                let there = match self.find(&to) {
+                    Ok(there) => there,
+                    Err(Refused::Outside) => return reply(out, "403 Forbidden", &[], b""),
+                    Err(Refused::Missing) => return reply(out, "409 Conflict", &[], b""),
+                };
+                let Ok(source) = place.stat() else { return reply(out, "404 Not Found", &[], b"") };
+                if place.is_folder_itself() || there.is_folder_itself() || path == to {
                     return reply(out, "403 Forbidden", &[], b"");
                 }
-                let there = fs::symlink_metadata(&to).is_ok();
-                if there && request.header("Overwrite") == Some("F") {
+                let target = there.stat().ok();
+                // By which files they are, not by their names: a link, or a volume that does not tell capitals
+                // apart, gives one file two, and what is removed to make room must not be what is moved.
+                let same = target.is_some_and(|t| t.id() == source.id());
+                let into = there.above().contains(&source.id());
+                let out_of = target.is_some_and(|t| place.above().contains(&t.id()));
+                if into || out_of || (same && method == "COPY") {
+                    return reply(out, "403 Forbidden", &[], b"");
+                }
+                if target.is_some() && !same && request.header("Overwrite") == Some("F") {
                     return reply(out, "412 Precondition Failed", &[], b"");
                 }
-                if there {
-                    remove(&to)?;
+                // A file is replaced by the rename itself; anything else is removed first.
+                let replaced = method == "MOVE" && !source.is_dir() && target.is_some_and(|t| !t.is_dir());
+                if target.is_some() && !same && !replaced {
+                    folder::remove(there.dir(), there.name(), 0)?;
                 }
-                let done = if method == "MOVE" { fs::rename(&path, &to) } else { copy(&path, &to) };
+                let done = if method == "MOVE" {
+                    folder::rename(place.dir(), place.name(), there.dir(), there.name())
+                } else {
+                    folder::copy(place.dir(), place.name(), there.dir(), there.name(), 0)
+                };
                 match done {
-                    Ok(()) => reply(out, if there { "204 No Content" } else { "201 Created" }, &[], b""),
+                    Ok(()) => reply(out, if target.is_some() { "204 No Content" } else { "201 Created" }, &[], b""),
                     Err(_) => reply(out, "409 Conflict", &[], b""),
                 }
             }
@@ -327,7 +363,7 @@ impl Share {
             }
             "LOCK" => {
                 if missing {
-                    File::create_new(&path)?;
+                    folder::create_new(place.dir(), place.name())?;
                 }
                 let token = format!("opaquelocktoken:{:016x}", self.locks.fetch_add(1, Ordering::Relaxed));
                 let text = format!(
@@ -347,19 +383,22 @@ impl Share {
 
     /// A file, whole or the part asked for.
     fn send(&self, request: &Request, path: &Path, out: &mut TcpStream) -> io::Result<()> {
-        let Ok(about) = fs::metadata(path) else { return reply(out, "404 Not Found", &[], b"") };
+        let Some((place, about)) = self.followed(path) else { return reply(out, "404 Not Found", &[], b"") };
         if about.is_dir() {
             let text = "This is a shared folder. Open it in your file manager rather than a web browser.\n";
             let body = if request.method == "HEAD" { "" } else { text };
             return reply(out, "200 OK", &[("Content-Type", "text/plain; charset=utf-8")], body.as_bytes());
         }
-        let size = about.len();
+        let Ok(mut file) = folder::open_file(place.dir(), place.name()) else {
+            return reply(out, "403 Forbidden", &[], b"");
+        };
+        let size = file.metadata()?.len();
         let range = request.header("Range").and_then(|r| range(r, size));
         let (start, length, status) = match range {
             Some((start, end)) => (start, end - start + 1, "206 Partial Content"),
             None => (0, size, "200 OK"),
         };
-        let modified = http_time(about.modified().unwrap_or(UNIX_EPOCH));
+        let modified = http_time(UNIX_EPOCH + Duration::from_secs(about.modified()));
         let mut head = format!(
             "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nLast-Modified: {modified}\r\n\
              Accept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\n"
@@ -368,7 +407,6 @@ impl Share {
             head.push_str(&format!("Content-Range: bytes {start}-{}/{size}\r\n", start + length - 1));
         }
         head.push_str("\r\n");
-        let mut file = File::open(path)?;
         file.seek(SeekFrom::Start(start))?;
         out.write_all(head.as_bytes())?;
         if request.method != "HEAD" && io::copy(&mut file.take(length), out)? != length {
@@ -436,39 +474,8 @@ fn range(header: &str, size: u64) -> Option<(u64, u64)> {
     (first <= last).then_some((first, last))
 }
 
-fn remove(path: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(path)?.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
-    }
-}
-
 /// For the names of the files a transfer is written to.
 static PARTS: AtomicU64 = AtomicU64::new(0);
-
-/// Make the file at `path`, which is not there, and put `from` into it. A link in its place, which is not the
-/// folder's own doing, is not followed: it fails, as anything that is there does.
-fn write_new(path: &Path, from: &mut impl Read) -> io::Result<u64> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
-    io::copy(from, &mut file)
-}
-
-/// Links are not followed: what they lead to may be outside the folder.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let about = fs::symlink_metadata(from)?;
-    if about.is_dir() {
-        fs::create_dir(to)?;
-        for child in fs::read_dir(from)? {
-            let child = child?;
-            copy(&child.path(), &to.join(child.file_name()))?;
-        }
-    } else if about.is_file() {
-        fs::copy(from, to)?;
-    }
-    Ok(())
-}
 
 impl Dav {
     /// Serve `folder`, which the guest may change only if `writable`.
@@ -477,14 +484,11 @@ impl Dav {
     }
 
     fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
-        let root = folder.canonicalize()?;
-        if !root.is_dir() {
-            return Err(io::ErrorKind::NotADirectory.into());
-        }
+        let folder = Folder::open(folder)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
         let share = Arc::new(Share {
-            root,
+            folder,
             writable,
             ours: Mutex::default(),
             locks: AtomicU64::new(1),
@@ -529,6 +533,7 @@ impl Dav {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("notvm-dav-{}-{name}", std::process::id()));
@@ -625,24 +630,6 @@ mod tests {
     }
 
     #[test]
-    fn a_transfer_is_not_written_through_a_link() {
-        let dir = folder("part");
-        let victim = dir.join("secret");
-        let part = dir.join("share/a.part");
-        std::os::unix::fs::symlink(&victim, &part).unwrap();
-        assert!(write_new(&part, &mut "overwritten".as_bytes()).is_err());
-        assert_eq!(fs::read_to_string(&victim).unwrap(), "outside");
-        // Nor over a file that is there.
-        let there = dir.join("share/a file.txt");
-        assert!(write_new(&there, &mut "x".as_bytes()).is_err());
-        assert_eq!(fs::read_to_string(&there).unwrap(), "0123456789");
-        let fresh = dir.join("share/fresh.part");
-        assert_eq!(write_new(&fresh, &mut "hello".as_bytes()).unwrap(), 5);
-        assert_eq!(fs::read_to_string(&fresh).unwrap(), "hello");
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn nothing_outside_the_folder_is_reached() {
         let dir = folder("outside");
         std::os::unix::fs::symlink(&dir, dir.join("share/way-out")).unwrap();
@@ -656,6 +643,42 @@ mod tests {
         let listed = ask(&dav, &request("PROPFIND", "/", "Depth: 1\r\n", ""));
         assert!(!listed.contains("way-out"));
         assert!(ask(&dav, &request("DELETE", "/", "", "")).starts_with("HTTP/1.1 403"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_move_onto_the_same_file_by_another_name_loses_nothing() {
+        let dir = folder("alias");
+        let share = dir.join("share");
+        fs::create_dir(share.join("d")).unwrap();
+        fs::write(share.join("d/f"), "kept").unwrap();
+        std::os::unix::fs::symlink("d", share.join("link")).unwrap();
+        let dav = Dav::start(&share, true).unwrap();
+        let to = |method: &str, from: &str, to: &str| {
+            ask(&dav, &request(method, from, &format!("Destination: {to}\r\n"), ""))
+        };
+        assert!(to("MOVE", "/d/f", "/link/f").starts_with("HTTP/1.1 204"));
+        assert!(to("COPY", "/d/f", "/link/f").starts_with("HTTP/1.1 403"));
+        assert!(to("MOVE", "/d", "/link/inside").starts_with("HTTP/1.1 403"));
+        assert_eq!(fs::read_to_string(share.join("d/f")).unwrap(), "kept");
+        // Only the capitals change: one file on the Mac's usual volume, which must still be there after.
+        let answer = to("MOVE", "/d/f", "/d/F");
+        assert!(answer.starts_with("HTTP/1.1 20"), "{answer}");
+        assert_eq!(fs::read_to_string(share.join("d/F")).unwrap(), "kept");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_link_that_leads_out_is_neither_read_nor_written() {
+        let dir = folder("swapped");
+        let share = dir.join("share");
+        std::os::unix::fs::symlink(dir.join("secret"), share.join("s")).unwrap();
+        let dav = Dav::start(&share, true).unwrap();
+        for method in ["GET", "PUT", "DELETE", "LOCK"] {
+            let answer = ask(&dav, &request(method, "/s", "", ""));
+            assert!(answer.starts_with("HTTP/1.1 403"), "{method}: {answer}");
+        }
+        assert_eq!(fs::read_to_string(dir.join("secret")).unwrap(), "outside");
         fs::remove_dir_all(dir).unwrap();
     }
 

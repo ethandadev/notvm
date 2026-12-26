@@ -1,5 +1,6 @@
 pub mod bridge;
 pub mod dav;
+mod folder;
 pub mod helper;
 mod limit;
 pub mod nat;
