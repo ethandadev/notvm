@@ -1,0 +1,113 @@
+import Foundation
+import Testing
+
+@testable import Notvm
+
+// Orders of events in which a machine, its disk or the list was once lost.
+
+/// Turning "Discard changes" off keeps a machine made to try an image in. Turning it on again, for any later run, is not
+/// to make it one that is deleted when it is off.
+@MainActor @Test func aThrowawayMachineThatWasKeptStaysKept() throws {
+    let keep = try Keep("kept")
+    var machine = Machine(name: "Trying x", system: .linux, disk: try keep.file("a.img", in: keep.disks).path)
+    (machine.throwaway, machine.disposable) = (true, true)
+    try keep.add(machine)
+    machine.disposable = false
+    keep.library.update(machine)
+    // The page may still hold the machine as it was.
+    machine.disposable = true
+    keep.library.update(machine)
+    for _ in 0..<12 { keep.library.apply([:]) }
+    #expect(keep.listed(machine)?.disposable == true)
+    #expect(keep.inDisks == ["a.img"])
+}
+
+/// A library as 0.9.0 left it: a trial that was kept and used, with the mark still on it, and its changes set to be
+/// discarded or not. Nothing of it goes on the first start or after.
+@MainActor @Test(arguments: [nil, false, true] as [Bool?]) func aMachineKeptByAnEarlierVersionStaysKept(discards: Bool?) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kept-\(UUID().uuidString)")
+    let disk = folder.appendingPathComponent("Disks/a.img")
+    try FileManager.default.createDirectory(at: disk.deletingLastPathComponent(), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try Data("a system".utf8).write(to: disk)
+    let id = UUID()
+    let flag = discards.map { "\"disposable\": \($0)," } ?? ""
+    try Data("""
+        [{"acceleration": false, "cpus": 4, "disk": "\(disk.path)", \(flag) "graphics": true, "height": 1200,
+          "id": "\(id.uuidString)", "memoryGB": 4, "name": "Trying debian", "sound": true, "system": "Linux",
+          "throwaway": true, "width": 1920}]
+        """.utf8).write(to: folder.appendingPathComponent("machines.json"))
+    setenv("NOTVM_LIBRARY", folder.path, 1)
+    let library = Library()
+    library.moveToTrash = { try FileManager.default.removeItem(at: $0) }
+    var machine = try #require(library.machines.first)
+    for _ in 0..<12 { library.apply([:]) }
+    machine.disposable = true
+    library.update(machine)
+    for _ in 0..<12 { library.apply([:]) }
+    library.ended(id, status: 0)
+    #expect(library.machines.first?.isThrowaway == false)
+    #expect(try String(contentsOf: disk, encoding: .utf8) == "a system")
+}
+
+/// An empty disk of a gigabyte, as a trial has.
+@MainActor private func trial(_ keep: Keep) throws -> Machine {
+    let id = try #require(keep.library.create(name: "Trying x", system: .linux, gigabytes: 1, installer: nil, model: nil))
+    var machine = try #require(keep.library.machines.first { $0.id == id })
+    (machine.throwaway, machine.disposable) = (true, true)
+    keep.library.remove(id)
+    return try keep.add(machine)
+}
+
+@MainActor @Test(arguments: [false, true]) func anUntouchedTrialIsStillThrownAway(noTrash: Bool) throws {
+    let keep = try Keep("trial")
+    if noTrash { keep.library.moveToTrash = { _ in throw CocoaError(.featureUnsupported) } }
+    let machine = try trial(keep)
+    #expect(keep.library.isUntouchedTrial(machine))
+    for _ in 0..<12 { keep.library.apply([:]) }
+    #expect(keep.library.machines.isEmpty && keep.inDisks.isEmpty)
+}
+
+@MainActor @Test(arguments: ["snapshots", "name", "disk", "settings"]) func aTrialThatMayBeMoreIsKept(sign: String) throws {
+    let keep = try Keep("doubt")
+    var machine = try trial(keep)
+    try JSONEncoder().encode(machine).write(
+        to: keep.library.folder.appendingPathComponent("\(machine.id.uuidString).launched.json"))
+    switch sign {
+    case "snapshots":
+        try FileManager.default.createDirectory(atPath: machine.disk + ".snapshots", withIntermediateDirectories: true)
+    case "name": machine.name = "Work"
+    case "settings": machine.cpus += 1
+    default: try Data("a system".utf8).write(to: URL(fileURLWithPath: machine.disk))
+    }
+    keep.library.update(machine)
+    for _ in 0..<12 { keep.library.apply([:]) }
+    #expect(keep.listed(machine)?.isThrowaway == false)
+    #expect(FileManager.default.fileExists(atPath: machine.disk))
+}
+
+/// The stick a trial was started from is a copy the machine could write to. Once kept, it is not deleted for good.
+@MainActor @Test func theStickOfAKeptTrialGoesToTheTrash() throws {
+    let keep = try Keep("stick")
+    var trashed: [String] = []
+    keep.library.moveToTrash = { trashed.append($0.lastPathComponent) }
+    try FileManager.default.createDirectory(at: keep.library.throwaways, withIntermediateDirectories: true)
+    var machine = Machine(name: "A", system: .linux, disk: try keep.file("a.img").path)
+    machine.installer = try keep.file("stick.img", in: keep.library.throwaways).path
+    try keep.add(machine)
+    keep.library.remove(machine.id)
+    #expect(trashed == ["stick.img"])
+}
+
+/// A copy, and one put back in the list, are not to carry the mark either.
+@MainActor @Test func aCopyDoesNotCarryTheMark() async throws {
+    let keep = try Keep("mark")
+    try keep.fakeTool()
+    let id = try #require(await keep.library.duplicate(try trial(keep)))
+    let twin = try #require(keep.library.machines.first { $0.id == id })
+    #expect(twin.throwaway == nil && twin.disposable == nil)
+    var kept = Machine(name: "B", system: .linux, disk: try keep.file("b.img").path)
+    kept.throwaway = true
+    try keep.add(kept)
+    #expect(keep.listed(kept)?.throwaway == nil)
+}

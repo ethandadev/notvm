@@ -333,6 +333,7 @@ private func arguments(_ machine: Machine) -> [String] {
     defer { try? FileManager.default.removeItem(at: dir) }
     setenv("NOTVM_LIBRARY", dir.appendingPathComponent("lib").path, 1)
     let library = Library()
+    library.moveToTrash = { try FileManager.default.removeItem(at: $0) }
     var started: [Machine] = []
     library.launch = {
         started.append($1)
@@ -370,6 +371,7 @@ private func arguments(_ machine: Machine) -> [String] {
     let image = dir.appendingPathComponent("live.iso")
     try Data(count: 4).write(to: image)
 
+    library.moveToTrash = { try FileManager.default.removeItem(at: $0) }
     library.launch = { _, _ in false }
     let refused = await library.tryOut(image)
     #expect(refused == nil && library.machines.isEmpty)

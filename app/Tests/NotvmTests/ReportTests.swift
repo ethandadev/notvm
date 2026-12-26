@@ -184,6 +184,7 @@ private func stub(_ script: String, in folder: URL) throws -> URL {
     let folder = try scratch()
     defer { try? FileManager.default.removeItem(at: folder) }
     let library = library(in: folder)
+    library.moveToTrash = { try FileManager.default.removeItem(at: $0) }
     library.crashFolder = folder.appendingPathComponent("Crashes")
     library.launch = { _, _ in true }
     let other = folder.appendingPathComponent("other.img")
