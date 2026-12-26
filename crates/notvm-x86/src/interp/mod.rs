@@ -139,7 +139,7 @@ impl Step<'_> {
             | Shl | Shr | Sar | Shld | Shrd | Mul | Imul | Div | Idiv | Bt | Bts | Btr | Btc | Bsf | Tzcnt | Bsr
             | Lzcnt | Popcnt | Xadd | Cmpxchg | Cmpxchg8b => self.integer(),
             Jmp | Jcc | Jcxz | Loop | Loope | Loopne | Call | Ret | Push | Pop | Pushf | Popf | Pusha | Popa
-            | Enter | Leave | Hlt | In | Out => self.flow(),
+            | Enter | Leave | Bound | Hlt | In | Out => self.flow(),
             Movs | Cmps | Stos | Lods | Scas | Ins | Outs => self.string(),
             X87 | Fwait => self.x87(),
             Daa | Das | Aaa | Aas | Aam | Aad => self.bcd(),

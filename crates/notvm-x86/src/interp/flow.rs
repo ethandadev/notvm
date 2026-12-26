@@ -38,11 +38,28 @@ impl Step<'_> {
             Popa => self.pop_all(),
             Enter => self.enter(),
             Leave => self.leave(),
+            Bound => self.bound(),
             Hlt => self.halt(),
             In => self.port_in(),
             Out => self.port_out(),
             _ => return None,
         })
+    }
+
+    /// BOUND: #BR for an index outside the two signed limits in memory.
+    fn bound(&mut self) -> Done {
+        let size = self.insn.opsize;
+        let Operand::Mem { at, .. } = self.insn.operands[1] else { return Err(Fault::Ud.into()) };
+        let first = self.offset(&at);
+        let second = first.wrapping_add(size.into()) & flags::mask(self.insn.adsize);
+        let low = self.load(self.address(at.seg, first, size)?, size, Access::Read)?;
+        let high = self.load(self.address(at.seg, second, size)?, size, Access::Read)?;
+        let signed = |v| flags::extend(v, size) as i64;
+        let index = signed(self.get(0)?);
+        if index < signed(low) || index > signed(high) {
+            return Err(Fault::Br.into());
+        }
+        Ok(())
     }
 
     /// A near transfer to where the code segment does not reach faults as it is made.

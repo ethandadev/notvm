@@ -33,7 +33,7 @@ ops! {
     Jcc = "j", Jcxz = "jcxz", Loop = "loop", Loope = "loope", Loopne = "loopne",
     Movs = "movs", Cmps = "cmps", Stos = "stos", Lods = "lods", Scas = "scas", Ins = "ins", Outs = "outs",
     In = "in", Out = "out",
-    Int = "int", Int3 = "int3", Into = "into", Int1 = "int1", Iret = "iret",
+    Int = "int", Int3 = "int3", Into = "into", Bound = "bound", Int1 = "int1", Iret = "iret",
     Syscall = "syscall", Sysret = "sysret", Sysenter = "sysenter", Sysexit = "sysexit",
     Hlt = "hlt", Nop = "nop", Pause = "pause", Fwait = "wait", Cpuid = "cpuid", Rdtsc = "rdtsc",
     Ud1 = "ud1", Ud2 = "ud2",

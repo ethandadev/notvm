@@ -124,7 +124,13 @@ pub(super) fn decode(d: &mut Decoder, opcode: u8) -> Result<(), Stop> {
                 super::two::evex(d)?;
             } else {
                 let m = d.modrm()?;
-                d.out.op = if m.rm.is_memory() { Op::Other } else { Op::Invalid };
+                if m.rm.is_memory() {
+                    let size = d.out.opsize;
+                    let (a, b) = (d.register(m.reg, size), d.rm(&m, size * 2));
+                    d.set(Op::Bound, a, b);
+                } else {
+                    d.out.op = Op::Invalid;
+                }
             }
         }
         0x63 => {

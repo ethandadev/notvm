@@ -28,7 +28,6 @@ fn it_stops_on_time() {
 }
 
 #[test]
-#[ignore = "notvm-x86 decodes BOUND as Op::Other, which nothing runs"]
 fn bound_raises_br_outside_its_limits() {
     // mov eax, 5; bound eax, [0x2000]; mov al, 11; bound eax, [0x2000]; hlt. With no IDT, #BR ends it.
     let mut m = machine(b"\xb8\x05\0\0\0\x62\x05\x00\x20\0\0\xb0\x0b\x62\x05\x00\x20\0\0\xf4");
