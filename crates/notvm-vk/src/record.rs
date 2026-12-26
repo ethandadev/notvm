@@ -17,6 +17,7 @@ use notvm_msl::SetLayout;
 use notvm_mtl::api::{self, PixelFormat};
 use notvm_mtl::Gpu;
 
+use crate::descriptor::{Contents, Stamp};
 use crate::memory::Slice;
 use crate::objects::{Buffer, Objects, Placed};
 use crate::pipeline::{check_scissor, check_viewport, State};
@@ -30,6 +31,7 @@ pub(crate) enum Kept<G: Gpu> {
     Pipeline(Arc<State<G>>),
     Memory(Arc<Slice<G>>),
     Image(Arc<Placed<G>>),
+    Set(Arc<Contents<G>>),
 }
 
 /// A command, with the numbers of things in [`CommandList`]'s other vectors.
@@ -112,6 +114,18 @@ impl<G: Gpu> CommandList<G> {
 
     pub fn is_empty(&self) -> bool {
         self.ops.is_empty()
+    }
+
+    /// Adds the stamps of the sets the list binds to `stamps`. Refused when one of them was written
+    /// or freed since it was bound, as the list was checked against what it held then.
+    pub(crate) fn stamps(&self, stamps: &mut Vec<Arc<Stamp>>) -> Result<()> {
+        for kept in &self.keep {
+            if let Kept::Set(contents) = kept {
+                let stamp = contents.unchanged().ok_or(Error::Invalid("set changed since it was bound"))?;
+                stamps.push(stamp.clone());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -487,6 +501,7 @@ impl<G: Gpu> Recorder<G> {
                 return Err(Error::Invalid("set that does not fit the layout"));
             }
             let start = self.list.offsets.len() as u32;
+            let mut held = set.held();
             let dynamic = wanted.bindings().iter().filter(|binding| binding.kind.is_dynamic());
             let mut index = 0;
             for binding in dynamic {
@@ -499,14 +514,16 @@ impl<G: Gpu> Recorder<G> {
                     if !u64::from(offset).is_multiple_of(align) {
                         return Err(Error::Invalid("dynamic offset"));
                     }
-                    if u64::from(offset) > set.slack(index) {
+                    if u64::from(offset) > held.slack(index) {
                         return Err(Error::Range);
                     }
                     self.list.offsets.push(offset);
                     index += 1;
                 }
             }
-            self.keep_slice(set.memory());
+            let contents = set.contents(&mut held);
+            drop(held);
+            self.keep(Arc::as_ptr(&contents) as usize, || Kept::Set(contents.clone()));
             self.sets[number] = Some(set.layout().clone());
             self.list.sets.push(BoundSet { address: set.address(), at: start, len: index as u32 });
         }

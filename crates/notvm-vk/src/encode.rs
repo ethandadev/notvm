@@ -254,6 +254,7 @@ pub fn encode<G: Gpu>(list: &CommandList<G>, mut frame: G::Frame, mut uploads: W
                 Kept::Pipeline(pipeline) => pipeline.clone(),
                 Kept::Memory(slice) => slice.clone(),
                 Kept::Image(image) => image.clone(),
+                Kept::Set(contents) => contents.clone(),
             }
         })
         .collect();

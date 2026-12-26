@@ -2,13 +2,16 @@
 //! what [`notvm_msl::layout`] says: 16 bytes for each descriptor.
 //!
 //! A set keeps its pool's memory alive, so that no address of a set ever leads to memory of
-//! somebody else, even when the guest destroys the pool too early or rewrites a set that the GPU
-//! reads. What the guest gets then is its own wrong data.
+//! somebody else, even when the guest destroys the pool too early.
+//!
+//! - A list was checked against what its sets held: dynamic offsets against the size of the buffer.
+//!   So it is not submitted once one of them was written or freed ([`Contents::unchanged`]).
+//! - A set that a submit uses is neither written nor freed until the GPU is done.
 //!
 //! Images and samplers in descriptors are a later milestone: they are refused here.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use notvm_msl::layout::DESCRIPTOR_SIZE;
 use notvm_msl::SetLayout;
@@ -16,7 +19,7 @@ use notvm_mtl::Gpu;
 
 use crate::memory::{Memory, Slice};
 use crate::objects::Objects;
-use crate::{caps, DescriptorKind, Error, PoolDesc, Result, Value, Write};
+use crate::{caps, lock, DescriptorKind, Error, PoolDesc, Result, Value, Write};
 
 /// Tells the pools of all devices apart, for [`Pool::owns`].
 static POOLS: AtomicU64 = AtomicU64::new(0);
@@ -60,8 +63,19 @@ impl<G: Gpu> Pool<G> {
             }
         }
         self.sets_left = sets_left;
-        let slack = (0..layout.dynamic_count()).map(|_| AtomicU64::new(0)).collect();
-        Ok(Set { layout: layout.clone(), pool: self.number, memory: self.memory.clone(), offset, size, slack })
+        let held = Held {
+            slack: vec![0; layout.dynamic_count() as usize].into(),
+            contents: None,
+        };
+        Ok(Set {
+            layout: layout.clone(),
+            pool: self.number,
+            memory: self.memory.clone(),
+            offset,
+            size,
+            stamp: Arc::default(),
+            held: Mutex::new(held),
+        })
     }
 
     /// Whether this pool made the set.
@@ -75,6 +89,7 @@ impl<G: Gpu> Pool<G> {
             return;
         }
         self.sets_left += 1;
+        set.stamp.changes.fetch_add(1, Ordering::Relaxed);
         let Set { offset, size, .. } = set;
         if size == 0 {
             return;
@@ -97,9 +112,60 @@ pub struct Set<G: Gpu> {
     memory: Arc<Slice<G>>,
     offset: u64,
     size: u64,
+    stamp: Arc<Stamp>,
+    held: Mutex<Held<G>>,
+}
+
+/// What a set shares with the lists that bind it. The device's lock of sets in use is held to
+/// change either, or to act on what is read.
+#[derive(Default)]
+pub(crate) struct Stamp {
+    /// How often the set was written or freed.
+    changes: AtomicU64,
+    /// The number of the last submit that used it.
+    used: AtomicU64,
+}
+
+impl Stamp {
+    pub(crate) fn submitted(&self, number: u64) {
+        self.used.store(number, Ordering::Relaxed);
+    }
+
+    /// Whether a submit after the `completed` one used the set.
+    pub(crate) fn in_use(&self, completed: u64) -> bool {
+        self.used.load(Ordering::Relaxed) > completed
+    }
+}
+
+/// What a set holds by what was written to it.
+pub(crate) struct Held<G: Gpu> {
     /// For each dynamic descriptor, the largest dynamic offset that keeps its range inside its
     /// buffer. 0 while it names nothing.
-    slack: Box<[AtomicU64]>,
+    slack: Box<[u64]>,
+    /// Made when a list first asks after a write.
+    contents: Option<Arc<Contents<G>>>,
+}
+
+impl<G: Gpu> Held<G> {
+    /// The largest offset allowed for the dynamic descriptor with this index.
+    pub(crate) fn slack(&self, index: usize) -> u64 {
+        self.slack.get(index).copied().unwrap_or(0)
+    }
+}
+
+/// What a list keeps of a set it binds.
+pub(crate) struct Contents<G: Gpu> {
+    stamp: Arc<Stamp>,
+    changes: u64,
+    /// The pool's memory. Only kept alive.
+    _memory: Arc<Slice<G>>,
+}
+
+impl<G: Gpu> Contents<G> {
+    /// The stamp of the set, if the set was not written or freed since.
+    pub(crate) fn unchanged(&self) -> Option<&Arc<Stamp>> {
+        (self.stamp.changes.load(Ordering::Relaxed) == self.changes).then_some(&self.stamp)
+    }
 }
 
 impl<G: Gpu> Set<G> {
@@ -115,14 +181,22 @@ impl<G: Gpu> Set<G> {
         self.memory.address() + self.offset
     }
 
-    /// The memory [`address`](Self::address) is in.
-    pub(crate) fn memory(&self) -> &Arc<Slice<G>> {
-        &self.memory
+    pub(crate) fn stamp(&self) -> &Stamp {
+        &self.stamp
     }
 
-    /// The largest offset allowed for the dynamic descriptor with this index.
-    pub(crate) fn slack(&self, index: usize) -> u64 {
-        self.slack.get(index).map_or(0, |slack| slack.load(Ordering::Relaxed))
+    /// What it holds, which does not change while the caller has the guard.
+    pub(crate) fn held(&self) -> MutexGuard<'_, Held<G>> {
+        lock(&self.held)
+    }
+
+    /// What a list keeps of it, with `held` its own.
+    pub(crate) fn contents(&self, held: &mut Held<G>) -> Arc<Contents<G>> {
+        let contents = held.contents.get_or_insert_with(|| {
+            let changes = self.stamp.changes.load(Ordering::Relaxed);
+            Arc::new(Contents { stamp: self.stamp.clone(), changes, _memory: self.memory.clone() })
+        });
+        contents.clone()
     }
 }
 
@@ -135,19 +209,26 @@ struct Checked<'a, G: Gpu> {
 }
 
 /// Writes descriptors: checks everything, then writes everything. Values past the end of a
-/// binding's array go on in the next binding, as Vulkan says.
-pub fn write<G: Gpu>(_gpu: &G, objects: &Objects<G>, writes: &[Write<'_, G>]) -> Result<()> {
+/// binding's array go on in the next binding, as Vulkan says. `completed` is the number of the last
+/// submit the GPU is done with.
+pub(crate) fn write<G: Gpu>(objects: &Objects<G>, writes: &[Write<'_, G>], completed: u64) -> Result<()> {
     let mut checked = Vec::new();
     for write in writes {
         check(objects, write, &mut checked)?;
     }
+    if checked.iter().any(|write| write.set.stamp.in_use(completed)) {
+        return Err(Error::Invalid("write of a set in use"));
+    }
     for Checked { set, at, bytes, dynamic } in checked {
+        let mut held = set.held();
         set.memory.write(set.offset + u64::from(at), &bytes)?;
         if let Some((index, slack)) = dynamic {
-            if let Some(place) = set.slack.get(index as usize) {
-                place.store(slack, Ordering::Relaxed);
+            if let Some(place) = held.slack.get_mut(index as usize) {
+                *place = slack;
             }
         }
+        held.contents = None;
+        set.stamp.changes.fetch_add(1, Ordering::Relaxed);
     }
     Ok(())
 }
