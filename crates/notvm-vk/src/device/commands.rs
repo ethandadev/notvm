@@ -38,6 +38,14 @@ impl<G: Gpu> Default for CommandBuffer<G> {
     }
 }
 
+impl<G: Gpu> CommandBuffer<G> {
+    /// `vkResetCommandBuffer`: lets the list go. The room it took stays, for the next one.
+    pub fn reset(&mut self) {
+        self.state = State::Initial;
+        self.once = false;
+    }
+}
+
 impl<G: Gpu> Device<G> {
     pub fn begin(&self, buffer: &mut CommandBuffer<G>, once: bool) -> Result<()> {
         if matches!(buffer.state, State::Recording(..)) {
@@ -74,5 +82,24 @@ impl<G: Gpu> Device<G> {
 
     fn encode(&self, list: &CommandList<G>) -> Result<Encoded<G>> {
         encode(list, self.queue.frame()?, self.uploads.writer())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notvm_mtl::fake::Fake;
+
+    #[test]
+    fn a_reset_lets_the_list_go_and_keeps_its_room() {
+        let device = Device::new(Fake::new()).unwrap();
+        let mut buffer = CommandBuffer::default();
+        device.begin(&mut buffer, true).unwrap();
+        device.push(&mut buffer, Cmd::Barrier);
+        device.end(&mut buffer).unwrap();
+        buffer.reset();
+        assert!(matches!(buffer.state, State::Initial));
+        assert!(!buffer.once);
+        assert_eq!(buffer.room.ops, 1);
     }
 }

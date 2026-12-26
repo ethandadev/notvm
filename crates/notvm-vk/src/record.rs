@@ -32,7 +32,7 @@ const MAX_DATA: usize = 256 << 20;
 /// nearly always like the last, and a vector that grows copies all it holds.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Room {
-    ops: usize,
+    pub(crate) ops: usize,
     addresses: usize,
     sets: usize,
     offsets: usize,
