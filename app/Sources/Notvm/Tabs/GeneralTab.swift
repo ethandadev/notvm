@@ -55,6 +55,8 @@ extension MachineView {
                     .accessibilityLabel("Show the disk in Finder")
                 }
             }
+            // For the "Disk usage" section below, which is not there until they are known.
+            .task(id: machine.id) { await library.loadSnapshots(machine) }
             if let space = DiskSpace(machine.disk) {
                 LabeledContent("Space", value: space.label)
                     .id(Self.diskRow)
