@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
+use notvm_venus::codec::Writer;
 use notvm_venus::command::{number, Range, RingInfo};
 use notvm_venus::driver::{BufferInfo, Call, Cmd, Recorder};
 use notvm_venus::encode::Stream;
+use notvm_venus::generated::{Command, WaitRingSeqnoMESA};
 use notvm_venus::handles::Kind;
 use notvm_venus::memory::{Plain, Resources, SharedMemory};
 use notvm_venus::{ring, Context, Error};
@@ -325,4 +327,24 @@ fn a_null_vertex_buffer_is_bound_as_none() {
     assert_eq!(error, None);
     let bound = Cmd::BindVertexBuffers { first: 0, buffers: vec![0], offsets: vec![0] };
     assert!(matches!(context.driver().calls.last(), Some(Call::Record(_, command)) if *command == bound));
+}
+
+#[test]
+fn a_wait_for_a_ring_holds_until_its_number() {
+    // The head starts just below the wrap of its 32 bits.
+    for (seqno, done) in [(u32::MAX - 100, true), (u32::MAX - 101, true), (u32::MAX - 99, false), (100, false)] {
+        let (mut context, memory) = context();
+        memory.store(0, u32::MAX - 100).unwrap();
+        memory.store(4, u32::MAX - 100).unwrap();
+        let error = submit(&mut context, |s| {
+            s.create_ring(3, &layout(), false);
+        });
+        assert_eq!(error, None);
+        let wait = WaitRingSeqnoMESA { ring: 3, seqno: u64::from(seqno) };
+        let mut w = Writer::default();
+        w.u32(WaitRingSeqnoMESA::NUMBER);
+        w.u32(0);
+        Command::WaitRingSeqnoMESA(Box::new(wait)).write(&mut w);
+        assert_eq!(context.submit(&w.bytes).is_ok(), done, "{seqno}");
+    }
 }
