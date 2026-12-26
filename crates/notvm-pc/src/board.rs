@@ -47,11 +47,12 @@ impl Board {
         }
     }
 
-    /// Let the guest change a chip, and bring the engine out if the machine has to know.
+    /// Let the guest change a chip, and bring the engine out if the machine has to know: of a timer, of
+    /// the task priority, which the processor holds as CR8 too, or of the end of the machine.
     fn change(&mut self, work: impl FnOnce(&mut Board, u64)) {
-        let next = self.lapic.next();
+        let before = (self.lapic.next(), self.lapic.priority());
         work(self, self.signals.time());
-        if self.lapic.next() != next || self.power.request().is_some() {
+        if (self.lapic.next(), self.lapic.priority()) != before || self.power.request().is_some() {
             self.signals.raise(Signals::LOOK);
         }
         self.settle();
@@ -109,6 +110,8 @@ impl Board {
 
     pub fn read_msr(&mut self, tsc: u64, number: u32) -> Option<u64> {
         let now = self.signals.time();
+        // A deadline that has passed reads as zero, also when its interrupt is masked and nobody waited.
+        self.lapic.tick(now);
         let left = |at: u64| tsc.wrapping_add(at.saturating_sub(now));
         (number == TSC_DEADLINE).then(|| self.lapic.deadline().map_or(0, left))
     }
@@ -116,6 +119,7 @@ impl Board {
     pub fn write_msr(&mut self, tsc: u64, number: u32, value: u64) -> bool {
         if number == TSC_DEADLINE {
             self.change(|b, now| {
+                b.lapic.tick(now);
                 let at = now.saturating_add(value.saturating_sub(tsc));
                 b.lapic.set_deadline((value != 0).then_some(at));
             });
