@@ -790,6 +790,7 @@ struct ContentView: View {
         .modifier(Warnings())
         .modifier(UpdatePrompts())
         .modifier(SpokenChanges())
+        .roundControls()
     }
 }
 

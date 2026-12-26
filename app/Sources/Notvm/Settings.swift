@@ -117,6 +117,7 @@ struct SettingsView: View {
         } message: {
             Text("Every choice in Settings goes back to its usual value. Opening at login and the update checks stay as they are. Your machines, snapshots and downloads are not changed.")
         }
+        .roundControls()
     }
 
     /// A tab: a window as tall as what is on it, up to a most, beyond which it scrolls.

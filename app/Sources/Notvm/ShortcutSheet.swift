@@ -180,6 +180,7 @@ struct ShortcutSheet: View {
         // As tall as it was where there is room; where a display is set to larger text, shorter, and the form scrolls.
         .frame(width: 460)
         .frame(minHeight: 320, idealHeight: 640, maxHeight: 640)
+        .roundControls()
     }
 }
 

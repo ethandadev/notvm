@@ -46,6 +46,7 @@ struct UpdateWindow: View {
             .frame(width: 520, alignment: .leading)
             // A picture has no window to watch.
             .background { if !stillFrame { CloseProbe { updater.windowClosed() }.accessibilityHidden(true) } }
+            .roundControls()
     }
 
     private func close() {

@@ -23,6 +23,12 @@ extension View {
     }
 }
 
+extension View {
+    /// Capsules for every button inside; a single icon asks for a circle itself. Once at each window's root,
+    /// outside its sheets and popovers, so that they are round too.
+    func roundControls() -> some View { buttonBorderShape(.capsule) }
+}
+
 /// Words that warn, or say what failed, in the text's own colour with only the triangle tinted: whole sentences in
 /// orange or red are hard to read in light mode.
 struct WarningLabel: View {
