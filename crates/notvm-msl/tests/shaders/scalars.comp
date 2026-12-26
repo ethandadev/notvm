@@ -1,0 +1,13 @@
+#version 450
+// Functions of GLSL that take single numbers, where Metal has them for vectors only.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { float r[6]; };
+layout(set = 0, binding = 1, std430) buffer In { float a; float b; float c; };
+void main() {
+    r[0] = faceforward(a, b, c);
+    r[1] = faceforward(a, b, -c);
+    r[2] = refract(a, b, 1.0);
+    r[3] = refract(a, b, 0.5);
+    r[4] = refract(a * 0.0, b, 2.0);
+    r[5] = length(a) + distance(a, b) + normalize(b);
+}

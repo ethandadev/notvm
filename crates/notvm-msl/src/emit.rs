@@ -446,9 +446,9 @@ impl<'m, 'a> Writer<'m, 'a> {
         let a = |this: &mut Self, i: usize| this.value(body, inst.arg(i + 2)?);
         let u = |this: &mut Self, i: usize| this.as_integer(body, inst.arg(i + 2)?, false);
         let s = |this: &mut Self, i: usize| this.as_integer(body, inst.arg(i + 2)?, true);
-        // Length and its kin take vectors only in Metal.
+        // Length and its kin take vectors only in Metal, so single numbers are written out.
         let scalar = match inst.args.get(2) {
-            Some(&id) if matches!(which, 66 | 67 | 69 | 71) => self.width(self.type_of(body, id)?)? == 1,
+            Some(&id) if matches!(which, 66 | 67 | 69..=72) => self.width(self.type_of(body, id)?)? == 1,
             _ => false,
         };
         let unary = match which {
@@ -496,6 +496,14 @@ impl<'m, 'a> Writer<'m, 'a> {
         };
         if !binary.is_empty() {
             return Ok(format!("{binary}({}, {})", a(self, 0)?, a(self, 1)?));
+        }
+        if which == 70 && scalar {
+            let (n, i, nref) = (a(self, 0)?, a(self, 1)?, a(self, 2)?);
+            return Ok(format!("(({i} * {nref}) < 0.0f ? {n} : -{n})"));
+        }
+        if which == 72 && scalar {
+            let f = self.helper("nv_refract");
+            return Ok(format!("{f}({}, {}, {})", a(self, 0)?, a(self, 1)?, a(self, 2)?));
         }
         let ternary = match which {
             46 => "mix",
