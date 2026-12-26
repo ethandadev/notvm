@@ -125,8 +125,8 @@ struct SnapshotTreeView<Actions: View>: View {
             SnapshotThumbnail(image: pictures[name], size: picture, title: title)
             Text(title).font(.caption).lineLimit(1).truncationMode(.middle).help(notes[name] ?? title)
             if current == name {
-                Text("The disk comes from here").font(.caption2).foregroundStyle(.tint).lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                Text("Current").font(.caption2.weight(.semibold)).foregroundStyle(.tint)
+                    .help("The disk comes from this snapshot")
             } else if let date = dates[name] {
                 Text(SnapshotOrder.relative(date)).font(.caption2).foregroundStyle(.secondary)
                     .help(SnapshotOrder.absolute(date))
