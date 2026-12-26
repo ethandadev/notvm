@@ -815,14 +815,21 @@ final class Library {
     @discardableResult
     func accept(_ urls: [URL]) -> Bool {
         // A notice's picture let go of over the window it came from is not a file to make a machine of.
-        let files = urls.filter { !$0.hasDirectoryPath && !$0.path.hasPrefix(shots.path + "/") }
+        // A machine of UTM's or Parallels' is a folder.
+        let bundles = urls.filter(ForeignBundle.looks)
+        for bundle in bundles {
+            Task { if let id = await importBundle(bundle) { page = .machine(id) } }
+        }
+        let files = urls.filter {
+            !$0.hasDirectoryPath && !ForeignBundle.looks(like: $0) && !$0.path.hasPrefix(shots.path + "/")
+        }
         // An .img may be either; one already listed as a machine's disk is plainly that.
         if files.count == 1, let file = files.first, ["iso", "img"].contains(file.pathExtension.lowercased()),
            !Self.isForeign(file), !machines.contains(where: { $0.disk == file.path }) {
             trying = file
             return true
         }
-        var taken = false
+        var taken = !bundles.isEmpty
         for url in files {
             if url.pathExtension.lowercased() == "notvm" {
                 Task { if let id = await importMachine(from: url) { page = .machine(id) } }

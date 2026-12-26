@@ -13,6 +13,9 @@ extension Library {
                 // A double click is easily made by mistake, and an import copies a whole disk.
                 guard confirmImport(url.deletingPathExtension().lastPathComponent) else { return }
                 if let id = await importMachine(from: url) { page = .machine(id) }
+            case "utm", "pvm":
+                guard confirmImport(url.deletingPathExtension().lastPathComponent) else { return }
+                if let id = await importBundle(url) { page = .machine(id) }
             case "iso", "ipsw":
                 // One form holds one image: any more are kept as machines, as when they are dropped on the window.
                 guard openedImage == nil else {

@@ -813,9 +813,14 @@ struct ContentView: View {
                 + Text(" ")
                 + (iso ? Text("Your file is not changed.") : Text("Used as a disk instead, the file itself is written to."))
         }
-        .fileImporter(isPresented: $library.adding, allowedContentTypes: [.data, .diskImage]) { result in
+        .fileImporter(
+            isPresented: $library.adding,
+            allowedContentTypes: [.data, .diskImage] + ForeignBundle.contentTypes
+        ) { result in
             guard case .success(let url) = result else { return }
-            if url.pathExtension.lowercased() == "notvm" {
+            if ForeignBundle.looks(like: url) {
+                Task { if let id = await library.importBundle(url) { library.page = .machine(id) } }
+            } else if url.pathExtension.lowercased() == "notvm" {
                 Task { if let id = await library.importMachine(from: url) { library.page = .machine(id) } }
             } else {
                 library.use(disk: url)

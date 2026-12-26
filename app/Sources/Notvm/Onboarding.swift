@@ -503,7 +503,14 @@ struct OnboardingView: View {
 
     /// A file dropped on the welcome is what the machine is made from, which the last step then shows.
     private func take(_ urls: [URL]) -> Bool {
-        guard !watching, !zooming, !covering, let found = Self.dropped(urls) else { return false }
+        guard !watching, !zooming, !covering else { return false }
+        // A machine of UTM's or Parallels' is brought over as it is, with nothing left to set up.
+        if let bundle = urls.first(where: ForeignBundle.looks) {
+            Task { if let id = await library.importBundle(bundle) { library.page = .machine(id) } }
+            dismiss()
+            return true
+        }
+        guard let found = Self.dropped(urls) else { return false }
         pointer.touched()
         image = found.file
         withAnimation(reduceMotion ? nil : .flow) {
