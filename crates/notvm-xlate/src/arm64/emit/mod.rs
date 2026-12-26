@@ -13,7 +13,7 @@ use notvm_x86::Operand;
 use super::asm::*;
 use super::regs::*;
 use crate::ir::{Context, Effect, FlagState, Flags, Place, Site};
-use crate::{Block, Options, Order};
+use crate::{Block, Link, Options, Order, Through};
 
 mod alu;
 mod bits;
@@ -28,14 +28,13 @@ mod transfer;
 
 use core::mem::offset_of;
 
-/// The words and fault table for the first `effects.len()` instructions; `Err` names the one that
+/// The words, the fault table and the links.
+pub(crate) type Translated = (Vec<u32>, Vec<Site>, Vec<Link>);
+
+/// The words, fault table and links for the first `effects.len()` instructions; `Err` names the one that
 /// could not be encoded.
-pub(crate) fn block(
-    block: &Block,
-    effects: &[Effect],
-    options: &Options,
-) -> core::result::Result<(Vec<u32>, Vec<Site>), usize> {
-    let Options { order, keep_flags, .. } = *options;
+pub(crate) fn block(block: &Block, effects: &[Effect], options: &Options) -> core::result::Result<Translated, usize> {
+    let Options { order, keep_flags, through, linked, .. } = *options;
     // What is looked at after each instruction: everything, at the end.
     let mut after = vec![Flags::ALL; effects.len()];
     let mut live = Flags::ALL;
@@ -47,20 +46,16 @@ pub(crate) fn block(
         }
     }
 
-    let mut e = Emit {
-        asm: Asm::new(),
-        order,
-        places: FlagState::default(),
-        sites: Vec::new(),
-        after: Flags::ALL,
-        effect: Effect::default(),
-        index: 0,
-        adsize: 8,
-        modifies: false,
-        rip: block.start,
-        next: block.start,
-        refusals: Vec::new(),
-    };
+    let mut e = Emit::new(block.start, order, through);
+    e.linked = linked;
+    // Where a linked block goes when it may not start.
+    let not_now = e.asm.label();
+    if linked {
+        e.enter_block(effects.len(), not_now).map_err(|_| 0usize)?;
+    }
+    if e.rows() && effects.iter().any(|effect| effect.faults) {
+        e.asm.ldr(Width::X, TABLE, context(offset_of!(Context, rows))).map_err(|_| 0usize)?;
+    }
     e.asm.ldr(Width::X, SAVED, context(offset_of!(Context, flags))).map_err(|_| 0usize)?;
     let mut ended = false;
     for (i, (insn, effect)) in block.insns.iter().zip(effects).enumerate() {
@@ -77,9 +72,13 @@ pub(crate) fn block(
     let last = effects.len() - 1;
     e.leave_block(ended).map_err(|_| last)?;
     e.refusal_tails().map_err(|_| last)?;
-    let sites = core::mem::take(&mut e.sites);
+    e.miss_tails().map_err(|_| last)?;
+    if linked {
+        e.not_entered(not_now, block.start).map_err(|_| last)?;
+    }
+    let (sites, links) = (core::mem::take(&mut e.sites), core::mem::take(&mut e.links));
     let words = e.asm.finish().map_err(|_| last)?;
-    Ok((words, sites))
+    Ok((words, sites, links))
 }
 
 fn context(offset: usize) -> Addr {
@@ -108,9 +107,40 @@ fn mask(bytes: u8) -> u64 {
     notvm_x86::flags::mask(bytes)
 }
 
+/// A load of `bytes` at RCX into v0 and a store of it at RDX, as whoever translates SSE2 will make them:
+/// for the tests, until an instruction does.
+pub(crate) fn vector_probe(
+    bytes: u8,
+    order: Order,
+    through: Through,
+) -> core::result::Result<(Vec<u32>, Vec<Site>), Error> {
+    let at = |base| notvm_x86::MemRef { seg: 3, base: Some(base), index: None, scale: 1, disp: 0, rip: false };
+    let mut e = Emit::new(0, order, through);
+    e.effect.faults = true;
+    if e.rows() {
+        e.asm.ldr(Width::X, TABLE, context(offset_of!(Context, rows)))?;
+    }
+    e.asm.ldr(Width::X, SAVED, context(offset_of!(Context, flags)))?;
+    e.load_vector(V0, &at(1), bytes)?;
+    e.store_vector(V0, &at(2), bytes)?;
+    e.leave_block(false)?;
+    e.miss_tails()?;
+    let sites = core::mem::take(&mut e.sites);
+    Ok((e.asm.finish()?, sites))
+}
+
 pub(crate) struct Emit {
     asm: Asm,
     order: Order,
+    through: Through,
+    /// The lookups' calls, to be written after the block.
+    misses: Vec<memory::Miss>,
+    linked: bool,
+    /// The block's RIP: a linked block goes straight only to addresses in its page.
+    start: u64,
+    /// Where a linked block's last instruction goes.
+    exit: flow::Exit,
+    links: Vec<Link>,
     places: FlagState,
     sites: Vec<Site>,
     /// The flags looked at after the instruction in hand.
@@ -137,7 +167,33 @@ struct Refusal {
 }
 
 impl Emit {
+    fn new(start: u64, order: Order, through: Through) -> Emit {
+        Emit {
+            asm: Asm::new(),
+            order,
+            through,
+            misses: Vec::new(),
+            linked: false,
+            start,
+            exit: flow::Exit::default(),
+            links: Vec::new(),
+            places: FlagState::default(),
+            sites: Vec::new(),
+            after: Flags::ALL,
+            effect: Effect::default(),
+            index: 0,
+            adsize: 8,
+            modifies: false,
+            rip: start,
+            next: start,
+            refusals: Vec::new(),
+        }
+    }
+
     fn leave_block(&mut self, ended: bool) -> Result {
+        if self.linked {
+            return self.go_on(ended);
+        }
         if !ended {
             self.asm.mov_imm(Size::X, NEXT, self.next)?;
         }
@@ -150,7 +206,18 @@ impl Emit {
         self.asm.str(Width::X, SAVED, context(offset_of!(Context, flags)))?;
         self.asm.str(Width::X, NEXT, context(offset_of!(Context, rip)))?;
         self.asm.str(Width::X, refused, context(offset_of!(Context, refused)))?;
-        self.asm.ret(X30);
+        self.go_out()
+    }
+
+    /// Back to whoever entered the code.
+    fn go_out(&mut self) -> Result {
+        if self.rows() || self.linked {
+            // With rows, x29 and x30 are not as they were: the way out puts them back.
+            self.asm.ldr(Width::X, ADDR, context(offset_of!(Context, leave)))?;
+            self.asm.br(ADDR);
+        } else {
+            self.asm.ret(X30);
+        }
         Ok(())
     }
 

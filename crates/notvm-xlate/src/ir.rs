@@ -156,7 +156,8 @@ pub struct Jump {
 }
 
 /// What translated code keeps outside registers. It gets a pointer to one in x28. It reads
-/// `flags`, `fs_base` and `gs_base` and writes `flags`, `rip` and `refused`; `gpr` is for whoever enters and
+/// `flags`, `fs_base` and `gs_base` and writes `flags`, `rip` and `refused`; `site` and `link` it only ever
+/// sets, so whoever enters clears them. `gpr` is for whoever enters and
 /// leaves the code, which loads x0 to x15 from it and stores them back.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -186,12 +187,14 @@ pub struct Context {
     pub signals: u64,
     pub mask: u64,
     /// Where a lookup without an answer calls ([`Glue::miss`](crate::Glue)), and where code goes to leave
-    /// ([`Glue::leave`](crate::Glue)).
+    /// ([`Glue::leave`](crate::Glue)). Code calls 4 bytes past `miss` where no row could answer, as for a
+    /// locked access across 16 bytes: then `helper` is not asked and the code leaves.
     pub miss: u64,
     pub leave: u64,
     /// `extern "C" fn(context: *mut Context, site: u64, linear: u64) -> u64`, which the glue calls on a
     /// miss, with x30 as the lookup left it. Zero: the row is filled, look again. Otherwise the code leaves
-    /// before the instruction.
+    /// before the instruction. A lookup never matches an access that reaches into a second page, so for one
+    /// (`linear % 4096 + size > 4096`, with the site's `size`) the answer must not be zero.
     pub helper: u64,
     /// Not zero when the code left at a miss: the x30 of it, which finds the [`Site`]. Then `saved`,
     /// `nzcv`, `result` and `operands` are what [`FlagState::rebuild`] takes, and `rip` and `flags` are not

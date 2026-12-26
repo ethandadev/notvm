@@ -34,7 +34,8 @@ pub enum Through {
     /// A guest's address is looked up in the rows of [`Context::rows`](crate::Context) before every access,
     /// and what has no answer there calls [`Context::miss`](crate::Context). For running on the Mac itself.
     ///
-    /// Not written yet: a block ends before its first instruction that touches memory.
+    /// Such code is entered through [`glue`](crate::glue()) and goes back through
+    /// [`Context::leave`](crate::Context), not with a `RET`: x29 and x30 are its own.
     Rows,
 }
 
@@ -44,9 +45,10 @@ pub struct Options {
     pub through: Through,
     /// The block counts its instructions off [`Context::left`](crate::Context) and looks at the signals at
     /// its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
-    /// be made to go straight on. x30 is then its own to use.
-    ///
-    /// Not written yet: nothing is translated with it.
+    /// be made to go straight on. x30 is then its own to use. It goes out by a jump to
+    /// [`Context::leave`](crate::Context), so it too is entered through [`glue`](crate::glue()), and
+    /// [`Context::jumps`](crate::Context), [`rows`](crate::Context), [`signals`](crate::Context) and
+    /// [`leave`](crate::Context) must be set.
     pub linked: bool,
     /// The guest may use SSE as it is now: CR0 has neither EM nor TS, CR4 has OSFXSR. Without it no
     /// instruction on an XMM register is translated.
@@ -75,6 +77,10 @@ pub struct Link {
 
 /// Translated code.
 ///
+/// A linked block writes `rip` only when it leaves, and leaves [`Context::flags`](crate::Context) right
+/// wherever it goes. It goes straight only to addresses in the page of its own start: whoever links must
+/// undo the links into a block when its page is written or no longer there.
+///
 /// A near CALL, JMP or RET whose target turns out not to be canonical is not done: see
 /// [`Context::refused`](crate::Context::refused). One with such a target in the instruction itself
 /// ends the block before it.
@@ -82,6 +88,10 @@ pub struct Link {
 /// It is entered with a `BLR`, x28 pointing at a [`Context`](crate::Context), the guest's registers
 /// in x0 to x15 and v0 to v15, and returns with them there, the new RIP and RFLAGS in the context. It uses x16,
 /// x17, x19 to x27 and v16 to v31, keeps x30 and the stack pointer, and never touches x18.
+///
+/// With [`Through::Rows`] it uses x29 and x30 too and leaves with a jump to [`Context::leave`](crate::Context),
+/// which must be [`Glue::leave`](crate::Glue) of the glue that entered it; [`Context::miss`](crate::Context)
+/// and [`Context::rows`](crate::Context) must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     /// Runs anywhere: nothing in it depends on its own address.
@@ -92,6 +102,13 @@ pub struct Code {
     pub faults: Vec<Site>,
     /// Empty unless [`Options::linked`].
     pub links: Vec<Link>,
+}
+
+/// The code and sites of one vector load and store, for tests of the lookup until an SSE instruction that
+/// touches memory is translated.
+#[doc(hidden)]
+pub fn probe_vector(bytes: u8, order: Order, through: Through) -> Option<(Vec<u32>, Vec<Site>)> {
+    emit::vector_probe(bytes, order, through).ok()
 }
 
 /// Translate as much of the block as can be, from its first instruction.
@@ -107,15 +124,12 @@ pub fn translate_with(block: &Block, order: Order, keep_flags: bool) -> Code {
 
 /// Translate for whoever runs the code in the way `options` say.
 pub fn translate_for(block: &Block, options: &Options) -> Code {
-    if block.mode != Mode::Long64 || options.linked {
+    if block.mode != Mode::Long64 {
         return Code::default();
     }
     let mut effects = Vec::with_capacity(block.insns.len());
     for insn in block.insns {
         let Some(effect) = x86::effect(insn, options) else { break };
-        if options.through == Through::Rows && effect.faults {
-            break;
-        }
         effects.push(effect);
         if effect.ends {
             break;
@@ -127,7 +141,7 @@ pub fn translate_for(block: &Block, options: &Options) -> Code {
             return Code::default();
         }
         match emit::block(block, &effects, options) {
-            Ok((words, faults)) => return Code { words, done: effects.len(), faults, links: Vec::new() },
+            Ok((words, faults, links)) => return Code { words, done: effects.len(), faults, links },
             Err(at) => effects.truncate(at),
         }
     }
