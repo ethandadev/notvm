@@ -326,7 +326,7 @@ struct HealthStrip: View {
             }
             Announcements.say(words)
         }
-        .padding(.top, shown.isEmpty && failure == nil && !waiting ? 0 : 8)
+        .padding(.bottom, shown.isEmpty && failure == nil && !waiting ? 0 : 8)
         .animation(.moves(still: still), value: shown)
         .animation(.moves(still: still), value: waiting)
         .animation(.moves(still: still), value: failure)

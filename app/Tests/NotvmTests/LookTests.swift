@@ -183,3 +183,22 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     }
     #expect(try abs(drop(kept, "Install") - drop(other, "Download and Install")) < 1.5)
 }
+
+/// The space a health banner keeps is under it, between it and the tabs of the page.
+@MainActor
+@Test func aBannerStandsClearOfWhatIsUnderIt() async throws {
+    let keep = try Keep("banner-room")
+    let machine = try machine(keep)
+    keep.library.scheduledFailures[machine.id] = "no room"
+    let view = VStack(spacing: 0) {
+        HealthStrip(machine: machine, posed: Health.Facts())
+        Text("under")
+    }.environment(keep.library)
+    let window = try await window(of: view, width: 600, height: 200)
+    defer { window.contentView = NSView() }
+    let found = Element(object: try #require(window.contentView)).all
+    let dismiss = try #require(found.first { $0.words == "Dismiss" })
+    let under = try #require(found.first { $0.words == "under" })
+    // The banner's own 12 and the 8 after it.
+    #expect(dismiss.frame.minY - under.frame.maxY >= 19)
+}

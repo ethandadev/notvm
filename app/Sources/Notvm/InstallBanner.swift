@@ -67,7 +67,7 @@ struct InstalledBanner: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, shown ? 8 : 0)
+        .padding(.bottom, shown ? 8 : 0)
         .animation(.moves(still: still), value: shown)
         .task(id: machine.id) { await library.loadSnapshots(machine) }
     }
