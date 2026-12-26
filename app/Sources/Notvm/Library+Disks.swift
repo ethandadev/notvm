@@ -508,11 +508,11 @@ extension Library {
         let question = NSAlert()
         question.messageText = String(localized: "Fork “\(machine.name)”?")
         var words = String(localized: """
-            A new machine is listed beside this one, which carries on from this moment when you start it. This one \
-            holds still while its memory is written, then runs on.
+            A new machine appears beside this one. Start it, and it carries on from this moment. This one pauses while \
+            its memory is saved, then goes on.
 
-            The two have the same names and network address, and write to the same shared folder. A second disk or a \
-            drive the machine can write to stands in the way of a fork.
+            Both have the same names and network address, and use the same shared folder. A machine with a second \
+            disk, or a drive it can write to, cannot be forked.
             """)
         if !machine.advanced.ports.isEmpty {
             words += " " + String(localized: "Forwarded ports stay with this one.")
