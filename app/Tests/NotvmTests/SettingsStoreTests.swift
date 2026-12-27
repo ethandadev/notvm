@@ -53,10 +53,16 @@ import Testing
 
 /// What the tests that draw and press need: a view that reads a setting is drawn again when the setting changes, and
 /// what a view sets is in the store.
-@MainActor @Test func aViewHearsOfASettingChangedInMemory() async throws {
+/// A key with a dot is heard of in another way than one without.
+@MainActor @Test(arguments: ["word", "word.dotted"])
+func aViewHearsOfASettingChangedInMemory(key: String) async throws {
     struct Reader: View {
-        @AppStorage("word") private var word = "unset"
+        @AppStorage private var word: String
         let seen: (String) -> Void
+        init(key: String, seen: @escaping (String) -> Void) {
+            _word = AppStorage(wrappedValue: "unset", key)
+            self.seen = seen
+        }
         var body: some View {
             seen(word)
             return Text(word).onChange(of: word) { if word == "changed" { word = "answered" } }
@@ -64,7 +70,7 @@ import Testing
     }
     let store = MemoryDefaults()
     var seen: [String] = []
-    let hosting = NSHostingView(rootView: Reader { seen.append($0) }.defaultAppStorage(store))
+    let hosting = NSHostingView(rootView: Reader(key: key) { seen.append($0) }.defaultAppStorage(store))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -73,11 +79,11 @@ import Testing
     hosting.layoutSubtreeIfNeeded()
     #expect(seen.last == "unset")
 
-    store.set("changed", forKey: "word")
+    store.set("changed", forKey: key)
     let start = ContinuousClock.now
     while seen.last != "answered", ContinuousClock.now - start < .seconds(10) {
         try await Task.sleep(for: .milliseconds(20))
     }
     #expect(seen.last == "answered")
-    #expect(store.string(forKey: "word") == "answered")
+    #expect(store.string(forKey: key) == "answered")
 }

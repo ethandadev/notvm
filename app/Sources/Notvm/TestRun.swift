@@ -17,7 +17,8 @@ extension UserDefaults {
 /// its own, and the Mac's settings service (cfprefsd) keeps a folder open for every file it is ever told of: after some
 /// five hundred of them it has no file descriptor left, and no program on the Mac can save a setting.
 ///
-/// A change is announced by key-value observing, which is how `AppStorage` hears of one.
+/// A change is announced both ways, as the system's store does: by key-value observing, which is how `AppStorage` hears
+/// of one for a key without a dot, and by the notification, which is how it hears of one for a key with a dot.
 final class MemoryDefaults: UserDefaults {
     private let lock = NSLock()
     private var values: [String: Any] = [:]
@@ -34,6 +35,7 @@ final class MemoryDefaults: UserDefaults {
         willChangeValue(forKey: key)
         lock.withLock { values[key] = value }
         didChangeValue(forKey: key)
+        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: self)
     }
 
     override func set(_ value: Int, forKey key: String) { set(value as Any, forKey: key) }
