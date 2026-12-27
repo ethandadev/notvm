@@ -155,6 +155,15 @@ struct MacSuspend: Codable, Equatable {
 
     /// Reads the Mac as it is now: the HID system's idle time, and the power sources.
     static func readMac() -> Mac {
+        let power = readPower()
+        return Mac(idleSeconds: idleSeconds(), onBattery: power.onBattery, batteryPercent: power.percent)
+    }
+
+    /// Whether the Mac runs on its battery now. One without a battery counts as plugged in.
+    static func onBattery() -> Bool { readPower().onBattery }
+
+    /// What the Mac's own battery says, among the power sources.
+    private static func readPower() -> (onBattery: Bool, percent: Int?) {
         var onBattery = false
         var percent: Int?
         if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -169,7 +178,7 @@ struct MacSuspend: Codable, Equatable {
                 }
             }
         }
-        return Mac(idleSeconds: idleSeconds(), onBattery: onBattery, batteryPercent: percent)
+        return (onBattery, percent)
     }
 
     /// Seconds since the last input, from the HID system (`HIDIdleTime`, in nanoseconds). Zero when it cannot be read,
