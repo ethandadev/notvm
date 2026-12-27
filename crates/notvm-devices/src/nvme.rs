@@ -6,10 +6,12 @@ use crate::image::{self, Image};
 use crate::irqline::Line;
 use crate::msix::{self, Msix};
 use crate::pci::{PciConfig, PciFunction};
+use notvm_core::bus;
 use notvm_core::cores::{Follow, Role};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -104,7 +106,8 @@ fn health_log(serial: &str, now: u64) -> Vec<u8> {
     page
 }
 
-/// A command taken from an I/O queue, to be carried out by one of the threads and answered.
+/// A command taken from an I/O queue, to be carried out and answered: by one of the threads, or by the processor that
+/// rang the doorbell once it has let the controller go.
 struct Job {
     /// Counts the commands taken, so that a flush can tell which were taken before it.
     seq: u64,
@@ -114,6 +117,13 @@ struct Job {
     /// How far the submission queue had been read once this command was out of it.
     sq_head: u32,
     cmd: [u8; 64],
+    /// The processor does it.
+    here: bool,
+}
+
+thread_local! {
+    /// Room for the data of a command carried out by a processor.
+    static SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What goes into one completion queue entry.
@@ -189,6 +199,10 @@ struct Work {
     /// The commands taken and not yet answered, by number: those waiting and those being carried out. Each says
     /// whether it is a flush.
     open: BTreeMap<u64, bool>,
+    /// How many of those processors are carrying out.
+    here: usize,
+    /// How many flushes there are among them.
+    flushes: usize,
     next: u64,
     threads: usize,
     closed: bool,
@@ -201,7 +215,9 @@ struct Shared {
     /// number of threads at once, and so is written what an `.ndisk` has room for; what changes a table waits for all.
     disk: RwLock<Image>,
     raw: Option<File>,
-    /// Whether the file is as long as the drive, which is seen to once, before the first write (`Shared::write_disk`).
+    /// The file of an `.ndisk`, for the part of a flush that the disk is not held for.
+    table: Option<File>,
+    /// Whether the file is as long as the drive, which is seen to once, before the first write (`Shared::lengthen`).
     lengthened: OnceLock<Result<(), std::io::ErrorKind>>,
     blocks: u64,
     /// Whether the drive takes Write Zeroes, which the revision of its hardware says (`Nvme::set_hardware`).
@@ -226,7 +242,7 @@ impl Shared {
         job.seq = work.next;
         work.next += 1;
         // A thread for each command taken, up to the most. One that has just answered counts as free.
-        if work.open.len() >= work.threads && work.threads < IO_THREADS {
+        if work.open.len() - work.here >= work.threads && work.threads < IO_THREADS {
             let me = self.clone();
             if std::thread::Builder::new().name("nvme-io".into()).spawn(move || me.thread()).is_ok() {
                 work.threads += 1;
@@ -234,20 +250,37 @@ impl Shared {
                 return Err(job);
             }
         }
-        work.open.insert(job.seq, job.cmd[0] == 0x00);
+        let flush = job.cmd[0] == 0x00;
+        work.flushes += usize::from(flush);
+        work.open.insert(job.seq, flush);
         work.waiting.push_back(job);
         drop(work);
         self.wake.notify_one();
         Ok(())
     }
 
-    /// Whether this command is small enough, and the disk quick enough, to be carried out here and now. Nothing may be
-    /// under way, so that this cannot overtake what the guest sent before it.
-    fn inline(&self, cmd: &[u8; 64]) -> bool {
+    /// Take this command for the processor that rang the doorbell, if it is small enough, and the disk quick enough, to
+    /// be carried out here and now. No thread may have one under way, so that this cannot overtake what the guest sent
+    /// before it. Two kinds do not count: a flush, which is only about what came before itself and may take
+    /// milliseconds, and what other processors are doing in this way, which is as short as this. Like any other, the
+    /// command counts as under way until it is answered.
+    fn take_here(&self, job: &mut Job) -> bool {
+        let cmd = &job.cmd;
         let small = matches!(cmd[0], 0x01 | 0x02)
             && Nvme::dw(cmd, 12) & FUA == 0
             && ((Nvme::dw(cmd, 12) & 0xffff) as u64 + 1) * LBA <= INLINE_BYTES;
-        small && self.recent.load(Ordering::Relaxed) <= INLINE_NS && self.work.lock().unwrap().open.is_empty()
+        if !small || self.recent.load(Ordering::Relaxed) > INLINE_NS {
+            return false;
+        }
+        let mut work = self.work.lock().unwrap();
+        if work.open.len() > work.here + work.flushes {
+            return false;
+        }
+        (job.seq, job.here) = (work.next, true);
+        work.next += 1;
+        work.here += 1;
+        work.open.insert(job.seq, false);
+        true
     }
 
     /// Wait until every command taken so far has been answered.
@@ -302,7 +335,12 @@ impl Shared {
             comp.complete(&self.ram, &answer);
             comp.update_irq();
         }
-        self.work.lock().unwrap().open.remove(&job.seq);
+        {
+            let mut work = self.work.lock().unwrap();
+            let flush = work.open.remove(&job.seq);
+            work.flushes -= usize::from(flush == Some(true));
+            work.here -= usize::from(job.here);
+        }
         self.answered.notify_all();
     }
 
@@ -313,12 +351,68 @@ impl Shared {
         }
     }
 
-    fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
-        // Every write waits for this one, as making the file longer must not meet a write that does so too. And only
-        // once the guest writes: a suspended machine knows its disk by its file's length and time, and has to be able
-        // to try again if it could not be resumed.
+    /// Read straight into guest memory, or say that it takes a buffer (`None`, with nothing done).
+    fn read_places(&self, places: &image::Places, off: u64) -> Option<std::io::Result<()>> {
+        // SAFETY: the places are guest memory (`host_places`), which is mapped for as long as `ram` is there.
+        unsafe {
+            match &self.raw {
+                Some(file) => Some(image::read_file_places(file, places, off)),
+                None => self.disk.read().unwrap().read_places(places, off),
+            }
+        }
+    }
+
+    /// Before anything is written, by whatever way: the file is as long as the drive. Every write waits for this one, as
+    /// making the file longer must not meet a write that does so too. And only once the guest writes: a suspended
+    /// machine knows its disk by its file's length and time, and has to be able to try again if it could not be resumed.
+    fn lengthen(&self) -> std::io::Result<()> {
         let lengthen = || self.disk.read().unwrap().lengthen(self.blocks * LBA).map_err(|e| e.kind());
-        (*self.lengthened.get_or_init(lengthen))?;
+        Ok((*self.lengthened.get_or_init(lengthen))?)
+    }
+
+    /// Write straight from guest memory, as `read_places`.
+    fn write_places(&self, places: &image::Places, off: u64) -> Option<std::io::Result<()>> {
+        if let Err(e) = self.lengthen() {
+            return Some(Err(e));
+        }
+        // SAFETY: as above.
+        unsafe {
+            match &self.raw {
+                Some(file) => image::write_file_places(file, places, off),
+                None => self.disk.read().unwrap().write_places(places, off),
+            }
+        }
+    }
+
+    /// Write new clusters of an `.ndisk`, all that lie whole in what is written, with the disk held for the table alone
+    /// and not for the data. What is before and after them goes the ordinary way. `None`, with nothing done, if it is
+    /// not such a write.
+    fn write_new(&self, places: &image::Places, off: u64) -> Option<std::io::Result<()>> {
+        if self.raw.is_some() {
+            return None;
+        }
+        // SAFETY: the places are guest memory, as in `read_places`.
+        let (start, n) = unsafe { self.disk.read().unwrap().new_clusters(places, off)? };
+        let room = self.disk.write().unwrap().set_aside(start, n)?;
+        let before = (start - off) as usize;
+        // SAFETY: as above.
+        let written = unsafe { self.disk.read().unwrap().fill(&room, &image::cut(places, before, n)) };
+        self.disk.write().unwrap().settle(room, written.is_ok());
+        Some(written.and_then(|()| {
+            let after = before + n;
+            for (from, len) in [(0, before), (after, image::places_len(places) - after)] {
+                if len > 0 {
+                    // SAFETY: as above.
+                    let buf = unsafe { image::gather(&image::cut(places, from, len)) };
+                    self.write_disk(&buf, off + from as u64)?;
+                }
+            }
+            Ok(())
+        }))
+    }
+
+    fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
+        self.lengthen()?;
         match &self.raw {
             Some(file) => image::write_at(file, buf, off),
             None => {
@@ -332,9 +426,17 @@ impl Shared {
     /// What was written before this is on the drive once it returns. Flushes asked for at the same time share one
     /// barrier, which for an `.ndisk` or an encrypted disk also writes out its table, after the data.
     fn flush_disk(&self) -> std::io::Result<()> {
-        self.commits.flush(|| match &self.raw {
-            Some(file) => image::barrier(file),
-            None => self.disk.write().unwrap().flush(),
+        self.commits.flush(|| {
+            if let Some(file) = &self.raw {
+                return image::barrier(file);
+            }
+            // The barriers take milliseconds, and reads and writes go on meanwhile. One flush runs at a time, which
+            // `commits` sees to.
+            let begun = self.table.as_ref().and_then(|file| Some((file, self.disk.write().unwrap().begin_flush()?)));
+            let Some((file, flush)) = begun else { return self.disk.write().unwrap().flush() };
+            let done = flush.write_out(file);
+            self.disk.write().unwrap().end_flush(flush, done.is_ok());
+            done
         })
     }
 
@@ -422,15 +524,26 @@ impl Shared {
                     return (0, SC_INVALID_FIELD, 0);
                 }
                 let (prp1, prp2) = (Nvme::qw(cmd, 6), Nvme::qw(cmd, 8));
+                let Some(places) = host_places(&self.ram, prp1, prp2, len) else { return (0, 0x04, 0) };
                 if op == 0x02 {
+                    match self.read_places(&places, slba * LBA) {
+                        Some(Ok(())) => return (0, SC_OK, 0),
+                        Some(Err(_)) => return (0, 0x04, 0),
+                        None => {}
+                    }
                     buffer.clear();
                     buffer.resize(len, 0);
                     if self.read_disk(buffer, slba * LBA).is_err() || !copy_to_guest(&self.ram, prp1, prp2, buffer) {
                         return (0, 0x04, 0); // data transfer error
                     }
                 } else {
-                    let Some(data) = copy_from_guest(&self.ram, prp1, prp2, len) else { return (0, 0x04, 0) };
-                    if self.write_disk(&data, slba * LBA).is_err() {
+                    let short = self.write_places(&places, slba * LBA).or_else(|| self.write_new(&places, slba * LBA));
+                    let written = short.unwrap_or_else(|| {
+                        let data =
+                            copy_from_guest(&self.ram, prp1, prp2, len).ok_or(std::io::ErrorKind::InvalidInput)?;
+                        self.write_disk(&data, slba * LBA)
+                    });
+                    if written.is_err() {
                         return (0, 0x04, 0);
                     }
                     // Force Unit Access: this write itself is to be on the drive, as a journal's commit record is.
@@ -486,6 +599,24 @@ fn prp_segments(ram: &GuestRam, prp1: u64, prp2: u64, len: u64) -> Option<Vec<(u
     Some(segs)
 }
 
+/// Where on the Mac the `len` bytes that a PRP pair names are, with pages that follow each other as one piece. `None`
+/// if any of it is not guest memory.
+fn host_places(ram: &GuestRam, prp1: u64, prp2: u64, len: usize) -> Option<Vec<libc::iovec>> {
+    // Most commands are of one page.
+    if len as u64 <= PAGE - (prp1 & (PAGE - 1)) {
+        return Some(vec![libc::iovec { iov_base: ram.host_at(prp1, len)?.cast(), iov_len: len }]);
+    }
+    let mut places: Vec<libc::iovec> = Vec::new();
+    for (addr, n) in prp_segments(ram, prp1, prp2, len as u64)? {
+        let (at, n) = (ram.host_at(addr, n as usize)?, n as usize);
+        match places.last_mut() {
+            Some(last) if last.iov_base.wrapping_byte_add(last.iov_len) == at.cast() => last.iov_len += n,
+            _ => places.push(libc::iovec { iov_base: at.cast(), iov_len: n }),
+        }
+    }
+    Some(places)
+}
+
 fn copy_to_guest(ram: &GuestRam, prp1: u64, prp2: u64, data: &[u8]) -> bool {
     let Some(segs) = prp_segments(ram, prp1, prp2, data.len() as u64) else { return false };
     let mut off = 0usize;
@@ -526,8 +657,6 @@ pub struct Nvme {
     asq: u64,
     acq: u64,
     sqs: [Sq; MAX_QUEUES],
-    /// Room for the data of a command carried out by the processor.
-    scratch: Vec<u8>,
     /// The hardware revision shown (`notvm_core::hardware`).
     hardware: u32,
 }
@@ -594,9 +723,11 @@ impl Nvme {
             msix_state: msix::State::default(),
         };
         let raw = disk.raw_file().and_then(|file| file.try_clone().ok());
+        let table = disk.table_file().and_then(|file| file.try_clone().ok());
         let shared = Arc::new(Shared {
             ram,
             raw,
+            table,
             lengthened: OnceLock::new(),
             disk: RwLock::new(disk),
             blocks,
@@ -620,7 +751,6 @@ impl Nvme {
             asq: 0,
             acq: 0,
             sqs: [Sq::default(); MAX_QUEUES],
-            scratch: Vec::new(),
             hardware: notvm_core::hardware::V0_9,
         })
     }
@@ -683,19 +813,26 @@ impl Nvme {
                 continue;
             }
             let (cqid, sq_head) = (sq.cqid as usize, self.sqs[sqid].head);
-            // The last of what the doorbell announced, and an easy one: it is done here.
-            if self.sqs[sqid].head == self.sqs[sqid].tail && self.shared.inline(&cmd) {
-                let (sct, sc, dw0) = self.shared.execute(&cmd, &mut self.scratch);
-                let answer = Answer { cqid, sqid, sq_head, cid, dw0, sct, sc };
-                self.shared.comp.lock().unwrap().complete(&self.shared.ram, &answer);
+            let mut job = Job { seq: 0, sqid, cqid, sq_head, cmd, here: false };
+            // The last of what the doorbell announced, and an easy one: this processor does it, but only once it has
+            // let go of the lock all PCI devices share, so that the others can ring their own doorbells meanwhile.
+            if self.sqs[sqid].head == self.sqs[sqid].tail && self.shared.take_here(&mut job) {
+                let shared = self.shared.clone();
+                let work = Box::new(move || SCRATCH.with_borrow_mut(|buffer| shared.carry_out(job, buffer)));
+                if let Err(work) = bus::afterwards(work) {
+                    work();
+                }
                 continue;
             }
-            if let Err(job) = self.shared.submit(Job { seq: 0, sqid, cqid, sq_head, cmd }) {
+            if let Err(job) = self.shared.submit(job) {
                 // Not a thread to be had: it is done here.
                 self.shared.carry_out(job, &mut Vec::new());
             }
         }
-        self.shared.comp.lock().unwrap().update_irq();
+        // The answers to the others announce themselves.
+        if sqid == 0 {
+            self.shared.comp.lock().unwrap().update_irq();
+        }
     }
 
     fn dw(cmd: &[u8; 64], i: usize) -> u32 {
@@ -1103,6 +1240,9 @@ impl PciFunction for Nvme {
 }
 
 #[cfg(test)]
+mod stress;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn a_samsung_drive_has_samsungs_subsystem_nqn() {
@@ -1215,6 +1355,96 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    const GAP_RAM: u64 = 0x4000_0000;
+
+    /// The guest's command to write 64 KiB of threes at `off`, and what it takes in guest memory.
+    fn threes(ram: &GuestRam, off: u64) -> [u8; 64] {
+        let data = GAP_RAM + 0x1_0000;
+        ram.write(data, &[3; 64 << 10]);
+        for page in 1..16 {
+            ram.write(GAP_RAM + (page - 1) * 8, &(data + page * PAGE).to_le_bytes());
+        }
+        let mut cmd = [0u8; 64];
+        cmd[0] = 0x01;
+        cmd[4] = 1;
+        cmd[24..32].copy_from_slice(&data.to_le_bytes());
+        cmd[32..40].copy_from_slice(&GAP_RAM.to_le_bytes());
+        cmd[40..48].copy_from_slice(&(off / LBA).to_le_bytes());
+        cmd[48..52].copy_from_slice(&((64u64 << 10) / LBA - 1).to_le_bytes()[..4]);
+        cmd
+    }
+
+    /// Commands of the guest, whose data goes to the file straight from its memory where the kind of disk lets it. The
+    /// file is [`image::TRUNCATED`] long; the disk's byte 0 is at `start` in it.
+    fn commands_fill_no_gap(path: &std::path::Path, disk: Image, start: u64) {
+        let ram = Arc::new(GuestRam::new(GAP_RAM, 1 << 20));
+        let n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 128 << 20).unwrap();
+        let at = image::TRUNCATED - start;
+        image::fills_no_gap(path, |off| assert_eq!(n.io(&threes(&ram, at + off)), (0, SC_OK, 0)));
+        for (off, byte) in [(0, 3), (22 << 20, 0), (48 << 20, 3), (52 << 20, 0)] {
+            let mut back = [0xee; 16];
+            n.shared.read_disk(&mut back, at + off).unwrap();
+            assert_eq!(back, [byte; 16], "at {off}");
+        }
+    }
+
+    #[test]
+    fn a_command_far_past_the_end_of_a_raw_disks_file_does_not_fill_the_gap() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-gap-command-{}", std::process::id()));
+        let file = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        file.set_len(image::TRUNCATED).unwrap();
+        commands_fill_no_gap(&path, file.into(), 0);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_command_far_past_the_end_of_an_encrypted_disks_file_does_not_fill_the_gap() {
+        use crate::encrypted;
+        let path = std::env::temp_dir().join(format!("notvm-nvme-gap-command-{}.nenc", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        encrypted::create(&path, 128 << 20, b"password", encrypted::tests::ROUNDS).unwrap();
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        // As notvm 1.1 left a new one: its data begins there.
+        file.set_len(image::TRUNCATED).unwrap();
+        let key = encrypted::unlock(&file, b"password").unwrap();
+        let disk = Image::open_with(file, &path, Some(&key)).unwrap();
+        commands_fill_no_gap(&path, disk, image::TRUNCATED);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The writes of new clusters that are under way together, the last of them done first: what lies between is room
+    /// that was set aside for others.
+    #[test]
+    fn new_clusters_written_before_those_in_front_of_them_do_not_fill_the_gap() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-gap-command-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 128 << 20, None).unwrap();
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        let used = file.metadata().unwrap().len();
+        file.set_len(image::TRUNCATED).unwrap();
+        let ram = Arc::new(GuestRam::new(GAP_RAM, 1 << 20));
+        let disk = Image::open(file, &path).unwrap();
+        let n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 128 << 20).unwrap();
+        // All that is free in the file at first, and then all but the last 64 KiB in front of the second write.
+        let mut others = vec![image::TRUNCATED - used, (48 << 20) - (64 << 10)].into_iter();
+        let mut rooms = Vec::new();
+        image::fills_no_gap(&path, |off| {
+            let room = n.shared.disk.write().unwrap().set_aside(64 << 20, others.next().unwrap() as usize);
+            rooms.push(room.unwrap());
+            assert_eq!(n.io(&threes(&ram, off)), (0, SC_OK, 0));
+        });
+        for (off, byte) in [(0, 3), (22 << 20, 0), (48 << 20, 3), (52 << 20, 0), (64 << 20, 0)] {
+            let mut back = [0xee; 16];
+            n.shared.read_disk(&mut back, off).unwrap();
+            assert_eq!(back, [byte; 16], "at {off}");
+        }
+        for room in rooms {
+            n.shared.disk.write().unwrap().settle(room, false);
+        }
+        drop(n);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn first_writes_sent_at_once_all_arrive_and_the_file_is_never_cut() {
         for round in 0..20 {
@@ -1228,8 +1458,14 @@ mod tests {
                 for t in 1..=8u8 {
                     let (n, start) = (&n, &start);
                     threads.spawn(move || {
+                        let (mut data, off) = ([t; 4096], u64::from(t) << 20);
+                        let place = [libc::iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() }];
                         start.wait();
-                        n.shared.write_disk(&[t; 4096], u64::from(t) << 20).unwrap();
+                        if t % 2 == 0 {
+                            n.shared.write_disk(&data, off).unwrap();
+                        } else {
+                            n.shared.write_places(&place, off).unwrap().unwrap();
+                        }
                     });
                 }
             });
@@ -1714,6 +1950,75 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    /// Writes of 72 KiB that begin a page before a cluster, so that each has a whole one and parts of two others, with
+    /// flushes among them: over nothing, over themselves, and over what was let go.
+    #[test]
+    fn large_writes_into_new_clusters_are_whole_whatever_goes_on_beside_them() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-new-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 4 << 20, None).unwrap();
+        let open = || {
+            let file = File::options().read(true).write(true).open(&path).unwrap();
+            Image::open(file, &path).unwrap()
+        };
+        let mut rig = Rig::on(open());
+        const LEN: u64 = 72 << 10;
+        // Seven places of 72 KiB to write from, seven to read into, and the lists of their pages.
+        let (lists, from, into) = (DATA, DATA + 0x1_0000, DATA + 0x1_0000 + 7 * LEN);
+        let lba = |i: u64| ((i + 1) * 0x2_0000 - 4096) / LBA;
+        let content = |round: u64, i: u64| -> Vec<u8> {
+            (0..LEN).map(|at| (at / 512 + at % 251 + round * 31 + i * 7) as u8 | 1).collect()
+        };
+        for (n, base) in [from, into].into_iter().enumerate() {
+            for i in 0..7u64 {
+                for page in 1..LEN / PAGE {
+                    let at = lists + (n as u64 * 7 + i) * 256 + (page - 1) * 8;
+                    rig.ram.write(at, &(base + i * LEN + page * PAGE).to_le_bytes());
+                }
+            }
+        }
+        let send = |rig: &mut Rig, q: usize, op: u8, i: u64| {
+            let (n, base) = if op == 0x01 { (0, from) } else { (1, into) };
+            let place = IO_SQ[q] + rig.tails[q] as u64 * 64;
+            rig.put(q, op, i as u16, lba(i), (LEN / LBA) as u32, 0, base + i * LEN);
+            rig.ram.write(place + 32, &(lists + (n * 7 + i) * 256).to_le_bytes());
+        };
+        for round in 0..12u64 {
+            for i in 0..7 {
+                rig.ram.write(from + i * LEN, &content(round, i));
+                send(&mut rig, 1 + (i % 2) as usize, 0x01, i);
+                rig.put(2 - (i % 2) as usize, 0x00, 100 + i as u16, 0, 1, 0, 0);
+            }
+            rig.ring(1);
+            rig.ring(2);
+            rig.n.shared.drain();
+            for i in 0..7 {
+                send(&mut rig, 1 + (i % 2) as usize, 0x02, i);
+            }
+            rig.ring(1);
+            rig.ring(2);
+            for q in 1..=2 {
+                assert!(rig.answered(q).iter().all(|&(_, status)| status == 0), "round {round}");
+            }
+            for i in 0..7 {
+                let mut read = vec![0u8; LEN as usize];
+                rig.ram.read(into + i * LEN, &mut read);
+                assert!(read == content(round, i), "round {round}, write {i}");
+            }
+            if round % 3 == 2 && round < 11 {
+                rig.n.shared.discard_disk(0, 4 << 20);
+            }
+        }
+        rig.n.power_down();
+        let disk = open();
+        for i in 0..7 {
+            let mut read = vec![0u8; LEN as usize];
+            disk.read(&mut read, lba(i) * LBA).unwrap();
+            assert!(read == content(11, i), "write {i}, once opened again");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn a_flush_is_answered_after_what_was_sent_before_it() {
         let mut rig = Rig::new();
@@ -1979,25 +2284,40 @@ mod tests {
     #[test]
     fn a_command_is_done_on_the_spot_only_if_it_is_small_and_the_disk_quick_and_nothing_is_ahead_of_it() {
         let rig = Rig::new();
-        let command = |op: u8, blocks: u32, flags: u32| {
+        let shared = &rig.n.shared;
+        let here = |op: u8, blocks: u32, flags: u32| {
             let mut cmd = [0u8; 64];
             cmd[0] = op;
             cmd[48..52].copy_from_slice(&((blocks - 1) | flags).to_le_bytes());
-            cmd
+            let mut job = Job { seq: 0, sqid: 1, cqid: 1, sq_head: 0, cmd, here: false };
+            let taken = shared.take_here(&mut job);
+            let mut work = shared.work.lock().unwrap();
+            assert_eq!((job.here, work.here), (taken, usize::from(taken)));
+            if taken {
+                assert_eq!(work.open.remove(&job.seq), Some(false), "under way, for a flush or a reset to wait for");
+                work.here = 0;
+            }
+            taken
         };
-        let shared = &rig.n.shared;
-        assert!(shared.inline(&command(0x02, 8, 0)));
-        assert!(shared.inline(&command(0x01, 32, 0)));
-        assert!(!shared.inline(&command(0x02, 33, 0)), "too large");
-        assert!(!shared.inline(&command(0x01, 8, FUA)), "waits for the drive");
-        assert!(!shared.inline(&command(0x00, 1, 0)), "a flush");
-        assert!(!shared.inline(&command(0x09, 1, 0)));
+        assert!(here(0x02, 8, 0));
+        assert!(here(0x01, 32, 0));
+        assert!(!here(0x02, 33, 0), "too large");
+        assert!(!here(0x01, 8, FUA), "waits for the drive");
+        assert!(!here(0x00, 1, 0), "a flush");
+        assert!(!here(0x09, 1, 0));
         shared.recent.store(INLINE_NS + 1, Ordering::Relaxed);
-        assert!(!shared.inline(&command(0x02, 8, 0)), "the disk has been slow");
+        assert!(!here(0x02, 8, 0), "the disk has been slow");
         shared.recent.store(0, Ordering::Relaxed);
-        shared.work.lock().unwrap().open.insert(0, false);
-        assert!(!shared.inline(&command(0x02, 8, 0)), "something is ahead of it");
+        shared.work.lock().unwrap().open.insert(1 << 40, false);
+        assert!(!here(0x02, 8, 0), "a thread has something that is ahead of it");
         shared.work.lock().unwrap().open.clear();
+        {
+            let mut work = shared.work.lock().unwrap();
+            work.open.insert(1 << 40, true);
+            work.flushes = 1;
+        }
+        assert!(here(0x02, 8, 0), "a flush keeps nothing waiting");
+        *shared.work.lock().unwrap() = Work::default();
     }
 
     #[test]
