@@ -1,5 +1,6 @@
 ## @file
-#  notvm platform PEI library: publishes the FDT, the PL011 console and the FV as HOBs.
+#  notvm platform PEI library: publishes the FDT, the PL011 console and the FV as HOBs, and has
+#  interrupts sent to EL2 when it runs there.
 #
 #  SPDX-License-Identifier: MIT
 ##
@@ -24,6 +25,7 @@
 
 [LibraryClasses]
   ArmCcaInitPeiLib
+  ArmLib
   BaseMemoryLib
   DebugLib
   HobLib
