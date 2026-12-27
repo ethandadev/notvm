@@ -619,6 +619,8 @@ final class Library {
         // A copy is made to be kept.
         if twin.isThrowaway { twin.disposable = nil }
         twin.throwaway = nil
+        // The crashes were the first one's.
+        twin.rendererCrashes = nil
         twin.secondDisk = nil
         // The kind of a disk is told by its name, so the copy keeps the ending.
         let kind = Self.copiedEnding(of: machine.disk)
