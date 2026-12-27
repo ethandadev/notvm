@@ -1240,6 +1240,9 @@ impl PciFunction for Nvme {
 }
 
 #[cfg(test)]
+mod stress;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn a_samsung_drive_has_samsungs_subsystem_nqn() {

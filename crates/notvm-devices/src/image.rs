@@ -300,14 +300,67 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
 /// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
 /// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
 pub(crate) fn barrier(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    let watched = Watched::begins(file);
     let _untold = UNTOLD.read().unwrap_or_else(|e| e.into_inner());
     let _mapped = Mapped::new(file);
     // SAFETY: an open descriptor, and a command that takes no argument.
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
-        return Ok(());
+    let done = match unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } {
+        0 => Ok(()),
+        // Not every filesystem has barriers.
+        _ => file.sync_all(),
+    };
+    #[cfg(test)]
+    if let Some(watched) = watched.filter(|_| done.is_ok()) {
+        watched.done();
     }
-    // Not every filesystem has barriers.
-    file.sync_all()
+    done
+}
+
+/// For tests of what a loss of power leaves: told of every barrier of a file, before it begins and once it is over.
+#[cfg(test)]
+pub(crate) trait Watch: Send + Sync {
+    /// The barrier's number, which is given to [`Watch::done`].
+    fn begins(&self) -> u64;
+    fn done(&self, number: u64);
+}
+
+#[cfg(test)]
+type Watches = Vec<((u64, u64), std::sync::Arc<dyn Watch>)>;
+
+#[cfg(test)]
+static WATCHES: Mutex<Watches> = Mutex::new(Vec::new());
+
+/// Have `watch` told of the barriers of `file`, however it is opened, until what this returns is dropped.
+#[cfg(test)]
+pub(crate) fn watch(file: &File, watch: std::sync::Arc<dyn Watch>) -> impl Drop {
+    struct Until((u64, u64));
+    impl Drop for Until {
+        fn drop(&mut self) {
+            WATCHES.lock().unwrap().retain(|w| w.0 != self.0);
+        }
+    }
+    let of = file.metadata().map(|m| (m.dev(), m.ino())).unwrap();
+    WATCHES.lock().unwrap().push((of, watch));
+    Until(of)
+}
+
+/// A barrier that is watched.
+#[cfg(test)]
+struct Watched(std::sync::Arc<dyn Watch>, u64);
+
+#[cfg(test)]
+impl Watched {
+    fn begins(file: &File) -> Option<Watched> {
+        let of = file.metadata().map(|m| (m.dev(), m.ino())).ok()?;
+        let watch = WATCHES.lock().unwrap().iter().find(|w| w.0 == of)?.1.clone();
+        let number = watch.begins();
+        Some(Watched(watch, number))
+    }
+
+    fn done(self) {
+        self.0.done(self.1);
+    }
 }
 
 /// A page of a file in this process's memory, which nobody looks at: what a barrier needs to put all of the file on
@@ -1022,6 +1075,22 @@ impl Image {
                 && !unsafe { needs_a_look(&cut(places, (start - off) as usize + from, n), 0) }
         });
         new.then_some((start, n))
+    }
+
+    /// For a disk at rest that was just flushed: every place in the file of an `.ndisk` belongs to one cluster of the
+    /// disk or is free, and none is lost or both.
+    #[cfg(test)]
+    pub(crate) fn accounted(&self) -> Result<(), String> {
+        let Image::Cow(cow) = self else { return Ok(()) };
+        let used = cow.table.iter().filter(|&&e| e != ABSENT && e != ZEROS);
+        let mut places: Vec<u64> = used.chain(&cow.free).copied().collect();
+        places.sort_unstable();
+        if !cow.freed.is_empty()
+            || !places.iter().copied().eq((data_start(cow.size)..cow.end).step_by(CLUSTER as usize))
+        {
+            return Err(format!("places up to {}: {places:?}, and freed: {:?}", cow.end, cow.freed));
+        }
+        Ok(())
     }
 
     /// The guest no longer needs `len` bytes at `off`: free what can be freed. It does not rely on what they read as.
