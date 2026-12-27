@@ -7,7 +7,8 @@
 //! it, and what one read has shown no later one takes back. After a crash the same goes for what was flushed.
 //!
 //! `cargo test` runs a few seconds of it. `NOTVM_STRESS_SECS` says for how many seconds instead, `NOTVM_STRESS_THREADS`
-//! how many processors the guest has (8), and `NOTVM_STRESS_SEED` begins with other numbers:
+//! how many processors the guest has (8), `NOTVM_STRESS_KIND` which kind of disk alone (its place in `FORMATS`), and
+//! `NOTVM_STRESS_SEED` begins with other numbers:
 //!
 //! ```text
 //! NOTVM_STRESS_SECS=600 cargo test --release -p notvm-devices stress -- --nocapture
@@ -88,18 +89,40 @@ fn block(id: u32, lba: u64, variant: u8) -> [u8; 512] {
 }
 
 /// Which write the block is from (0 if it is all zeros), and whether it is other than the write's memory was at first.
+///
+/// Memory that the guest changes while it is being written may arrive in part as it was and in part as it is, down to
+/// the byte: macOS takes the last word of a piece of memory a byte at a time if the piece is 8 bytes longer than a
+/// multiple of 16. (A C program shows it for `pwrite` and `pwritev`.) A drive may do so as well.
 fn decode(lba: u64, bytes: &[u8]) -> Result<(u32, bool), String> {
     let words = || bytes.as_chunks::<8>().0.iter().map(|&w| u64::from_le_bytes(w)).enumerate();
-    let Some((_, some)) = words().find(|&(_, w)| w != 0) else { return Ok((0, false)) };
-    let id = (some >> 32) as u32;
-    let mut changed = false;
-    for (i, w) in words() {
-        if w != 0 && w & !0xff != word(id, lba, i, 0) {
-            return Err(format!("block {lba} is mixed: word {i} is {w:#x} beside write {id:#x}"));
+    let is_from = |id: u32| {
+        let mut changed = false;
+        for (i, w) in words() {
+            let whole = word(id, lba, i, 0);
+            if w & !0xff != whole {
+                let of_it = |(byte, whole): (&u8, &u8)| *byte == 0 || byte == whole;
+                if !w.to_le_bytes()[1..].iter().zip(&whole.to_le_bytes()[1..]).all(of_it) {
+                    return Err(format!("block {lba} is mixed: word {i} is {w:#x} beside write {id:#x}"));
+                }
+            }
+            changed |= w != whole;
         }
-        changed |= w == 0 || w & 0xff != 0;
+        Ok((id, changed))
+    };
+    let mut last = 0;
+    let mut why = None;
+    for (_, w) in words().filter(|&(_, w)| w != 0) {
+        // Its number may be in part there itself.
+        let id = (w >> 32) as u32;
+        if id != last || why.is_none() {
+            match is_from(id) {
+                Ok(from) => return Ok(from),
+                Err(e) => why = why.or(Some(e)),
+            }
+        }
+        last = id;
     }
-    Ok((id, changed))
+    why.map_or(Ok((0, false)), Err)
 }
 
 // ---- what was asked for, and what was seen ----
@@ -151,6 +174,9 @@ struct Crash {
     what: &'static str,
     from: u64,
     to: u64,
+    /// When the disk's file was read, if this was put together from reads of it: from when to when each took. None for
+    /// a copy that macOS made.
+    reads: Vec<(u64, u64)>,
     seen: Vec<u32>,
 }
 
@@ -167,6 +193,19 @@ struct History {
     /// write is given: to a read beside that write, in a crash before it was flushed, and to anybody if it fails, until
     /// a later one goes well. (A C program without this project's code sees the same.) Nothing else is excused.
     shows_old_places: bool,
+    /// The disk is a raw one on APFS, with room on the volume. Of the above macOS then does one thing only: where a hole
+    /// was punched, a read beside a write to the same block that is under way can show what the drive had before. (The C
+    /// program again, eight threads on one to three clusters: up to some 30 of 100,000 reads; none in 700,000 without holes
+    /// punched, none beside a hole alone or once the write was answered, and none in 38,000 clones.) An `.ndisk` never
+    /// showed it and is not excused: there it could be ours, room that the table points at before it is filled.
+    fills_holes: bool,
+}
+
+/// How many blocks were read in all, and in how many of those macOS was excused for what they showed.
+#[derive(Clone, Copy, Default, Debug)]
+struct Excused {
+    blocks: u64,
+    of: u64,
 }
 
 /// Something that may have made a block what it is.
@@ -236,7 +275,7 @@ impl History {
 
     /// Hold everything that was seen against everything that was asked for. `first` says which blocks were written
     /// before it all.
-    fn judge(&self, first: &[bool]) -> Result<(), String> {
+    fn judge(&self, first: &[bool]) -> Result<Excused, String> {
         // Each flush, by when it began, with the first answer to any that began then or later.
         let mut flushes: Vec<(u64, u64)> =
             self.ops.iter().filter(|o| o.kind == Kind::Flush && o.ok).map(|o| (o.began, o.ended)).collect();
@@ -256,6 +295,7 @@ impl History {
         // What was read of each block: when that began and ended, and what it was.
         let mut reads: Vec<Vec<(u64, u64, u32)>> = vec![Vec::new(); first.len()];
         let mut may_change = HashSet::new();
+        let mut excused_in_all = Excused::default();
         // The writes of each block that failed: when they began and ended.
         let mut failed: Vec<Vec<(u64, u64)>> = vec![Vec::new(); first.len()];
         for op in &self.ops {
@@ -293,7 +333,7 @@ impl History {
                 near.sort_unstable_by_key(|c| c.began);
                 let near = &near[near.len().saturating_sub(12)..];
                 let foreign = &self.foreign[..self.foreign.len().min(5)];
-                Err(format!("block {at} of those in use: {what}; the last done to it: {near:#?}; foreign: {foreign:?}"))
+                format!("block {at} of those in use: {what}; the last done to it: {near:#?}; foreign: {foreign:?}")
             };
             let possible = |id: u32, to: u64, floor: u64| {
                 causes.iter().any(|c| (if id == 0 { c.zeros } else { c.id == id }) && c.began < to && c.ended >= floor)
@@ -307,28 +347,39 @@ impl History {
             };
             let within = |spans: &[(u64, u64)], from: u64, to: u64| spans.iter().any(|s| to > s.0 && from < s.1);
             let spans = anything(|c| c.ended);
-            let excused = |from: u64, to: u64, id, key: fn(&Cause) -> u64| {
-                let beside = |c: &Cause| c.certain && c.id != 0 && c.began < to && key(c) > from;
-                id == FOREIGN && self.shows_old_places && causes.iter().any(beside)
+            let beside_a_write = |from: u64, to: u64, key: fn(&Cause) -> u64| {
+                causes.iter().any(|c| c.certain && c.id != 0 && c.began < to && key(c) > from)
             };
-            reads[at].retain(|&(from, to, id)| !within(&spans, from, to) && !excused(from, to, id, |c| c.ended));
+            let punched = |to: u64| causes.iter().any(|c| c.id == 0 && c.began > 0 && c.began < to);
+            let excused_read = |from: u64, to: u64, id| {
+                let may = self.shows_old_places || self.fills_holes && punched(to);
+                id == FOREIGN && may && beside_a_write(from, to, |c| c.ended)
+            };
+            let excused_crash = |crash: &Crash| {
+                let id = crash.seen[at];
+                id == FOREIGN && self.shows_old_places && beside_a_write(crash.from, crash.to, |c| c.lasting)
+                    || crash.reads.iter().any(|&(from, to)| excused_read(from, to, id))
+            };
+            excused_in_all.of += reads[at].len() as u64;
+            excused_in_all.blocks += reads[at].iter().filter(|r| excused_read(r.0, r.1, r.2)).count() as u64;
+            reads[at].retain(|&(from, to, id)| !within(&spans, from, to) && !excused_read(from, to, id));
             let floor = Floor::new(causes, |c| c.ended);
             for &(from, to, id) in &reads[at] {
                 if !possible(id, to, floor.at(from)) {
-                    return fail(format!("a read from {from} to {to} shows {id:#x}"), to);
+                    return Err(fail(format!("a read from {from} to {to} shows {id:#x}"), to));
                 }
             }
             let floor = Floor::new(causes, |c| c.lasting);
             let spans = anything(|c| c.lasting);
             for crash in self.crashes.iter().filter(|c| !within(&spans, c.from, c.to)) {
                 let (from, to, id) = (crash.from, crash.to, crash.seen[at]);
-                if !possible(id, to, floor.at(from)) && !excused(from, to, id, |c| c.lasting) {
-                    return fail(format!("{} from {from} to {to} left {id:#x}", crash.what), to);
+                if !possible(id, to, floor.at(from)) && !excused_crash(crash) {
+                    return Err(fail(format!("{} from {from} to {to} left {id:#x}", crash.what), to));
                 }
             }
-            one_after_the_other(causes, &reads[at]).or_else(|why| fail(why, NEVER))?;
+            one_after_the_other(causes, &reads[at]).map_err(|why| fail(why, NEVER))?;
         }
-        Ok(())
+        Ok(excused_in_all)
     }
 }
 
@@ -546,32 +597,35 @@ fn contents(path: &Path) -> Pages {
 /// which [`Fate::kill`] is there to see.
 struct Lasting {
     path: PathBuf,
+    clock: Arc<AtomicU64>,
     next: AtomicU64,
-    /// Of the barriers that have begun, by their numbers.
-    begun: Mutex<BTreeMap<u64, Pages>>,
-    now: Mutex<(u64, Pages)>,
+    /// Of the barriers that have begun, by their numbers: what was read, and from when to when that took.
+    begun: Mutex<BTreeMap<u64, (Pages, (u64, u64))>>,
+    now: Mutex<(u64, Pages, (u64, u64))>,
 }
 
 impl Lasting {
-    fn new(path: &Path) -> Lasting {
-        let now = Mutex::new((0, contents(path)));
-        Lasting { path: path.into(), next: AtomicU64::new(1), begun: Mutex::default(), now }
+    fn new(path: &Path, clock: Arc<AtomicU64>) -> Lasting {
+        let now = Mutex::new((0, contents(path), (0, 0)));
+        Lasting { path: path.into(), clock, next: AtomicU64::new(1), begun: Mutex::default(), now }
     }
 }
 
 impl image::Watch for Lasting {
     fn begins(&self) -> u64 {
         let number = self.next.fetch_add(1, Ordering::SeqCst);
+        let from = self.clock.fetch_add(1, Ordering::SeqCst);
         let pages = contents(&self.path);
-        self.begun.lock().unwrap().insert(number, pages);
+        let to = self.clock.fetch_add(1, Ordering::SeqCst);
+        self.begun.lock().unwrap().insert(number, (pages, (from, to)));
         number
     }
 
     fn done(&self, number: u64) {
-        let pages = self.begun.lock().unwrap().remove(&number).unwrap();
+        let (pages, read) = self.begun.lock().unwrap().remove(&number).unwrap();
         let mut now = self.now.lock().unwrap();
         if now.0 < number {
-            *now = (number, pages);
+            *now = (number, pages, read);
         }
     }
 }
@@ -638,7 +692,7 @@ struct World {
     ram: Arc<GuestRam>,
     bus: Bus,
     front: Arc<Mutex<Front>>,
-    clock: AtomicU64,
+    clock: Arc<AtomicU64>,
     /// Held by whoever touches guest memory as a guest does, and alone by who wants to see the drive leave it alone.
     guest: RwLock<()>,
     lives: Mutex<Vec<Ended>>,
@@ -1018,9 +1072,9 @@ struct Fate<'a> {
 }
 
 impl Fate<'_> {
-    fn note(&mut self, what: &'static str, path: &Path, from: u64, to: u64) {
+    fn note(&mut self, what: &'static str, path: &Path, from: u64, to: u64, reads: Vec<(u64, u64)>) {
         let seen = self.disk.look(path, &mut self.history).unwrap_or_else(|e| panic!("after {what}: {e}"));
-        self.history.crashes.push(Crash { what, from, to, seen });
+        self.history.crashes.push(Crash { what, from, to, reads, seen });
         std::fs::remove_file(path).unwrap();
     }
 
@@ -1036,7 +1090,7 @@ impl Fate<'_> {
         let copied = clone(&self.disk.path, &copy);
         let to = self.world.now();
         if copied {
-            self.note("a kill", &copy, from, to);
+            self.note("a kill", &copy, from, to, Vec::new());
         }
     }
 
@@ -1048,7 +1102,7 @@ impl Fate<'_> {
         let new = contents(&self.disk.path);
         let length = std::fs::metadata(&self.disk.path).unwrap().len();
         let to = self.world.now();
-        let old = lasting.1.clone();
+        let (old, read) = (lasting.1.clone(), lasting.2);
         drop(lasting);
         let copy = self.copy_in(&self.disk.scratch, "cut");
         let Image::Raw(file) = raw(&copy, length) else { unreachable!() };
@@ -1067,7 +1121,7 @@ impl Fate<'_> {
             }
         }
         drop(file);
-        self.note("a loss of power", &copy, from, to);
+        self.note("a loss of power", &copy, from, to, vec![read, (from, to)]);
     }
 
     /// The guest is held, and the drive brought to rest by `rest`: from then on it touches neither the guest's memory
@@ -1214,12 +1268,13 @@ impl Fate<'_> {
     }
 }
 
-/// Everything at once for as long as it `lasts`, on a new disk in `dir`. How many commands there were, and how many
-/// of them failed.
-fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scratch: &Path) -> (usize, u64) {
+/// Everything at once for as long as it `lasts`, on a new disk in `dir`. How many commands there were, how many of them
+/// failed, and what macOS was excused for.
+fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scratch: &Path) -> (usize, u64, Excused) {
     let mut rng = Rng::new(seed);
     let disk = Disk::make(format, dir, scratch, &mut rng);
-    let lasting = Arc::new(Lasting::new(&disk.path));
+    let clock = Arc::new(AtomicU64::new(1));
+    let lasting = Arc::new(Lasting::new(&disk.path, clock.clone()));
     let watch = image::watch(&File::open(&disk.path).unwrap(), lasting.clone());
     let size = (2 * PAGE + load.processors as u64 * EACH).next_multiple_of(16 << 10);
     let ram = Arc::new(GuestRam::new(RAM, size as usize));
@@ -1233,7 +1288,7 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
         ram,
         bus,
         front,
-        clock: AtomicU64::new(1),
+        clock,
         guest: RwLock::new(()),
         lives: Mutex::default(),
         targets: (0..load.processors).map(|_| Mutex::new(None)).collect(),
@@ -1298,9 +1353,10 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
         assert!(std::fs::read(path).unwrap() == *before, "the image underneath was written to");
     }
     all.shows_old_places = load.full && format != Format::Encrypted;
-    all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
+    all.fills_holes = format == Format::Raw;
+    let excused = all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
     drop(watch);
-    (all.ops.len(), world.failures.load(Ordering::Relaxed))
+    (all.ops.len(), world.failures.load(Ordering::Relaxed), excused)
 }
 
 fn number(name: &str) -> Option<u64> {
@@ -1317,7 +1373,7 @@ fn rounds(within: &Path, full: bool) -> u64 {
     let end = secs.map(|secs| Instant::now() + Duration::from_secs(secs));
     let scratch = std::env::temp_dir().join(format!("notvm-stress-{}-{full}", std::process::id()));
     let within = if full { within.join("stress") } else { scratch.join("disk") };
-    let (mut commands, mut failures) = (0, 0);
+    let (mut commands, mut failures, mut excused) = (0, 0, Excused::default());
     let mut i = 0;
     while end.map_or(i < 20, |end| Instant::now() < end) {
         let mut rng = Rng::new(seed.wrapping_add(i).wrapping_mul(0x2545_f491_4f6c_dd1d));
@@ -1332,7 +1388,7 @@ fn rounds(within: &Path, full: bool) -> u64 {
             _ => (6, false, some(&mut rng, 3)),
         };
         let load = Load { processors, deep, small, clusters, full };
-        let format = FORMATS[i as usize % 5];
+        let format = FORMATS[number("NOTVM_STRESS_KIND").unwrap_or(i % 5) as usize];
         for dir in [&scratch, &within] {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -1342,18 +1398,24 @@ fn rounds(within: &Path, full: bool) -> u64 {
         let begun = Instant::now();
         let seed_of_it = rng.next();
         let done = std::panic::catch_unwind(|| round(format, load, seed_of_it, lasts, &within, copies));
-        let Ok((ops, failed)) = done else {
+        let Ok((ops, failed, old)) = done else {
             panic!("round {i} with NOTVM_STRESS_SEED={seed} failed: {format:?}, {load:?}");
         };
         println!("round {i}: {format:?}, {ops} commands, {failed} failed, {:?}, {load:?}", begun.elapsed());
         commands += ops;
         failures += failed;
+        if !full {
+            excused.blocks += old.blocks;
+            excused.of += old.of;
+        }
         i += 1;
     }
     for dir in [&scratch, &within] {
         let _ = std::fs::remove_dir_all(dir);
     }
-    println!("{i} rounds, {commands} commands, {failures} failed");
+    println!("{i} rounds, {commands} commands, {failures} failed; macOS showed old places in {excused:?}");
+    // It is rare, whatever the Mac does beside this. Were it not, it would be ours. One read shows up to 256 at once.
+    assert!(excused.blocks <= 1024 + excused.of / 1000, "too many blocks that nobody wrote: {excused:?}");
     failures
 }
 
@@ -1382,7 +1444,7 @@ fn what_cannot_be_is_told_from_what_can() {
         let crash = crash.map(|(id, at)| {
             let mut seen = vec![0; LIVE_BLOCKS];
             seen[0] = id;
-            Crash { what: "a crash", from: at, to: at + 1, seen }
+            Crash { what: "a crash", from: at, to: at + 1, reads: Vec::new(), seen }
         });
         let shows_old_places = ops.iter().any(|op| !op.ok);
         let history =
@@ -1417,7 +1479,39 @@ fn what_cannot_be_is_told_from_what_can() {
     let beside = |to| judge(&[&ops[..], &[read(FOREIGN, 11, to), write(9, 14, 16)]].concat(), None);
     assert!(beside(15) && !beside(13));
     assert!(!judge(&ops, Some((FOREIGN, 5))) && judge(&ops, Some((FOREIGN, 12))) && !judge(&ops, Some((FOREIGN, 13))));
+    // With room on the volume, a raw disk's read may show an old place beside a write to it, and nothing else may.
+    let raw = |fills_holes, more: Op, crash: Option<Vec<(u64, u64)>>| {
+        let mut seen = vec![0; LIVE_BLOCKS];
+        seen[0] = FOREIGN;
+        let crashes = crash.map(|reads| Crash { what: "a crash", from: 40, to: 41, reads, seen });
+        let ops = vec![discard(3, 4), write(5, 10, 20), discard(25, 30), more];
+        let history = History { ops, crashes: crashes.into_iter().collect(), fills_holes, ..History::default() };
+        history.judge(&[false; LIVE_BLOCKS]).map(|excused| excused.blocks).ok()
+    };
+    assert_eq!(raw(true, read(FOREIGN, 15, 16), None), Some(1));
+    assert_eq!(raw(true, read(FOREIGN, 5, 11), None), Some(1));
+    assert_eq!(raw(false, read(FOREIGN, 15, 16), None), None, "not of a raw disk");
+    assert_eq!(raw(true, read(FOREIGN, 5, 9), None), None, "before the write");
+    assert_eq!(raw(true, read(FOREIGN, 21, 24), None), None, "after it, though not flushed");
+    assert_eq!(raw(true, read(FOREIGN, 26, 27), None), None, "beside a discard alone");
+    let nothing = || read(0, 1, 2);
+    assert_eq!(raw(true, nothing(), Some(vec![])), None, "a copy that macOS made");
+    assert_eq!(raw(true, nothing(), Some(vec![(31, 32), (40, 41)])), None, "read with nothing beside it");
+    assert_eq!(raw(true, nothing(), Some(vec![(12, 13), (40, 41)])), Some(0), "read beside the write");
+    let never_punched =
+        History { ops: vec![write(5, 10, 20), read(FOREIGN, 15, 16)], fills_holes: true, ..History::default() };
+    assert!(never_punched.judge(&[false; LIVE_BLOCKS]).is_err());
     assert!(decode(3, &block(5, 3, 0)) == Ok((5, false)) && decode(4, &block(5, 3, 0)).is_err());
     let mixed = [&block(5, 3, 0)[..256], &block(6, 3, 0)[256..]].concat();
     assert!(decode(3, &mixed).is_err());
+    // Changed to zeros while it was copied, a part of a word too. That it was changed at all is held against the write.
+    let (whole, mut torn) = (block(0x0200_027e, 66292, 0), block(0x0200_027e, 66292, 0));
+    torn[..19].fill(0);
+    assert_eq!(decode(66292, &torn), Ok((0x0200_027e, true)));
+    torn[..22].fill(0);
+    assert_eq!(decode(66292, &torn), Ok((0x0200_027e, true)), "a part of its number");
+    assert!(decode(66293, &torn).is_err(), "of another block");
+    torn[..24].copy_from_slice(&whole[..24]);
+    torn[25] ^= 1;
+    assert!(decode(66292, &torn).is_err(), "what neither of the two was");
 }
