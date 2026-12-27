@@ -35,6 +35,20 @@ private let picture = Data(repeating: 9, count: 3000)
     #expect(preview.html.contains("Linux · 4 processors · 8 GB of memory"))
 }
 
+@Test func onlyTheFrontOfTheArchiveIsNeeded() throws {
+    let dir = folder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = try archive([(MachinePreview.settingsName, Data(#"{"name":"One","system":"Linux","cpus":1}"#.utf8)),
+                            ("disk.img", Data(repeating: 1, count: 1 << 20))], in: dir)
+    // Cut off in the disk, which a reader that went through the archive would trip over.
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: 8192)
+    try handle.close()
+    let preview = try #require(MachinePreview.read(file))
+    #expect(preview.html.contains("Linux · 1 processor<"))
+    #expect(preview.size.height < MachinePreview(name: "", system: "", picture: picture).size.height)
+}
+
 @Test func anEarlierExportHasNoPictureAndOtherFilesNoPreview() throws {
     let dirs = [folder(), folder(), folder()]
     defer { for dir in dirs { try? FileManager.default.removeItem(at: dir) } }
@@ -53,8 +67,10 @@ private let picture = Data(repeating: 9, count: 3000)
 
 @Test @MainActor func anExportCanBePreviewedAndShowsNoScreenOfAnEncryptedDisk() async throws {
     let keep = try Keep("preview")
-    for (file, shown) in [("plain.img", true), ("secret.nenc", false)] {
-        let machine = Machine(name: file, system: .linux, disk: try keep.file(file).path)
+    for (file, second, shown) in [("plain.img", nil, true), ("secret.nenc", nil, false),
+                                  ("system.img", "data.nenc", false)] {
+        var machine = Machine(name: file, system: .linux, disk: try keep.file(file).path)
+        if let second { machine.secondDisk = try keep.file(second).path }
         try keep.add(machine)
         try picture.write(to: keep.library.picture(of: machine.id))
         let export = keep.folder.appendingPathComponent(file + ".notvm")

@@ -879,7 +879,10 @@ impl Cow {
         };
         // An image underneath may be a smaller disk.
         let have = under.size()?.saturating_sub(off).min(buf.len() as u64) as usize;
-        under.read(&mut buf[..have], off)?;
+        // Past its end not even nothing can be read from it.
+        if have > 0 {
+            under.read(&mut buf[..have], off)?;
+        }
         buf[have..].fill(0);
         Ok(())
     }
@@ -1799,6 +1802,21 @@ mod tests {
         // Written to since: the two no longer belong together.
         std::fs::write(&base, vec![3; CLUSTER as usize]).unwrap();
         assert!(open(&top).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn past_the_end_of_a_smaller_image_underneath_there_are_zeros() {
+        let dir = directory("smaller");
+        let (below, path) = (dir.join("below.ndisk"), dir.join("a.ndisk"));
+        create(&below, 2 * CLUSTER, None).unwrap();
+        create(&path, 8 * CLUSTER, Some(Path::new("below.ndisk"))).unwrap();
+        let mut disk = open(&path).unwrap();
+        assert_eq!(bytes(&disk, CLUSTER, 4 * CLUSTER as usize), vec![0; 4 * CLUSTER as usize]);
+        // A part of a cluster, which takes what is around it from underneath.
+        disk.write(&[7; 512], 5 * CLUSTER + 512).unwrap();
+        disk.write_zeroes(6 * CLUSTER, 512, false).unwrap();
+        assert_eq!(bytes(&disk, 5 * CLUSTER, 1536), [[0; 512], [7; 512], [0; 512]].concat());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -152,6 +152,10 @@ final class Library {
     @ObservationIgnored var forced: Set<UUID> = []
     /// Whether each machine this run of the app started was given the helper's server.
     @ObservationIgnored var startedWithHelper: [UUID: Bool] = [:]
+    /// The machines whose own window was asked to stay above the other windows.
+    var onTop: Set<UUID> = []
+    /// What has been said of each running machine's 3D.
+    @ObservationIgnored var graphicsTrouble: [UUID: GraphicsTrouble] = [:]
     /// Raised when something on disk that the views show has changed.
     var stateRevision = 0
     var inputs: [UUID: Pipe] = [:]
@@ -245,6 +249,7 @@ final class Library {
         for machine in machines { _ = forgettingOutgrownSize(machine) }
         // Pictures a notice was showing when the app was quit, or that were being shared.
         try? FileManager.default.removeItem(at: shots)
+        Self.discardPassingPictures(in: directory)
         for machine in machines {
             // One of an encrypted machine was left by an app that quit or crashed while it was being taken.
             discardLeftPictures(of: machine)
@@ -266,6 +271,19 @@ final class Library {
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// Delete the pictures of screens that are only there while they are being copied, saved or read. An app that quit
+    /// or crashed just then, or a machine that answered too late, left one, and it may be of an encrypted machine.
+    private nonisolated static func discardPassingPictures(in folder: URL) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files {
+            let name = file.lastPathComponent
+            // Named after the machine: a file of the person's own is left alone.
+            guard [".text.png", ".clip.png", ".shot.png"].contains(where: name.hasSuffix),
+                  UUID(uuidString: String(name.prefix(36))) != nil else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// Make the library folder for the person alone: it holds disks, pictures of screens and captures of traffic. One
@@ -601,6 +619,8 @@ final class Library {
         // A copy is made to be kept.
         if twin.isThrowaway { twin.disposable = nil }
         twin.throwaway = nil
+        // The crashes were the first one's.
+        twin.rendererCrashes = nil
         twin.secondDisk = nil
         // The kind of a disk is told by its name, so the copy keeps the ending.
         let kind = Self.copiedEnding(of: machine.disk)
@@ -1282,6 +1302,7 @@ final class Library {
         kept.name = now.name
         kept.notes = now.notes
         kept.notifyWhenQuiet = now.notifyWhenQuiet
+        kept.rendererCrashes = now.rendererCrashes
         kept.autoSuspend = now.autoSuspend
         kept.startWithApp = now.startWithApp
         kept.fullScreen = now.fullScreen
@@ -1711,6 +1732,8 @@ final class Library {
         for (id, answer) in answers where answer.muted == nil && answer.pid == statuses[id]?.pid {
             answers[id]?.muted = statuses[id]?.muted
         }
+        // A machine that is reset runs on in another process, with another window.
+        for (id, answer) in answers where answer.pid != statuses[id]?.pid { noteWindow(of: id, pid: answer.pid) }
         if statuses != answers { statuses = answers }
         // A machine that answers has opened its disk.
         for id in toKeep.keys where answers[id] != nil { opened(id) }
@@ -1727,6 +1750,8 @@ final class Library {
                 sticksMayBeIn.remove(id)
                 dismissStickNotices(of: id)
                 saved[id] = nil
+                forgetWindow(of: id)
+                graphicsTrouble[id] = nil
                 // What this run had open says nothing of the next, which may be started outside the app.
                 forwarded[id] = nil
                 since[id] = nil
@@ -1754,7 +1779,7 @@ final class Library {
         }
         refreshDockPicture()
         watchQuiet()
-        keepAwake(!running.isEmpty && UserDefaults.app.bool(forKey: Settings.keepAwake))
+        keepAwake(KeepAwake.isWanted(for: running))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.
         // The pages that show them are in the main window; the small window being seen says nothing of it.
@@ -1780,17 +1805,15 @@ final class Library {
     }
 
     private func readConsole(_ id: UUID) {
-        // A machine's process may write where its log is: a link in its place is not followed, nor a pipe waited for.
-        let log = open(log(of: id).path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard log >= 0 else { return }
-        let file = FileHandle(fileDescriptor: log, closeOnDealloc: true)
+        guard let file = Self.openToRead(log(of: id)) else { return }
         defer { try? file.close() }
         // Most machines print nothing for hours, and the codes are slow to take out.
         var now = stat()
-        guard fstat(log, &now) == 0, now.st_mode & S_IFMT == S_IFREG else { return }
+        guard fstat(file.fileDescriptor, &now) == 0 else { return }
         let look = ConsoleLook(file: now.st_ino, size: now.st_size, seconds: now.st_mtimespec.tv_sec,
                                nanoseconds: now.st_mtimespec.tv_nsec)
-        if consoles[id] != nil, consoleLooks[id] == look { return }
+        // A log read before its machine was known to run is read once more, for the look for trouble with its 3D.
+        if consoles[id] != nil, consoleLooks[id] == look, !running.contains(id) || graphicsTrouble[id] != nil { return }
         consoleLooks[id] = look
         consoleReads += 1
         let size = (try? file.seekToEnd()) ?? 0
@@ -1800,6 +1823,7 @@ final class Library {
             of: "\u{1B}\\[[0-9;?=]*[A-Za-z]", with: "", options: .regularExpression
         ).replacingOccurrences(of: "\r", with: "")
         if consoles[id] != plain { consoles[id] = plain }
+        if running.contains(id) { lookForGraphicsTrouble(in: plain, of: id) }
     }
 }
 

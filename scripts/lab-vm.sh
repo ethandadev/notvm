@@ -168,7 +168,15 @@ cmd_start() {
     export NOTVM_VIRGL_LIBRARY=$REPO/build/virgl/lib/libvirglrenderer.1.dylib
     if [ "$mode" = vulkan ]; then
       export RENDER_SERVER_EXEC_PATH=${RENDER_SERVER_EXEC_PATH:-$REPO/build/virgl/libexec/virgl_render_server}
-      export VK_DRIVER_FILES=${VK_DRIVER_FILES:-/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json}
+      # Ours (scripts/build-kosmickrisp.sh) if it has been built, else Homebrew's.
+      local driver=/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
+      [ ! -f "$REPO/build/kosmickrisp/icd/libvulkan_kosmickrisp.dylib" ] || driver=$REPO/build/kosmickrisp/icd
+      export VK_DRIVER_FILES=${VK_DRIVER_FILES:-$driver}
+      # A build of ours that is older than a patch does not have it, and would be measured without it.
+      if [ "$VK_DRIVER_FILES" -ef "$REPO/build/kosmickrisp/icd" ] &&
+        ! (cd "$REPO" && . scripts/release-checks.sh && kosmickrisp_current build/kosmickrisp/icd); then
+        echo "warning: build/kosmickrisp is older than the Vulkan patches; run scripts/build-kosmickrisp.sh" >&2
+      fi
     fi
   fi
   local t0=$SECONDS

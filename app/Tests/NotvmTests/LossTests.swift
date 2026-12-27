@@ -133,6 +133,18 @@ import Testing
     #expect(keep.listed(kept)?.throwaway == nil)
 }
 
+/// Two crashes of its own turn a machine's 3D off, and those of the machine it was copied from are not its own.
+@MainActor @Test func aCopyDoesNotCarryTheCrashesOfThe3DRenderer() async throws {
+    let keep = try Keep("crashes")
+    try keep.fakeTool()
+    var machine = Machine(name: "A", system: .linux, disk: try keep.file("a.img").path)
+    machine.rendererCrashes = 1
+    try keep.add(machine)
+    let id = try #require(await keep.library.duplicate(machine))
+    let twin = try #require(keep.library.machines.first { $0.id == id })
+    #expect(twin.rendererCrashes == nil && keep.listed(machine)?.rendererCrashes == 1)
+}
+
 /// The library folder may be a link to a drive that is not plugged in yet, as when the app opens at login.
 @MainActor @Test func aListOnADriveThatIsAwayIsNotWrittenOver() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("away-\(UUID().uuidString)")

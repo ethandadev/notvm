@@ -4,7 +4,7 @@
 use super::{Engine, Rect, Resource, VirtioGpu, MAX_PIXELS_TOTAL, MAX_SIDE, QUEUES};
 use notvm_core::fb::{Cursor, CURSOR_SIZE};
 use notvm_core::state::{damaged, Reader, Writer};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 /// How long the renderer is given to say what it holds, or to make it again.
@@ -109,6 +109,7 @@ impl Engine {
             let id = r.u32()?;
             let view = Rect { x: r.u32()?, y: r.u32()?, w: r.u32()?, h: r.u32()? };
             self.monitors[m].screen.set_picture_size(view.w, view.h);
+            self.monitors[m].screen.set_source(id, view.x, view.y);
             self.monitors[m].scanout = Some((id, view));
             // Put the picture back: what the Mac showed is not part of the guest's memory. One on the GPU is put
             // back once it has been made again.
@@ -188,7 +189,7 @@ impl VirtioGpu {
     }
 
     /// Have the worker look at every queue.
-    pub(super) fn kick_all(kick: &Sender<super::Work>) {
+    pub(super) fn kick_all(kick: &super::Bell<super::Work>) {
         (0..QUEUES).for_each(|q| {
             let _ = kick.send(super::Work::Queue(q));
         });

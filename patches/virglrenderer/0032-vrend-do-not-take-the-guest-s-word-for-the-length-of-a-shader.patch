@@ -1,0 +1,23 @@
+vrend: do not take the guest's word for the length of a shader
+
+It names the number of tokens its text will make, and as much memory was cleared for them: up to 16 GiB.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -4490,11 +4490,14 @@ static int vrend_shader_assign_tgsi(struct vrend_context *ctx,
+    if (current_length < 4 || !memchr(shader_buf + current_length - 4, '\0', 4))
+       return EINVAL;
+ 
+-   tokens = calloc(num_tokens + 10, sizeof(struct tgsi_token));
++   /* The guest says how many tokens the text makes. No text makes more than one for each of its characters, but for the
++    * few of the header. */
++   num_tokens = MIN2(num_tokens, current_length) + 10;
++   tokens = calloc(num_tokens, sizeof(struct tgsi_token));
+    if (!tokens)
+       return ENOMEM;
+ 
+-   if (!tgsi_text_translate(shader_buf, tokens, num_tokens + 10)) {
++   if (!tgsi_text_translate(shader_buf, tokens, num_tokens)) {
+       free(tokens);
+       return EINVAL;
+    }

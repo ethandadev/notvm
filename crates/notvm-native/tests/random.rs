@@ -733,3 +733,26 @@ fn native_does_what_stepper_does() {
 
 /// Fewer without optimisation, where each takes longer.
 const CASES: u64 = if cfg!(debug_assertions) { 50 } else { 500 };
+
+/// Links that lead forward do not look at the signals, so what goes round must look where it goes back.
+#[test]
+fn a_signal_ends_a_loop_of_linked_blocks() {
+    let counts = Arc::new(Mutex::new(Counts::default()));
+    let mut side = side(1, Box::new(Counted(Native::new().hot_after(1), counts.clone())));
+    side.mem.physical.untold = u64::MAX;
+    // xor edx, edx; jz +4; four bytes that are jumped over; add rax, 1; jmp to the start
+    let code = [0x31, 0xd2, 0x74, 4, 0x90, 0x90, 0x90, 0xf4, 0x48, 0x83, 0xc0, 1, 0xeb, 0xf2];
+    side.mem.physical.bytes[CODE as usize..][..code.len()].copy_from_slice(&code);
+    let signals = side.signals.clone();
+    let raise = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        signals.raise(Signals::LOOK);
+    });
+    // Some seconds of it, if nobody looks before the budget is gone.
+    let exit = side.run(20_000_000_000);
+    raise.join().unwrap();
+    let time = side.signals.time();
+    assert!(matches!(exit, Exit::Signal) && time < 10_000_000_000, "{exit:?} after {time} instructions");
+    let counts = *counts.lock().unwrap();
+    assert!(counts.links >= 2 && counts.translated > 1000, "{counts:?}");
+}

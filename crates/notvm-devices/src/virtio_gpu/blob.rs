@@ -27,6 +27,16 @@ pub(super) const WINDOW_BAR: usize = 2;
 /// kind of memory, that is nearly all of them), so games need GiBs: 0 A.D. ran out of the 256 MiB this once was.
 /// Address space only; nothing is set aside until it is allocated.
 pub(super) const WINDOW_SIZE: u64 = 4 << 30;
+/// What the renderer says the graphics memory is, and gives the guest's programs in all. Less than the window, because
+/// the driver's command rings, its pools and pictures of the 2D kind are in there too: with the whole of it told, the
+/// last 256 MiB a program allocated could not be mapped.
+const HEAP_SIZE: u64 = WINDOW_SIZE - (256 << 20);
+
+/// The most graphics memory a machine of this hardware revision is told of; none for one from before that was limited,
+/// which goes on being told of the driver's own heap.
+pub(super) fn heap_limit(hardware: u32) -> Option<u64> {
+    (hardware >= notvm_core::hardware::V1_4).then_some(HEAP_SIZE)
+}
 
 /// Blobs a guest can have at once, so that it cannot use up the host's mappings.
 const MAX_BLOBS: usize = 4096;
@@ -326,6 +336,7 @@ impl Engine {
         self.held.retain(|(_, held)| !matches!(held, Held::Frame(to, _) if *to == m));
         let monitor = &mut self.monitors[m];
         monitor.screen.set_picture_size(view.w, view.h);
+        monitor.screen.set_source(id, view.x, view.y);
         monitor.scanout = Some((id, view));
         monitor.picture = Some(picture);
         Ok(())
@@ -432,6 +443,28 @@ mod tests {
             }
         }
         fill(ram, &bytes);
+    }
+
+    #[test]
+    fn only_a_machine_of_the_newest_hardware_is_told_of_the_memory_it_can_map() {
+        use notvm_core::hardware::{V0_9, V1_0, V1_1, V1_2, V1_4};
+        for older in [V0_9, V1_0, V1_1, V1_2] {
+            assert_eq!(heap_limit(older), None, "revision {older}");
+        }
+        let told = heap_limit(V1_4).unwrap();
+        assert!((3 << 30..WINDOW_SIZE).contains(&told), "{told}");
+    }
+
+    #[test]
+    fn a_picture_left_by_a_vulkan_program_is_not_called_a_running_one() {
+        let (gpu, _ram, _screen) = adapter();
+        let mut gl = super::super::fuzzing::StandIn::willing();
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, blob(4096, true));
+        let mut refused = |gl: &mut dyn Renderer| e.save_3d(gl, &mut notvm_core::state::Writer::default()).unwrap_err();
+        assert!(refused(&mut gl).contains("has ended"));
+        assert!(gl.vulkan_context_create(1, b"vkcube"));
+        assert!(refused(&mut gl).starts_with("quit the programs that use Vulkan"));
     }
 
     #[test]

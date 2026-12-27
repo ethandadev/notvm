@@ -43,17 +43,24 @@ enum LibraryFilter {
         fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
-    /// Whether every word of `query` is in the name, the system, a tag or the state (by its English word or the one the
-    /// app shows). “win run” finds the running Windows machine, not a running Linux one or an off Windows one.
-    static func matches(_ query: String, name: String, system: String, tags: [String] = [], state: MachineState) -> Bool {
+    /// Whether every word of `query` is in the name, the system, a tag, the state (by its English word or the one the
+    /// app shows) or the notes. “win run” finds the running Windows machine, not a running Linux one or an off Windows
+    /// one.
+    static func matches(_ query: String, name: String, system: String, tags: [String] = [], state: MachineState,
+                        notes: String? = nil) -> Bool {
         let fields = ([name, system, state.rawValue, state.title] + tags).map(fold)
-        return words(query).allSatisfy { word in fields.contains { $0.contains(word) } }
+        let rest = words(query).filter { word in !fields.contains { $0.contains(word) } }
+        // Notes can be long, and this runs for each letter typed: they are folded only for a word not yet found.
+        guard !rest.isEmpty, let notes else { return rest.isEmpty }
+        let folded = fold(notes)
+        return rest.allSatisfy { folded.contains($0) }
     }
 
     static func filter(_ machines: [Machine], query: String, state: (Machine) -> MachineState) -> [Machine] {
         guard !words(query).isEmpty else { return machines }
         return machines.filter {
-            matches(query, name: $0.name, system: $0.system.rawValue, tags: $0.tags ?? [], state: state($0))
+            matches(query, name: $0.name, system: $0.system.rawValue, tags: $0.tags ?? [], state: state($0),
+                    notes: $0.notes)
         }
     }
 }

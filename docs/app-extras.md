@@ -98,7 +98,8 @@ tests; the real Dock is not.
 - **Rename**: F2 or Rename in the machine’s menu; Return confirms, Escape cancels. A blank or unchanged name changes nothing.
 - **Start or resume**: Return on the selected machine. Double-click shows its window.
 - **Pin, tags, color and symbol**: pin a machine to keep it at the top. The color and symbol you choose also show in the
-  Dock menu and the menu bar. Search finds tags too.
+  Dock menu and the menu bar. Search finds tags too,
+  and the words in a machine's notes.
 
 ## New machines
 
@@ -122,10 +123,13 @@ suspend it first.
   **Restart…**.
 - **Shut Down, Snapshot and Start Again**, on the Snapshots tab of a running machine, does the three in a row. If the
   system does not shut down, no snapshot is taken.
-- **Shut Down All** and **Suspend All** are in the Machine menu when two or more machines run. Quitting offers **Suspend
-  and Quit** when every running machine can be suspended.
+- **Suspend All**, **Pause All** and **Shut Down All** are in Machine › All Machines when two or more machines run.
+  Quitting offers **Suspend and Quit** when every running machine can be suspended.
 - A system that has not acted on **Shut Down** in 90 seconds is said at the foot of the window, with **Force Stop…**,
   which asks first. The power is never cut by itself.
+
+- **Pause All**, beside them and in the menu bar, the Dock menu and the command palette, holds every running Linux and
+  Windows machine where it is. Once all are paused it reads **Resume All**. A macOS machine goes on.
 
 These are checked by tests. They have not been tried with a real guest in the built app.
 
@@ -197,11 +201,35 @@ The Console tab has a find bar (⌘F), and stays where you are reading while new
 
 - **Quick Look**: Space on a machine in the sidebar or on its card, or ⌘Y. The picture is live while the machine runs, and
   the last one seen while it is off. Return goes to the machine's page.
-- **Float Small Window** (Machine menu) keeps a running machine's screen in a small window over everything else. You can
-  only look at it; click it to go to the machine's own window.
+- **Float Small Window** (Machine › Window and Screen Size) keeps a running machine's screen in a small window over
+  everything else. You can only look at it; click it to go to the machine's own window.
 - **Copy Screenshot** and **Save Screenshot** show a small picture in a notice. You can drag it out or share it.
-- **Record the Screen** is in the More menu of a running machine's toolbar and in the Machine menu, with or without sound. It writes an MP4,
-  as `notvm ctl <disk> record` does.
+- **Copy Screenshot in 5 Seconds** (Machine › Pictures and Recordings) leaves time to open a menu in the machine first.
+  Its notice has Cancel.
+- **Copy Text from the Screen** (Machine › Pictures and Recordings) reads the text on a machine's screen with the Mac's
+  own text recognition and copies it. Nothing leaves the Mac. If a QR code there leads to a web page, the notice names
+  the host and offers **Open Link** and **Copy Link**; it is never opened by itself.
+- **Keep on Top** (Machine › Window and Screen Size, and the More menu) holds the machine's own windows above all others
+  until the machine stops.
+- **Processor** and **Memory** at the top of a running machine's page: click one to copy its figure.
+- **Record the Screen** is in the More menu of a running machine's toolbar and in Machine › Pictures and
+  Recordings, with or without sound. It writes an MP4, as `notvm ctl <disk> record` does.
+
+## Keys the Mac would keep
+
+**Send Keys**, in the Machine and More menus and the command palette, sends Print Screen, Alt-Tab, Alt-F4 and the Windows or
+Super key, and to machines other than Windows also Control-Alt-F1, F2, F3 and F7, which change Linux's console.
+
+## When something goes wrong
+
+- When a machine's 3D memory is full, or a program in it loses its 3D, notvm says which and what to do: in a
+  notification when its main window is not on the screen, and otherwise in a notice with **Show Console**. It reads
+  the engine's lines in the machine's log, of which there are at most 40 about lost 3D in one run, so later trouble is
+  not noticed. Programs are named as the machine names them, five at most in one run.
+- The message about a machine that stopped with an error has **Open Log**, unless it already offers a crash report or
+  the earlier settings.
+
+Both, and Send Keys, Keep on Top and the reading of the screen, were tried in tests only, not with a real machine.
 
 ## Ports
 
@@ -221,9 +249,10 @@ runs there until you press Return.
 
 An installer's download shows beside **Get an Installer**, as a card in All Machines and as a bar on the Dock icon,
 with how much has come and about how long is left. One that would not fit on the Mac is not begun. The Mac stays awake
-until it ends. The lists of checksums of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0 are checked against their
-makers' signatures, with keys built into the app; if one is wrong, nothing is downloaded. Alpine and FreeBSD are
-checked by checksum only. This was not tried from the running app. An image that is built for Intel, going by its
+until it ends. Makers' signatures are checked with keys built into the app: over the list of checksums of Debian,
+Ubuntu, Fedora 45, Archboot, FreeBSD 15.2 and OpenBSD 8.0 (nothing is downloaded if one is wrong), and over the image
+of Alpine (which is deleted if it is wrong). Apple publishes none for macOS. An offered image says which it is. Keys'
+and signatures' expiry dates are not looked at. This was not tried from the running app. An image that is built for Intel, going by its
 name, is warned of but not refused: notvm runs ARM systems only.
 
 After an install, when the machine has been shut down, its page asks once whether you want to eject the installer or take
@@ -246,12 +275,16 @@ hard. **Start in the menu bar**, under Open at Login in Settings, opens no windo
 ## Quick Look for exported machines
 
 Space on a `.notvm` file in the Finder shows its last screen, name, system, processors and memory. A file exported by an
-earlier version, or of an encrypted machine, has no picture. It has not been tried in the Finder yet.
+version before 1.1, or of an encrypted machine, has no picture. It has been seen with `qlmanage -p` and a test copy of the
+extension, not yet in the Finder with the installed app.
 
 ## Settings
 
 Settings groups its options and ends with **Reset All Settings…**, which asks first and puts back the choices made in
 Settings. It does not forget where the app last was, that the welcome was seen, or what the updates remember.
+
+Under **Keep the Mac awake while a machine runs**, once that is on, is **Only when plugged in**, off until turned on: on its
+battery the Mac then sleeps as usual. It was not tried on an unplugged Mac.
 
 **Copy Machine Details**, in Help, copies a machine's system, cores, memory, notvm's version and the Mac's model, for
 a bug report.
@@ -298,8 +331,8 @@ Some of what the 1.0.0 release notes list as not tried, as far as it goes withou
   had Homebrew.
 - **Disks in other programs' formats**, written by `qemu-img` 10.0.13, not by VMware or VirtualBox: `notvm img import`
   gave the original's contents byte for byte from VMDK monolithicSparse, streamOptimized, monolithicFlat,
-  twoGbMaxExtentSparse and twoGbMaxExtentFlat (3 GB), and from a monolithicSparse snapshot on its parent. It refused
-  VDI, VHD (growing and fixed) and VHDX, which it does not read, and made no disk of them.
+  twoGbMaxExtentSparse and twoGbMaxExtentFlat (3 GB), and from a monolithicSparse snapshot on its parent. At that
+  time it refused VDI, VHD and VHDX; since 1.3 it reads them ([what was tried](command-line.md#disks-from-other-programs)).
 - **Building without the App Intents flags**: the app builds (Xcode 27.2).
 - **The welcome's film**: the released app's copy decodes to its end without an error (52.5 seconds, 1920×1080). It was
   not played in the app.

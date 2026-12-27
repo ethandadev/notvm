@@ -59,7 +59,8 @@ on Apple's `Hypervisor.framework`, without QEMU.
 when it powers off.
 
 **Have a disk from another program?** Drop a qcow2, VMDK or raw image on the window, and notvm copies it into a disk of
-its own. Images written by QEMU's `qemu-img` came across byte for byte; none from VMware or VirtualBox has been tried.
+its own. Images written by QEMU's `qemu-img` came across byte for byte; none from VMware has been tried.
+VirtualBox's VDI, and VHD and VHDX, are read on the command line only, by `notvm img import`.
 [What is read](docs/command-line.md#disks-from-other-programs)
 
 **Have a machine in UTM or Parallels?** Drop its `.utm` or `.pvm` on the window. This was tried only with bundles made by
@@ -95,7 +96,7 @@ USB passthrough.
 | **FreeBSD 15.2** | Works: installed, text only. The screen keeps its size when the window changes |
 | **OpenBSD 8.0** | Works, with its own small desktop, once installed over the serial console. The screen keeps its size |
 | **OpenWrt 25.12** | Runs, but has no network until you add a driver. The new VirtIO network card may do without; not tried |
-| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried. Not tried with 1.1.0 or 1.2 |
+| **Windows 11 ARM** | Installs and runs to the desktop on machines made by 0.9.0. No 3D. On new 1.0.0 machines, only the start of its installer was tried. Not tried with 1.1.0 or later |
 | **openSUSE Tumbleweed** | Only its installer was started |
 | **macOS** | Not proven: no installation finished in a test yet |
 | **Systems for Intel PCs** | Don't run |
@@ -126,6 +127,8 @@ not work, and 20 were only started or not tried. Three of the problems were in n
   [fingerprint reader](docs/fingerprint.md). All are off until you turn them on. No real controller or finger was tried yet.
 - **Plug in disk images** while it runs, as a CD or a USB stick.
 - **Cut it off** from the internet, or give several machines a private network of their own.
+- **Give a Linux machine up to four monitors**, each in a window of its own. Not tried on real displays yet.
+- **Copy the text** on a machine's screen, and send it keys that the Mac keeps for itself, such as Alt-Tab.
 - **Record the screen** to an MP4, with the machine's sound if you like.
 - **Choose what it calls itself**, Arm laptops included: Surface Laptop 7, ThinkPad T14s, XPS 13.
 - **Hold it back**: limit its network, keep it on the efficiency cores. Its process runs in a macOS
@@ -136,7 +139,7 @@ not work, and 20 were only started or not tried. Three of the problems were in n
 
 **From the command line only, for now**
 
-- Up to four monitors for a Linux machine, though the window shows only the first.
+- Virtual machines inside a Linux machine (`--nested`), on an M3 or newer.
 - An encrypted second disk, a serial port, and the Mac's light sensor.
 - `notvm scorecard`, which shows [what virtualization detectors still see](docs/scorecard.md).
 
@@ -181,8 +184,7 @@ taken](docs/benchmarks.md)
   trust.
 - **Use your Mac's built-in Wi-Fi or Bluetooth.** The machine shares your Mac's connection instead. A USB device can be
   handed over, but one that macOS already uses must be ejected first, and needs `sudo`.
-- **Show several monitors.** A Linux machine can have up to four, from the command line, but the window shows only the
-  first. The rest is [planned](docs/monitors-plan.md).
+- **Show several monitors in Windows.** Only Linux machines can have more than one, and Immersive fills one display.
 - **Join your network as a computer of its own**, except with `--bridge` and `sudo`, which has not been tried on a real
   network.
 - **Confine everything.** Machines with the camera, the microphone, the fingerprint reader or Vulkan run outside the

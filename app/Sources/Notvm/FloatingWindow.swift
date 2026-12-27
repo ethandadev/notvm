@@ -114,6 +114,7 @@ struct FloatingView: View {
         let paused = library.statuses[machine.id]?.paused == true
         let state = library.stateWords(of: machine)
         let picture = posed ?? live?.picture(of: machine.id) ?? library.pictures[machine.id]
+        let others = live?.others(of: machine.id) ?? []
         return VStack(spacing: 0) {
             // In the title bar's place, which is what the window is dragged by.
             HStack(spacing: 6) {
@@ -129,8 +130,13 @@ struct FloatingView: View {
             ZStack {
                 Color.black
                 if let picture {
-                    Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit)
-                        .opacity(running && !paused ? 1 : 0.45)
+                    HStack(spacing: 4) {
+                        let shown = [picture] + others
+                        ForEach(shown.indices, id: \.self) {
+                            Image(nsImage: shown[$0]).resizable().aspectRatio(contentMode: .fit)
+                        }
+                    }
+                    .opacity(running && !paused ? 1 : 0.45)
                 }
             }
             .contentShape(.rect)
@@ -176,14 +182,13 @@ struct FloatingView: View {
         let file = Library.floatingFile(of: machine.id)
         defer { try? FileManager.default.removeItem(at: file) }
         // A screen on which nothing moved is not decoded and drawn again.
-        var last: Data?
+        var last: [Data]?
         while !Task.isCancelled {
             if FloatingPanel.isSeen,
-               await library.control(machine.disk, "screenshot 480 \(file.path)", 1500) == "ok", !Task.isCancelled,
-               let data = await Task.detached(operation: { try? Data(contentsOf: file) }).value, !Task.isCancelled {
-                if data != last, let picture = NSImage(data: data) {
-                    last = data
-                    live = LiveFrame(machine: machine.id, picture: picture)
+               let taken = await library.screens(of: machine, width: 480, into: file, within: 1500), !Task.isCancelled {
+                if taken != last, let frame = LiveFrame(machine: machine.id, files: taken) {
+                    last = taken
+                    live = frame
                 }
                 if paused, last != nil { return }
             }

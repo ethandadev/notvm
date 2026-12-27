@@ -274,3 +274,12 @@ fn the_gamepad_is_the_plain_one_unless_xinput_is_asked_for() {
     assert_eq!(pad(&["--gamepad-kind", "xinput"]), (true, true), "naming a kind is asking for the pad");
     assert_eq!(pad(&["--gamepad", "--gamepad-kind", "hid"]), (true, false));
 }
+
+#[test]
+fn a_machine_starts_with_any_screen_that_the_app_offers() {
+    // A 16-inch MacBook Pro's own, which is taller than 4K; the largest the app takes; the smallest of an import.
+    for (width, height) in [(3456, 2234), notvm_core::fb::MAX_SIZE, (640, 480)] {
+        let args = ["--kernel", "k", "--screen", &format!("{width}x{height}")].map(str::to_string);
+        assert_eq!(parse_args(args.to_vec()).screen, Some((width, height)));
+    }
+}

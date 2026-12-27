@@ -69,10 +69,18 @@ frame (`vrend_resource_read_pages`, patch 0009 of virglrenderer). That is fixed 
 in this table (128 to 207) were taken with the virtual machine started under `taskpolicy -b`, which runs it on the
 efficiency cores: see the next section for why they are not comparable with the 947 further down.
 
-Not done: replacing the 100 µs poll of the command thread while Vulkan work is out. Waking on the renderer's
-fence instead is not possible with this library on macOS: the per-context fence descriptor
-(`virgl_renderer_context_get_poll_fd`) exists only with `VIRGL_RENDERER_THREAD_SYNC`, which virglrenderer drops without
-`eventfd`.
+Since then the command thread no longer looks every 100 µs for Vulkan's fences either: with patch 0027 the renderer
+process writes to a pipe when one is passed, and the thread sleeps on it. Measured on 27 December 2026 (M3 Max, KDE on
+Wayland, 4 vCPUs, the same notvm with a renderer that cannot write and one that can, in turn, two runs of 20 s each,
+other work on the Mac): **no difference beyond noise**.
+
+| | Looking every 100 µs | Woken |
+|---|---|---|
+| vkmark 1280x720, vertex (FPS) | 1902, 1835 | 2003, 2219 |
+| vkmark 1280x720, desktop (FPS) | 1543, 1644 | 2109, 1321 |
+| vkmark `--present-mode fifo`, vertex (FPS) | 157, 162 | 162, 162 |
+| the same, processor time of notvm (s) | 14.8, 10.7 | 11.1, 11.0 |
+| vkcube, processor time of notvm (s) | 7.5, 8.9 | 8.7, 9.5 |
 
 ## Not copying Vulkan's pictures into OpenGL textures (20 December 2026)
 
@@ -145,6 +153,53 @@ Not checked: which of the resizes above used the surface and which uploaded (no 
 Blender, which also draw into Vulkan swapchains; a window shown on the Mac (`--window`), where the presenter's own copy
 into the layer's IOSurface runs as well; the `IOSurfaceAddress` property is not documented by Apple, so a later macOS
 may refuse it, in which case the library quietly uploads as before.
+
+## Frames in the window (27 December 2026)
+
+Apple M3 Max, its own 120 Hz display, Debian 13 guest (kernel 6.12) with 3D, the window 1920×1200. Other test
+machines and builds ran meanwhile (load average 16 to 40). `NOTVM_FRAME_TIMES=1` makes the window say every five
+seconds how its pictures fell among the screen's refreshes; `scripts/bench/flips.py` flips pages in the guest at a
+known rate. What is counted is what was handed to the window server. The meter of these runs counted one picture too
+many in each report's rate; the single rates below are worked out again from the gaps (0.2 a second less), not measured
+again, and the ranges, given in whole pictures, stand.
+
+| The guest flips | Pictures a second | Refreshes from one picture to the next | Without the display link (`NOTVM_VSYNC=0`) |
+|---|---|---|---|
+| 60 a second | 60.0 | 2, all 301 of a report | 60.0 a second |
+| 120 a second | 120.0 and 113.6 | 1 for 602 of 602, then 1 for 538 and 2 for 32 | 77 to 81 a second |
+| as fast as it can (277 a second) | 105 to 107 | 1 for 519 and 516, the rest longer (the Mac busy) | 85 to 109 a second |
+| `glxgears` drawing over 1,000 times a second | 120.0 | 1, all 602 of a report | not measured |
+
+**The guest's flush is not tied to the display**, and on this kernel cannot be from the Mac: it asks for no fence with
+the flush of what a screen shows (none of thousands, from Xorg on virgl, from page flips of dumb buffers, or of
+guest-memory blobs), so its page flip is done before the adapter has answered. Flips as fast as it can ran at 250 to
+310 a second with dumb buffers and 700 with blobs on a mode of 120 Hz. A guest keeps to the screen only by the rate
+the adapter claims, on a clock of its own.
+
+### The layer against a Metal layer, in full screen
+
+`scripts/bench/present.swift`, four runs of four seconds each, one picture a refresh, times from handing over to being
+on the screen as ScreenCaptureKit and Metal tell them (p50):
+
+| Picture | Core Animation layer (as the window does) | `CAMetalLayer`, captured | `CAMetalLayer`, Metal's own time, captured or not |
+|---|---|---|---|
+| 1920×1200, scaled to the screen | 8.8 ms | 6.3 and 8.8 ms | 14.1 to 16.6 ms |
+| 3456×2234, the screen's own | 8.8 ms | 6.4 and 8.8 ms | 14.2 to 22.7 ms |
+
+Handing over costs about 0.05 ms either way, and the Metal layer adds a copy by the GPU of 0.1 to 0.4 ms. A Metal
+layer is not a refresh earlier: both are within one, so the window keeps the layer. Not tried: a Metal layer with two
+drawables or without display sync, and whether macOS puts either straight on the display (capturing may prevent it, and
+Metal's times were no shorter without).
+
+## A recording's sound against its picture (27 December 2026)
+
+A Debian 13 guest with 3D, `glxgears` drawing over a thousand times a second, a click a second through ALSA and a white
+square painted when the card says it plays it (`scripts/bench/sync-guest.py`), recorded for ten minutes with
+`record … --sound` and read with `scripts/bench/sync-film.py`. Load average 11 to 19.
+
+600 clicks, 598 squares. Picture minus sound: median −2 ms, mean −0.3 ms, 90% between −20 and +20 ms, the furthest
+−22 and +78 ms. Each minute's mean was between −5 and +6 ms, with no drift. The recording takes the screen 30 times a
+second at most (26 here), so ±17 ms is its own step. Nothing was corrected.
 
 ## Against Apple's Virtualization.framework
 
@@ -310,8 +365,9 @@ is 0.28). No percentage of native is given for those.
   vCPUs, 4 GiB, otherwise as above): **57.4 FPS** (57.3, 57.4, 57.8), drawing correctly, with the VM using 40% of a
   core and the render server 11%. One run of the OpenGL backend in the same boot gave 57.4 FPS with 87%. Both are close
   to 60, where the game itself seems to stop. The 0 A.D. row of the table is from before (4 vCPUs, OpenGL backend).
-  A program that wants more than 4 GiB of Vulkan memory still gets the same error, although `vulkaninfo` reports a heap
-  of 28 GiB. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
+  A program that wants more than 4 GiB of Vulkan memory still got the same error, although `vulkaninfo` reported a heap
+  of 28 GiB; since patch 0028 (27 December 2026) a machine of hardware revision 5 or
+  later is told of 3.75 GiB, and a test that allocates blocks of 256 MiB maps 15 of them, which is all. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
 - 0 A.D. is set to `vsync:false`; SuperTuxKart runs in a window, with whatever the X server does.
 
 ## Heat: what an idle and a busy machine cost the Mac (16 December 2026)
@@ -497,3 +553,26 @@ The network between the Mac and a machine ran at about 1.8 GB/s down and 1.7 GB/
 
 These, and the README's table against Apple's Virtualization.framework, come from `run.py`, `host.py` and `net.py` in
 [scripts/bench](../scripts/bench).
+
+## The app's own KosmicKrisp (27 December 2026)
+
+The app went from Homebrew's KosmicKrisp (Mesa 26.3.1) to our build (26.3.2 with
+[patches/mesa-kosmickrisp](../patches/mesa-kosmickrisp/), `scripts/build-kosmickrisp.sh`). Two ad-hoc signed apps were
+built from one checkout, differing in the driver alone, and the `notvm` in each ran the Debian 13 lab VM headless with
+`--vulkan` (4 vCPUs, 4 GiB, guest Mesa 26.1.6 Venus, M3 Max). Boots alternated, two for each driver, with three runs of
+each test in a boot, so each figure is the median of six (with the lowest and highest). The Mac was shared, at a load
+average of 6 to 10. A third pair of boots, at a load of 40 to 66, was thrown out.
+
+| | Homebrew's 26.3.1 (before) | ours (after) |
+|---|---|---|
+| `vkmark -s 1280x720 --present-mode mailbox` (score) | 1272 (1170 to 1434) | 1359 (1313 to 1422) |
+| `vkcube --present_mode 1 --c 3000` (frames a second, start included) | 843 (802 to 852) | 813 (778 to 853) |
+| The disk image to download (bytes) | 26,460,536 | 26,639,836 (**+179,300**, 0.7%) |
+| The app on disk (KB, `du -sk`) | 63,440 | 63,360 |
+
+Neither speed differs by more than the runs do among themselves. What a guest gains is features: its Venus device now
+reports `geometryShader`, `fillModeNonSolid` and custom border colours, all missing before. The driver itself is 0.6 MB
+larger than Homebrew's, and the app no longer carries the eight X11 libraries that Homebrew's loads. The image would
+differ a little from these figures when signed with a Developer ID and built with another Xcode.
+
+The OpenGL rows of the tables above go through virglrenderer and not through this driver, and were not run again.

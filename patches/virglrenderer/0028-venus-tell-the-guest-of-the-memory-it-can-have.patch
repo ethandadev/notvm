@@ -1,0 +1,163 @@
+venus: tell the guest of the memory it can have
+
+The guest was told of the driver's heap, which on a Mac is most of its memory, and notvm gives a machine 4 GiB. A program
+that went by the heap failed when it mapped what it had been given.
+
+VKR_HEAP_LIMIT in the environment, in bytes, is now the most a heap is said to hold and all the guest's programs together
+can allocate; more is refused with VK_ERROR_OUT_OF_DEVICE_MEMORY. (Mesa's Venus driver does not wait for the answer to an
+allocation, so a program that goes on regardless still hears of it at the map, unless VN_PERF=no_async_mem_alloc is set.)
+VK_EXT_memory_budget says what the other programs leave, and what the program has itself. The server's contexts are
+threads of one process, as notvm builds it.
+
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -5,6 +5,8 @@
+ 
+ #include "vkr_device_memory.h"
+ 
++#include <stdatomic.h>
++
+ #include "venus-protocol/vn_protocol_renderer_transport.h"
+ 
+ #include "vkr_device_memory_gen.h"
+@@ -383,8 +385,21 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+          valid_fd_types |= 1 << VIRGL_RESOURCE_FD_DMABUF;
+    }
+ 
+-   struct vkr_device_memory *mem = vkr_device_memory_create_and_add(ctx, args);
++   /* A program that asks for more than there is finds out here, and not when it maps the
++    * memory.  What is imported is there already.
++    */
++   const uint32_t heap = physical_dev->memory_properties.memoryTypes[mem_type_index].heapIndex;
++   const uint64_t limit = vkr_heap_limit();
++   const uint64_t counted = res_info ? 0 : alloc_info->allocationSize;
++   const uint64_t total = atomic_fetch_add(&vkr_heap_total, counted);
++   struct vkr_device_memory *mem = NULL;
++   if (counted > limit || total > limit - counted)
++      args->ret = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   else
++      mem = vkr_device_memory_create_and_add(ctx, args);
++
+    if (!mem) {
++      atomic_fetch_sub(&vkr_heap_total, counted);
+       if (local_import_info.fd >= 0)
+          close(local_import_info.fd);
+       if (gbm_bo)
+@@ -399,6 +414,8 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    mem->udmabuf_fd = udmabuf_fd;
+    mem->gbm_bo = gbm_bo;
+    mem->allocation_size = alloc_info->allocationSize;
++   mem->counted_size = counted;
++   atomic_fetch_add(&physical_dev->heap_used[heap], counted);
+    mem->memory_type_index = mem_type_index;
+ }
+ 
+@@ -506,6 +523,12 @@ vkr_context_init_device_memory_dispatch(struct vkr_context *ctx)
+ void
+ vkr_device_memory_release(struct vkr_device_memory *mem)
+ {
++   struct vkr_physical_device *physical_dev = mem->device->physical_device;
++   const uint32_t heap =
++      physical_dev->memory_properties.memoryTypes[mem->memory_type_index].heapIndex;
++   atomic_fetch_sub(&physical_dev->heap_used[heap], mem->counted_size);
++   atomic_fetch_sub(&vkr_heap_total, mem->counted_size);
++
+    if (mem->gbm_bo)
+       vkr_gbm_bo_destroy(mem->gbm_bo);
+    if (mem->udmabuf_fd >= 0)
+--- a/src/venus/vkr_device_memory.h
++++ b/src/venus/vkr_device_memory.h
+@@ -27,6 +27,8 @@ struct vkr_device_memory {
+    int udmabuf_fd;
+ 
+    uint64_t allocation_size;
++   /* what it counts for in heap_used and vkr_heap_total */
++   uint64_t counted_size;
+    uint32_t memory_type_index;
+ 
+    bool exported;
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -166,6 +166,25 @@ vkr_physical_device_init_id_properties(struct vkr_physical_device *physical_dev)
+    vk->GetPhysicalDeviceProperties2(handle, &props2);
+ }
+ 
++_Atomic uint64_t vkr_heap_total;
++
++uint64_t
++vkr_heap_limit(void)
++{
++   const char *limit = getenv("VKR_HEAP_LIMIT");
++   return limit ? strtoull(limit, NULL, 10) : UINT64_MAX;
++}
++
++static void
++vkr_limit_heaps(VkPhysicalDeviceMemoryProperties *props)
++{
++   const uint64_t limit = vkr_heap_limit();
++   for (uint32_t i = 0; i < props->memoryHeapCount; i++) {
++      if (props->memoryHeaps[i].size > limit)
++         props->memoryHeaps[i].size = limit;
++   }
++}
++
+ static void
+ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_dev)
+ {
+@@ -173,6 +192,7 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+ 
+    VkPhysicalDevice handle = physical_dev->base.handle.physical_device;
+    vk->GetPhysicalDeviceMemoryProperties(handle, &physical_dev->memory_properties);
++   vkr_limit_heaps(&physical_dev->memory_properties);
+ 
+    /* XXX When a VkMemoryType has VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, we
+     * assume any VkDeviceMemory with the memory type can be made external and
+@@ -728,6 +748,22 @@ vkr_dispatch_vkGetPhysicalDeviceMemoryProperties2(
+       vn_replace_vkGetPhysicalDeviceMemoryProperties2_args_handle(args);
+       vk->GetPhysicalDeviceMemoryProperties2(args->physicalDevice,
+                                              args->pMemoryProperties);
++      vkr_limit_heaps(&args->pMemoryProperties->memoryProperties);
++
++      VkPhysicalDeviceMemoryBudgetPropertiesEXT *budget =
++         vkr_find_struct(args->pMemoryProperties->pNext,
++                         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT);
++      const uint64_t limit = vkr_heap_limit();
++      for (uint32_t i = 0; budget && limit != UINT64_MAX &&
++                           i < physical_dev->memory_properties.memoryHeapCount; i++) {
++         const uint64_t own = physical_dev->heap_used[i];
++         const uint64_t total = vkr_heap_total;
++         const uint64_t others = total > own ? total - own : 0;
++         const uint64_t left = limit > others ? limit - others : 0;
++         if (budget->heapBudget[i] > left)
++            budget->heapBudget[i] = left;
++         budget->heapUsage[i] = own;
++      }
+    }
+ }
+ 
+--- a/src/venus/vkr_physical_device.h
++++ b/src/venus/vkr_physical_device.h
+@@ -28,6 +28,8 @@ struct vkr_physical_device {
+    bool KHR_external_semaphore_fd;
+ 
+    VkPhysicalDeviceMemoryProperties memory_properties;
++   /* bytes this program of the guest has allocated from each heap */
++   _Atomic uint64_t heap_used[VK_MAX_MEMORY_HEAPS];
+    VkPhysicalDeviceIDProperties id_properties;
+    bool is_dma_buf_fd_export_supported;
+    bool is_opaque_fd_export_supported;
+@@ -41,6 +43,14 @@ struct vkr_physical_device {
+ };
+ VKR_DEFINE_OBJECT_CAST(physical_device, VK_OBJECT_TYPE_PHYSICAL_DEVICE, VkPhysicalDevice)
+ 
++/* The most the VMM lets the guest have, all its programs and heaps together, and what they
++ * have.  UINT64_MAX for no limit.
++ */
++uint64_t
++vkr_heap_limit(void);
++
++extern _Atomic uint64_t vkr_heap_total;
++
+ void
+ vkr_context_init_physical_device_dispatch(struct vkr_context *ctx);
+ 

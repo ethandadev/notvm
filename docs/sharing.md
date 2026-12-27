@@ -84,7 +84,8 @@ curl -s http://10.0.2.2:81/linux.sh | sudo sh -s clock-remove   # take it away
 ```
 
 It adds `/usr/local/lib/notvm/clock.sh` (a copy of the script) and `/etc/systemd/system/notvm-clock.service`, and needs
-systemd. Twice a second the service checks whether the chip has moved on further than the time the system has been
+systemd. On NixOS, where that folder is read-only, the service goes to `/etc/systemd/system.control` with a link in its
+`multi-user.target.wants`. Twice a second the service checks whether the chip has moved on further than the time the system has been
 running, and sets the clock forward by the difference, then once more at the chip's next second to get the fraction
 right. A gap of a second or two may go unseen, since the chip counts whole seconds. A clock set by hand or by a time server is left alone; it never
 sets the clock back. There is no such mode for Windows.
@@ -97,7 +98,8 @@ wakes from a sleep of its own, and neither a Mac's sleep nor a suspend is one.
 While the Mac is in Low Power Mode the running helper keeps the machine to the `power-saver` profile, and puts its own
 profile back afterwards, or when the helper stops. It needs `power-profiles-daemon` or `tuned-ppd` in the machine, as
 GNOME and KDE desktops usually have, and does nothing without. A profile you pick in the machine meanwhile stays, and a
-machine that was saving power already is left so. This goes by the Mac's setting alone, whatever the app's **Ease
+machine that was saving power already is left so. The service lets only someone at the machine's desktop switch
+profiles, so a helper run over ssh changes nothing. This goes by the Mac's setting alone, whatever the app's **Ease
 machines off** says.
 
 ## What it is safe against, and what it is not
@@ -161,7 +163,16 @@ What to expect:
 
 The `clock` mode, in the same machine with no time server reachable: after a suspend of about a minute the clock was
 61 seconds behind as the machine resumed and correct 12 seconds later, and `clock-remove` took both files away. A real
-sleep of the Mac has not been tried.
+sleep of the Mac has not been tried: a suspend stands in for it.
+
+On December 27, in the same machine with time synchronisation off, suspended and left for 39 seconds: with the service
+the clock was right a few seconds after resuming, without it 41 seconds behind. This was with `/etc/systemd/system` made
+a link into a read-only folder, as NixOS has it, and the service also started at the next boot from
+`system.control`. NixOS itself has not been tried since this change.
+
+Low Power Mode, the same day, with `power-profiles-daemon` and the helper in the desktop session: the profile went to
+`power-saver` and back, one picked meanwhile stayed, and stopping the helper put the profile back. A file named by
+`NOTVM_LOW_POWER` stood in for the Mac's setting, which has not been tried.
 
 ### A USB stick made of files
 

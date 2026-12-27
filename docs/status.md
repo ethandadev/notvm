@@ -39,15 +39,15 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
   our build of the library (patches 0010, 0011; [benchmarks.md](benchmarks.md)). Homebrew's build still has them
 - [x] 0 A.D.'s Vulkan backend ran out of Vulkan memory: the adapter's window was 256 MiB, now 4 GiB (57 FPS,
   [benchmarks.md](benchmarks.md))
-- [ ] The guest is told of a 28 GiB Vulkan heap but can map 4 GiB of it
+- [x] The guest was told of a 28 GiB Vulkan heap but could map 4 GiB: a machine of hardware revision 5 is told of 3.75 GiB, and a program can map all of it
 - [x] Games with thousands of textures (SuperTux): the 3D resource count went from 4096 to 65,536
 - [ ] Blender 4 on the GPU and Direct3D 10/11 in Wine: OpenGL past 4.1 needs geometry shaders in KosmicKrisp; virgl on
-  ANGLE would give the guest less, and Zink with a 4.3 override already runs Blender, viewport included. With the opt-in
-  patched KosmicKrisp (geometry shaders emulated with compute, `scripts/build-kosmickrisp.sh`) Solid X-ray with Outline
+  ANGLE would give the guest less, and Zink with a 4.3 override already runs Blender, viewport included. With the app's own
+  KosmicKrisp since 1.3 (geometry shaders emulated with compute, `scripts/build-kosmickrisp.sh`) Solid X-ray with Outline
   Selected draws the silhouette right; on stock Homebrew it still needs "Outline Selected" off. Not upstream, and Blender's own
   Vulkan backend then crashes the render server in `kk_image_layout_init` ([gl-on-angle.md](gl-on-angle.md))
-- [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
-  own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
+- [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejected Venus's device for want of `geometryShader` and `fillModeNonSolid`, which the app's
+  own KosmicKrisp has since 1.3 (DXVK not tried again), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
   rendered a D3D9 and a D3D11 sample on Venus ([directx-on-linux.md](directx-on-linux.md))
 - [x] Zero-copy present: a 3D frame goes from the GPU into an IOSurface that the window layer shows, with no CPU copy
 - [x] The command thread waits on the GPU's fence instead of sleeping and looking again, and listens briefly for the
@@ -55,6 +55,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] `--stealth --gpu`: a hidden machine that has 3D. The adapter shows as virtio-gpu (cannot be disguised); everything
   else stays hidden ([stealth.md](stealth.md#stealth-with-3d))
 - [x] A repeatable graphics benchmark, `scripts/bench-gpu.sh` ([bench/README.md](../bench/README.md))
+- [x] A renderer that crashes twice in a row is turned off for that machine, and the app says so
 - [ ] 3D on by default, once it has had real use in a window and under a long run (needs: crash-free hours of Plasma,
   Vulkan checked on a Mac without Homebrew, a decision on what the guest's commands may reach on the Mac)
 - [x] Port forwarding (SSH into the guest), pasting into the window
@@ -62,15 +63,16 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Native window with keyboard and captured-mouse input (a Core Animation layer showing an IOSurface)
 - [x] Guest resolution that follows the window (Linux with `--gpu`)
 - [x] The window's pictures are paced by a display link: at most one from each of the screen's refreshes to the next,
-  and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Tried without a window; not yet
-  watched or measured on screen
+  and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Timed on a 120 Hz screen on a busy
+  Mac, a guest flipping 120 times a second: in one 5 s report every refresh had a picture, in another there were 113.6 a
+  second, 32 of 570 a refresh late; not measured on an idle Mac ([benchmarks](benchmarks.md#frames-in-the-window-27-december-2026))
 - [x] The adapter claims the refresh rate of the screen the window is on, with or without 3D (120 Hz on ProMotion), and
-  a new one when the window moves; `--refresh` sets it instead. Not yet watched in a window
-- [ ] The guest timed to the display's vblank: it is told the rate, not when the refreshes fall
-- Metal presentation: looked at and not done. The layer already hands the picture's IOSurface to the window server as
-  it is. A `CAMetalLayer` shows only drawables of its own, each an IOSurface that the window server takes the same way,
-  so filling one would add a GPU copy to remove none. This is reasoning from how Core Animation works, not a
-  measurement; worth another look if a measurement shows the layer path slower, such as in full screen
+  a new one when the window moves; `--refresh` sets it instead. Seen in a guest at 120 Hz
+- [ ] The guest timed to the display's vblank: it is told the rate, not when the refreshes fall. Linux 6.12 does not
+  wait for the adapter on a flip, so the Mac has nothing to hold it by
+- [x] Metal presentation: measured in full screen and not done. A `CAMetalLayer` put a picture on the screen no refresh
+  earlier than the layer does, and takes a copy by the GPU more
+  ([benchmarks](benchmarks.md#the-layer-against-a-metal-layer-in-full-screen))
 - [x] Two-way clipboard (with an optional script in the guest)
 - [x] Vulkan frames reach the compositor without a copy by the guest or by the Mac's processor; the Mac's GPU copies each once
   ([vulkan-plan.md](vulkan-plan.md#frames-without-a-copy-in-the-guest))
@@ -120,18 +122,20 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
   of the power cable. Tried in Debian, not in Windows. Older machines keep theirs
 - [x] Hardware revision 4 for new machines: an Arm laptop's drive, host bridge and USB controller, its network on USB, and a
   sound controller Linux drives under `--stealth` without `--gpu`. Tried in Debian, not in Windows
-- [x] Several monitors for Linux (`--gpu --monitors`), two tried in Debian in 2D, headless. The window shows the first only
+- [x] Several monitors for Linux (`--gpu --monitors`), three tried in Debian, headless. With `--window`
+  each has a window of its own, not yet tried on real monitors, nor together with immersive mode or Keep on Top
 - [x] A virtio network card (`--nic virtio`), tried in Debian; not in OpenWrt, which it is for
 - [ ] Sending a machine to another Mac, and importing UTM and Parallels bundles: written and tested on one Mac with files
   made by hand; not between two Macs, nor with a real export
 - [ ] Debian set up by itself from the app: written, and hidden until a run has gone from the click to the login untouched
 - [x] IP fragments in the NAT, so that datagrams over 1,472 bytes pass (tried over IPv4; IPv6 in unit tests)
 - [x] The guest asks for its address again when the Mac's routes change; not tried with a real VPN
-- [x] Checksum lists checked against the signatures of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0
+- [x] Signatures checked for Debian, Ubuntu, Fedora 45, Archboot, FreeBSD 15.2, OpenBSD 8.0 and Alpine
 - [x] Hardware breakpoints and watchpoints over `--gdb`, tried with LLDB
 - [x] Ambient light sensor (`--light-sensor`), read by a Debian guest
 - [ ] Fan noise (`--fan-noise`): written, never heard
-- [ ] Quick Look for `.notvm` files, the window's kept place and its picture sizes: written and tested, not yet seen in use
+- [ ] Quick Look for `.notvm` files: seen with `qlmanage -p` and a test copy of the extension, not yet in the Finder
+- [ ] The window's kept place and its picture sizes: written and tested, not yet seen in use
 - [x] `tests/gate.sh`: boot, reboot, suspend, snapshot, sandbox, second disk, 3D, and updating machines of 1.0.0 and 0.9.0
 - [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options

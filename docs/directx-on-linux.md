@@ -5,6 +5,10 @@ Linux PC? The guest is arm64, so there are two separate problems: the **x86 code
 translated (FEX-Emu or box64 plus Wine), and the **Direct3D calls** have to reach Venus's Vulkan through DXVK (D3D9/10/11)
 or VKD3D-Proton (D3D12).
 
+**Since 1.3** the app's own KosmicKrisp offers `geometryShader` and `fillModeNonSolid`, the two features found missing below.
+DXVK has not been tried on it. `VK_EXT_transform_feedback`, which D3D12 needs, is still missing. The rest of this page is as it
+was measured in December 2026 with Homebrew's driver.
+
 Short answer from what was measured in the lab VM:
 
 - **The Vulkan device Venus gives the guest is one feature short of DXVK, and the shortfall comes from the Mac.**

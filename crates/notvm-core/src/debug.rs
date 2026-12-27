@@ -10,6 +10,7 @@
 use crate::emulate::Translation;
 use crate::mem::GuestRam;
 use notvm_hv::ffi::*;
+use notvm_hv::state::debug_counts;
 use notvm_hv::Vcpu;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -35,11 +36,6 @@ pub const SYSTEM: [(&str, u16); 13] = [
     ("tpidr_el1", HV_SYS_REG_TPIDR_EL1),
 ];
 
-/// The first breakpoint and watchpoint registers, by the hypervisor's numbers; those of register `n` are `8 * n` on.
-const DBGBVR0: u16 = 0x8004;
-const DBGBCR0: u16 = 0x8005;
-const DBGWVR0: u16 = 0x8006;
-const DBGWCR0: u16 = 0x8007;
 /// MDSCR_EL1.MDE: breakpoints and watchpoints raise exceptions.
 const MDE: u64 = 1 << 15;
 /// In both kinds of control register: enabled, at EL1 and EL0.
@@ -91,23 +87,37 @@ impl Point {
     }
 
     /// Whether an access that faulted at `address` can have been to it. The address is of the access, which may
-    /// begin before what is watched.
+    /// begin before what is watched: by up to 64 bytes, which `DC ZVA` writes.
     fn near(&self, address: u64) -> bool {
-        address < self.address.saturating_add(self.len).saturating_add(7) && self.address < address.saturating_add(16)
+        address < self.address.saturating_add(self.len).saturating_add(7) && self.address < address.saturating_add(64)
     }
 }
 
-/// What the debug registers held before the debugger's points were put in them.
+/// The guest's own debug registers while the debugger's points are in the processor's: what they held before, and
+/// what the guest has written since. They go back into the processor once the points are gone.
+#[derive(Default)]
 struct Own {
     breakpoints: Vec<(u64, u64)>,
     watchpoints: Vec<(u64, u64)>,
     mdscr: u64,
 }
 
-/// How many pairs of breakpoint registers and of watchpoint registers ID_AA64DFR0_EL1 says there are.
-fn counts(dfr0: u64) -> (usize, usize) {
-    let field = |at: u64| ((dfr0 >> at) & 0xf) as usize + 1;
-    (field(12), field(20))
+impl Own {
+    /// The one the hypervisor calls `reg`, if the processor has it.
+    fn register(&mut self, reg: u16) -> Option<&mut u64> {
+        if reg == HV_SYS_REG_MDSCR_EL1 {
+            return Some(&mut self.mdscr);
+        }
+        let at = usize::from(reg.checked_sub(HV_SYS_REG_DBGBVR0_EL1 & !7)?);
+        let n = at / 8;
+        match HV_SYS_REG_DBGBVR0_EL1 & !7 | (at % 8) as u16 {
+            HV_SYS_REG_DBGBVR0_EL1 => self.breakpoints.get_mut(n).map(|p| &mut p.0),
+            HV_SYS_REG_DBGBCR0_EL1 => self.breakpoints.get_mut(n).map(|p| &mut p.1),
+            HV_SYS_REG_DBGWVR0_EL1 => self.watchpoints.get_mut(n).map(|p| &mut p.0),
+            HV_SYS_REG_DBGWCR0_EL1 => self.watchpoints.get_mut(n).map(|p| &mut p.1),
+            _ => None,
+        }
+    }
 }
 
 /// Read `count` pairs of registers from the pair `first` on.
@@ -632,7 +642,7 @@ impl Debugger {
         let (attached, halted, step) = (s.attached, s.halted, s.step);
         if !s.cpus[idx].online {
             if let Ok(dfr0) = vcpu.get_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1) {
-                s.registers = counts(dfr0);
+                s.registers = debug_counts(dfr0);
             }
         }
         let State { cpus, points, registers, .. } = &mut *s;
@@ -681,6 +691,17 @@ impl Debugger {
         hold
     }
 
+    /// The guest read the system register `reg`, or wrote `write` to it, and the access came to us. If it is a debug
+    /// register that the debugger's points are in the way of, the guest's own is read or written, and returned.
+    pub fn guest_register(&self, idx: usize, reg: u16, write: Option<u64>) -> Option<u64> {
+        let mut s = self.lock();
+        let slot = s.cpus[idx].own.as_mut()?.register(reg)?;
+        if let Some(value) = write {
+            *slot = value;
+        }
+        Some(*slot)
+    }
+
     /// The processor is switched off, and can be asked nothing until it is on again.
     pub fn offline(&self, idx: usize) {
         let mut s = self.lock();
@@ -688,6 +709,9 @@ impl Debugger {
         cpu.online = false;
         cpu.parked = false;
         cpu.armed = None;
+        // It starts again with nothing in its debug registers (see `reset_debug`), and service() takes the guest's
+        // copy afresh.
+        cpu.own = None;
         if s.step == Some(idx) && s.stop.is_none() {
             // The step ended with it: stop on another one.
             let other = s.cpus.iter().position(|c| c.online).unwrap_or(idx);
@@ -731,7 +755,7 @@ impl Debugger {
         // While its debug registers are ours, the guest has nothing in them.
         if s.cpus[idx].own.is_some() {
             let pc = vcpu.get_reg(HV_REG_PC).unwrap_or(0);
-            if let Some(why) = hit(&s.points, class, pc, address) {
+            if let Some(why) = hit(&s.points, syndrome, pc, address) {
                 return self.report(&mut s, Stop { cpu: idx, why });
             }
             // The breakpoint or watchpoint of a debugger that went away while this processor ran: the guest never
@@ -779,7 +803,8 @@ impl Debugger {
 /// Put the debugger's points in a processor's registers, or what it had there back once there are none. They are
 /// written every time it is about to run, so that nothing that resets them meanwhile is left standing.
 fn program(vcpu: &Vcpu, cpu: &mut Cpu, points: &[Point], registers: (usize, usize)) -> Result<(), notvm_hv::HvError> {
-    let (breakpoints, watchpoints) = ((DBGBVR0, DBGBCR0), (DBGWVR0, DBGWCR0));
+    let (breakpoints, watchpoints) =
+        ((HV_SYS_REG_DBGBVR0_EL1, HV_SYS_REG_DBGBCR0_EL1), (HV_SYS_REG_DBGWVR0_EL1, HV_SYS_REG_DBGWCR0_EL1));
     if points.is_empty() {
         let Some(own) = cpu.own.take() else { return Ok(()) };
         set_pairs(vcpu, breakpoints, own.breakpoints.len(), &own.breakpoints)?;
@@ -801,23 +826,31 @@ fn program(vcpu: &Vcpu, cpu: &mut Cpu, points: &[Point], registers: (usize, usiz
     };
     set_pairs(vcpu, breakpoints, registers.0, &of(true))?;
     set_pairs(vcpu, watchpoints, registers.1, &of(false))?;
-    let mdscr = vcpu.get_sys_reg(HV_SYS_REG_MDSCR_EL1)?;
+    let mdscr = cpu.own.as_ref().map_or(0, |own| own.mdscr);
     vcpu.set_sys_reg(HV_SYS_REG_MDSCR_EL1, mdscr | MDE)
 }
 
-/// Which of the debugger's points a debug exception of `class` is for: at `pc`, or for data at `address`.
-fn hit(points: &[Point], class: u64, pc: u64, address: u64) -> Option<Why> {
-    match class {
+/// Which of the debugger's points a debug exception with `syndrome` is for: at `pc`, or for data at `address`.
+fn hit(points: &[Point], syndrome: u64, pc: u64, address: u64) -> Option<Why> {
+    match syndrome >> 26 {
         0x30 | 0x31 => {
             let ours = points.iter().any(|p| p.access == Access::Execute && p.address == pc);
             ours.then_some(Why::Breakpoint)
         }
         0x34 | 0x35 => {
-            let watched = || points.iter().filter(|p| p.access != Access::Execute);
+            // Only a point of the access's own direction (WnR, bit 6) can have fired, when there is one: `watch`
+            // and `rwatch` may both be on one address. An instruction that reads and writes may say either, so with
+            // none of its direction any can have.
+            let access = if syndrome & (1 << 6) != 0 { Access::Write } else { Access::Read };
+            let of_it = |p: &Point| p.access == access || p.access == Access::Any;
+            let all = || points.iter().filter(|p| p.access != Access::Execute);
+            let fits = all().any(of_it);
+            let watched = || all().filter(move |p| !fits || of_it(p));
             // One the address is in goes before one it is only near: the neighbour of what was written.
             let holds = |p: &Point| (p.address..p.address + p.len).contains(&address);
             let exact = watched().find(|p| holds(p));
-            let point = exact.or_else(|| watched().find(|p| p.near(address))).or_else(|| watched().next())?;
+            let near = || watched().filter(|p| p.near(address)).min_by_key(|p| p.address.saturating_sub(address));
+            let point = exact.or_else(near).or_else(|| watched().next())?;
             // The debugger finds its watchpoint by an address within it.
             let within = holds(point);
             Some(Why::Watchpoint(point.access, if within { address } else { point.address }))
@@ -1085,7 +1118,7 @@ mod tests {
         d.insert_hardware(Access::Read, 0x3000, 1).unwrap();
         d.remove_all();
         assert!(!d.remove_hardware(Access::Execute, 0x1000, 4));
-        assert_eq!(counts(5 << 12 | 3 << 20), (6, 4));
+        assert_eq!(debug_counts(5 << 12 | 3 << 20), (6, 4));
     }
 
     #[test]
@@ -1093,15 +1126,43 @@ mod tests {
         let point = |access, address, len| Point { access, address, len };
         let points =
             [point(Access::Execute, 0x1000, 4), point(Access::Write, 0x2000, 4), point(Access::Read, 0x3000, 8)];
-        assert_eq!(hit(&points, 0x30, 0x1000, 0), Some(Why::Breakpoint));
-        assert_eq!(hit(&points, 0x30, 0x1004, 0), None);
-        assert_eq!(hit(&points, 0x34, 0, 0x3004), Some(Why::Watchpoint(Access::Read, 0x3004)));
+        let (breakpoint, read, write) = (0x30 << 26, 0x34 << 26, 0x34 << 26 | 1 << 6);
+        assert_eq!(hit(&points, breakpoint, 0x1000, 0), Some(Why::Breakpoint));
+        assert_eq!(hit(&points, breakpoint, 0x1004, 0), None);
+        assert_eq!(hit(&points, read, 0, 0x3004), Some(Why::Watchpoint(Access::Read, 0x3004)));
         // A wider store that began below what is watched.
-        assert_eq!(hit(&points, 0x34, 0, 0x1ff8), Some(Why::Watchpoint(Access::Write, 0x2000)));
-        assert_eq!(hit(&points[..1], 0x34, 0, 0x2000), None);
-        assert_eq!(hit(&points, 0x3c, 0x1000, 0), None);
+        assert_eq!(hit(&points, write, 0, 0x1ff8), Some(Why::Watchpoint(Access::Write, 0x2000)));
+        assert_eq!(hit(&points[..1], write, 0, 0x2000), None);
+        assert_eq!(hit(&points, 0x3c << 26, 0x1000, 0), None);
         let neighbours = [point(Access::Write, 0x2000, 4), point(Access::Write, 0x2004, 4)];
-        assert_eq!(hit(&neighbours, 0x34, 0, 0x2004), Some(Why::Watchpoint(Access::Write, 0x2004)));
+        assert_eq!(hit(&neighbours, write, 0, 0x2004), Some(Why::Watchpoint(Access::Write, 0x2004)));
+        // `watch` and `rwatch` on one address: the direction of the access says which.
+        let both = [point(Access::Write, 0x2000, 4), point(Access::Read, 0x2000, 4)];
+        assert_eq!(hit(&both, read, 0, 0x2000), Some(Why::Watchpoint(Access::Read, 0x2000)));
+        assert_eq!(hit(&both, write, 0, 0x2000), Some(Why::Watchpoint(Access::Write, 0x2000)));
+        // A load that faults near a watched write, not on it, belongs to the read watch beside it.
+        let beside = [point(Access::Write, 0x2000, 4), point(Access::Read, 0x2008, 4)];
+        assert_eq!(hit(&beside, read, 0, 0x2004), Some(Why::Watchpoint(Access::Read, 0x2008)));
+        // `ldp q0, q1` reads 32 bytes: the read watch at their end, not the write watch far above.
+        let pair = [point(Access::Write, 0x2000, 4), point(Access::Read, 0x9018, 4)];
+        assert_eq!(hit(&pair, read, 0, 0x9000), Some(Why::Watchpoint(Access::Read, 0x9018)));
+        // Of two the access may have reached, the nearer one.
+        let two = [point(Access::Write, 0x9030, 4), point(Access::Write, 0x9008, 4)];
+        assert_eq!(hit(&two, write, 0, 0x9000), Some(Why::Watchpoint(Access::Write, 0x9008)));
+    }
+
+    #[test]
+    fn the_guests_own_debug_registers_are_kept_while_ours_are_in() {
+        let mut own = Own { breakpoints: vec![(1, 2); 6], watchpoints: vec![(3, 4); 4], mdscr: 5 };
+        assert_eq!(own.register(HV_SYS_REG_MDSCR_EL1).copied(), Some(5));
+        assert_eq!(own.register(HV_SYS_REG_DBGBVR0_EL1).copied(), Some(1));
+        assert_eq!(own.register(HV_SYS_REG_DBGBCR0_EL1 + 8 * 5).copied(), Some(2));
+        *own.register(HV_SYS_REG_DBGWCR0_EL1 + 8 * 3).unwrap() = 9;
+        assert_eq!(own.watchpoints[3], (3, 9));
+        // More than the processor has, and registers that are not for debugging.
+        assert_eq!(own.register(HV_SYS_REG_DBGWVR0_EL1 + 8 * 4), None);
+        assert_eq!(own.register(0x8010), None); // MDCCINT_EL1
+        assert_eq!(own.register(HV_SYS_REG_SCTLR_EL1), None);
     }
 
     #[test]
@@ -1114,6 +1175,15 @@ mod tests {
         assert!(d.shut_out().is_err());
         d.set_attached(false);
         assert!(d.shut_out().is_ok());
+    }
+
+    #[test]
+    fn a_processor_switched_off_forgets_the_guests_debug_registers() {
+        let d = Debugger::new(1, ram(), false);
+        d.lock().cpus[0].own = Some(Own { mdscr: MDE, ..Own::default() });
+        assert_eq!(d.guest_register(0, HV_SYS_REG_MDSCR_EL1, None), Some(MDE));
+        d.offline(0);
+        assert_eq!(d.guest_register(0, HV_SYS_REG_MDSCR_EL1, None), None);
     }
 
     #[test]

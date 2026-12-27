@@ -207,10 +207,22 @@ fn replug_after_route_change(cable: notvm_devices::e1000::Cable) {
     }
 }
 
+/// Why a running machine cannot be forked (`notvm ctl … fork`), if it cannot.
+fn unforkable(second_disk: bool, nvram: bool, nested: bool) -> Option<&'static str> {
+    if second_disk {
+        Some("the second disk would be shared by both machines")
+    } else if nvram {
+        Some("the UEFI variables are not beside the disk (--nvram)")
+    } else if nested {
+        Some("it was started with --nested")
+    } else {
+        None
+    }
+}
+
 /// Whether `--nested` can be done: the Mac has to offer the hypervisor's level (`supported`); the debugger reads only
-/// the registers of the guest's own level, so it cannot go with it; and nor can the UEFI firmware, which at EL2 never
-/// gets its timer's interrupt from the hypervisor and stops at its boot menu.
-fn check_nested(supported: bool, gdb: bool, firmware: bool) -> Result<(), String> {
+/// the registers of the guest's own level, so it cannot go with it.
+fn check_nested(supported: bool, gdb: bool) -> Result<(), String> {
     if !supported {
         return Err(
             "--nested: this Mac cannot give a machine nested virtualization, which needs an Apple M3 or newer \
@@ -220,11 +232,6 @@ fn check_nested(supported: bool, gdb: bool, firmware: bool) -> Result<(), String
     }
     if gdb {
         return Err("--nested and --gdb cannot go together: the debugger does not know the hypervisor's level".into());
-    }
-    if firmware {
-        return Err("--nested needs --kernel (and --initrd): the UEFI firmware does not start at EL2 under this \
-                    hypervisor"
-            .into());
     }
     Ok(())
 }
@@ -476,9 +483,11 @@ fn make_stage(
     })
 }
 
-/// Put the pointer on a pixel of the guest's screen, and click there `count` times.
+/// Put the pointer on a pixel of one of the guest's monitors, counted from the first, whose screen is `first`, and
+/// click there `count` times.
 fn point(
-    screen: &Framebuffer,
+    first: &Framebuffer,
+    monitor: usize,
     usb: &notvm_devices::xhci::XhciInput,
     (x, y): (u32, u32),
     button: u8,
@@ -487,15 +496,13 @@ fn point(
     if !usb.absolute() {
         return Err("this machine has a mouse, which cannot be told where to go (--pointer tablet)".into());
     }
-    let (width, height) = screen.picture_size();
+    let other = monitor.checked_sub(1).and_then(|at| first.other_monitors().get(at).cloned());
+    let (width, height) = other.as_deref().unwrap_or(first).picture_size();
     if x >= width || y >= height {
         return Err(format!("the screen is {width}x{height}"));
     }
-    // The middle of the pixel, so that rounding in the guest lands on it.
-    let along = |at: u32, size: u32| {
-        ((u64::from(at) * 2 + 1) * u64::from(notvm_display::POINTER_MAX) / (u64::from(size) * 2)) as u16
-    };
-    let (x, y) = (along(x, width), along(y, height));
+    let desktop = notvm_display::desktop::Desktop::read(first);
+    let (x, y) = desktop.pixel(monitor, (x, y)).ok_or("the system shows nothing on that monitor yet")?;
     usb.pointer(x, y, 0, 0, 0);
     let pause = std::time::Duration::from_millis(30);
     for _ in 0..count {
@@ -841,10 +848,17 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_machine_is_not_forked() {
+        assert_eq!(unforkable(false, false, false), None);
+        assert!(unforkable(false, false, true).unwrap().contains("--nested"));
+        assert!(unforkable(false, true, false).unwrap().contains("--nvram"));
+        assert!(unforkable(true, false, false).unwrap().contains("second disk"));
+    }
+
+    #[test]
     fn nested_virtualization_is_refused_where_it_cannot_be_had() {
-        assert!(check_nested(true, false, false).is_ok());
-        assert!(check_nested(false, false, false).unwrap_err().contains("M3 or newer"));
-        assert!(check_nested(true, true, false).unwrap_err().contains("--gdb"));
-        assert!(check_nested(true, false, true).unwrap_err().contains("--kernel"));
+        assert!(check_nested(true, false).is_ok());
+        assert!(check_nested(false, false).unwrap_err().contains("M3 or newer"));
+        assert!(check_nested(true, true).unwrap_err().contains("--gdb"));
     }
 }

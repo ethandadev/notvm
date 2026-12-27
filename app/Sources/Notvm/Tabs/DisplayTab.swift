@@ -32,6 +32,11 @@ extension MachineView {
                                     .disabled(!machine.graphics)
                                 Toggle("Vulkan (experimental, Linux)", isOn: flag(\.vulkan))
                                     .disabled(!machine.graphics || !machine.acceleration)
+                                Picker("Monitors", selection: monitors) {
+                                    ForEach(1...Machine.mostMonitors, id: \.self) { Text(verbatim: "\($0)").tag($0) }
+                                }
+                                .disabled(!machine.showsGraphicsAdapter)
+                                .help("Each monitor has a window of its own, which can fill a display of this Mac’s")
                             } else {
                                 LabeledContent("3D acceleration", value: "No Windows driver")
                             }
@@ -42,6 +47,10 @@ extension MachineView {
                 if machine.system != .macos {
                     ImmersiveSettings(startsImmersive: flag(\.immersive), choices: immersion)
                 }
+    }
+
+    private var monitors: Binding<Int> {
+        Binding { min(max(machine.monitors ?? 1, 1), Machine.mostMonitors) } set: { machine.monitors = $0 == 1 ? nil : $0 }
     }
 
     private var immersion: Binding<ImmersiveChoices> {

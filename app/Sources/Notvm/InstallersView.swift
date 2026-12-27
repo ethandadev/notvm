@@ -166,6 +166,7 @@ struct InstallersView: View {
                         WarningLabel(text: why, failed: true).font(.caption)
                     } else if case .offered(let offer) = state {
                         OfferText(offer: offer, fallback: installer.size)
+                        Text(library.downloads.trustWords(installer)).font(.caption).foregroundStyle(.secondary)
                         RoomNote(installer: installer, offer: offer)
                     } else if case .fetching(let progress) = state {
                         Text(progress.words).font(.caption).monospacedDigit().foregroundStyle(.secondary)

@@ -18,8 +18,8 @@ import Testing
         return menu.items.filter { !$0.isSeparatorItem }.map(\.title)
     }
 
-    let always = ["Type Clipboard into Machine", "Send Control-Alt-Delete", "Float Small Window", "Save Screenshot…",
-                  "Record the Screen…", "Record the Screen with Sound…", "Shut Down Later", "Fork…"]
+    let always = ["Type Clipboard into Machine", "Send Control-Alt-Delete", "Send Keys", "Float Small Window",
+                  "Keep on Top", "Save Screenshot…", "Record the Screen…", "Record the Screen with Sound…", "Shut Down Later", "Fork…"]
     #expect(titles() == always + ["Set Up SSH…"])
     machine.advanced.forward = "2222:22"
     #expect(titles() == always + ["Copy ssh Command", "Open ssh in Terminal"])

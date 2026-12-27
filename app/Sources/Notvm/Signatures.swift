@@ -5,9 +5,8 @@ import Security
 /// The signatures distributions put over their lists of checksums. A list is only as good as the server it came from;
 /// a signature made with a key that is written here holds whichever server answered.
 ///
-/// Only what these lists use is read: version 4 RSA signatures of OpenPGP with SHA-256 or SHA-512, and signify's
-/// Ed25519. A distribution that signs no list of checksums (Alpine signs its images instead, FreeBSD neither) is not
-/// named, and is held to its list as before.
+/// Only what these distributions use is read: version 4 RSA signatures of OpenPGP with SHA-256 or SHA-512, and signify's
+/// Ed25519. Most sign a list of checksums; Alpine signs each image instead. Apple publishes neither for macOS.
 enum Signatures {
     /// Where the signature of a list is, and whose it has to be.
     enum Rule: Equatable, Sendable {
@@ -15,6 +14,11 @@ enum Signatures {
         case detached(suffix: String, key: Key)
         /// Around the list, in the same file.
         case clearsigned(Key)
+        /// Around a list that is published at another address than the folder's own.
+        case clearsignedAt(URL, key: Key)
+        /// Over the image itself, in a file named as the image with this put after it. The image is held to its list
+        /// of checksums as well.
+        case image(suffix: String, key: Key)
         /// signify's way: in the file of this name in the same folder, which holds the list too. One key may sign the
         /// lists of several folders, so the list must also name `holding`, which only this folder's does.
         case signify(file: String, key: String, holding: String)
@@ -35,8 +39,14 @@ enum Signatures {
         }
     }
 
-    /// What `installer`'s list of checksums has to be signed with, if its distribution signs one. Each key is for the
-    /// host, and where keys change with releases the folder, that the installer is fetched from.
+    /// A signature over an image, fetched before the image is.
+    struct Seal: Equatable, Sendable {
+        let signature: Data
+        let key: Key
+    }
+
+    /// What `installer`'s distribution signs, and with which key, if it signs anything. Each key is for the host, and
+    /// where keys change with releases the folder, that the installer is fetched from.
     static func rule(for installer: Installer) -> Rule? {
         let path = installer.folder.path(percentEncoded: true)
         switch installer.folder.host() {
@@ -44,6 +54,10 @@ enum Signatures {
         case "cdimage.ubuntu.com": return .detached(suffix: ".gpg", key: ubuntu)
         case "dl.fedoraproject.org" where path.contains("/releases/45/"): return .clearsigned(fedora45)
         case "release.archboot.com": return .detached(suffix: ".sig", key: archboot)
+        case "dl-cdn.alpinelinux.org": return .image(suffix: ".asc", key: alpine)
+        case "download.freebsd.org" where path.contains("/15.2/"):
+            return .clearsignedAt(URL(string: "https://www.freebsd.org/releases/15.2R/checksums/"
+                + "CHECKSUM.SHA256-FreeBSD-15.2-RELEASE-arm64-aarch64.asc")!, key: freebsd152)
         case "cdn.openbsd.org" where path.contains("/8.0/"): return .signify(file: "SHA256.sig", key: openbsd80, holding: "INSTALL.arm64")
         default: return nil
         }
@@ -94,6 +108,31 @@ enum Signatures {
         B2Fu8h4kwK9ay+Kb7uyVs8W+13kfPp/23akLKc1nABEBAAE=
         """)
 
+    /// 0482 D840 22F5 2DF1 C4E7 CD43 293A CD09 07D9 495A, Natanael Copa, who signs Alpine's releases. From
+    /// https://alpinelinux.org/keys/ncopa.asc, fingerprint as on https://alpinelinux.org/downloads/.
+    static let alpine = Key(packet: """
+        BFSIEDwBEADbib88gv1dBgeEez1TIh6A5lAzRl02JrdtYkDoPr5lQGYv0qKPlWpd3jgGe8n90krGmT9W2nooRdyZjZ6UPbhYSJ+tub6VuKcr
+        twROXP2gNNqJA5j3vkXQ40725CVig7I3YCpzjsKRStwegZAelB8ZyC4zb15J7YvTVkd6qa/uuh8H21X2h/7IZJz50CMxyz8vkdyP2niIGZ4f
+        Pi0cVtsg8l4phbNJ5PwFOLMYl0b5geKMviyRMxxQ33iNa9X+RcWeR751IQfax6xNcbOrxNRzfzm77fY4KzBezcnqJFnrl/p8qgBqGHKmrrcj
+        v2MF7dCWHGAPm1/vdPPjUpOcEOH4uGvX7P4w2qQ0WLBTDDO47/BiuY9ADIwEF1afNXiJke4fmjDYMKA+HrnhocvI48VIX5C5+C5aJOKwN2EO
+        pdXSvmsysTStgIc4ffcaYugfAIEn7ZdgcYmTlbIphHmOmOgt89J+6Kf9X6mVRmumI3cZWetf2FEVfS9v24C2c8NRw3LESoDT0iiWsCHcsixC
+        YqqvjzJBJ0TSEIVCZepOOBp8lfMl4YEZBVMzOx558LzbF2eR/XEsr3AX7Ga1jDu2N5WzIOa0YvJl1xcQxc0RZumaMlZ81dV/uu8G2+HTrJMZ
+        K933ov3pbxaZ38/CbCA90SBk5xqVqtTNAHpIkdGj90v2lwARAQAB
+        """)
+
+    /// 8256 3B84 D062 0EDC 0DFB 8641 3897 F2E2 2E65 AD3F, Colin Percival, FreeBSD's release engineer, who signed
+    /// 15.2's checksums. Key and fingerprint from https://docs.freebsd.org/en/articles/pgpkeys/. A new release may
+    /// have a new signer.
+    static let freebsd152 = Key(packet: """
+        BGWMSrYBEACdWRqDn3B3SKO7IG0/fGHYtfs26f3Q5QeAcasy1fQLniwGQWn5rlILhbCDK/jdNoDm5Zxq20eqyffoDNObCjnHgg4tGANdi+Rm
+        Dy+7CDpE789H8dss9y7Pt5DlGGAXQQnthxush3EYS/Ctprd9UUL/lzOOLOU1aNtzB84tNrJBtcJmL7OYHfyTSNFxvedqJrrasejIQOLIt/DQ
+        89BPzz+vsKHz7FJPXh3fsVkzLA00DJYcfkgxyABfJNA7U6yMwd4DVSdx/SsvfIDMVXnuUXCXswo106WPZbYGlZPpq0wW6iibtTerJix+8Aeu
+        wXvl9O1p8yESK4ErkIxCnmghTSz+pdzjz/6xBRkdDM9VdZ0r+CzsaNXMpDOzFuKyjaiYBdgCLljbDnXIHFcqXenrZ7Xwkm09g/M4uVShpIUG
+        2RYa6tsHSQoGCp3f2RZv1znfViKQFbbL83QjtPA20AhseZSYbHp1FPhXyy9J0wkGL16Le99g6gdGeIRE82BZjBjKGDkoyDPq+oDRSFl8Ntzm
+        IKy+cfz00nViqcTF4bREXEawFGhlpO0XO9q8mijI9iFB6zaPBiSdJGBL5ML5qLTNCl8Zlf4m1TBvmRTqF/lzMHVXHidDoUhpSh/y3AFZ1KrY
+        c27ztJQywDJPJPWPbtY8YhFLFs377gfP8WldsZjzp8nvoQARAQAB
+        """)
+
     /// OpenBSD 8.0's base key. From openbsd/src on GitHub, etc/signify/openbsd-80-base.pub, so not from the mirror
     /// that serves the image. A new release has a new key.
     static let openbsd80 = "RWSMSt0erHTctUxq2JDAgQRo64ztikp8JvQeiSPte3NZ0Geou0TkTEiE"
@@ -102,7 +141,12 @@ enum Signatures {
 
     /// Whether one of the signatures in `signature`, armored or not, is `key`'s over exactly `data`.
     static func verifies(_ data: Data, signature: Data, key: Key) -> Bool {
-        signed(data, packets: unarmored(signature), type: 0, key: key)
+        (try? signed(packets: unarmored(signature), type: 0, key: key) { $0(data) }) == true
+    }
+
+    /// The same over all of a file, read in pieces. Throws if it cannot be read.
+    static func verifies(file: URL, signature: Data, key: Key) throws -> Bool {
+        try signed(packets: unarmored(signature), type: 0, key: key) { try Installer.read(file, $0) }
     }
 
     /// The text of a clearsigned message, if `key` signed it. What stands outside the signed part is not returned.
@@ -119,7 +163,8 @@ enum Signatures {
             return line
         }
         let signature = Data(lines[end...].joined(separator: "\n").utf8)
-        guard signed(Data(text.joined(separator: "\r\n").utf8), packets: unarmored(signature), type: 1, key: key)
+        let canonical = Data(text.joined(separator: "\r\n").utf8)
+        guard (try? signed(packets: unarmored(signature), type: 1, key: key, over: { $0(canonical) })) == true
         else { return nil }
         return text.joined(separator: "\n") + "\n"
     }
@@ -135,12 +180,15 @@ enum Signatures {
         return Data(base64Encoded: base64) ?? Data()
     }
 
-    private static func signed(_ data: Data, packets: Data, type: UInt8, key: Key) -> Bool {
+    /// What is signed, handed piece by piece to what hashes it.
+    private typealias Content = (_ take: (Data) -> Void) throws -> Void
+
+    private static func signed(packets: Data, type: UInt8, key: Key, over content: Content) throws -> Bool {
         guard let body = Data(base64Encoded: key.packet, options: .ignoreUnknownCharacters),
             let public_ = rsaKey([UInt8](body)) else { return false }
         var rest = [UInt8](packets)[...]
         while let (tag, packet) = next(&rest) {
-            if tag == 2, verifies(data, packet: packet, type: type, key: public_) { return true }
+            if tag == 2, try verifies(content, packet: packet, type: type, key: public_) { return true }
         }
         return false
     }
@@ -203,7 +251,7 @@ enum Signatures {
         return (key, modulus.count)
     }
 
-    private static func verifies(_ data: Data, packet: [UInt8], type: UInt8, key: (SecKey, Int)) -> Bool {
+    private static func verifies(_ content: Content, packet: [UInt8], type: UInt8, key: (SecKey, Int)) throws -> Bool {
         // Version 4, the type, RSA, the hash, and the subpackets that are signed along with the data.
         guard packet.count > 6, packet[0] == 4, packet[1] == type, packet[2] == 1 else { return false }
         var rest = packet[4...]
@@ -216,17 +264,22 @@ enum Signatures {
         // What is hashed: the data, the packet up to the unsigned part, and a trailer that gives its length.
         let part = packet.prefix(6 + hashed)
         let trailer = [4, 0xff] + (0..<4).map { UInt8(truncatingIfNeeded: part.count >> (24 - 8 * $0)) }
-        var message = data
-        message.append(contentsOf: part)
-        message.append(contentsOf: trailer)
+        let tail = Data(part) + Data(trailer)
         let algorithm: SecKeyAlgorithm
         let digest: Data
         switch packet[3] {
-        case 8: (algorithm, digest) = (.rsaSignatureDigestPKCS1v15SHA256, Data(SHA256.hash(data: message)))
-        case 10: (algorithm, digest) = (.rsaSignatureDigestPKCS1v15SHA512, Data(SHA512.hash(data: message)))
+        case 8: (algorithm, digest) = (.rsaSignatureDigestPKCS1v15SHA256, try hash(SHA256(), content, then: tail))
+        case 10: (algorithm, digest) = (.rsaSignatureDigestPKCS1v15SHA512, try hash(SHA512(), content, then: tail))
         default: return false
         }
         return SecKeyVerifySignature(key.0, algorithm, digest as CFData, Data(signature) as CFData, nil)
+    }
+
+    private static func hash(_ start: some HashFunction, _ content: Content, then tail: Data) throws -> Data {
+        var hash = start
+        try content { hash.update(data: $0) }
+        hash.update(data: tail)
+        return Data(hash.finalize())
     }
 
     // MARK: - signify

@@ -297,6 +297,9 @@
     "3D acceleration (experimental)" : {
 
     },
+    "3D acceleration is now off for “%@”" : {
+
+    },
     "6 digits" : {
 
     },
@@ -344,6 +347,9 @@
 
     },
     "A Framework" : {
+
+    },
+    "A QR code on the screen leads to %@." : {
 
     },
     "A ThinkPad" : {
@@ -467,6 +473,9 @@
 
     },
     "A new machine appears beside this one. Start it, and it carries on from this moment. This one pauses while its memory is saved, then goes on.\n\nBoth have the same names and network address, and use the same shared folder. A machine with a second disk, or a drive it can write to, cannot be forked." : {
+
+    },
+    "A notification that a machine has stopped, or that a download has finished or failed, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
 
     },
     "A notification while the machine keeps running, once it has been busy and then idle for this long, such as when an install finishes. It goes by the processor time alone, so a machine that waits on the network can look idle." : {
@@ -607,6 +616,12 @@
     "Also on it: %@." : {
 
     },
+    "Alt-F4" : {
+
+    },
+    "Alt-Tab" : {
+
+    },
     "An .iso is a CD, and any other disk image a USB stick. A drive attached here is gone when the machine restarts or is suspended." : {
 
     },
@@ -644,6 +659,9 @@
 
     },
     "Anything worth remembering about this machine" : {
+
+    },
+    "Apple publishes no signature or checksum for this download. The macOS installer checks it." : {
 
     },
     "Apple, actually" : {
@@ -898,6 +916,9 @@
     "Clear View" : {
 
     },
+    "Click to copy" : {
+
+    },
     "Close" : {
 
     },
@@ -970,13 +991,38 @@
     "Control" : {
 
     },
+    "Control-Alt-F%lld" : {
+
+    },
     "Copied" : {
+
+    },
+    "Copied %lld words from the screen" : {
+
+    },
+    "Copied %lld words from the screen. A QR code leads to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Copied %1$lld words from the screen. A QR code leads to %2$@."
+          }
+        }
+      }
+    },
+    "Copied 1 word from the screen" : {
+
+    },
+    "Copied 1 word from the screen. A QR code leads to %@." : {
 
     },
     "Copies and snapshots made before still open with the old password." : {
 
     },
     "Copies and snapshots share what has not changed between them, so deleting one may free less than its size." : {
+
+    },
+    "Copies the figure" : {
 
     },
     "Copy" : {
@@ -991,13 +1037,28 @@
     "Copy Command" : {
 
     },
+    "Copy Link" : {
+
+    },
     "Copy Machine Details" : {
 
     },
     "Copy Screenshot" : {
 
     },
+    "Copy Screenshot in 5 Seconds" : {
+
+    },
     "Copy Screenshot of %@" : {
+
+    },
+    "Copy Screenshot of %@ in 5 Seconds" : {
+
+    },
+    "Copy Text from the Screen" : {
+
+    },
+    "Copy Text from the Screen of %@" : {
 
     },
     "Copy Version Information" : {
@@ -1120,6 +1181,9 @@
         }
       }
     },
+    "Could not read the screen." : {
+
+    },
     "Could not run %@. Build notvm first (see the README)." : {
 
     },
@@ -1241,6 +1305,9 @@
 
     },
     "Disk" : {
+
+    },
+    "Disk and SSH" : {
 
     },
     "Disk behavior" : {
@@ -1397,6 +1464,9 @@
 
     },
     "Each can be changed any time in Settings." : {
+
+    },
+    "Each monitor has a window of its own, which can fill a display of this Mac’s" : {
 
     },
     "Ease machines off when the Mac is hot or in Low Power Mode" : {
@@ -1754,6 +1824,9 @@
     "Hides what has been printed so far. The log file keeps it." : {
 
     },
+    "Hold every running machine where it is" : {
+
+    },
     "Hold two of Control, Option and Command with another key." : {
 
     },
@@ -1975,6 +2048,15 @@
     "It works: an x86-64 program ran in this machine." : {
 
     },
+    "Its 3D graphics crashed twice, so it goes on without them. To try again, turn on “3D acceleration” on the machine’s page." : {
+
+    },
+    "Its 3D graphics crashed while it was resuming. To start it afresh, use Discard Saved State on the machine’s page." : {
+
+    },
+    "Its 3D graphics crashed. Start it again. If they crash once more, it goes on without them." : {
+
+    },
     "Its disk file is missing: %@. Move the file back, or remove this machine." : {
 
     },
@@ -1988,6 +2070,12 @@
 
     },
     "Its firmware's variables were not brought over. If it does not start, pick the boot file in the firmware's menu." : {
+
+    },
+    "Its makers publish no signature for this download. Only its checksum is checked." : {
+
+    },
+    "Its makers’ signature is checked." : {
 
     },
     "Its options keep the UEFI variables elsewhere (--nvram), which a fork cannot copy." : {
@@ -2014,7 +2102,13 @@
     "Joined the network after %lld s" : {
 
     },
+    "Keep %@ on Top" : {
+
+    },
     "Keep it in my Keychain" : {
+
+    },
+    "Keep on Top" : {
 
     },
     "Keep the Mac awake while a machine runs" : {
@@ -2029,10 +2123,13 @@
     "Keep the latest" : {
 
     },
+    "Keep the machine’s own window above all other windows" : {
+
+    },
     "Keep the machine’s screen in a small window over everything else" : {
 
     },
-    "Keeping the Mac awake lets a long job finish. A notification that a machine has stopped, or that a download has finished or failed, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts." : {
+    "Keeping the Mac awake lets a long job finish." : {
 
     },
     "Keeps the view at the newest message. Off, it stays where you scrolled to." : {
@@ -2111,6 +2208,9 @@
 
     },
     "Left running, as they cannot be suspended: %@." : {
+
+    },
+    "Let every paused machine go on" : {
 
     },
     "Letters, digits, dots, dashes and underscores. Spaces become dashes." : {
@@ -2365,6 +2465,9 @@
     "Model name" : {
 
     },
+    "Monitors" : {
+
+    },
     "More" : {
 
     },
@@ -2536,6 +2639,9 @@
     "No snapshots yet. A snapshot keeps the disk as it is now, so you can go back to it." : {
 
     },
+    "No text found on the screen" : {
+
+    },
     "No window opens when notvm starts at login. Needs the menu bar item." : {
 
     },
@@ -2624,6 +2730,9 @@
     "On" : {
 
     },
+    "On its battery the Mac then sleeps as usual." : {
+
+    },
     "On the other Mac, open this window in notvm and choose Receives One." : {
 
     },
@@ -2648,6 +2757,9 @@
     "Only this Mac can reach it." : {
 
     },
+    "Only when plugged in" : {
+
+    },
     "Open" : {
 
     },
@@ -2660,7 +2772,13 @@
     "Open Bluetooth Settings" : {
 
     },
+    "Open Link" : {
+
+    },
     "Open Location Settings" : {
+
+    },
+    "Open Log" : {
 
     },
     "Open Microsoft’s Page" : {
@@ -2778,6 +2896,9 @@
     "Pause %@" : {
 
     },
+    "Pause All" : {
+
+    },
     "Pause or resume" : {
 
     },
@@ -2803,6 +2924,9 @@
 
     },
     "Picture of the screen" : {
+
+    },
+    "Pictures and Recordings" : {
 
     },
     "Pin" : {
@@ -2859,6 +2983,9 @@
     "Previous machine" : {
 
     },
+    "Print Screen" : {
+
+    },
     "Printed documents are saved in Documents ▸ notvm Prints. Opening one hands a file the machine made to this Mac’s PDF and image code, so it is off unless you turn it on." : {
 
     },
@@ -2906,6 +3033,16 @@
     },
     "Processor use, with memory beneath it, over the last half minute" : {
 
+    },
+    "Programs in “%@” lost their 3D graphics and may stop drawing: %@. Start them again. If one is the desktop itself, log out and in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Programs in “%1$@” lost their 3D graphics and may stop drawing: %2$@. Start them again. If one is the desktop itself, log out and in."
+          }
+        }
+      }
     },
     "Pull out every USB stick of files at once. Suspending the machine does that too." : {
 
@@ -2983,6 +3120,9 @@
 
     },
     "Reaches" : {
+
+    },
+    "Read the text on the machine’s screen, on this Mac alone, and copy it" : {
 
     },
     "Read-only" : {
@@ -3175,6 +3315,9 @@
     "Resume %@" : {
 
     },
+    "Resume All" : {
+
+    },
     "Resume Machine" : {
 
     },
@@ -3287,6 +3430,16 @@
     "Scheduled · %@" : {
 
     },
+    "Screen %lld of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Screen %1$lld of %2$@"
+          }
+        }
+      }
+    },
     "Screen Size" : {
 
     },
@@ -3336,6 +3489,16 @@
     "Send" : {
 
     },
+    "Send %@ to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Send %1$@ to %2$@"
+          }
+        }
+      }
+    },
     "Send Control-Alt-Delete" : {
 
     },
@@ -3355,6 +3518,9 @@
 
     },
     "Send It to “%@”" : {
+
+    },
+    "Send Keys" : {
 
     },
     "Send files of this Mac into the machine" : {
@@ -3385,6 +3551,9 @@
 
     },
     "Sends a Machine" : {
+
+    },
+    "Sent %@" : {
 
     },
     "Sent Control-Alt-Delete" : {
@@ -3485,6 +3654,9 @@
 
     },
     "Show Capture" : {
+
+    },
+    "Show Console" : {
 
     },
     "Show Crash Report" : {
@@ -3831,6 +4003,9 @@
     "Stop" : {
 
     },
+    "Stop Keeping %@ on Top" : {
+
+    },
     "Stop Recording" : {
 
     },
@@ -3859,6 +4034,9 @@
 
     },
     "Summary" : {
+
+    },
+    "Super Key" : {
 
     },
     "Suspend" : {
@@ -3977,6 +4155,9 @@
 
     },
     "Takes effect at the next start." : {
+
+    },
+    "Taking a picture of “%@” in 5 seconds" : {
 
     },
     "Taking a snapshot first…" : {
@@ -4309,7 +4490,16 @@
     "The shared folder “%@” is served to this machine over this network." : {
 
     },
+    "The signature of %@’s list of checksums could not be fetched, so nothing was downloaded. Try again later." : {
+
+    },
+    "The signature of the %@ image could not be fetched, so nothing was downloaded. Try again later." : {
+
+    },
     "The signature on %@’s list of checksums is not right, so nothing was downloaded. Try again later." : {
+
+    },
+    "The signature on the %@ image is not right, so it was deleted. Try again later." : {
 
     },
     "The system inside is asked to shut down, as by its power button, and the machine is started again once it has. Save your work first." : {
@@ -4445,6 +4635,9 @@
 
     },
     "Thrown away" : {
+
+    },
+    "Time to open a menu in the machine before the picture is taken" : {
 
     },
     "Timeline" : {
@@ -4765,6 +4958,9 @@
     "Wi-Fi: %@" : {
 
     },
+    "Window and Screen Size" : {
+
+    },
     "Windows" : {
 
     },
@@ -4772,6 +4968,9 @@
 
     },
     "Windows 11 (ARM64)" : {
+
+    },
+    "Windows Key" : {
 
     },
     "Windows machine" : {
@@ -5041,6 +5240,29 @@
     },
     "“%@” has no snapshots yet" : {
 
+    },
+    "“%@” has used up its 3D memory, and these lost their 3D graphics: %@. Close programs in it that you do not need, then start them again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” has used up its 3D memory, and these lost their 3D graphics: %2$@. Close programs in it that you do not need, then start them again."
+          }
+        }
+      }
+    },
+    "“%@” has used up its 3D memory. Close programs in it that you do not need, then start again any that stopped drawing." : {
+
+    },
+    "“%@” in “%@” lost its 3D graphics and may stop drawing. Start that program again. If it is the desktop itself, log out and in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” in “%2$@” lost its 3D graphics and may stop drawing. Start that program again. If it is the desktop itself, log out and in."
+          }
+        }
+      }
     },
     "“%@” is a disk of “%@”. Two machines writing to one disk would destroy it." : {
       "localizations" : {

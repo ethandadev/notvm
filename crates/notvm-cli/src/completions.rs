@@ -66,7 +66,7 @@ _notvm() {{
         _files
       elif (( CURRENT == 4 )); then
         compadd -a ctl_verbs
-      elif [[ $words[4] == immersive ]]; then
+      elif [[ $words[4] == (immersive|on-top) ]]; then
         compadd {on_off}
       elif [[ $words[4] == log ]]; then
         compadd {log_levels}
@@ -132,7 +132,7 @@ _notvm() {{
         COMPREPLY=($(compgen -f -- "$current"))
       elif (( COMP_CWORD == 3 )); then
         COMPREPLY=($(compgen -W "{verbs}" -- "$current"))
-      elif [[ ${{COMP_WORDS[3]}} == immersive ]]; then
+      elif [[ ${{COMP_WORDS[3]}} == immersive || ${{COMP_WORDS[3]}} == on-top ]]; then
         COMPREPLY=($(compgen -W "{on_off}" -- "$current"))
       elif [[ ${{COMP_WORDS[3]}} == log ]]; then
         COMPREPLY=($(compgen -W "{log_levels}" -- "$current"))
@@ -191,10 +191,12 @@ pub fn fish() -> String {
     for verb in VERBS {
         out += &format!("complete -c notvm -n '{}' -a {verb}\n", after("ctl", 3));
     }
-    out += &format!(
-        "complete -c notvm -n '__fish_seen_subcommand_from ctl; and contains immersive (commandline -opc)' -a '{}'\n",
-        words(&ON_OFF)
-    );
+    for verb in ["immersive", "on-top"] {
+        out += &format!(
+            "complete -c notvm -n '__fish_seen_subcommand_from ctl; and contains {verb} (commandline -opc)' -a '{}'\n",
+            words(&ON_OFF)
+        );
+    }
     out += &format!(
         "complete -c notvm -n '__fish_seen_subcommand_from ctl; and contains log (commandline -opc)' -a '{}'\n",
         words(&LOG_LEVELS)
@@ -319,6 +321,13 @@ mod tests {
         offered.sort();
         known.sort();
         assert_eq!(offered, known);
+    }
+
+    #[test]
+    fn keeping_on_top_is_offered_on_and_off() {
+        assert!(zsh().contains("$words[4] == (immersive|on-top) ]]"));
+        assert!(bash().contains("${COMP_WORDS[3]} == on-top ]]"));
+        assert!(fish().contains("and contains on-top (commandline -opc)' -a 'on off'"));
     }
 
     #[test]

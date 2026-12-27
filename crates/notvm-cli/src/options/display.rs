@@ -1,6 +1,7 @@
 //! The screen, the window, and how the Mac's keyboard reaches the guest.
 
 use super::{refuse, Args};
+use notvm_core::fb::MAX_SIZE;
 
 /// Take `k` if it is one of this group's options, reading its value with `val`.
 pub(super) fn take(a: &mut Args, k: &str, val: &mut dyn FnMut() -> String) -> bool {
@@ -29,7 +30,7 @@ pub(super) fn take(a: &mut Args, k: &str, val: &mut dyn FnMut() -> String) -> bo
             let v = val();
             let size = v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
             a.screen = Some(
-                size.filter(|&(w, h)| (320..=4096).contains(&w) && (200..=2160).contains(&h))
+                size.filter(|&(w, h)| (320..=MAX_SIZE.0).contains(&w) && (200..=MAX_SIZE.1).contains(&h))
                     .unwrap_or_else(|| refuse(k)),
             );
         }

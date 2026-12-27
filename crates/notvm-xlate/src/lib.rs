@@ -12,8 +12,9 @@ pub mod ir;
 mod translate;
 mod x86;
 
+pub use arm64::emit::LOOK;
 pub use glue::{glue, Glue};
-pub use ir::{Context, FlagState, Flags, Jump, Place, Site, JUMPS};
+pub use ir::{Context, FlagState, Flags, Jump, Kind, Left, Place, Recipe, Site, Source, JUMPS};
 #[doc(hidden)]
 pub use translate::probe_vector;
 pub use translate::{translate, translate_for, translate_with, Block, Code, Link, Options, Order, Through};

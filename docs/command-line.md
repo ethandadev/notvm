@@ -203,6 +203,7 @@ notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
 notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
+notvm ctl disk.img on-top on              # keep its window above all other windows, and off
 notvm ctl disk.img touch scroll down 40   # fingers on the touchpad (docs/touchpad.md has the rest)
 notvm ctl disk.img log debug              # more in the log while it runs, and log normal
 ```
@@ -229,10 +230,15 @@ process of its own, in a sandbox; OpenGL does not.)
 Homebrew's virglrenderer has two faults that make some games draw wrongly. The library `./scripts/build-virgl.sh`
 builds has them fixed, and `./scripts/build-app.sh` puts that one in the app when it has been built. See [benchmarks.md](benchmarks.md#problems-found-while-measuring).
 
+When the 3D renderer crashes, notvm prints `[notvm] the 3D renderer crashed`. After two such runs in a row the app turns
+3D acceleration off for that machine and says so; it stays on while there is a saved state, which needs it.
+
 **Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
 through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
 and "Vulkan" for the machine. The guest needs Mesa's driver (on Arch, `pacman -S vulkan-virtio`). Programs then see
-`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. From a checkout:
+`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. Which Vulkan features a program is
+offered depends on the driver the app carries, so an update of notvm can add to them for a machine that already exists:
+the machine's [hardware revision](stealth.md#the-hardware-revision) does not hold them back. From a checkout:
 
 ```sh
 brew install mesa libepoxy vulkan-loader
@@ -242,23 +248,22 @@ NOTVM_3D=1 NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrende
     NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-**Geometry shaders (opt-in).** Homebrew's KosmicKrisp has no `geometryShader` (Metal has no such stage), so a guest's
-Vulkan reports it false. [scripts/build-kosmickrisp.sh](../scripts/build-kosmickrisp.sh) builds Mesa 26.3.2's
-KosmicKrisp with [a patch](../patches/mesa-kosmickrisp/) that emulates geometry shaders with compute, into
-`build/kosmickrisp` (about 15 minutes; Homebrew's Mesa is not touched). Use it by naming the folder it prints, which
-holds the driver and its manifest, for the machine's renderer:
+**The driver.** The app carries its own build of KosmicKrisp: Mesa 26.3.2 with
+[our patches](../patches/mesa-kosmickrisp/), which add geometry shaders (emulated with compute, Metal having no such
+stage), lines for `fillModeNonSolid` and custom border colours, spend less of the Mac's time on each draw, and fix a
+crash. A checkout builds the same one into `build/kosmickrisp` (about 15 minutes at `-j2`; Homebrew's Mesa is not
+touched), and `scripts/build-app.sh` puts it in the app:
 
 ```sh
-./scripts/build-kosmickrisp.sh
+brew install meson ninja llvm libclc spirv-llvm-translator spirv-tools zstd glslang vulkan-headers bison
+./scripts/build-kosmickrisp.sh   # also needs a python3 with mako, PyYAML and packaging
 VK_DRIVER_FILES=$PWD/build/kosmickrisp/icd RENDER_SERVER_EXEC_PATH=$PWD/build/virgl/libexec/virgl_render_server \
   scripts/lab-vm.sh start --vulkan
 ```
 
-(Run it from a checkout's render server, as above: the app's own is signed with the hardened runtime, which refuses a
-driver that nobody signed.)
-
-Leave `VK_DRIVER_FILES` out and the machine uses Homebrew's driver, as before; the app does not carry this one. The
-folder, not the manifest inside it, is what has to be named: the render server's sandbox lets it read that folder.
+(Run it with a checkout's render server, as above: an app's own is signed with the hardened runtime, which refuses a
+driver that was signed by no one it trusts. `scripts/lab-vm.sh` picks the built driver by itself.) The folder, not the
+manifest inside it, is what has to be named: the render server's sandbox lets it read that folder.
 `patches/mesa-kosmickrisp/tests/run.sh` checks the driver on the Mac without a guest. See
 [gl-on-angle.md](gl-on-angle.md) for what it gives a guest.
 
@@ -282,11 +287,24 @@ That changes only the names programs show. The driver is still Venus or virgl, a
 
 `--monitors <n>` (1 to 4, with `--gpu`; 1 if not given) gives the adapter that many monitors, each of the size of
 `--screen` and with a name and serial number of its own. Linux desktops find them and arrange them as they do real
-ones. The window shows the first only, and so do `--screenshot`, recording and `ctl resize`; `ctl screenshot` takes any
-(`--monitor 1` is the second). The pointer (`ctl click`, the window's mouse) is meant for one monitor: with several the
-guest may spread it over all of them. A suspended machine resumes only with the number it had, and with
-several not in 1.1.0 or older, which say that another version wrote the file and leave it. Not tried with
-Windows, which has no driver for the adapter.
+ones. A suspended machine resumes only with the number it had, and with several not in 1.1.0 or older, which say that
+another version wrote the file and leave it. Not tried with Windows, which has no driver for the adapter.
+
+With `--window` each monitor has a window of its own, titled with its number from the second on. `notvm ctl` takes
+`--monitor <n>` (0, the first, if not given; 1 is the second) with `resize`, `move`, `click`, `doubleclick`,
+`rightclick`, `record` and `screenshot`, and the places are then pixels of that monitor. `--screenshot` and copying with
+the keyboard take the first, and the focused window's.
+
+- **The pointer** (`ctl click` and the windows' mouse) is one tablet over the guest's whole desktop, and the host is
+  not told where the guest has put its monitors. Where they all show parts of one picture, as under X, the parts say
+  it, and the pointer stays right however they are arranged in the guest. Otherwise (a Wayland compositor) they are
+  taken to be side by side, the first on the left, tops level, which is wrong if they are arranged another way; only
+  X has been tried. `--pointer mouse` is always right, with the mouse captured in one window.
+- **The keyboard** is the machine's in any of its windows, and the pointer goes from one into another without a click.
+- **Full screen** (Control+Command+F) fills the display the window is on, so with a display for each window each monitor
+  can have its own. `--fullscreen` does that at the start for as many as the Mac has displays.
+- **Immersive mode** is the first monitor's alone, and holds the pointer on its display.
+- Closing any window asks the machine to shut down, as closing the only one does.
 
 `--dpi <n>` sets the dots per inch the screen says it has (110 if not given). The app gives 220 on a Retina display,
 for which a desktop such as KDE enlarges what it draws, chosen when it first sees the screen.
@@ -301,7 +319,8 @@ Linux with `--gpu` is offered a new resolution as its window is resized (or on `
 The desktop has to take it: KDE Plasma does, a plain Openbox session stayed as it was although `ctl resize` answered `ok`.
 Elsewhere the picture is scaled to the window.
 
-A machine's window opens where it was left, with a size and a place for each monitor and the choice of fitted, 100% or
+A machine's window opens where it was left, with a size and a place for each monitor of the Mac's (and for each of the
+machine's windows) and the choice of fitted, 100% or
 200%, kept in `<disk>.window`. Another `--screen` puts the window back to that size. Two monitors of the same model
 have a place each. Not yet tried on real monitors.
 
@@ -541,30 +560,35 @@ protected.
 
 `img import` copies the disk in another program's image into a new raw or `.ndisk` disk; the original is not changed
 and nothing runs on it. It goes by what the file holds, so a qcow2 cloud image called `.img` is read as one.
-(`img convert` goes by the name alone, and does the same for names that end in `.qcow2` or `.vmdk`.) In the app, give
+(`img convert` goes by the name alone, and does the same for names that end in `.qcow2`, `.vmdk`, `.vdi`, `.vhd` or
+`.vhdx`.) In the app, which takes only qcow2 and VMDK so far, give
 the file to Use an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
 to a disk of its own first.
 
 Such an image is never attached as it is: `--disk`, `--second-disk`, `--usb-image` (and the app's second disk) turn down
-a file that holds a qcow2, VMDK, VHD or VHDX image, whatever it is called, because a machine writing to it as a raw
+a file that holds a qcow2, VMDK, VDI, VHD or VHDX image (but for a fixed VHD, which is the disk followed by a footer), whatever it is called, because a machine writing to it as a raw
 disk would destroy it. So does `img grow`. This goes by the first bytes of the file, so a disk that a guest itself
 formatted as one of these is turned down too.
 
 | Read | Not read |
 | --- | --- |
-| qcow2 versions 2 and 3, compressed with zlib or zstd or not; with internal snapshots, the current state only; on top of a backing file (qcow2, VMDK, or one said to be raw) | subclusters (`extended_l2`), an external data file, encryption, qcow version 1, a backing file in another format (qed, vpc, ...) |
-| VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts; a snapshot's delta on top of its parent VMDK (in the descriptor or embedded) | ESXi's COWD and SE sparse, raw device mappings, encryption |
-| raw (`.img`, `.raw`) | VHD, VHDX, VDI |
+| qcow2 versions 2 and 3, compressed with zlib or zstd or not, with subclusters or not, with the data in a file of its own or not; with internal snapshots, the current state only; on top of a backing file (qcow2, VMDK, or one said to be raw) | encryption, qcow version 1, a backing file in another format (qed, vpc, ...) |
+| VMDK: monolithicSparse, streamOptimized (the one inside an `.ova`, once unpacked with `tar -x`), flat, and split into parts; a snapshot's delta on top of its parent VMDK (in the descriptor or embedded); ESXi's COWD (`VMFSSPARSE`), chosen by its `.vmdk` descriptor | ESXi's SE sparse, raw device mappings, encryption |
+| VHD: fixed, dynamic, and differencing over its parent | |
+| VHDX: fixed, dynamic, and differencing over its parent | one that was not closed cleanly (its log is not replayed); one with sectors of 4096 bytes |
+| VDI: dynamic and fixed | a snapshot's VDI (its parent is only known to VirtualBox) |
+| raw (`.img`, `.raw`) | |
 
 For what is not read, `qemu-img convert` (not part of notvm) makes a plain qcow2 or raw file that is. A split VMDK is
 chosen by the small `.vmdk` that lists the parts, which have to be `.vmdk` files in the same folder. The copy stops if
 it would leave less than 1 GiB free.
 
-**Images that sit on others.** A qcow2 image with a backing file, and a VMDK snapshot, hold only what changed; the rest
+**Images that sit on others.** A qcow2 image with a backing file, a VMDK snapshot, and a differencing VHD or VHDX hold only what changed; the rest
 is in the image under them. `img import` opens the whole chain and writes one flat disk, so the result does not need
 the others. Choose the top image (the newest). The images under it have to be where the top one names them, and only
 there: in the folder of the image you chose, or in a folder below it, by a relative name (`base.qcow2`,
-`bases/ubuntu.qcow2`). A name that goes up with `..`, begins at the root of the disk, is a link (or goes through a
+`bases/ubuntu.qcow2`; the same goes for the file a qcow2 image keeps its data in, and a differencing VHD or VHDX must
+find its parent with the id it was made on, and also looks for it beside itself under the parent\'s own file name). A name that goes up with `..`, begins at the root of the disk, is a link (or goes through a
 folder that is a link to somewhere else), or is a protocol or device (`nbd://`, `json:`, `file:`) is turned down,
 and the error names it; copy the images together into one folder, or join them with `qemu-img convert` first. A chain
 that comes back to an image it already read, or is more than 16 images long, is turned down. A qcow2 image says in its
@@ -591,7 +615,10 @@ These readers were written from the formats' descriptions. What they were tried 
   images of a 1 GB ext4 disk written by `qemu-img` 10.0.13, whose imports had the SHA-256 of the original: qcow2 plain,
   with zlib and with zstd, a chain of three qcow2 files, and VMDK monolithicSparse and streamOptimized. VMDK
   monolithicFlat, twoGbMaxExtentSparse and twoGbMaxExtentFlat, and the snapshot, were tried with a 3 GB raw image, not
-  that disk. None from VMware or VirtualBox.
+  that disk. None from VMware. VirtualBox 7.1.10 (`vbox-img`) wrote the images the tests keep: VDI and VHD, each fixed
+  and dynamic, and VMDK monolithicSparse and streamOptimized.
+- **qcow2 subclusters and external data files, COWD, VHDX, and differencing VHD and VHDX**: **only against images built
+  byte by byte** by the tests, from the published formats.
 
 Check that an imported system starts before you delete the original. A system installed for an Intel or AMD computer
 does not start on an Apple silicon Mac, whatever its format; one set up for another hypervisor's devices may need
@@ -827,16 +854,33 @@ from the command line.
 its own. It needs an Apple M3 or newer and macOS 15 or later, and is off by default.
 
 ```sh
-./target/release/notvm --nested --kernel Image --initrd initrd.img --cmdline "root=... console=ttyAMA0" --disk disk.img
+./target/release/notvm --nested --firmware artifacts/notvm-efi.fd --disk disk.img
 ```
 
-- It boots a kernel only (`--kernel`, not `--firmware`): at EL2 the UEFI firmware never gets its timer's interrupt from
-  the hypervisor and stops at its boot menu. So the app does not offer it, and neither does the lab script.
-- The machine cannot be suspended, and `--gdb` cannot be used with it.
+- It works with the UEFI firmware and with `--kernel`. The firmware has to be one built since this was added: an older
+  one stops at its boot menu, waiting for a timer that does not run at EL2 ([firmware.md](firmware.md#nested-virtualization)).
+- The machine cannot be suspended or forked, and `--gdb` cannot be used with it.
 - The guest runs KVM in its non-VHE mode, since the processor it sees has no VHE.
-- Tried on an M3 Max with macOS 26 and Debian 13's 6.12 kernel, two processors: KVM started, and a test program ran a
-  guest inside the machine that printed, took 400 timer interrupts (half of them while waiting in WFI) and powered
-  itself off. A whole operating system inside, more processors in the inner guest, and performance have not been tried.
+- The app does not offer it yet, and the firmware that comes with it is still an older one: build it from the source
+  ([firmware.md](firmware.md)).
+
+Tried on an M3 Max with macOS 26: Debian 13 (kernel 6.12) installed on a disk, started by the firmware and GRUB, also
+with Secure Boot, with a 2D desktop, with `--stealth` and with 12 processors, and restarted from inside. In it QEMU
+10.0 with KVM ran a second whole Debian 13 with 4 processors, disk and network, which reached its login in 12 to 14
+seconds, had the same 26,440 files by checksum as the machine around it, and shut itself down. `tests/nested_uefi.sh`
+repeats the start, a small guest inside and the restart with the [lab machine](lab-vm.md).
+
+How fast, measured in turns on a busy Mac, so only roughly:
+
+- The machine itself (five starts each way, medians): four parallel compressions and reading 4 GB from its disk take as
+  long with `--nested` as without. Work that switches programs all the time is slower: starting a process 0.56 instead
+  of 0.30 ms, a byte to another program and back 92 instead of 56 µs.
+- The machine inside, against the one around it: plain computing about 10% slower, starting a process 0.35 instead of
+  0.22 ms, a byte there and back 117 instead of about 45 µs, writing 1.5 GB to its disk about twice as long.
+- The guest's own split of processor time into user and system is wrong with `--nested`: most is shown as system.
+
+Not tried: other systems than Debian around or inside, Windows with Hyper-V, 3D, more than one machine inside, a guest
+inside with UEFI firmware of its own, passing devices on to it, days of use, and another Mac than this one.
 
 ## Suspend and resume
 
@@ -851,6 +895,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
   running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
+  Under X the desktop can keep the last picture of a Vulkan program that has ended. Suspend then says that instead;
+  after two other programs had drawn (`glxgears` and `xrefresh`) it worked again.
 - The pictures the guest's programs have on the Mac's GPU are saved too, a quarter of the Mac's memory and 4 GiB at the most. Past that suspend says
   so, and the machine goes on.
 - A machine on an [encrypted disk](#encrypted-disks) is saved encrypted. One with an encrypted second disk and a
@@ -897,9 +943,11 @@ with a hardware cursor. The video keeps the size the screen had at the start (at
 size is scaled into it. An existing file is never written over. While it records, the video is in
 `<file>.<number>.part.mp4`; it gets its name when it is stopped, its time is up or the machine ends. If notvm is
 killed, that part file is left, and plays up to about a second or two before the end: the app gives it its name, and
-from the command line you rename it yourself. Tried on a Debian 13 guest with a 2D `--gpu` screen, the guest
-changing its resolution and shutting down while it recorded; not with 3D. The sound was tried with a
-guest playing a quiet 440 Hz tone: 8 seconds of both tracks, with the tone in the sound track.
+from the command line you rename it yourself. Tried on a Debian 13 guest: with 3D and sound for ten minutes,
+picture and sound within 20 ms of each other nine times in ten
+([benchmarks](benchmarks.md#a-recordings-sound-against-its-picture-27-december-2026)). A change of resolution and a
+shutdown while recording were tried with a 2D `--gpu` screen only; a suspend while recording with 3D and sound was not
+tried.
 
 ## Light sensor and fan noise
 
@@ -1065,9 +1113,9 @@ Start the copy with the same options as the original (processors, memory, screen
 - The TPM is copied, keys and all.
 - A second disk is not copied, and a saved memory does not say whether there was one. Do not give the copy of a
   suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
-- A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
-  memory is written, as for a suspend. A shared folder is the same folder for both. The fork of a machine on an
-  encrypted disk is encrypted too, and opens with the same password.
+- A running machine with a second disk, `--nvram`, `--nested`, or a writable USB drive cannot be forked. It is paused
+  while its memory is written, as for a suspend. A shared folder is the same folder for both. The fork of a machine on
+  an encrypted disk is encrypted too, and opens with the same password.
 - Forking a running machine has been tried with Debian 13 guests, without a screen and with one (no window), and with
   a read-only drive attached, which the fork does not have: both carried on. Not with a window, 3D, a shared folder or
   Windows.
@@ -1282,12 +1330,16 @@ NOTVM_ARGS="--gdb 1234" ./scripts/run-uefi.sh
 gdb vmlinux -ex 'target remote :1234'        # or: lldb, then  gdb-remote 1234
 ```
 
-Boot Linux with `nokaslr` on its command line, or its addresses will not be those in `vmlinux`.
+Boot Linux with `nokaslr` on its command line, or its addresses will not be those in `vmlinux`. Without
+`vmlinux` or `nokaslr`, the guest's `/proc/kallsyms` (read as root) has the addresses of this boot, and LLDB takes them
+as they are: `breakpoint set -H -a <address>`, `watchpoint set expression -w write -s 4 -- <address>`.
 
 Connecting stops every processor, and each is a thread (`info threads`, `thread 2`). The debugger sees x0 to x30, sp,
 pc, cpsr, the vector registers, fpsr and fpcr, and EL1's stack pointers, ELR, SPSR, ESR, FAR, VBAR, SCTLR, TCR, TTBR0,
 TTBR1, MAIR and TPIDR. Memory is read and written at virtual addresses through the current thread's page tables, or at
-physical ones after `monitor phys on` (`monitor phys off` goes back). Breakpoints are BRK instructions put into guest
+physical ones after `monitor phys on` (`monitor phys off` goes back). LLDB may
+read memory without saying which thread it means, after it has looked at another: with a program's addresses (not the
+kernel's) it can then answer that it cannot read them. `process plugin packet send Hg2` says it: thread 2, the number in hexadecimal. Breakpoints are BRK instructions put into guest
 memory; `hbreak`, `watch`, `rwatch` and `awatch` use the processor's own breakpoint and watchpoint registers, of which
 there are only a few, and take virtual addresses only. A step moves only the thread stepped, with its interrupts masked for
 that one instruction, while the others stay stopped. Ctrl-C stops the machine, `detach` (or quitting the debugger) takes
@@ -1297,5 +1349,5 @@ as it does while paused.
 While a debugger is attached, the guest's own debug exceptions come to notvm and are handed back to it: a BRK in the
 guest (a kernel `BUG()` or a program's breakpoint) still reaches the guest. The guest's own hardware breakpoints and
 single steps (a debugger inside the guest) are not dependable meanwhile, and have no effect while `hbreak` or a
-watchpoint of yours is set. A machine with a debugger attached cannot be
+watchpoint of yours is set; what the guest sets then is kept, and applies once yours are gone. A machine with a debugger attached cannot be
 suspended, and one that is also paused from the app or `notvm ctl` runs on only when both let it go.

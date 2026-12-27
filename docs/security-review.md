@@ -17,9 +17,9 @@ section 1a with the commit for each. Where each stands on the main branch after 
     the fingerprint reader or Vulkan are left out, the profile still allows everything it does not deny, and the window
     path has not been run in a window.
   - 13: the share quota, on `--web-share` too, and the file and download limits are in; the app passes no quota.
-  - 16: the downloads are pinned or checked. The app checks the signature on the list of checksums of Debian, Ubuntu,
-    Fedora 45, Archboot and OpenBSD 8.0 (not in 1.0.0). For the others it is TLS plus the same server's list, with a
-    second host for FreeBSD, and Apple restore images have no checksum.
+  - 16: the downloads are pinned or checked. The app checks signatures over the lists of checksums of Debian, Ubuntu,
+    Fedora 45, Archboot, FreeBSD 15.2 and OpenBSD 8.0, and over Alpine's image (not in 1.0.0). Apple restore images
+    have no checksum or signature; expiry and revocation of keys are not looked at.
 - **Open, by design:** 2, the virgl and Venus renderer. OpenGL is parsed in the machine's own process; Vulkan runs in a
   render server of its own, in a sandbox. Isolating OpenGL as well is a design decision that has not been made.
 - **Open:** 14, the second half of 15 (the admission check), and the informational 18 to 21. Nothing in them needed a fix, or needs a design choice.
@@ -27,7 +27,8 @@ section 1a with the commit for each. Where each stands on the main branch after 
 Not reviewed, listed again in section 4: the NVMe, xHCI and passthrough logic line by line, the unsafe blocks beyond a
 sample, the cargo-fuzz targets, the renderer at run time and the C libraries it bundles, and signing and notarization.
 Since then, notvm's own handling of 3D commands, command streams and saved 3D state has been given random and mutated
-input behind a stand-in for the renderer; the C decoders inside virglrenderer have not.
+input behind a stand-in for the renderer. The C decoder of OpenGL inside virglrenderer was fuzzed on 27 December 2026:
+seven faults, corrected by patches 0029 to 0035. That of Vulkan (Venus) has not been.
 
 The text below is the review as written, with the Fixed section added on 17 and 18 December. File and line numbers refer
 to 0.8.0.
@@ -90,6 +91,7 @@ Branch `security-fixes`, one commit per item; the tests that cover each are in t
 | 17 | `0611a32` | The name only ever reaches notvm as the value after `--title`, which is read verbatim; tested in Rust (`parse_args`) and Swift (`Machine.arguments`). `notvm run -- <name>` and `notvm report -- <name>` end option parsing, so a name that looks like an option is no longer refused or taken for one. |
 | 16 | `e88d59e` | What each guarantees. The app (`Downloads.swift`, `Installers.swift`) requires https, and a list of checksums is believed only if the host that answers is the host that was asked (a redirect to another host is refused). That is still only TLS plus "the same server's list": whoever controls that server controls the image and the list. For FreeBSD the app also requires the release announcement on www.freebsd.org (https://www.freebsd.org/releases/15.2R/announce/) to print the same SHA-256 as download.freebsd.org, so the image is trusted only when two hosts agree; I fetched both on 2026-12-18 and they match. `scripts/fetch-distro.py` checks Fedora's clear-signed `CHECKSUM` with `gpg` against the fingerprint `4F50 A611 4CD5 C697 6A7F 1179 655A 4B02 F577 861E`, copied from https://fedoraproject.org/security/ ("Fedora 45"); the key is fetched from https://fedoraproject.org/fedora.gpg and only used if it is that one. If `gpg` is not installed, it warns and continues. It does the same FreeBSD cross-check. Checked by hand against the live files: a good signature is accepted, a wrong fingerprint and an altered list are refused. Not signature-checked, so TLS plus the same server's list only: Debian and Ubuntu in the app (their `SHA256SUMS` are signed, with keys documented at https://www.debian.org/CD/verify and https://ubuntu.com/tutorials/how-to-verify-ubuntu, but checking OpenPGP needs a library the app does not bundle), Alpine (`.asc` signed by 0482 D840 22F5 2DF1 C4E7 CD43 293A CD09 07D9 495A per https://alpinelinux.org/downloads/), OpenBSD (`SHA256.sig` is `signify`, key in https://www.openbsd.org/80.html), Arch (Archboot's own list), and in `fetch-distro.py` Debian cloud (no signature file is published) and Ubuntu cloud (signed by key 1A5D6C4C7DB87C81, but no official page gives its fingerprint, so none is pinned). I did not invent or copy any key or hash from anywhere but the pages named. Apple restore images have no checksum; the installer checks them. What this says of signatures in the app was true in 1.0.0; see the next row. |
 | 16 | `66c8cc6a`, `4d1962d0` | After 1.0.0 the app reads OpenPGP (RSA) and signify signatures with keys written in `app/Sources/Notvm/Signatures.swift`, and downloads nothing if the signature of the list is wrong: Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0. Alpine (it signs its images, not a list) and FreeBSD are as before. |
+| 16 | batch 1.7-G | Alpine's signature over the image and FreeBSD 15.2's signed list of checksums are checked too, so every Linux and BSD download the app offers is held to a key written in it. Apple publishes none for macOS. Expiry and revocation of keys are not looked at, and an image signature does not say which version it signs. |
 
 Left alone on purpose: the virgl renderer itself (2), which is a design decision; the sandbox now covers window and 3D machines (1, 7), and camera, microphone, bridge and Vulkan remain outside it. Also not done then: 14, 15, 18 to 21 (informational or needing a design choice), the quota on `--web-share` in 13, the app's own setting for the quota, and OpenPGP or signify verification inside the app in 16. A second branch fixed 5, 6, 12, 13 (quota), 16 (in part) and 17; the commits are named in the Fixed column.
 

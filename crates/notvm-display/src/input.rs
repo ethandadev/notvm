@@ -97,22 +97,30 @@ const EDGE: f64 = 2.0;
 /// Where on the picture a place in the window is: the picture is scaled to fit and centred, so there may be bars
 /// beside it, and a place on a bar counts as the nearest edge.
 pub fn guest_position(window: (f64, f64), picture: (f64, f64), at: (f64, f64)) -> (u16, u16) {
+    let ((x, y), scale) = on_picture(window, picture, at);
+    (along(x * scale, picture.0 * scale), along(y * scale, picture.1 * scale))
+}
+
+/// The same place in the picture's pixels, outside them if it is on a bar or outside the window, and how many times
+/// their size the picture is shown.
+pub fn on_picture(window: (f64, f64), picture: (f64, f64), at: (f64, f64)) -> ((f64, f64), f64) {
     let scale = (window.0 / picture.0).min(window.1 / picture.1);
-    let along = |window: f64, picture: f64, at: f64| {
-        let shown = picture * scale;
-        // The first pixel is 0 and the last is the far edge, and the pointer within a pixel or two of either
-        // (a Retina pixel is half a point) is on it.
-        let last = (shown - 1.0).max(1.0);
-        let at = at - (window - shown) / 2.0;
-        if at <= EDGE {
-            return 0;
-        }
-        if at >= last - EDGE {
-            return POINTER_MAX;
-        }
-        ((at / last).clamp(0.0, 1.0) * f64::from(POINTER_MAX)).round() as u16
-    };
-    (along(window.0, picture.0, at.0), along(window.1, picture.1, at.1))
+    let within = |window: f64, picture: f64, at: f64| (at - (window - picture * scale) / 2.0) / scale;
+    ((within(window.0, picture.0, at.0), within(window.1, picture.1, at.1)), scale)
+}
+
+/// The tablet's place for a point `at` along something shown `shown` long.
+pub fn along(at: f64, shown: f64) -> u16 {
+    // The first pixel is 0 and the last is the far edge, and the pointer within a pixel or two of either (a Retina
+    // pixel is half a point) is on it.
+    let last = (shown - 1.0).max(1.0);
+    if at <= EDGE {
+        return 0;
+    }
+    if at >= last - EDGE {
+        return POINTER_MAX;
+    }
+    ((at / last).clamp(0.0, 1.0) * f64::from(POINTER_MAX)).round() as u16
 }
 
 /// The part of a motion that pushes outward against the edge of the screen the pointer is on, if any.
@@ -278,18 +286,7 @@ impl<I: Input> Translator<I> {
             return None;
         }
         if !down {
-            if !self.held.remove(&usage) {
-                return None;
-            }
-            if self.pending_command == Some(usage) {
-                self.flush_command(); // Command was tapped on its own
-            }
-            if self.withheld.remove(&usage) {
-                return None;
-            }
-            if self.sent.contains(&usage) {
-                self.send(usage, false);
-            }
+            self.up(usage);
             return None;
         }
         let fresh = self.held.insert(usage);
@@ -373,6 +370,30 @@ impl<I: Input> Translator<I> {
             self.send(usage, true);
         }
         None
+    }
+
+    /// A key came up.
+    fn up(&mut self, usage: u8) {
+        if !self.held.remove(&usage) {
+            return;
+        }
+        if self.pending_command == Some(usage) {
+            self.flush_command(); // Command was tapped on its own
+        }
+        if !self.withheld.remove(&usage) && self.sent.contains(&usage) {
+            self.send(usage, false);
+        }
+    }
+
+    /// Let go of the modifiers held here that the Mac no longer has down, by the flags of `+[NSEvent modifierFlags]`:
+    /// the release of one pressed in another window is not told to anyone. Says whether any is still held.
+    pub fn release_modifiers(&mut self, flags: usize) -> bool {
+        let gone: Vec<u8> =
+            self.held.iter().copied().filter(|&u| mac_flag(u).is_some_and(|flag| flags & flag == 0)).collect();
+        for usage in gone {
+            self.up(usage);
+        }
+        self.held.iter().any(|&u| mac_flag(u).is_some())
     }
 
     /// Type `text` in the guest as what a key made of its press, if that is characters and the guest's layout can type
@@ -675,6 +696,13 @@ const SHIFT: [u8; 2] = [0xe1, 0xe5];
 const ALTS: [u8; 2] = [0xe2, 0xe6];
 const COMMAND: [u8; 2] = [0xe3, 0xe7];
 
+/// The bit of `NSEventModifierFlags` that is set while a modifier key of the Mac's is down.
+fn mac_flag(usage: u8) -> Option<usize> {
+    [(SHIFT, 1 << 17), (CONTROL, 1 << 18), (ALTS, 1 << 19), (COMMAND, 1 << 20)]
+        .into_iter()
+        .find_map(|(keys, flag)| keys.contains(&usage).then_some(flag))
+}
+
 /// The key a shortcut takes this one to be, as the usage code of its letter on a US keyboard: on a Dvorak or AZERTY
 /// layout the letter is elsewhere. Where the layout has no Latin letters at all, the key's place counts.
 fn lettered(usage: u8, typed: Option<char>) -> u8 {
@@ -953,6 +981,27 @@ mod tests {
         assert_eq!(taken(&log), ["key 4 true", "key 4 false"]);
         t.key(KeyCode::CapsLock, None, false);
         assert_eq!(taken(&log), ["key 57 true", "key 57 false"]);
+    }
+
+    #[test]
+    fn a_modifier_released_unseen_is_let_go_of() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::ShiftRight, None, true);
+        t.key(KeyCode::KeyA, None, true);
+        taken(&log);
+        // Both still down on the Mac.
+        assert!(t.release_modifiers(1 << 17 | 1 << 18));
+        assert!(taken(&log).is_empty());
+        // Control came up where nothing was told of it. Other keys are not the flags' business.
+        assert!(t.release_modifiers(1 << 17));
+        assert_eq!(taken(&log), ["key 224 false"]);
+        assert!(!t.release_modifiers(0));
+        assert_eq!(taken(&log), ["key 229 false"]);
+        // A release that does arrive afterwards says nothing more.
+        t.key(KeyCode::ControlLeft, None, false);
+        assert!(taken(&log).is_empty());
     }
 
     #[test]

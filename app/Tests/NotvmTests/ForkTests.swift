@@ -46,6 +46,13 @@ private final class Forked {
         #expect(forked.keep.library.activity.isEmpty)
     }
 
+    @Test func aForkDoesNotCarryTheCrashesOfThe3DRenderer() async throws {
+        let forked = try Forked("crashes") { $0.rendererCrashes = 1 }
+        let id = try #require(await forked.keep.library.fork(forked.machine.id))
+        let twin = try #require(forked.keep.library.machines.first { $0.id == id })
+        #expect(twin.rendererCrashes == nil && forked.keep.listed(forked.machine)?.rendererCrashes == 1)
+    }
+
     @Test func nothingIsListedWhereTheMachineCouldNotBeForked() async throws {
         let forked = try Forked("refused")
         forked.answer = "this machine cannot be forked while it runs with a writable USB drive"

@@ -474,6 +474,8 @@ extension Library {
         (twin.template, twin.throwaway, twin.startWithApp, twin.pinned, twin.lastStarted) = (nil, nil, nil, nil, nil)
         // A fork is made only of a run that keeps its changes, and is made to be kept.
         (twin.secondDisk, twin.disposable) = (nil, nil)
+        // The crashes were the first one's.
+        twin.rendererCrashes = nil
         // Ejected so that the fork could be made: a writable image is one machine's at a time.
         if let installer = twin.installer, driveRecord(of: id)?.ejected == installer { twin.installer = nil }
         // A port of the Mac leads into one machine only, and these go on leading into the first.

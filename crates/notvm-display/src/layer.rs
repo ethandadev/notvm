@@ -4,7 +4,7 @@
 
 use crate::immersive::{string, Point, Rect, Size};
 use notvm_core::surface::Surface;
-use objc2::rc::Retained;
+use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use std::ffi::c_void;
@@ -175,6 +175,27 @@ impl Layer {
             let _: () = msg_send![&*self.layer, setContents: surface as *const AnyObject];
             let _: () = msg_send![class!(CATransaction), commit];
         }
+    }
+}
+
+/// Have `window` hear of the pointer over it while another window of ours has the keyboard: AppKit otherwise tells
+/// only that one of the pointer's moves, and this is how the guest's pointer goes from one monitor's window into the
+/// next without a click.
+pub fn follow_pointer(window: &Window) {
+    // `NSTrackingMouseMoved`, `NSTrackingActiveInActiveApp` and `NSTrackingInVisibleRect`, which follows the view's
+    // size.
+    const OPTIONS: usize = 0x02 | 0x40 | 0x200;
+    let Ok(RawWindowHandle::AppKit(handle)) = window.window_handle().map(|h| h.as_raw()) else { return };
+    let view = handle.ns_view.as_ptr() as *mut AnyObject;
+    let rect = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 0.0, height: 0.0 } };
+    // SAFETY: a tracking area owned by the window's live view, which has `mouseMoved:` and keeps the area as long as
+    // it lives.
+    unsafe {
+        let area: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
+        let none: *const AnyObject = std::ptr::null();
+        let area: Retained<AnyObject> =
+            msg_send![area, initWithRect: rect, options: OPTIONS, owner: view, userInfo: none];
+        let _: () = msg_send![view, addTrackingArea: &*area];
     }
 }
 

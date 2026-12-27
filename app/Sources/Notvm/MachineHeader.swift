@@ -337,43 +337,57 @@ private struct Specs: View {
 }
 
 /// The last minute of processor and memory use.
-private struct Graphs: View {
+struct Graphs: View {
     @Environment(Library.self) private var library
     let machine: Machine
+    /// Where a click on a figure puts it.
+    var pasteboard = NSPasteboard.general
 
     var body: some View {
         let history = library.history[machine.id] ?? []
         let now = library.usage[machine.id]
         HStack(spacing: 24) {
-            graph("Processor", value: now.map { "\(Int(($0.cores * 100 / Double(max(1, machine.cpus))).rounded()))%" },
-                  points: history.map { min(1, $0.cores / Double(max(1, machine.cpus))) }, colour: .blue)
-            graph("Memory", value: now.map { DiskSpace.capacity(Int64($0.memory)) },
-                  points: history.map { min(1, Double($0.memory) / Double(UInt64(max(1, machine.memoryGB)) << 30)) },
-                  colour: .purple)
+            UsageGraph(title: String(localized: "Processor"),
+                       value: now.map { "\(Int(($0.cores * 100 / Double(max(1, machine.cpus))).rounded()))%" },
+                       points: history.map { min(1, $0.cores / Double(max(1, machine.cpus))) }, colour: .blue,
+                       pasteboard: pasteboard)
+            UsageGraph(title: String(localized: "Memory"),
+                       value: now.map { DiskSpace.capacity(Int64($0.memory)) },
+                       points: history.map { min(1, Double($0.memory) / Double(UInt64(max(1, machine.memoryGB)) << 30)) },
+                       colour: .purple, pasteboard: pasteboard)
         }
     }
+}
 
-    private func graph(_ title: LocalizedStringKey, value: String?, points: [Double], colour: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.caption).foregroundStyle(.primary.opacity(0.85))
-                Spacer(minLength: 4)
-                Text(value ?? "–")
-                    .font(.callout.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
+/// One figure of a running machine over the line of its last minute. A click copies the figure.
+struct UsageGraph: View {
+    let title: String
+    let value: String?
+    let points: [Double]
+    let colour: Color
+    var pasteboard = NSPasteboard.general
+    var copied = false
+
+    var body: some View {
+        CopyFigure(title, figure: value, pasteboard: pasteboard, copied: copied) { copied in
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title).font(.caption).foregroundStyle(.primary.opacity(0.85))
+                    Spacer(minLength: 4)
+                    CopiedFigure(figure: value ?? "–", copied: copied)
+                }
+                // Drawn by hand: a chart framework costs far more than two small lines are worth, every second.
+                ZStack {
+                    Sparkline(points: points, closed: true).fill(colour.gradient.opacity(0.3))
+                    Sparkline(points: points, closed: false)
+                        .stroke(colour, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+                }
+                .frame(height: 24)
+                .accessibilityHidden(true)
             }
-            // Drawn by hand: a chart framework costs far more than two small lines are worth, every second.
-            ZStack {
-                Sparkline(points: points, closed: true).fill(colour.gradient.opacity(0.3))
-                Sparkline(points: points, closed: false)
-                    .stroke(colour, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-            }
-            .frame(height: 24)
-            .accessibilityHidden(true)
+            // Narrower in a narrow window, where two of the full width would not fit.
+            .frame(minWidth: 112, maxWidth: 160)
         }
-        // Narrower in a narrow window, where two of the full width would not fit.
-        .frame(minWidth: 112, maxWidth: 160)
-        .accessibilityElement(children: .combine)
     }
 }
 

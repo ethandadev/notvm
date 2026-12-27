@@ -79,8 +79,9 @@ struct Quiet: Equatable {
 
 /// What a machine's process shows of itself on the Mac's screen.
 enum WindowSight {
-    /// Where an ordinary window is, and one in immersive mode, which is above the menu bar.
-    private static let layers = [0, Int(CGWindowLevelForKey(.statusWindow))]
+    /// Where an ordinary window is, one that Keep on Top has above the others, and one in immersive mode, which is above
+    /// the menu bar.
+    private static let layers = [0, Int(CGWindowLevelForKey(.floatingWindow)), Int(CGWindowLevelForKey(.statusWindow))]
 
     /// Whether `windows` (as `CGWindowListCopyWindowInfo` gives them) hold a machine's window of one of `owners`.
     static func hasWindow(in windows: [[String: Any]], owners: Set<Int32>) -> Bool {
@@ -158,6 +159,15 @@ struct MacSuspend: Codable, Equatable {
 
     /// Reads the Mac as it is now: the HID system's idle time, and the power sources.
     static func readMac() -> Mac {
+        let power = readPower()
+        return Mac(idleSeconds: idleSeconds(), onBattery: power.onBattery, batteryPercent: power.percent)
+    }
+
+    /// Whether the Mac runs on its battery now. One without a battery counts as plugged in.
+    static func onBattery() -> Bool { readPower().onBattery }
+
+    /// What the Mac's own battery says, among the power sources.
+    private static func readPower() -> (onBattery: Bool, percent: Int?) {
         var onBattery = false
         var percent: Int?
         if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -172,7 +182,7 @@ struct MacSuspend: Codable, Equatable {
                 }
             }
         }
-        return Mac(idleSeconds: idleSeconds(), onBattery: onBattery, batteryPercent: percent)
+        return (onBattery, percent)
     }
 
     /// Seconds since the last input, from the HID system (`HIDIdleTime`, in nanoseconds). Zero when it cannot be read,

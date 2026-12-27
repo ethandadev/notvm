@@ -335,6 +335,11 @@ impl Board for Pasteboard {
     fn saving_power(&self) -> bool {
         use objc2::runtime::{AnyObject, Bool};
         use objc2::{class, msg_send};
+        // `NOTVM_LOW_POWER=<file>`: the Mac is taken to be in Low Power Mode while that file is there, for trying this
+        // out without touching the Mac's settings.
+        if let Some(file) = std::env::var_os("NOTVM_LOW_POWER") {
+            return Path::new(&file).exists();
+        }
         objc2::rc::autoreleasepool(|_| {
             // SAFETY: a class method that returns the shared object, and a property of it, on any thread.
             let on: Bool = unsafe {
@@ -967,6 +972,18 @@ mod tests {
             *self.0.lock().unwrap() = png.to_vec();
             png.len() as i64
         }
+    }
+
+    #[test]
+    fn low_power_mode_can_be_stood_in_for_by_a_file() {
+        let file = std::env::temp_dir().join(format!("notvm-low-power-{}", std::process::id()));
+        // SAFETY: nothing else reads or writes this variable.
+        unsafe { std::env::set_var("NOTVM_LOW_POWER", &file) };
+        assert!(!Pasteboard.saving_power());
+        fs::write(&file, "").unwrap();
+        assert!(Pasteboard.saving_power());
+        fs::remove_file(file).unwrap();
+        unsafe { std::env::remove_var("NOTVM_LOW_POWER") };
     }
 
     #[test]

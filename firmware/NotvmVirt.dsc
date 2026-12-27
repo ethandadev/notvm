@@ -50,6 +50,9 @@
   ArmPlatformLib|ArmPlatformPkg/Library/ArmPlatformLibNull/ArmPlatformLibNull.inf
   ArmVirtMemInfoLib|NotvmPkg/Library/NotvmVirtMemInfoLib/NotvmVirtMemInfoLib.inf
 
+  # ArmVirt's knows the virtual timer only, which does not run at EL2 (a machine with nested virtualization).
+  ArmGenericTimerCounterLib|NotvmPkg/Library/NotvmTimerCounterLib/NotvmTimerCounterLib.inf
+
   VirtNorFlashDeviceLib|OvmfPkg/Library/VirtNorFlashDeviceLib/VirtNorFlashDeviceLib.inf
   VirtNorFlashPlatformLib|ArmVirtPkg/Library/NorFlashKvmtoolLib/NorFlashKvmtoolLib.inf
 
@@ -87,6 +90,8 @@
   PciExpressLib|MdePkg/Library/BasePciExpressLib/BasePciExpressLib.inf
 [BuildOptions]
   *_*_*_CC_FLAGS = -D DISABLE_NEW_DEPRECATED_INTERFACES
+  # LLVM 23 warns about two unused variables in EDK2's copy of OpenSSL, and warnings stop the build.
+  GCC:*_*_*_CC_FLAGS = -Wno-unused-but-set-global
   #
   # We need to avoid jump tables in SEC and BASE modules, so that the PE/COFF
   # self-relocation code itself is guaranteed to be position independent.

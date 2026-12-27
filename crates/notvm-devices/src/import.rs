@@ -1,9 +1,9 @@
-//! Reading other programs' disk images, qcow2 and VMDK, to copy them into notvm's own (a raw file or `.ndisk`). Only
+//! Reading other programs' disk images, qcow2, VMDK, VDI, VHD and VHDX, to copy them into notvm's own (a raw file or `.ndisk`). Only
 //! ever read: a machine never runs on one.
 //!
 //! These files come from anywhere, so every size, offset and table is checked before it is used. Nothing they say may
 //! have another file of the Mac read, save the parts of a split VMDK and the images that others sit on (a qcow2
-//! backing file, the parent of a VMDK snapshot), which have to be in the folder of the image that was chosen, or in a
+//! backing file, the parent of a VMDK snapshot or of a differencing VHD or VHDX), which have to be in the folder of the image that was chosen, or in a
 //! folder below it: a name that goes up with `..`, starts at the root, or is a link is turned down, as is a chain
 //! that comes back to an image it has read or is more than [`MAX_CHAIN`] images long. Encrypted images are turned down.
 use crate::image::{self, Image, Source, MAX_SIZE};
@@ -31,6 +31,9 @@ pub enum Format {
     Raw,
     Qcow2,
     Vmdk,
+    Vdi,
+    Vhd,
+    Vhdx,
 }
 
 impl Format {
@@ -39,12 +42,22 @@ impl Format {
             Format::Raw => "raw",
             Format::Qcow2 => "qcow2",
             Format::Vmdk => "VMDK",
+            Format::Vdi => "VDI",
+            Format::Vhd => "VHD",
+            Format::Vhdx => "VHDX",
         }
     }
 }
 
 fn extension(path: &Path) -> String {
     path.extension().map_or_else(String::new, |e| e.to_string_lossy().to_ascii_lowercase())
+}
+
+/// As much of a file's start as it takes to know what it is.
+const HEAD: usize = 68;
+
+fn is_vdi(head: &[u8]) -> bool {
+    head.get(64..68) == Some(&vdi::SIGNATURE) && head.starts_with(b"<<<")
 }
 
 /// Whether the file's name says it is another program's kind of disk.
@@ -55,11 +68,15 @@ pub fn named(path: &Path) -> bool {
 /// What the first bytes of the file at `path` say it is, if it is a qcow2 or sparse VMDK whatever it is called.
 pub fn looks_like(path: &Path) -> Option<Format> {
     let file = plain(path, true).ok()?;
-    let mut magic = [0; 4];
-    file.read_exact_at(&mut magic, 0).ok()?;
-    match &magic {
+    let mut head = [0; HEAD];
+    padded(&file, &mut head, 0).ok()?;
+    match &head[..4] {
         b"QFI\xfb" => Some(Format::Qcow2),
         b"KDMV" => Some(Format::Vmdk),
+        _ if is_vdi(&head) => Some(Format::Vdi),
+        // A fixed one has its mark only at its end, and is the disk itself before it.
+        _ if head.starts_with(vhd::MAGIC) => Some(Format::Vhd),
+        _ if head.starts_with(vhdx::MAGIC) => Some(Format::Vhdx),
         _ => None,
     }
 }
@@ -75,19 +92,22 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     let mut head = Vec::new();
-    file.take(32).read_to_end(&mut head)?;
+    file.take(HEAD as u64).read_to_end(&mut head)?;
     let import = "copy the disk out of it into one of notvm's with `notvm img import <image> <new disk.img>`";
-    let raw = "make a raw copy first with `qemu-img convert -O raw`";
     let (what, instead) = if head.starts_with(b"QFI\xfb") {
         ("a qcow2 image", import)
     } else if head.starts_with(b"KDMV") || head.starts_with(b"# Disk DescriptorFile") {
         ("a VMDK image", import)
+    } else if is_vdi(&head) {
+        ("a VDI image", import)
     } else if head.starts_with(crate::encrypted::MAGIC) {
         ("an encrypted notvm disk under another name", "name it to end in .nenc")
-    } else if head.starts_with(b"COWD") {
-        ("an ESXi snapshot disk", raw)
-    } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
-        ("a VHD or VHDX image", raw)
+    } else if head.starts_with(cowd::MAGIC) {
+        ("an ESXi snapshot disk", import)
+    } else if head.starts_with(vhd::MAGIC) {
+        ("a VHD image", import)
+    } else if head.starts_with(vhdx::MAGIC) {
+        ("a VHDX image", import)
     } else {
         return Ok(());
     };
@@ -240,11 +260,23 @@ enum Block {
         at: u64,
         len: u64,
     },
+    /// Cut into 32 subclusters (qcow2's `extended_l2`), of which the low half of `map` says which are at `at`, and the
+    /// high half which read as zeros; the others are the image's under this one.
+    Split {
+        at: u64,
+        map: u64,
+    },
 }
+
+/// The subclusters of a cluster with extended entries.
+const SUBCLUSTERS: u64 = 32;
 
 /// A disk kept as blocks found through two levels of tables: qcow2 and sparse VMDK.
 struct Blocks {
     file: File,
+    /// The other file the clusters are in, if a qcow2 image keeps them in one (`data_file`).
+    data: Option<File>,
+    /// How long the file with the clusters is.
     length: u64,
     size: u64,
     block: u64,
@@ -262,20 +294,25 @@ struct Blocks {
 
 #[derive(Clone, Copy)]
 enum Kind {
-    Qcow2 { version: u32, zstd: bool },
+    Qcow2 { version: u32, zstd: bool, split: bool },
     Vmdk { zeroed: bool, packed: bool },
 }
 
 impl Blocks {
+    fn clusters(&self) -> &File {
+        self.data.as_ref().unwrap_or(&self.file)
+    }
+
     fn entry_bytes(&self) -> u64 {
         match self.kind {
-            Kind::Qcow2 { .. } => 8,
+            Kind::Qcow2 { split: false, .. } => 8,
+            Kind::Qcow2 { split: true, .. } => 16,
             Kind::Vmdk { .. } => 4,
         }
     }
 
     /// The entry for block `index` of the disk, read through its table; `None` if there is no table.
-    fn entry(&self, index: u64) -> io::Result<Option<u64>> {
+    fn entry(&self, index: u64) -> io::Result<Option<(u64, u64)>> {
         let at = self.directory[(index / self.per_table) as usize];
         if at == 0 {
             return Ok(None);
@@ -289,15 +326,21 @@ impl Blocks {
             };
             table.at = Some(at);
         }
-        Ok(Some(table.entries[(index % self.per_table) as usize]))
+        // An extended entry is two words: the usual one, and the map of its subclusters.
+        let words = (self.entry_bytes() / 8).max(1) as usize;
+        let at = (index % self.per_table) as usize * words;
+        Ok(Some((table.entries[at], if words == 2 { table.entries[at + 1] } else { 0 })))
     }
 
     fn find(&self, index: u64) -> io::Result<Block> {
-        let Some(entry) = self.entry(index)? else { return Ok(Block::Unallocated) };
+        let Some((entry, map)) = self.entry(index)? else { return Ok(Block::Unallocated) };
         let outside = || bad("the image points past its own end");
         match self.kind {
-            Kind::Qcow2 { version, .. } => {
+            Kind::Qcow2 { version, split, .. } => {
                 if entry & 1 << 62 != 0 {
+                    if self.data.is_some() {
+                        return Err(bad("the image's table is damaged"));
+                    }
                     let bits = self.block.trailing_zeros();
                     let split = 62 - (bits - 8);
                     let at = entry & ((1 << split) - 1);
@@ -309,10 +352,20 @@ impl Blocks {
                     return Ok(Block::Packed { at, len });
                 }
                 let at = entry & 0x00ff_ffff_ffff_fe00;
-                if version >= 3 && entry & 1 != 0 {
+                // In another file, the first byte is a place like any other: the top bit says a cluster is there.
+                let nowhere = at == 0 && !(self.data.is_some() && entry & 1 << 63 != 0);
+                if !split && version >= 3 && entry & 1 != 0 {
                     return Ok(Block::Zeros);
                 }
-                if at == 0 {
+                if split {
+                    let (there, zeros) = (map & 0xffff_ffff, map >> 32);
+                    if there & zeros != 0 || there != 0 && nowhere {
+                        return Err(bad("the image's table is damaged"));
+                    }
+                    if there == 0 {
+                        return Ok(if map == 0 { Block::Unallocated } else { Block::Split { at: 0, map } });
+                    }
+                } else if nowhere {
                     return Ok(Block::Unallocated);
                 }
                 if !at.is_multiple_of(self.block) {
@@ -321,7 +374,7 @@ impl Blocks {
                 if at >= self.length {
                     return Err(outside());
                 }
-                Ok(Block::At(at))
+                Ok(if split { Block::Split { at, map } } else { Block::At(at) })
             }
             Kind::Vmdk { zeroed, packed } => {
                 if zeroed && entry == 1 {
@@ -353,7 +406,25 @@ impl Blocks {
         match self.find(index)? {
             Block::Zeros => into.fill(0),
             Block::Unallocated => self.read_parent(into, index * self.block + within)?,
-            Block::At(at) => padded(&self.file, into, at + within)?,
+            Block::At(at) => padded(self.clusters(), into, at + within)?,
+            Block::Split { at, map } => {
+                let sub = self.block / SUBCLUSTERS;
+                let mut done = 0;
+                while done < into.len() {
+                    let here = within + done as u64;
+                    let n = ((into.len() - done) as u64).min(sub - here % sub) as usize;
+                    let into = &mut into[done..done + n];
+                    let bit = here / sub;
+                    if map & 1 << bit != 0 {
+                        padded(self.clusters(), into, at + here)?;
+                    } else if map & 1 << (bit + SUBCLUSTERS) != 0 {
+                        into.fill(0);
+                    } else {
+                        self.read_parent(into, index * self.block + here)?;
+                    }
+                    done += n;
+                }
+            }
             Block::Packed { at, len } => {
                 let mut unpacked = self.unpacked.borrow_mut();
                 if unpacked.block != Some(index) {
@@ -429,10 +500,12 @@ impl Blocks {
             }
             let present = match (self.entry(index)?, self.kind) {
                 (None, _) => false,
-                (Some(e), Kind::Qcow2 { version, .. }) => {
-                    e & 1 << 62 != 0 || e & 0x00ff_ffff_ffff_fe00 != 0 && !(version >= 3 && e & 1 != 0)
+                (Some((e, map)), Kind::Qcow2 { split: true, .. }) => e & 1 << 62 != 0 || map & 0xffff_ffff != 0,
+                (Some((e, _)), Kind::Qcow2 { version, .. }) => {
+                    let there = e & 0x00ff_ffff_ffff_fe00 != 0 || self.data.is_some() && e & 1 << 63 != 0;
+                    e & 1 << 62 != 0 || there && !(version >= 3 && e & 1 != 0)
                 }
-                (Some(e), Kind::Vmdk { zeroed, .. }) => e != 0 && !(zeroed && e == 1),
+                (Some((e, _)), Kind::Vmdk { zeroed, .. }) => e != 0 && !(zeroed && e == 1),
             };
             if present {
                 return Ok(Some((index * self.block).max(off)));
@@ -479,9 +552,18 @@ impl Chain {
     /// Where the image that `name` says another sits on is, if the name is one that is read: a file in the folder of
     /// the chosen image or below it, named by a relative path from the folder of the image that gives it.
     fn parent_path(&self, from: &Path, name: &str) -> io::Result<PathBuf> {
+        self.named_by(from, name, "sits on another one")
+    }
+
+    /// [`Chain::parent_path`] for the file a qcow2 image keeps its clusters in.
+    fn other_file(&self, from: &Path, name: &str) -> io::Result<PathBuf> {
+        self.named_by(from, name, "keeps its data in another file")
+    }
+
+    fn named_by(&self, from: &Path, name: &str, does: &str) -> io::Result<PathBuf> {
         let refuse = |why: &str| {
             unsupported(format!(
-                "the image sits on another one, {name:?}, which notvm does not read because {why}. Only a file in the same \
+                "the image {does}, {name:?}, which notvm does not read because {why}. Only a file in the same \
                  folder (or below it) is followed; put the images together, or join them first with qemu-img convert"
             ))
         };
@@ -518,9 +600,36 @@ enum Expect {
     Raw,
     Qcow2,
     Vmdk,
+    Vhd,
+    Vhdx,
 }
 
 const BACKING_FORMAT: u32 = 0xe279_2aca;
+const DATA_FILE: u32 = 0x4441_5441;
+
+/// What the extension of a kind in a qcow2 header holds. The extensions follow the header's fields, in its cluster.
+fn extension_of(file: &File, want: u32, from: u64, end: u64) -> io::Result<Option<Vec<u8>>> {
+    if from + 8 > end {
+        return Ok(None);
+    }
+    let region = exactly(file, from, (end - from) as usize, "the header")?;
+    let mut at = 0usize;
+    while at + 8 <= region.len() {
+        let kind = u32::from_be_bytes(region[at..at + 4].try_into().unwrap());
+        let len = u32::from_be_bytes(region[at + 4..at + 8].try_into().unwrap()) as usize;
+        if kind == 0 {
+            break;
+        }
+        let Some(data) = region.get(at + 8..).and_then(|rest| rest.get(..len)) else {
+            return Err(bad("the image's header is damaged"));
+        };
+        if kind == want {
+            return Ok(Some(data.to_vec()));
+        }
+        at += 8 + len.next_multiple_of(8);
+    }
+    Ok(None)
+}
 
 /// The name of the image a qcow2 image sits on, and the format it says that has, if it has one.
 fn qcow2_backing(
@@ -542,36 +651,19 @@ fn qcow2_backing(
     }
     let name = exactly(file, offset, size as usize, "the backing file's name")?;
     let name = String::from_utf8(name).map_err(|_| bad("the image's backing file name is damaged"))?;
-    // The format is in an extension of the header, which lists them in the cluster after the header's fields.
-    let mut format = Expect::Anything;
-    let end = block.min(length);
-    if extensions_at + 8 <= end {
-        let region = exactly(file, extensions_at, (end - extensions_at) as usize, "the header")?;
-        let mut at = 0usize;
-        while at + 8 <= region.len() {
-            let (kind, len) = (u32_at(&region, at), u32_at(&region, at + 4) as usize);
-            if kind == 0 {
-                break;
-            }
-            let Some(data) = region.get(at + 8..at + 8 + len) else {
-                return Err(bad("the image's header is damaged"));
-            };
-            if kind == BACKING_FORMAT {
-                format = match data {
-                    b"raw" => Expect::Raw,
-                    b"qcow2" => Expect::Qcow2,
-                    b"vmdk" => Expect::Vmdk,
-                    other => {
-                        return Err(unsupported(format!(
-                        "the image sits on one of the format {:?}, which notvm does not read (qcow2, VMDK and raw are)",
-                        String::from_utf8_lossy(other)
-                    )))
-                    }
-                };
-            }
-            at += 8 + len.next_multiple_of(8);
+    // The format is in an extension of the header.
+    let format = match extension_of(file, BACKING_FORMAT, extensions_at, block.min(length))?.as_deref() {
+        None => Expect::Anything,
+        Some(b"raw") => Expect::Raw,
+        Some(b"qcow2") => Expect::Qcow2,
+        Some(b"vmdk") => Expect::Vmdk,
+        Some(other) => {
+            return Err(unsupported(format!(
+                "the image sits on one of the format {:?}, which notvm does not read (qcow2, VMDK and raw are)",
+                String::from_utf8_lossy(other)
+            )))
         }
-    }
+    };
     Ok(Some((name, format)))
 }
 
@@ -590,7 +682,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
              qemu-img convert, with the image's password, to qcow2 or raw",
         ));
     }
-    let mut zstd = false;
+    let (mut zstd, mut split, mut apart) = (false, false, false);
     let mut extensions_at = 72;
     if version == 3 {
         let more = exactly(&file, 72, 33, "the header")?;
@@ -601,9 +693,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
         if features & 1 << 1 != 0 {
             return Err(bad("the image says it is damaged; repair it with qemu-img check -r all"));
         }
-        if features & 1 << 2 != 0 {
-            return Err(unsupported("the image keeps its data in another file, which notvm does not read"));
-        }
+        apart = features & 1 << 2 != 0;
         // Bit 3: clusters are compressed with something else than zlib, which the byte after the header says.
         let method = if header_length > 104 { more[32] } else { 0 };
         match (features & 1 << 3 != 0, method) {
@@ -612,15 +702,14 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
             (true, 0) | (false, 1) => return Err(bad("the image's compression type does not fit its features")),
             _ => return Err(unsupported("the image's clusters are compressed in a way notvm does not read")),
         }
-        if features & 1 << 4 != 0 {
-            return Err(unsupported("the image uses subclusters (extended_l2), which notvm does not read"));
-        }
+        split = features & 1 << 4 != 0;
         if features >> 5 != 0 {
             return Err(unsupported("the image uses a feature of qcow2 that notvm does not know"));
         }
     }
     let bits = u32_at(&h, 20);
-    if !(9..=21).contains(&bits) {
+    // Subclusters are at least a sector, and qemu asks for clusters of 16 KiB or more.
+    if !(9..=21).contains(&bits) || split && bits < 14 {
         return Err(bad("the image's cluster size is not believable"));
     }
     let block = 1u64 << bits;
@@ -628,7 +717,7 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
     if size == 0 || size > MAX_SIZE || !size.is_multiple_of(SECTOR) {
         return Err(bad("the image's size is not believable (up to 2 TiB is read)"));
     }
-    let per_table = block / 8;
+    let per_table = block / if split { 16 } else { 8 };
     let needed = size.div_ceil(block * per_table);
     if needed > MAX_DIRECTORY {
         return Err(unsupported("the image is too large for clusters as small as its own"));
@@ -648,7 +737,23 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
             (table == 0 || whole).then_some(table).ok_or_else(|| bad("the image's first table is damaged"))
         })
         .collect::<io::Result<Vec<u64>>>()?;
-    // What it sits on, last: the chain is only followed once this image is known to be one.
+    // The other files, last: they are only opened once this image is known to be one.
+    let data = if apart {
+        let name = extension_of(&file, DATA_FILE, extensions_at, block.min(length))?
+            .and_then(|name| String::from_utf8(name).ok())
+            .ok_or_else(|| bad("the image keeps its data in another file, and does not say which"))?;
+        let other = chain.other_file(path, &name)?;
+        let data = plain(&other, false)?;
+        chain.enter(&data, &other)?;
+        Some(data)
+    } else {
+        None
+    };
+    // Where clusters may be: in the other file, if there is one. The header and the names stay in this one.
+    let clusters_length = match &data {
+        Some(data) => data.metadata()?.len(),
+        None => length,
+    };
     let parent = match qcow2_backing(&file, &h, length, block, extensions_at)? {
         None => None,
         Some((name, format)) => {
@@ -658,12 +763,13 @@ fn qcow2(file: File, path: &Path, chain: &mut Chain) -> io::Result<Blocks> {
     };
     Ok(Blocks {
         file,
-        length,
+        data,
+        length: clusters_length,
         size,
         block,
         per_table,
         directory,
-        kind: Kind::Qcow2 { version, zstd },
+        kind: Kind::Qcow2 { version, zstd, split },
         table: RefCell::default(),
         unpacked: RefCell::default(),
         parent,
@@ -791,6 +897,7 @@ fn sparse(file: File, listed: bool) -> io::Result<(Blocks, Option<Described>)> {
         .collect::<io::Result<Vec<u64>>>()?;
     let blocks = Blocks {
         file,
+        data: None,
         length,
         size: capacity * SECTOR,
         block: grain * SECTOR,
@@ -831,6 +938,47 @@ struct Extent {
     start: u64,
     len: u64,
     part: Part,
+}
+
+/// Whether the file ends in a VHD's footer, as a fixed one only does.
+fn ends_as_vhd(file: &File) -> io::Result<bool> {
+    let mut mark = [0; 8];
+    if let Some(at) = file.metadata()?.len().checked_sub(SECTOR) {
+        padded(file, &mut mark, at)?;
+    }
+    Ok(mark == vhd::MAGIC)
+}
+
+fn hex(id: &[u8]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The disk a differencing VHD or VHDX sits on: the first of the names it gives that there is a file for, which must have the
+/// id it was told to expect.
+fn named_parent(from: &Path, names: &[String], id: &str, expect: Expect, chain: &mut Chain) -> io::Result<Rc<Foreign>> {
+    let mut refused = bad("the image keeps only its changes to another one, and does not say which");
+    for name in names {
+        let under = match chain.parent_path(from, name) {
+            Ok(under) if under.symlink_metadata().is_ok() => under,
+            Ok(under) => {
+                refused =
+                    Error::new(ErrorKind::NotFound, format!("{}, which it sits on, is not there", under.display()));
+                continue;
+            }
+            Err(e) => {
+                refused = e;
+                continue;
+            }
+        };
+        let parent = Foreign::open_in(&under, false, expect, chain)?;
+        if parent.cid.as_deref() != Some(id) {
+            return Err(bad(format!(
+                "the image sits on {name:?}, which is not the disk it was made from (their ids differ)"
+            )));
+        }
+        return Ok(Rc::new(parent));
+    }
+    Err(refused)
 }
 
 /// A part's name may only be that of a `.vmdk` file in the descriptor's own directory: a descriptor that came from
@@ -906,9 +1054,10 @@ fn descriptor(file: &File, path: &Path, chain: &mut Chain) -> io::Result<(Vec<Ex
                 let from = from.ok_or_else(|| bad("a part of the disk is shorter than the descriptor says"))?;
                 Part::Flat(file, from)
             }
-            "SPARSE" => {
+            "SPARSE" | "VMFSSPARSE" => {
                 let (file, _) = open(rest)?;
-                let (mut blocks, embedded) = sparse(file, true)?;
+                let (mut blocks, embedded) =
+                    if kind == "SPARSE" { sparse(file, true)? } else { (cowd::open(file)?, None) };
                 // A part that says it sits on something has to say the same as the descriptor does.
                 if embedded.is_some_and(|d| d.parent.is_some() && d.parent != described.parent) {
                     return Err(unsupported("a part of the disk sits on another file than the rest of it"));
@@ -939,13 +1088,14 @@ enum Reader {
     Raw(Image),
     Qcow2(Box<Blocks>),
     Vmdk(Vec<Extent>),
+    Mapped(Format, Box<mapped::Mapped>),
 }
 
 /// A disk image opened to be copied.
 pub struct Foreign {
     reader: Reader,
     size: u64,
-    /// A VMDK's content id, which the snapshots made of it carry.
+    /// What the images made on this one carry to know it by: a VMDK's content id, a VHD's id, a VHDX's data id.
     cid: Option<String>,
 }
 
@@ -965,11 +1115,16 @@ impl Foreign {
         let ending = extension(path);
         let file = plain(path, follow)?;
         chain.enter(&file, path)?;
-        let mut head = [0; 64];
+        let mut head = [0; HEAD];
         padded(&file, &mut head, 0)?;
         // An image that something sits on is not taken for a raw disk unless it is said to be one.
         let wrong = || {
-            let what = if expect == Expect::Qcow2 { "a qcow2" } else { "a VMDK" };
+            let what = match expect {
+                Expect::Qcow2 => "a qcow2",
+                Expect::Vhd => "a VHD",
+                Expect::Vhdx => "a VHDX",
+                _ => "a VMDK",
+            };
             bad(format!("{} is not {what} image, as the image that sits on it says", path.display()))
         };
         if expect == Expect::Raw {
@@ -1001,10 +1156,38 @@ impl Foreign {
                 size,
                 described.cid,
             )
-        } else if head.starts_with(b"COWD") {
-            return Err(unsupported("this is an ESXi snapshot disk (COWD), which notvm does not read"));
-        } else if head.starts_with(b"conectix") || head.starts_with(b"vhdxfile") {
-            return Err(unsupported("VHD and VHDX disks are not read; convert it first: qemu-img convert -O raw"));
+        } else if head.starts_with(cowd::MAGIC) {
+            return Err(unsupported(
+                "this is the part of an ESXi snapshot that holds its changes. Choose the .vmdk file that names it, \
+                 usually the one without \"-delta\" in its name, with the disk it was made from beside it",
+            ));
+        } else if head.starts_with(vhd::MAGIC) || ending == "vhd" && ends_as_vhd(&file)? {
+            if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vhd) {
+                return Err(wrong());
+            }
+            let vhd::Vhd { mut map, id, parent } = vhd::open(file)?;
+            if let Some(link) = parent {
+                map.parent = Some(named_parent(path, &link.names, &hex(&link.id), Expect::Vhd, chain)?);
+            }
+            let size = map.size;
+            (Reader::Mapped(Format::Vhd, Box::new(map)), size, Some(hex(&id)))
+        } else if head.starts_with(vhdx::MAGIC) {
+            if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vhdx) {
+                return Err(wrong());
+            }
+            let vhdx::Vhdx { mut map, id, parent } = vhdx::open(file)?;
+            if let Some(link) = parent {
+                map.parent = Some(named_parent(path, &link.names, &link.id, Expect::Vhdx, chain)?);
+            }
+            let size = map.size;
+            (Reader::Mapped(Format::Vhdx, Box::new(map)), size, Some(id))
+        } else if is_vdi(&head) {
+            if !matches!(expect, Expect::Chosen | Expect::Anything) {
+                return Err(wrong());
+            }
+            let map = vdi::open(file)?;
+            let size = map.size;
+            (Reader::Mapped(Format::Vdi, Box::new(map)), size, None)
         } else if ending == "vmdk" && head.starts_with(b"# Disk DescriptorFile") {
             if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vmdk) {
                 return Err(wrong());
@@ -1020,8 +1203,11 @@ impl Foreign {
             }
             (Reader::Raw(Image::Raw(file)), size, None)
         } else if expect == Expect::Chosen {
-            return Err(unsupported(format!("{} is not a qcow2, VMDK or raw disk image", path.display())));
-        } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk) {
+            return Err(unsupported(format!(
+                "{} is not a qcow2, VMDK, VDI, VHD, VHDX or raw disk image",
+                path.display()
+            )));
+        } else if matches!(expect, Expect::Qcow2 | Expect::Vmdk | Expect::Vhd | Expect::Vhdx) {
             return Err(wrong());
         } else {
             return Err(unsupported(format!(
@@ -1038,6 +1224,7 @@ impl Foreign {
             Reader::Raw(_) => Format::Raw,
             Reader::Qcow2(_) => Format::Qcow2,
             Reader::Vmdk(_) => Format::Vmdk,
+            Reader::Mapped(format, _) => format,
         }
     }
 
@@ -1069,6 +1256,7 @@ impl Source for Foreign {
         match &self.reader {
             Reader::Raw(image) => image.next_data(off),
             Reader::Qcow2(blocks) => blocks.next_data(off),
+            Reader::Mapped(_, map) => map.next_data(off),
             Reader::Vmdk(extents) => {
                 for extent in extents.iter().filter(|e| e.start + e.len > off) {
                     let within = off.saturating_sub(extent.start);
@@ -1095,6 +1283,7 @@ impl Source for Foreign {
         match &self.reader {
             Reader::Raw(image) => image.read(buf, off),
             Reader::Qcow2(blocks) => blocks.read(buf, off),
+            Reader::Mapped(_, map) => map.read(buf, off),
             Reader::Vmdk(extents) => {
                 let mut done = 0;
                 let first = extents.partition_point(|e| e.start + e.len <= off);
@@ -1118,8 +1307,13 @@ impl Source for Foreign {
     }
 }
 
+mod cowd;
+mod mapped;
 #[cfg(test)]
 mod tests;
+mod vdi;
+mod vhd;
+mod vhdx;
 mod zstd;
 
 #[cfg(test)]

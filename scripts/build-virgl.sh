@@ -35,6 +35,7 @@ cd "$WORK/virglrenderer-$VERSION"
 for patch in "$ROOT"/patches/virglrenderer/*.patch; do
     patch -p1 --forward <"$patch"
 done
-meson setup "$WORK/build" -Dvenus=true -Drender-server-worker=thread --prefix="$PREFIX"
+# shellcheck disable=SC2086 # more settings, for scripts/fuzz-virgl.sh
+meson setup "$WORK/build" -Dvenus=true -Drender-server-worker=thread ${NOTVM_VIRGL_MESON:-} --prefix="$PREFIX"
 ninja -C "$WORK/build" install
 echo "built $PREFIX"

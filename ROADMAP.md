@@ -71,17 +71,21 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Graphics and display
 
 - [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: Linux only, OpenGL 4.1 and Vulkan 1.4)
-- [ ] Metal renderer for the VM window
+- [x] Metal renderer for the VM window: measured and not needed ([benchmarks](docs/benchmarks.md#the-layer-against-a-metal-layer-in-full-screen))
 - [ ] Dynamic resolution: the guest screen resizes with the window (partly: Linux with `--gpu`)
 - [ ] Retina support: sharp text with proper scaling (partly: Linux; the guest is told the display's density)
 - [x] Fullscreen
-- [ ] Multiple monitors (partly: `--gpu --monitors <1-4>` gives the adapter up to four, tried with two in a Debian guest in 2D;
-  the window still shows the first only; [what it needs](docs/monitors-plan.md))
-- [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; not yet
-  watched in a window)
+- [ ] Multiple monitors (partly: up to four for Linux, `--gpu --monitors <1-4>` or Monitors on the Display page, each in a
+  window of its own; three tried in a Debian guest with `notvm ctl`, without windows. Not yet tried on real displays or in a
+  Wayland desktop; [how it was planned](docs/monitors-plan.md))
+- [ ] Copy Screenshot, Save Screenshot, Copy Text and Record in the app for any monitor, not only the first (`notvm ctl` can)
+- [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; of 120
+  pictures a second the window showed every one in one 5 s report and 113.6 a second in another, 32 of 570 a refresh
+  late, on a busy Mac; the guest's flush is not timed to the display, and Windows is not tried)
 - [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, with the guest's sound if `--sound`, headless
-  too; tried with a running guest, picture and sound, which stay together; what was filmed survives the machine being
-  killed; also from a machine's header in the app, which has not been tried by hand)
+  too; with a 3D guest over ten minutes, picture and sound stayed within 20 ms of each other nine times in ten; what
+  was filmed survives the machine being killed; also from a machine's header in the app, which has not been tried by
+  hand)
 
 ## Input
 
@@ -114,12 +118,14 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Hot-plug disks: Drives on a running machine's page, or `notvm ctl <disk> attach` and `detach`, plug images in as
   USB drives and CDs (tried in a Debian guest)
 - [x] ISO and CD drive (as a USB CD drive; the guest must be restarted to change discs)
-- [ ] Import `qcow2`, `vmdk` and raw images (partly: `notvm img import` and the app copy them into notvm's disks,
+- [ ] Import `qcow2`, `vmdk`, VDI, VHD, VHDX and raw images (partly: `notvm img import` and the app copy them into notvm's disks,
   with zstd-compressed `qcow2` clusters and with backing files and VMDK snapshot parents, which are read through and
   flattened into the copy, and have to be in the image's folder or below it. The zstd decoder was checked against real
   `zstd` output, and images written by `qemu-img` 10.0 were imported byte for byte: `qcow2` plain, zlib, zstd and a chain
-  of three, and two kinds of VMDK. None made by VMware or VirtualBox has been tried. Still not read:
-  subclusters, an external data file, encryption, VHD, VHDX, VDI)
+  of three, and two kinds of VMDK. VDI, VHD and VMDK images made by VirtualBox's `vbox-img` are read by the tests; none made by
+  VMware has been tried, and no VHDX but handmade ones. The app takes only `qcow2` and `vmdk`. Still not read: encryption,
+  a VHDX that was not closed cleanly or has sectors of 4096 bytes)
+- [ ] A differencing image with a very large empty map may import very slowly (seen by reading, not tried)
 - [x] Export a VM as a single file (Export… in the machine settings makes a `.notvm` file; drop it on the window to open it). It takes the disk, a second disk that notvm keeps, the hardware identity and the setup screen choices, not the saved state
 - [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, with the UEFI variables, TPM state and
   suspended memory sealed too, from the command line and in the app ([docs/encryption.md](docs/encryption.md)); tried
@@ -166,7 +172,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Drag and drop (files and folders onto a running machine's page in the app, or onto its window; through the helper script, or on a USB stick without it)
 - [ ] Optional guest tools installer (partly: `--helper` and a script run in the guest, `install` and `uninstall`, off by default; written for Linux and Windows, tried only on Linux)
 - [ ] Time sync after the Mac sleeps or a resume (partly: Linux, by a time server or the helper script's `clock` mode,
-  which sets the clock within about a second of waking; not tried with a real sleep; not Windows)
+  which sets the clock within about a second of waking, on NixOS too but only tried against a stand-in for it; not tried
+  with a real sleep; not Windows)
 - [x] Guest notifications on macOS (Linux, through the helper script; not Windows)
 
 ## Performance
@@ -212,8 +219,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   NixOS with a small desktop; not Ubuntu's desktop. [What was tried](docs/compatibility.md))
 - [x] FreeBSD and OpenBSD (both installed; FreeBSD as text only, OpenBSD with its own small desktop. OpenBSD's installer
   takes no keys with the graphics adapter, so it is left out until the system is installed)
-- [ ] Nested virtualization (partly: `--nested` gives a Linux kernel booted with `--kernel` a working KVM on M3 and
-  newer; not through the UEFI firmware, so not in the app, and no Windows)
+- [ ] Nested virtualization (partly: `--nested` gives an installed Linux a working KVM on M3 and newer, and a whole
+  Debian ran inside a Debian; not in the app yet, not suspended, and no Windows)
 - [ ] The big app test, after 1.0.0 (partly: 98 programs, of which 78 were used and 20 only started or not tried): 50 to 100 programs, each used for a few minutes in a real desktop. The ones people
   use every day, and odd ones somebody will try. Each is marked works, works with issues or doesn't work, with its
   version, what was done and whose fault a problem is
@@ -243,6 +250,12 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] A machine suspended in the second between the end of one Linux and the first commands of the next (kexec): the
   graphics card has stopped, but the suspended state does not say so, and the resumed one runs the old commands into the
   new system's memory. Refuse to suspend for that moment, or keep it in the state
+- [ ] A machine that cannot be suspended after its last Vulkan program has ended, since X keeps that program's last picture
+  (suspend says so): save such a picture, or have the guest let go of it
+- [ ] The virtio network card, shared folders and the balloon do not stop when the guest clears Bus Master, as the graphics
+  card does since 1.2.1; a kexec of an older Linux may not reset them (seen by reading)
+- [ ] Two requests to a machine's window within one turn of its loop may overwrite each other (seen by reading, not shown)
+- [ ] The tests of Send to Another Mac now and then hang or fail on a busy Mac; their helper waits without a limit
 - [ ] Textures of geometry and tessellation shaders after a change of program: virglrenderer sets only those of vertex
   and fragment shaders again, so such a draw can read the wrong ones (seen in a test of the library with 80 textures in
   one draw; no program is known to show it)
@@ -281,7 +294,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Touch ID as a USB fingerprint reader for `fprintd` and Windows Hello; the guest learns only that the user is present
 - [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys as ACPI hotkey events
 - [x] Battery wear (cycle count, capacity), on machines made with 1.1, and a "pretend unplugged" switch, `notvm ctl <disk> unplugged on`, not in the app. Tried in a Debian guest, not in Windows
-- [x] The guest's power-saver profile follows the Mac's Low Power Mode (Linux, through the helper script; tried against a stand-in for the power service)
+- [x] The guest's power-saver profile follows the Mac's Low Power Mode (Linux, through the helper script; tried in a Debian guest with power-profiles-daemon, with a stand-in for the Mac's setting)
 - [ ] The Mac's ambient light sensor for the guest's auto-brightness (partly: `--light-sensor`; a Debian guest read the right value; not in the app)
 - [ ] Fan noise that follows the guest's load, optional (partly: `--fan-noise`; nobody has heard it yet; not in the app)
 - [ ] A lid animation on suspend and resume (not with Reduce Motion)
@@ -332,3 +345,20 @@ Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothi
 - [x] A one-time hint of which keys release the mouse, the first time a window captures it (not yet seen in a window)
 - [x] A display scale choice: Fit, 100% and 200%, with ⌃⌘0, 1 and 2 (not yet seen in a window)
 - [x] A small dot on the menu bar icon while a machine is working hard
+
+Ten more, for 1.3. All are checked by tests and by pictures of the app; none was tried in the running app with a real machine.
+- [x] Copy Text from the Screen: the Mac reads the text on a machine's screen and copies it, and offers the link of a QR
+  code (tried on pictures drawn by the tests, in English only)
+- [x] Copy Screenshot in 5 Seconds, for a picture of an open menu
+- [x] Send Keys: Print Screen, Alt-Tab, Alt-F4, the Windows or Super key, and Control-Alt-F1, F2, F3 and F7 (the same keys
+  reached a Debian guest by `notvm ctl`; the menu was not yet used with a real machine)
+- [x] Keep on Top for a machine's own window, also as `notvm ctl <disk> on-top on|off` (not yet tried with a real window, nor
+  together with immersive mode)
+- [x] A notice when a machine's 3D memory is full or a program in it lost its 3D, saying what to do (read from the log's
+  lines, never yet from real trouble; the engine writes at most 40 lines about lost 3D in one run, so what comes later is missed)
+- [x] Open Log in the message about a machine that stopped with an error (left out when the message offers a crash report
+  or the earlier settings; not yet pressed in the running app)
+- [x] Pause All and Resume All, as one item that changes its name (not yet tried with running machines)
+- [x] Keep the Mac awake only when plugged in, a second switch under the first (not yet tried on an unplugged Mac)
+- [x] The search finds a machine by the words in its notes
+- [x] A click on the processor or memory figure of a running machine copies it (not yet clicked in the running app)

@@ -41,6 +41,8 @@ struct Scanout {
     /// The picture, when the adapter hands over whole frames made by the GPU. It includes the cursor.
     surface: Option<Arc<Surface>>,
     cursor: Option<Cursor>,
+    /// What the guest's driver shows here: see [`Framebuffer::source`].
+    source: Option<(u32, u32, u32)>,
 }
 
 type ResizeListener = Box<dyn Fn(u32, u32) + Send>;
@@ -207,6 +209,23 @@ impl Framebuffer {
         s.surface = None;
         drop(s);
         self.changed();
+    }
+
+    /// The guest's driver shows the part of its picture `resource` that starts at `x`, `y` on this monitor.
+    pub fn set_source(&self, resource: u32, x: u32, y: u32) {
+        self.scanout.lock().unwrap().source = Some((resource, x, y));
+    }
+
+    /// The guest's picture and the corner of the part of it shown here, or `None` while the guest's driver shows
+    /// nothing on this monitor. Monitors that show parts of one picture lie in the guest's desktop as those parts do.
+    pub fn source(&self) -> Option<(u32, u32, u32)> {
+        self.scanout.lock().unwrap().source
+    }
+
+    /// The guest switched this monitor off: it shows black.
+    pub fn turn_off(&self) {
+        self.scanout.lock().unwrap().source = None;
+        self.blank_scanout();
     }
 
     /// A number that moves whenever the picture does, or `None` while the guest draws into `mem` directly, which

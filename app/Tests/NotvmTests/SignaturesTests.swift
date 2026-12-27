@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Network
+import Security
 import Testing
 import os
 
@@ -70,6 +71,19 @@ private let openbsdList = """
     ZThhNjE5ZDQ4ODAwNmI2NGMK
     """
 
+/// A file in `Tests/Signed`, as its distribution served it.
+private func served(_ name: String) throws -> Data {
+    try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Signed/\(name)"))
+}
+
+/// The same with one bit of one byte turned over.
+private func changed(_ data: Data, at index: Int) -> Data {
+    var data = data
+    data[data.startIndex + index] ^= 1
+    return data
+}
+
 private func bytes(_ base64: String) -> Data { Data(base64Encoded: base64, options: .ignoreUnknownCharacters)! }
 
 @Test func thePinnedKeysAreTheOnesTheirDistributionsPublish() {
@@ -77,11 +91,15 @@ private func bytes(_ base64: String) -> Data { Data(base64Encoded: base64, optio
     #expect(Signatures.ubuntu.fingerprint == "843938DF228D22F7B3742BC0D94AA3F0EFE21092")
     #expect(Signatures.fedora45.fingerprint == "4F50A6114CD5C6976A7F1179655A4B02F577861E")
     #expect(Signatures.archboot.fingerprint == "5B7E3FB71B7F10329A1C03AB771DF6627EDF681F")
+    #expect(Signatures.alpine.fingerprint == "0482D84022F52DF1C4E7CD43293ACD0907D9495A")
+    #expect(Signatures.freebsd152.fingerprint == "82563B84D0620EDC0DFB86413897F2E22E65AD3F")
 }
 
 @Test func theInstallersWhoseDistributionsSignTheirListsAreHeldToIt() {
     let signed = Installer.all.filter { Signatures.rule(for: $0) != nil }.map(\.shortName)
-    #expect(signed == ["Debian", "Ubuntu Server 24.04 LTS", "Fedora Server", "Arch Linux ARM", "OpenBSD"])
+    // All of them: a new one without a signature has to be a decision, and says so where it is offered.
+    #expect(signed == Installer.all.map(\.shortName))
+    #expect(Signatures.rule(for: Installer.macos) == nil)
 }
 
 @Test func debiansSignatureHoldsItsListAndNothingElse() {
@@ -112,4 +130,78 @@ private func bytes(_ base64: String) -> Data { Data(base64Encoded: base64, optio
     #expect(Installer.checksum(of: "INSTALL.arm64", in: list) != nil)
     #expect(Signatures.signifyMessage(file + Data("x".utf8), key: Signatures.openbsd80) == nil)
     #expect(Signatures.signifyMessage(Data(list.utf8), key: Signatures.openbsd80) == nil)
+}
+
+@Test(arguments: [("ubuntu-24.04-SHA256SUMS", ".gpg", Signatures.ubuntu),
+                  ("archboot-b2sum.txt", ".sig", Signatures.archboot)])
+func aDetachedSignatureHoldsItsListAndNothingElse(name: String, suffix: String, key: Signatures.Key) throws {
+    let (list, signature) = (try served(name), try served(name + suffix))
+    #expect(Signatures.verifies(list, signature: signature, key: key))
+    for index in [0, list.count / 2, list.count - 1] {
+        #expect(!Signatures.verifies(changed(list, at: index), signature: signature, key: key))
+    }
+    #expect(!Signatures.verifies(list, signature: signature, key: Signatures.debian))
+}
+
+@Test func freeBSDsSignedChecksumsAreReadOnlyAsSigned() throws {
+    let file = String(decoding: try served("freebsd-15.2-SHA256.asc"), as: UTF8.self)
+    let list = try #require(Signatures.clearsigned(file, key: Signatures.freebsd152))
+    let image = "FreeBSD-15.2-RELEASE-arm64-aarch64-bootonly.iso"
+    #expect(Installer.checksum(of: image, in: list)
+        == "b4a815bb411b90dc5a2665c3ef2370a06c753fae7e5bdda8f1f7da64a52d8dd9")
+    #expect(Signatures.clearsigned(file.replacingOccurrences(of: "b4a815", with: "b4a816"),
+                                   key: Signatures.freebsd152) == nil)
+    #expect(Signatures.clearsigned(file, key: Signatures.alpine) == nil)
+}
+
+/// The image is too large to keep here: set `NOTVM_ALPINE_ISO` to its path to check Alpine's own signature over it.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["NOTVM_ALPINE_ISO"] != nil))
+func alpinesSignatureHoldsItsImageAndNothingElse() throws {
+    let image = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["NOTVM_ALPINE_ISO"]))
+    let signature = try served("alpine-standard-3.25.1-aarch64.iso.asc")
+    #expect(try Signatures.verifies(file: image, signature: signature, key: Signatures.alpine))
+    #expect(try !Signatures.verifies(file: image, signature: signature, key: Signatures.freebsd152))
+    let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.copyItem(at: image, to: copy)
+    defer { try? FileManager.default.removeItem(at: copy) }
+    let file = try FileHandle(forWritingTo: copy)
+    try file.seekToEnd()
+    try file.write(contentsOf: Data([0]))
+    try file.close()
+    #expect(try !Signatures.verifies(file: copy, signature: signature, key: Signatures.alpine))
+}
+
+/// An OpenPGP key of this run's own, to sign what no distribution has signed.
+struct Signer {
+    private let secret: SecKey
+    let key: Signatures.Key
+
+    init() throws {
+        secret = try #require(SecKeyCreateRandomKey(
+            [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary, nil))
+        let open = try #require(SecKeyCopyPublicKey(secret))
+        let der = [UInt8](try #require(SecKeyCopyExternalRepresentation(open, nil)) as Data)
+        // PKCS #1 of a 2048-bit key: a SEQUENCE, then the modulus and the exponent, each an INTEGER.
+        #expect(Array(der[4..<9]) == [0x02, 0x82, 0x01, 0x01, 0x00])
+        let modulus = Array(der[9..<265]), exponent = Array(der[267...])
+        let packet: [UInt8] = [4, 0, 0, 0, 0, 1] + Self.integer(modulus) + Self.integer(exponent)
+        key = Signatures.Key(packet: Data(packet).base64EncodedString())
+    }
+
+    /// A detached signature over `data`: version 4, RSA with SHA-256, and no subpackets.
+    func signature(over data: Data) throws -> Data {
+        let head: [UInt8] = [4, 0, 1, 8, 0, 0]
+        let digest = Data(SHA256.hash(data: data + head + [4, 0xff, 0, 0, 0, 6]))
+        let signed = [UInt8](try #require(SecKeyCreateSignature(
+            secret, .rsaSignatureDigestPKCS1v15SHA256, digest as CFData, nil)) as Data)
+        let body = head + [0, 0, digest[0], digest[1]] + Self.integer(signed)
+        // A packet of the new format, its length in five bytes.
+        return Data([0xc2, 0xff, 0, 0, UInt8(body.count >> 8), UInt8(body.count & 0xff)] + body)
+    }
+
+    private static func integer(_ value: [UInt8]) -> [UInt8] {
+        let bytes = Array(value.drop { $0 == 0 })
+        let bits = bytes.count * 8 - (bytes.first?.leadingZeroBitCount ?? 0)
+        return [UInt8(bits >> 8), UInt8(bits & 0xff)] + bytes
+    }
 }
