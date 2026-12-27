@@ -105,7 +105,9 @@ import Testing
         }
         #expect(WindowSight.hasWindow(in: [window(7)], owners: [7, 8]))
         #expect(!WindowSight.hasWindow(in: [window(9)], owners: [7, 8]))
-        #expect(!WindowSight.hasWindow(in: [window(7, layer: 25)], owners: [7]))
+        // In immersive mode (`LEVEL` of immersive.rs).
+        #expect(WindowSight.hasWindow(in: [window(7, layer: 25)], owners: [7]))
+        #expect(!WindowSight.hasWindow(in: [window(7, layer: 101)], owners: [7]))
         #expect(!WindowSight.hasWindow(in: [window(7, size: 10)], owners: [7]))
         #expect(!WindowSight.hasWindow(in: [window(7, alpha: 0)], owners: [7]))
         #expect(WindowSight.family(of: getpid()).contains(getpid()))
