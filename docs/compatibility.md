@@ -182,6 +182,7 @@ taken only as far as they go without. The internet line was slow, so anything ov
 | **Godot editor** 4.8 with the Dodge the Creeps demo | 1.1 test build, 1.1.0, 1.2.0 | opengl (virgl) | **works** | With 1.2.0: played the game for 4 minutes, many rounds to "Game Over" and on, and another minute from the editor; the trail of particles is drawn as with the guest's software drawing. With 1.1.0 and before, a game with particles freezes with the Compatibility renderer (OpenGL), this one at "Get Ready". Godot's Vulkan renderers worked in an earlier test |
 | **RetroArch** 1.20.0+dfsg-2+b1 with Nestopia core; homebrew Thwaite 0.04 | 1.1 test build | opengl | **works** | Fullscreen 1920x1200 on virgl: started Thwaite, played a level by keyboard (score 4900, ruined town, pause), saved a state with F2 and loaded it with F4; picture right |
 | **Dolphin emulator** 2503 (Debian) with homebrew Swiss r2191 and FCEUltra GX 4.1.0 | 1.1 test build | opengl | **does not work** | Two homebrew programs start, but the window stayed black for 40 to 60 s (see above) |
+| **Minecraft** 26.4.1 | 1.4 test build | opengl | **works** | In the owner's Arch machine with Plasma, 3D on, seen by him on 27 December 2026: the light of the terrain is right, and the game gets the mouse by itself |
 | **Prism Launcher** 12.0.0 | 1.1 test build | opengl | started only | Set-up wizard, main window and the Add Instance dialog, which downloaded and listed the Minecraft versions; picture right. Not taken further: launching needs a Microsoft account. Works only as far as it goes without an account; no instance was made or started. An 'error running the update check' box appeared at first start (cause not looked for) |
 | **Steam (through box64)** steam launcher 1.0.0.87, bootstrap 32-bit binary; box64 0.3.4 | 1.1 test build | off | started only | Start only: its 32-bit starter program runs under box64, then stops with "Steam data link does not exist". No window was seen. It was run without its launcher script, which makes that link. Its agreement needs a person |
 | **PPSSPP** 2.0.2 with homebrew CM File Manager 4.12 | 1.1 test build | opengl | **works, with issues** | Started a homebrew file manager, moved in its list and opened a folder; icons and layout right (see above) |
@@ -302,12 +303,12 @@ So Zink is the way for programs that need OpenGL 4.3, but for everything that ru
 - **Minecraft crashed the whole machine** when it made a world (`0036`, `0037`), with a segmentation fault in Apple's
   OpenGL. It loses count of buffers that shaders read as textures when several contexts share them, or when one is bound
   past the 64th unit, where virglrenderer binds what it prepares. A small program in the guest that does the same now
-  runs; Minecraft itself has not been tried again. Such buffers also stayed in the Mac's memory for ever (`0038`). A draw
+  runs, and so does Minecraft 26.4.1. Such buffers also stayed in the Mac's memory for ever (`0038`). A draw
   that reads more than 64 textures, with buffers among the last, reads zeros from those instead of crashing (`0039`).
 - **Shaders that work on whole numbers drew wrong values** (`0040`, `0041`, `0042`). A shift by a computed count of 32 or
   more gave 0, where the guest's Mesa expects the low five bits of the count; some operations put the result for one
   component into another; and the lowest bit set of 0 was 32, not -1. A game that keeps the light of its terrain packed
-  in a buffer can come out nearly black this way. Minecraft 26.4 did look so; it has not been tried with this.
+  in a buffer can come out nearly black this way. Minecraft 26.4 did, and is drawn right with these.
 - **Programs lost their picture for good** (`0043`, `0044`) when a shader read `gl_InstanceID`, or only passed whole
   numbers on to a render target of whole numbers: Apple's OpenGL refused the shader.
 - **One program could stop the 3D of all** (`0024`): on Vulkan, by asking for the sync file of a semaphore nobody
