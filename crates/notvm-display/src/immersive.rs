@@ -128,6 +128,45 @@ pub struct Immersive {
     /// Holds off display sleep.
     awake: Option<u32>,
     tap: Option<Tap>,
+    /// The window has the keyboard.
+    focused: bool,
+    pointer: Pointer,
+}
+
+/// Whether the Mac's pointer is hidden. macOS counts how often it was hidden and shown, so each is asked for once.
+#[derive(Default)]
+struct Pointer {
+    hidden: bool,
+}
+
+impl Pointer {
+    /// What macOS is to be asked for, if anything: `Some(true)` to hide the pointer, `Some(false)` to show it.
+    fn turn(&mut self, hide: bool) -> Option<bool> {
+        let turned = std::mem::replace(&mut self.hidden, hide) != hide;
+        turned.then_some(hide)
+    }
+
+    fn set(&mut self, hide: bool) {
+        // SAFETY: AppKit's cursor, on the main thread.
+        match self.turn(hide) {
+            Some(true) => unsafe { msg_send![class!(NSCursor), hide] },
+            Some(false) => unsafe { msg_send![class!(NSCursor), unhide] },
+            None => {}
+        }
+    }
+}
+
+impl Drop for Pointer {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
+/// Whether `at` is on `frame`, both counted from the bottom left of the main display, edges and all: a pointer pushed
+/// against the top is a point above the last row.
+fn within(at: Point, frame: Rect) -> bool {
+    let (x, y) = (at.x - frame.origin.x, at.y - frame.origin.y);
+    (0.0..=frame.size.width).contains(&x) && (0.0..=frame.size.height).contains(&y)
 }
 
 /// The size for the guest's screen, and the height in points of the strip beside a notch that stays black: 0 where
@@ -201,6 +240,8 @@ impl Immersive {
                 fitted: None,
                 awake: keep_awake(),
                 tap: None,
+                focused: false,
+                pointer: Pointer::default(),
             }
         };
         // SAFETY: as above. A borderless window of winit's can still take the keyboard.
@@ -258,6 +299,7 @@ impl Immersive {
     /// Take the screen and keyboard when the window has them, and leave macOS alone when it does not (a permission
     /// prompt, Force Quit).
     pub fn focus(&mut self, focused: bool) {
+        self.focused = focused;
         // SAFETY: a live window and the shared application, on the main thread.
         unsafe {
             if focused {
@@ -275,6 +317,18 @@ impl Immersive {
         }
     }
 
+    /// Hide the Mac's pointer where the guest draws its own: `wanted`, while the window has the keyboard and the pointer
+    /// is on it. To be asked for again and again, as the pointer moves to another display and back.
+    ///
+    /// Outside immersive mode the window library does this with an empty pointer for the area of the window. macOS was
+    /// seen to show the arrow all the same over a window that has taken over the display.
+    pub fn hide_pointer(&mut self, wanted: bool) {
+        // SAFETY: AppKit's pointer and a live window, on the main thread.
+        let (at, frame): (Point, Rect) =
+            unsafe { (msg_send![class!(NSEvent), mouseLocation], msg_send![&*self.window, frame]) };
+        self.pointer.set(wanted && self.focused && within(at, frame));
+    }
+
     /// Try again for the keyboard, which may have been allowed since.
     pub fn retry_keyboard(&mut self) {
         if self.tap.is_none() {
@@ -290,6 +344,7 @@ impl Immersive {
     /// Put the window, the Dock and the menu bar back.
     pub fn exit(mut self) {
         self.tap = None;
+        self.pointer.set(false);
         // SAFETY: a live window and the shared application, on the main thread.
         unsafe {
             let _: () = msg_send![&*app(), setPresentationOptions: self.presentation];
@@ -486,6 +541,26 @@ impl Drop for Tap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_macs_pointer_is_hidden_and_shown_once_each() {
+        let mut pointer = Pointer::default();
+        let asked: Vec<_> = [false, true, true, true, false, false, true].map(|hide| pointer.turn(hide)).into();
+        assert_eq!(asked, [None, Some(true), None, None, Some(false), None, Some(true)]);
+        // Nothing is left to be shown when it is dropped, which would ask AppKit.
+        pointer.turn(false);
+    }
+
+    #[test]
+    fn the_pointer_is_on_the_window_to_its_very_edges_and_not_on_the_display_beside_it() {
+        let frame = Rect { origin: Point { x: 0.0, y: 0.0 }, size: Size { width: 2056.0, height: 1329.0 } };
+        for (x, y) in [(1000.0, 600.0), (0.0, 0.0), (2055.9, 1329.0), (0.0, 1329.0)] {
+            assert!(within(Point { x, y }, frame), "{x} {y}");
+        }
+        for (x, y) in [(-1.0, 600.0), (2057.0, 600.0), (1000.0, -1.0), (1000.0, 1330.0)] {
+            assert!(!within(Point { x, y }, frame), "{x} {y}");
+        }
+    }
 
     #[test]
     fn the_pointer_stays_on_the_display_up_to_its_last_pixel() {
