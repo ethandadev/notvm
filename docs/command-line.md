@@ -827,16 +827,32 @@ from the command line.
 its own. It needs an Apple M3 or newer and macOS 15 or later, and is off by default.
 
 ```sh
-./target/release/notvm --nested --kernel Image --initrd initrd.img --cmdline "root=... console=ttyAMA0" --disk disk.img
+./target/release/notvm --nested --firmware artifacts/notvm-efi.fd --disk disk.img
 ```
 
-- It boots a kernel only (`--kernel`, not `--firmware`): at EL2 the UEFI firmware never gets its timer's interrupt from
-  the hypervisor and stops at its boot menu. So the app does not offer it, and neither does the lab script.
-- The machine cannot be suspended, and `--gdb` cannot be used with it.
+- It works with the UEFI firmware and with `--kernel`. The firmware has to be one built since this was added: an older
+  one stops at its boot menu, waiting for a timer that does not run at EL2 ([firmware.md](firmware.md#nested-virtualization)).
+- The machine cannot be suspended or forked, and `--gdb` cannot be used with it.
 - The guest runs KVM in its non-VHE mode, since the processor it sees has no VHE.
-- Tried on an M3 Max with macOS 26 and Debian 13's 6.12 kernel, two processors: KVM started, and a test program ran a
-  guest inside the machine that printed, took 400 timer interrupts (half of them while waiting in WFI) and powered
-  itself off. A whole operating system inside, more processors in the inner guest, and performance have not been tried.
+- The app does not offer it yet.
+
+Tried on an M3 Max with macOS 26: Debian 13 (kernel 6.12) installed on a disk, started by the firmware and GRUB, also
+with Secure Boot, with a 2D desktop, with `--stealth` and with 12 processors, and restarted from inside. In it QEMU
+10.0 with KVM ran a second whole Debian 13 with 4 processors, disk and network, which reached its login in 12 to 14
+seconds, had the same 26,440 files by checksum as the machine around it, and shut itself down. `tests/nested_uefi.sh`
+repeats the start, a small guest inside and the restart with the [lab machine](lab-vm.md).
+
+How fast, measured in turns on a busy Mac, so only roughly:
+
+- The machine itself (five starts each way, medians): four parallel compressions and reading 4 GB from its disk take as
+  long with `--nested` as without. Work that switches programs all the time is slower: starting a process 0.56 instead
+  of 0.30 ms, a byte to another program and back 92 instead of 56 µs.
+- The machine inside, against the one around it: plain computing about 10% slower, starting a process 0.35 instead of
+  0.22 ms, a byte there and back 117 instead of about 45 µs, writing 1.5 GB to its disk about twice as long.
+- The guest's own split of processor time into user and system is wrong with `--nested`: most is shown as system.
+
+Not tried: other systems than Debian around or inside, Windows with Hyper-V, 3D, more than one machine inside, a guest
+inside with UEFI firmware of its own, passing devices on to it, days of use, and another Mac than this one.
 
 ## Suspend and resume
 
@@ -851,6 +867,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
   running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
+- The pictures the guest's programs have on the Mac's GPU are saved too, a quarter of the Mac's memory and 4 GiB at the most. Past that suspend says
+  so, and the machine goes on.
 - A machine on an [encrypted disk](#encrypted-disks) is saved encrypted. One with an encrypted second disk and a
   first disk that is not cannot be suspended: the file would hold that disk's secrets in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.
@@ -1063,9 +1081,9 @@ Start the copy with the same options as the original (processors, memory, screen
 - The TPM is copied, keys and all.
 - A second disk is not copied, and a saved memory does not say whether there was one. Do not give the copy of a
   suspended machine the original's `--second-disk`: what it remembers of that disk goes stale when the other writes.
-- A running machine with a second disk, `--nvram`, or a writable USB drive cannot be forked. It is paused while its
-  memory is written, as for a suspend. A shared folder is the same folder for both. The fork of a machine on an
-  encrypted disk is encrypted too, and opens with the same password.
+- A running machine with a second disk, `--nvram`, `--nested`, or a writable USB drive cannot be forked. It is paused
+  while its memory is written, as for a suspend. A shared folder is the same folder for both. The fork of a machine on
+  an encrypted disk is encrypted too, and opens with the same password.
 - Forking a running machine has been tried with Debian 13 guests, without a screen and with one (no window), and with
   a read-only drive attached, which the fork does not have: both carried on. Not with a window, 3D, a shared folder or
   Windows.

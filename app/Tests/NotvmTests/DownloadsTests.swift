@@ -411,9 +411,7 @@ private func blake2bInstaller(at folder: URL) -> Installer {
 }
 
 @Test func resettingTheSettingsClearsTheChoicesAndNothingElse() throws {
-    let name = "notvm-reset-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: name))
-    defer { defaults.removePersistentDomain(forName: name) }
+    let defaults = MemoryDefaults()
     for key in Settings.resettable { defaults.set("chosen", forKey: key) }
     for key in [Settings.page, Settings.pane, Settings.onboarded, "lastUpdateCheck", "unrelated"] {
         defaults.set("kept", forKey: key)

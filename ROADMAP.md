@@ -209,8 +209,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   NixOS with a small desktop; not Ubuntu's desktop. [What was tried](docs/compatibility.md))
 - [x] FreeBSD and OpenBSD (both installed; FreeBSD as text only, OpenBSD with its own small desktop. OpenBSD's installer
   takes no keys with the graphics adapter, so it is left out until the system is installed)
-- [ ] Nested virtualization (partly: `--nested` gives a Linux kernel booted with `--kernel` a working KVM on M3 and
-  newer; not through the UEFI firmware, so not in the app, and no Windows)
+- [ ] Nested virtualization (partly: `--nested` gives an installed Linux a working KVM on M3 and newer, and a whole
+  Debian ran inside a Debian; not in the app yet, not suspended, and no Windows)
 - [ ] The big app test, after 1.0.0 (partly: 98 programs, of which 78 were used and 20 only started or not tried): 50 to 100 programs, each used for a few minutes in a real desktop. The ones people
   use every day, and odd ones somebody will try. Each is marked works, works with issues or doesn't work, with its
   version, what was done and whose fault a problem is
@@ -230,6 +230,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   each for `.ndisk` and `.nenc`, found nothing. `fuzz/` has cargo-fuzz targets for the NAT, NVMe and xHCI, which have
   not been run: they need a nightly compiler and `cargo-fuzz`. Not covered by coverage-guided fuzzing, and nothing was
   run for hours)
+- [ ] A bound on the GPU memory a hostile guest takes: virglrenderer keeps a texture the guest has unreferenced while a
+  sampler view or surface of it lives, and notvm stops counting it at once. Have the renderer tell when a texture is
+  really destroyed, and take its bytes off then
 - [ ] Sandboxing the VMM (partly: the process that runs the guest confines itself to the files the machine was given,
   tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend, and now
   with 3D and a window's profile, written, window path not run in a window; machines with `--camera`, `--microphone`,

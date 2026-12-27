@@ -13,8 +13,14 @@ use notvm_core::state::{Reader, Writer};
 /// The most resources and contexts a saved machine is believed to have had.
 const MOST: u32 = 1 << 20;
 
+/// The most bytes of pictures and buffers a suspended machine keeps on any Mac, and so the most a resume reads. Besides
+/// being on the GPU they are twice in the Mac's memory while the file is written and while it is read, so a smaller Mac
+/// writes less ([`Room::most_saved`](super::accel::Room::most_saved)). What was never drawn into takes nothing.
+pub const MOST_SAVED: usize = 4 << 30;
+
 /// What `save_3d` cannot keep.
 pub(super) const VULKAN_IN_USE: &str = "quit the programs that use Vulkan before suspending";
+const TOO_MUCH: &str = "the programs in the guest hold too many pictures to be kept; close some and try again";
 
 const TEXTURE_3D: u32 = 3;
 
@@ -39,6 +45,7 @@ impl Engine {
         let mut ids: Vec<u32> = self.hosted.keys().copied().collect();
         ids.sort_unstable();
         w.u32(ids.len() as u32);
+        let most = self.gpu_room.most_saved();
         for id in ids {
             let r = &self.hosted[&id];
             args_words(&r.args).iter().for_each(|&v| w.u32(v));
@@ -57,6 +64,9 @@ impl Engine {
                     // What cannot be read is left empty.
                     let contents = gl.read_layer(id, level, layer, (width, height, layers)).unwrap_or_default();
                     let used = contents.iter().rposition(|&b| b != 0).map_or(0, |last| last + 1);
+                    if w.0.len() + used > most {
+                        return Err(TOO_MUCH.into());
+                    }
                     w.bytes(&contents[..used]);
                 }
             }
@@ -141,6 +151,9 @@ impl Engine {
                 }
             }
         }
+        // The contents were written in a context of the renderer's own. The guest's would not see them before they are
+        // with the GPU: a program found its older pictures black.
+        gl.finish();
         for _ in 0..damaged_if(r.u32()?, |&n| n > MOST)? {
             let id = r.u32()?;
             let context = Context::restore(r)?;

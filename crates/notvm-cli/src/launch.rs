@@ -5,8 +5,8 @@ use crate::{
     end_quietly_if_cut_off, forward, gdb, guest, help_for, img, log_start, make_stage, nvram_flash, open_tpm,
     parse_args, password, percent_encode, press_power_button, privileges, put_on_bridge, raw_mode, readable,
     replug_after_route_change, replug_after_sleep, report, restore_terminal, save_screenshot, scorecard, second_serial,
-    serial_device, serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, usage, usb_mac, usb_type,
-    yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
+    serial_device, serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, unforkable, usage,
+    usb_mac, usb_type, yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
 };
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -109,7 +109,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     notvm_core::log::set_debug(args.verbose || notvm_core::log::wanted(std::env::var("NOTVM_LOG").ok().as_deref()));
     check_cpus(args.cpus, notvm_hv::max_vcpu_count()?)?;
     if args.nested {
-        check_nested(notvm_hv::el2_supported()?, args.gdb.is_some(), args.firmware.is_some())?;
+        check_nested(notvm_hv::el2_supported()?, args.gdb.is_some())?;
     }
     if args.mem_mb < 128 {
         return Err("--mem is in MiB, and takes 128 or more".into());
@@ -148,6 +148,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
     if let Err(why) = &confined {
         confine::say_unconfined(why);
+    }
+    // Which firmware it is cannot be told without unpacking it, and an older one says nothing when it stops.
+    if args.nested && args.firmware.is_some() {
+        eprintln!(
+            "notvm: --nested needs a UEFI firmware built since it was added; an older one stops at \"Press \
+             ESCAPE for boot options\" (scripts/build-firmware.sh builds a new one)"
+        );
     }
     let [key, second_key] = supervisor::inherited_keys([sealed, second_sealed])?;
     // From here on the variables, the TPM's state and a suspended machine are sealed with it.
@@ -848,13 +855,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         ram: ram.clone(),
         screen: screen.clone(),
         busy: AtomicBool::new(false),
-        unforkable: if args.second_disk.is_some() {
-            Some("the second disk would be shared by both machines")
-        } else if args.nvram.is_some() {
-            Some("the UEFI variables are not beside the disk (--nvram)")
-        } else {
-            None
-        },
+        unforkable: unforkable(args.second_disk.is_some(), args.nvram.is_some(), args.nested),
     });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {
