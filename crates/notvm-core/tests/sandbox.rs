@@ -167,8 +167,12 @@ fn what_a_machine_is_given_for_the_clipboard_and_printing_works() {
 }
 
 const SETTINGS: &str = "NOTVM_SANDBOX_TEST_SETTINGS";
+// The two names are the same in every run. The Mac's preference daemon keeps a folder open for every name it is told
+// of, until it has no file descriptor left and no program can save a setting, so a test is not to make up new ones.
 /// A domain nothing else uses, of a program that is not this one.
-const OTHER_DOMAIN: &str = "com.notvm.sandbox-test-other-program";
+const OTHER_DOMAIN: &str = "com.notvm.sandbox-test.other";
+/// One that the profile names.
+const NAMED_DOMAIN: &str = "com.notvm.sandbox-test.named";
 
 /// What a program has set for itself, which the system's preference daemon hands to anyone who asks, is not given to a
 /// confined one, unless the domain is one that every program reads or that the profile names.
@@ -187,21 +191,31 @@ fn settings(allowed: &str) {
 
 #[test]
 fn another_programs_settings_are_not_read_but_the_ones_a_profile_names_are() {
-    if let Some(allowed) = std::env::var_os(SETTINGS) {
-        settings(allowed.to_str().unwrap());
+    if std::env::var_os(SETTINGS).is_some() {
+        settings(NAMED_DOMAIN);
         return;
     }
-    let allowed = format!("com.notvm.sandbox-test-named-{}", std::process::id());
+    // Another run of this test on the same Mac would take the two domains away in the middle of this one.
+    let lock = fs::File::create(std::env::temp_dir().join("notvm-sandbox-test-settings.lock")).unwrap();
+    lock.lock().unwrap();
     let defaults = |args: &[&str]| Command::new("/usr/bin/defaults").args(args).status().unwrap().success();
-    assert!(defaults(&["write", OTHER_DOMAIN, "key", "-string", "other"]));
-    assert!(defaults(&["write", &allowed, "key", "-string", "named"]));
+    let written = defaults(&["write", OTHER_DOMAIN, "key", "-string", "other"])
+        && defaults(&["write", NAMED_DOMAIN, "key", "-string", "named"]);
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "another_programs_settings_are_not_read_but_the_ones_a_profile_names_are", "--nocapture"])
-        .env(SETTINGS, &allowed)
+        .env(SETTINGS, "1")
         .status()
         .unwrap();
-    // The two domains made for this are taken away again whatever happened.
-    assert!(defaults(&["delete", OTHER_DOMAIN]));
-    assert!(defaults(&["delete", &allowed]));
+    // The two domains made for this, and their files, are taken away again whatever happened.
+    let library = PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Preferences");
+    for domain in [OTHER_DOMAIN, NAMED_DOMAIN] {
+        defaults(&["delete", domain]);
+        // `delete` leaves an emptied file behind.
+        match fs::remove_file(library.join(format!("{domain}.plist"))) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => panic!("{domain}: {e}"),
+            _ => {}
+        }
+    }
+    assert!(written, "the settings could not be written");
     assert!(status.success());
 }
