@@ -45,7 +45,7 @@ jobs:
 
   check:
     needs: fmt
-    runs-on: macos-15 # Apple Silicon (macos-14 runners were retired)
+    runs-on: macos-26 # Apple Silicon. On 27 December 2026 GitHub had no macos-15 for three runs in a row.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
