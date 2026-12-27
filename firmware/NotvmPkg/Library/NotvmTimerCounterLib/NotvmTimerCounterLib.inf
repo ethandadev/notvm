@@ -1,0 +1,23 @@
+## @file
+#  notvm timer library: the virtual timer at EL1, the physical one at EL2.
+#
+#  SPDX-License-Identifier: MIT
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = NotvmTimerCounterLib
+  FILE_GUID                      = 7e25b9c3-41d8-4a06-9d1f-e3806c5a7b92
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = ArmGenericTimerCounterLib
+
+[Sources]
+  NotvmTimerCounterLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  ArmLib

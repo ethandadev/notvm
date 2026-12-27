@@ -209,8 +209,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   NixOS with a small desktop; not Ubuntu's desktop. [What was tried](docs/compatibility.md))
 - [x] FreeBSD and OpenBSD (both installed; FreeBSD as text only, OpenBSD with its own small desktop. OpenBSD's installer
   takes no keys with the graphics adapter, so it is left out until the system is installed)
-- [ ] Nested virtualization (partly: `--nested` gives a Linux kernel booted with `--kernel` a working KVM on M3 and
-  newer; not through the UEFI firmware, so not in the app, and no Windows)
+- [ ] Nested virtualization (partly: `--nested` gives an installed Linux a working KVM on M3 and newer, and a whole
+  Debian ran inside a Debian; not in the app yet, not suspended, and no Windows)
 - [ ] The big app test, after 1.0.0 (partly: 98 programs, of which 78 were used and 20 only started or not tried): 50 to 100 programs, each used for a few minutes in a real desktop. The ones people
   use every day, and odd ones somebody will try. Each is marked works, works with issues or doesn't work, with its
   version, what was done and whose fault a problem is

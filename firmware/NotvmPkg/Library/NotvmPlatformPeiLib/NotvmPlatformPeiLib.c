@@ -15,6 +15,7 @@
 #include <Guid/FdtHob.h>
 
 #include <Library/ArmCcaInitPeiLib.h>
+#include <Library/ArmLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/DebugLib.h>
@@ -39,6 +40,13 @@ PlatformPeim (
   UINT64                    *FdtHobData;
   EARLY_PL011_BASE_ADDRESS  *UartHobData;
   FDT_SERIAL_PORTS          Ports;
+
+  // At EL2 (nested virtualization) EDK2 has interrupts sent there with HCR_EL2.TGE alone, which the architecture says
+  // is enough. Hypervisor.framework delivers them only when they are asked for by name.
+  if (ArmReadCurrentEL () == AARCH64_EL2) {
+    ArmWriteHcr (ArmReadHcr () | ARM_HCR_FMO | ARM_HCR_IMO | ARM_HCR_AMO);
+    ArmInstructionSynchronizationBarrier ();
+  }
 
   Base = (VOID *)(UINTN)PcdGet64 (PcdDeviceTreeInitialBaseAddress);
   if ((Base == NULL) || (FdtCheckHeader (Base) != 0)) {
