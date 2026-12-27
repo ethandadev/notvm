@@ -637,6 +637,9 @@
     "An installer is still downloading. Install once that is done, or later." : {
 
     },
+    "Another app has %@ already." : {
+
+    },
     "Another disk is built on top of it" : {
 
     },
@@ -923,6 +926,9 @@
 
     },
     "Clear View" : {
+
+    },
+    "Clear the shortcut" : {
 
     },
     "Click to copy" : {
@@ -1703,6 +1709,9 @@
     "French" : {
 
     },
+    "From any app, brings the window of the machine last used to the front, and hides it when it is there already. With no machine running, it shows notvm. A machine that has the whole keyboard in immersive mode gets the keys itself." : {
+
+    },
     "From my own image" : {
 
     },
@@ -1852,6 +1861,9 @@
 
     },
     "Hides what has been printed so far. The log file keeps it." : {
+
+    },
+    "Hold Command, Control or Option with another key." : {
 
     },
     "Hold every running machine where it is" : {
@@ -3203,6 +3215,9 @@
     "Receiving…" : {
 
     },
+    "Record Shortcut" : {
+
+    },
     "Record the Screen of %@ with Sound…" : {
 
     },
@@ -3774,6 +3789,9 @@
 
     },
     "Show network names" : {
+
+    },
+    "Show notvm from anywhere" : {
 
     },
     "Show snapshots as" : {
@@ -5165,6 +5183,9 @@
     "macOS does not accept the download as notarized by Apple, so it was not installed." : {
 
     },
+    "macOS does not allow %@ as a shortcut." : {
+
+    },
     "macOS doesn’t let notvm use Bluetooth, so no paired devices are listed. Turn notvm on in Privacy & Security, Bluetooth." : {
 
     },
@@ -5175,6 +5196,9 @@
 
     },
     "macOS machine" : {
+
+    },
+    "macOS uses %@ already." : {
 
     },
     "macOS version" : {
@@ -5245,6 +5269,12 @@
 
     },
     "notvm opens again when it is done." : {
+
+    },
+    "notvm uses %@ already." : {
+
+    },
+    "notvm uses %@ in a machine’s window." : {
 
     },
     "notvm version" : {

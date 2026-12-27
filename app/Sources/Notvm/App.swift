@@ -17,6 +17,7 @@ struct NotvmApp: App {
         // The Dock menu gets the library as soon as it exists, not when the window first appears.
         AppDelegate.launching = library
         library.startWatchingMac()
+        ShowShortcut.shared.start(library)
     }
 
     var body: some Scene {

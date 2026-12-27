@@ -302,6 +302,15 @@ battery the Mac then sleeps as usual. It was not tried on an unplugged Mac.
 **Copy Machine Details**, in Help, copies a machine's system, cores, memory, notvm's version and the Mac's model, for
 a bug report.
 
+## Show notvm from anywhere
+
+Record a shortcut in Settings, Keyboard (there is none until then; it needs Command, Control or Option). Pressed in any
+app, it brings the window of the machine last used to the front, and hides it again when it is in front; with no
+machine running it shows notvm. A machine in immersive mode that has the whole keyboard receives the keys itself;
+without that capture, it is taken out of immersive mode before it is hidden. A shortcut that another app, macOS or
+notvm already uses is refused, though an app that does not hold its own exclusively cannot be told. It needs no
+Accessibility permission.
+
 ## Keyboard shortcuts
 
 In the app:
