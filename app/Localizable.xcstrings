@@ -2920,6 +2920,9 @@
     "Pick up where you left off." : {
 
     },
+    "Picture %@" : {
+
+    },
     "Picture of %@. View only." : {
 
     },
@@ -3523,10 +3526,19 @@
     "Send Keys" : {
 
     },
+    "Send What You Copied" : {
+
+    },
+    "Send What You Copied to %@" : {
+
+    },
     "Send files of this Mac into the machine" : {
 
     },
     "Send it without its saved state?" : {
+
+    },
+    "Send the picture or the files on the clipboard into the machine" : {
 
     },
     "Send the picture to another app or device" : {
@@ -4524,6 +4536,9 @@
 
     },
     "There is no machine called “%@” in notvm." : {
+
+    },
+    "There is no picture or file on the clipboard" : {
 
     },
     "There is no release of notvm to compare with." : {

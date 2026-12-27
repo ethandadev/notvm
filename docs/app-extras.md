@@ -245,6 +245,11 @@ read-only USB stick. A notice says which. **Eject USB Sticks** pulls those stick
 The helper's command, in the machine's settings, has a **Copy** button and one that types it into the machine. Nothing
 runs there until you press Return.
 
+**Send What You Copied** (Edit menu, a machine's More menu and the command palette) sends the files or the picture on
+the Mac's clipboard the same way; a picture arrives as a PNG named after the time. It is grey when the clipboard holds
+only text, which **Type Clipboard into Machine** is for. The clipboard is looked at only when such a menu or the palette
+is opened. A picture that the helper has yet to fetch is kept until the machine stops.
+
 ## Downloads
 
 An installer's download shows beside **Get an Installer**, as a card in All Machines and as a bar on the Dock icon,

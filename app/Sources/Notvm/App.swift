@@ -35,6 +35,7 @@ struct NotvmApp: App {
         .commands {
             SidebarCommands()
             MachineCommands(library: library)
+            CarryCommands(library: library)
             HelpCommands(library: library)
             UpdateCommands()
         }

@@ -61,6 +61,7 @@ struct MachineToolsItems: View {
         let floating = library.floating == machine.id
         Button("Type Clipboard into Machine", systemImage: "list.clipboard") { library.typeClipboard(into: machine.id) }
             .disabled(paused)
+        SendCopiedButton(library: library, machine: machine)
         // Not the Mac's Command symbol: this is a PC's chord.
         Button("Send Control-Alt-Delete", systemImage: "keyboard") { library.sendControlAltDelete(machine.id) }
             .disabled(paused)

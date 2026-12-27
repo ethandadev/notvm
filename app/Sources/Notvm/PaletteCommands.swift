@@ -88,6 +88,7 @@ struct PaletteCommand: Identifiable {
                     add("send", String(localized: "Send Files to \(name)…"), "arrow.down.doc") {
                         library.chooseFilesToSend(to: id)
                     }
+                    commands += sendCopied(to: machine, in: library)
                     add("type", String(localized: "Type Clipboard into \(name)"), "list.clipboard", shortcut: "⇧⌘V",
                         queryOnly: true) { library.typeClipboard(into: id) }
                     add("cad", String(localized: "Send Control-Alt-Delete to \(name)"), "keyboard", queryOnly: true) {
