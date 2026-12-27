@@ -5,8 +5,8 @@ use crate::{
     end_quietly_if_cut_off, forward, gdb, guest, help_for, img, log_start, make_stage, nvram_flash, open_tpm,
     parse_args, password, percent_encode, press_power_button, privileges, put_on_bridge, raw_mode, readable,
     replug_after_route_change, replug_after_sleep, report, restore_terminal, save_screenshot, scorecard, second_serial,
-    serial_device, serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, usage, usb_mac, usb_type,
-    yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
+    serial_device, serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, unforkable, usage,
+    usb_mac, usb_type, yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
 };
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -855,15 +855,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         ram: ram.clone(),
         screen: screen.clone(),
         busy: AtomicBool::new(false),
-        unforkable: if args.second_disk.is_some() {
-            Some("the second disk would be shared by both machines")
-        } else if args.nvram.is_some() {
-            Some("the UEFI variables are not beside the disk (--nvram)")
-        } else if args.nested {
-            Some("it was started with --nested")
-        } else {
-            None
-        },
+        unforkable: unforkable(args.second_disk.is_some(), args.nvram.is_some(), args.nested),
     });
     // Requests from `notvm ctl` and the app.
     if let Some(disk) = &args.disk {

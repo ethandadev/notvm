@@ -207,6 +207,19 @@ fn replug_after_route_change(cable: notvm_devices::e1000::Cable) {
     }
 }
 
+/// Why a running machine cannot be forked (`notvm ctl … fork`), if it cannot.
+fn unforkable(second_disk: bool, nvram: bool, nested: bool) -> Option<&'static str> {
+    if second_disk {
+        Some("the second disk would be shared by both machines")
+    } else if nvram {
+        Some("the UEFI variables are not beside the disk (--nvram)")
+    } else if nested {
+        Some("it was started with --nested")
+    } else {
+        None
+    }
+}
+
 /// Whether `--nested` can be done: the Mac has to offer the hypervisor's level (`supported`); the debugger reads only
 /// the registers of the guest's own level, so it cannot go with it.
 fn check_nested(supported: bool, gdb: bool) -> Result<(), String> {
@@ -832,6 +845,14 @@ mod tests {
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"QFI\xfb\0\0\0\x03");
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_nested_machine_is_not_forked() {
+        assert_eq!(unforkable(false, false, false), None);
+        assert!(unforkable(false, false, true).unwrap().contains("--nested"));
+        assert!(unforkable(false, true, false).unwrap().contains("--nvram"));
+        assert!(unforkable(true, false, false).unwrap().contains("second disk"));
     }
 
     #[test]
