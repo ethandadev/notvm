@@ -69,6 +69,28 @@ private func settingsTheMacKeeps() throws -> Regex<AnyRegexOutput> {
     #expect(MemoryDefaults().object(forKey: "c") == nil, "one store's settings were seen in another")
 }
 
+@Test func settingsInMemoryAreTakenAndConvertedAsTheSystemsAre() {
+    let store = MemoryDefaults()
+    store.set("12", forKey: "number")
+    store.set("YES", forKey: "yes")
+    store.set(5, forKey: "five")
+    #expect(store.integer(forKey: "number") == 12 && store.double(forKey: "number") == 12)
+    #expect(store.bool(forKey: "yes"))
+    #expect(store.string(forKey: "five") == "5")
+
+    for url in [URL(fileURLWithPath: "/private/var/a file"), URL(string: "https://example.com/a?b=c")!] {
+        store.set(url, forKey: "url")
+        #expect(store.url(forKey: "url") == url)
+        #expect(MemoryDefaults.keeps(store.object(forKey: "url")!))
+    }
+    store.set(nil as URL?, forKey: "url")
+    #expect(store.object(forKey: "url") == nil)
+
+    #expect(MemoryDefaults.keeps(["a": [Data(), Date(), 1.5, true]] as [String: Any]))
+    #expect(!MemoryDefaults.keeps(UUID()))
+    #expect(!MemoryDefaults.keeps([URL(fileURLWithPath: "/")]))
+}
+
 /// What the tests that draw and press need: a view that reads a setting is drawn again when the setting changes, and
 /// what a view sets is in the store.
 /// A key with a dot is heard of in another way than one without.

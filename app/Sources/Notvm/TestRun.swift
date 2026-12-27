@@ -31,7 +31,11 @@ final class MemoryDefaults: UserDefaults {
 
     override func object(forKey key: String) -> Any? { lock.withLock { values[key] ?? registered[key] } }
 
+    /// Whether the system's store would keep `value`: it takes property lists only, and raises for anything else.
+    static func keeps(_ value: Any) -> Bool { PropertyListSerialization.propertyList(value, isValidFor: .binary) }
+
     override func set(_ value: Any?, forKey key: String) {
+        if let value { precondition(Self.keeps(value), "\(key) is not a property list value") }
         willChangeValue(forKey: key)
         lock.withLock { values[key] = value }
         didChangeValue(forKey: key)
@@ -42,17 +46,36 @@ final class MemoryDefaults: UserDefaults {
     override func set(_ value: Float, forKey key: String) { set(value as Any, forKey: key) }
     override func set(_ value: Double, forKey key: String) { set(value as Any, forKey: key) }
     override func set(_ value: Bool, forKey key: String) { set(value as Any, forKey: key) }
-    override func set(_ url: URL?, forKey key: String) { set(url as Any?, forKey: key) }
+    /// A URL is not a property list: the system's store keeps a file's as its path, and any other archived.
+    override func set(_ url: URL?, forKey key: String) {
+        set(url.flatMap { url -> Any? in
+            url.isFileURL ? (url.path as NSString).abbreviatingWithTildeInPath
+                : try? NSKeyedArchiver.archivedData(withRootObject: url as NSURL, requiringSecureCoding: true)
+        }, forKey: key)
+    }
     override func removeObject(forKey key: String) { set(nil as Any?, forKey: key) }
 
-    // The typed readers are all overridden: the system's need not go through `object(forKey:)`.
-    private func number(_ key: String) -> NSNumber? { object(forKey: key) as? NSNumber }
-    override func bool(forKey key: String) -> Bool { number(key)?.boolValue ?? false }
-    override func integer(forKey key: String) -> Int { number(key)?.intValue ?? 0 }
-    override func float(forKey key: String) -> Float { number(key)?.floatValue ?? 0 }
-    override func double(forKey key: String) -> Double { number(key)?.doubleValue ?? 0 }
-    override func string(forKey key: String) -> String? { object(forKey: key) as? String }
-    override func url(forKey key: String) -> URL? { object(forKey: key) as? URL }
+    // The typed readers are all overridden: the system's need not go through `object(forKey:)`. Like the system's,
+    // they read a number out of a string and a string out of a number.
+    private func scalar<T>(_ key: String, _ number: KeyPath<NSNumber, T>, _ text: KeyPath<NSString, T>) -> T? {
+        let value = object(forKey: key)
+        return (value as? NSNumber)?[keyPath: number] ?? (value as? String).map { ($0 as NSString)[keyPath: text] }
+    }
+    override func bool(forKey key: String) -> Bool { scalar(key, \.boolValue, \.boolValue) ?? false }
+    override func integer(forKey key: String) -> Int { scalar(key, \.intValue, \.integerValue) ?? 0 }
+    override func float(forKey key: String) -> Float { scalar(key, \.floatValue, \.floatValue) ?? 0 }
+    override func double(forKey key: String) -> Double { scalar(key, \.doubleValue, \.doubleValue) ?? 0 }
+    override func string(forKey key: String) -> String? {
+        let value = object(forKey: key)
+        return value as? String ?? (value as? NSNumber)?.stringValue
+    }
+    override func url(forKey key: String) -> URL? {
+        switch object(forKey: key) {
+        case let path as String: URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        case let data as Data: try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSURL.self, from: data) as URL?
+        default: nil
+        }
+    }
     override func data(forKey key: String) -> Data? { object(forKey: key) as? Data }
     override func array(forKey key: String) -> [Any]? { object(forKey: key) as? [Any] }
     override func stringArray(forKey key: String) -> [String]? { object(forKey: key) as? [String] }
