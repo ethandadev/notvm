@@ -182,12 +182,13 @@ final class Shown {
 
     @Test func askingAgainWhileTheScreenIsReadDoesNothing() async throws {
         let shown = try Shown("twice", screen(["Once"]))
-        let before = Notices.shared.items.count
+        let before = Set(Notices.shared.items.map(\.id))
         let asked = (0..<5).map { _ in Task { await shown.keep.library.putScreenText(of: shown.machine.id,
                                                                                    on: shown.clipboard) } }
         for one in asked { await one.value }
         #expect(shown.written.count == 1)
-        #expect(Notices.shared.items.count == before + 1)
+        // Of its own kind only: tests elsewhere post theirs meanwhile.
+        #expect(Notices.shared.items.filter { !before.contains($0.id) && $0.symbol == "text.viewfinder" }.count == 1)
         // Once it is done, it can be asked for again.
         await shown.read()
         #expect(shown.written.count == 2)
