@@ -46,7 +46,7 @@ extension Library {
         let named = machine.hardwareProfile != nil
         let arguments = machine.arguments(
             firmware: firmware.path, capture: capture(of: machine.id).path,
-            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + density,
+            identity: named ? identityFile(of: machine.id).path : nil, window: Immersion.options(for: machine) + (machine.safeStart == true ? [] : density),
             verbose: UserDefaults.app.bool(forKey: Settings.debugLog), lan: lanFolder.path, bridge: bridge)
         return Unattended.adding(answerDrive(of: machine.id), to: arguments)
     }
@@ -113,7 +113,7 @@ extension Library {
     /// Start a machine, or say why not as the problem. False if it was not started, which with no new problem is
     /// because it is started already or its disk is being worked on.
     @discardableResult
-    func start(_ machine: Machine, unattended: Bool = false) -> Bool {
+    func start(_ machine: Machine, unattended: Bool = false, safe: Bool = false) -> Bool {
         guard processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
         let cannot = String(localized: "Cannot start “\(machine.name)”")
         guard machine.template != true else {
@@ -141,7 +141,7 @@ extension Library {
             return false
         }
         guard mayStartSent(machine, unattended: unattended) else { return false }
-        let machine = forgettingOutgrownSize(machine)
+        let machine = toStart(forgettingOutgrownSize(machine), safe: safe)
         var password: String?
         if machine.system != .macos, DiskPassword.isNeeded(machine.disk) {
             password = diskPassword(for: machine, unattended: unattended)
@@ -177,6 +177,7 @@ extension Library {
         }
         noteLaunch(of: machine)
         forced.remove(machine.id)
+        stoppedWithError.remove(machine.id)
         saved[machine.id] = nil
         startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
@@ -202,16 +203,21 @@ extension Library {
         readConsoles()
         let why = Self.reason(in: consoles[id] ?? "")
         Self.log.info("a machine ended with status \(status)")
+        // Read before `refresh` forgets it.
+        let soon = since[id].map { -$0.timeIntervalSinceNow < 60 } ?? false
         processes[id] = nil
         inputs[id] = nil
         noteTransferRun(id, status: status)
         refresh()
         stateRevision += 1
+        // What this run was started with, before the record of it is settled.
+        let asRun = runRecord(of: id)
         let cut = forced.remove(id) != nil
         let renderer = noteRenderer(id, status: status)
         let machine = machines.first { $0.id == id }
         let thrownAway = machine.map(isUntouchedTrial) ?? false
         let failed = !cut && status != 0
+        if failed { stoppedWithError.insert(id) }
         // One that stopped with an error did not shut down, and is not started again.
         let restarting = failed ? restarts.removeValue(forKey: id) : nil
         if let machine { noteInstall(machine, status: status, cut: cut) }
@@ -244,9 +250,20 @@ extension Library {
             words.message + " " + ($0.snapshot ? String(localized: "No snapshot was taken and it was not started again.")
                 : String(localized: "It was not started again."))
         }
-        alert(words.title, said ?? words.message)
+        let refused = thrownAway ? nil : machine.flatMap { RefusedSetting.of(why, in: asRun ?? $0) }
+        if let refused {
+            alert(String(localized: "Cannot start “\(name)”"), refused.message)
+        } else {
+            alert(words.title, said ?? words.message)
+        }
         (crashReport, problemMachine, problemKept) = (report, id, kept)
         if resume { problemResume = id }
+        problemSetting = refused
+        // Not where it was one already, or has a saved state that it would lose.
+        if soon, !locked, !thrownAway, let machine, asRun?.safeStart != true, machine.template != true,
+           !FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {
+            problemSafeStart = id
+        }
     }
 
     /// What a run did to the machine's 3D acceleration.
@@ -297,7 +314,7 @@ extension Library {
     /// with 3D and opens with nothing else, so while there is one the setting stays.
     private func noteRenderer(_ id: UUID, status: Int32) -> Renderer {
         guard var machine = machines.first(where: { $0.id == id }), machine.system != .windows, machine.graphics,
-              machine.acceleration else { return .fine }
+              machine.acceleration, runRecord(of: id)?.safeStart != true else { return .fine }
         let crashed = Self.rendererCrashed(inLog: log(of: id))
         let before = machine.rendererCrashes
         if crashed {

@@ -115,6 +115,45 @@ renamed or given a note; one the app took by itself is no longer deleted by itse
 name is the day and a calm word, the first not already taken. A running machine cannot be snapshotted: shut it down or
 suspend it first.
 
+## Safe Start
+
+**Safe Start** starts a machine that is off once with the plainest settings that still show a desktop: 1280 × 800, one
+monitor, no 3D or Vulkan, no microphone, camera, USB devices or developer options, not full screen or immersive. It is
+in the More menu of its page, in Machine › Window and Screen Size, in the command palette (type “safe”), and on the
+message about a machine that stopped with an error within a minute of its start. The saved settings are not changed, the
+page says so for as long as the run lasts, and the next start is an ordinary one. What the machine is made of stays:
+firmware and its variables, disks, TPM, Secure Boot, network card and its address, hardware and serial numbers, the
+installer and the shared folder. What the setup screen (F2) kept for the disk still applies.
+
+A suspended machine is not offered it, as its saved state fits only what it was suspended with. A safe start that is
+suspended resumes as a safe start; it cannot be forked. Tried only in tests, with a script in the engine's place.
+
+## A setting that keeps a machine from starting
+
+When the engine refuses one of the options the app gave it, the message names the setting as the machine's page does
+(“Resolution: 3456 × 2234 is not a size this machine can start with.”) and has a button that opens that part of the
+page. Covered: resolution, monitors, processor cores, memory, cores to use, network card, pointer, game controller,
+speed limits, port forwarding, MAC address, USB device, and anything typed under **More options**. Any other complaint is
+shown as the engine said it. Tried only in tests, with a script in the engine's place.
+
+## Start again what was running
+
+**Start again what was running when you quit**, under Startup in Settings, off until turned on: when notvm next opens it
+starts, or resumes, the machines that were running when it was quit, whether quitting suspended them, shut them down or
+left them running. One left running is started only if the Mac has been restarted since; otherwise it ended by itself. One
+that stopped with an error is not started again, nor is a throwaway machine. It acts once for each quit: after a crash or
+a force quit of notvm, nothing is started. A machine's own **Start when notvm opens** is apart from it and starts that
+machine every time; a machine with both is started once. An encrypted machine whose password is not in the Keychain is
+treated as **Start when notvm opens** treats it. Tried only in tests; quitting itself was not.
+
+## Start Pinned
+
+**Start Pinned** starts every pinned machine that is off and resumes every suspended one. It is in Machine › All Machines,
+in the command palette, under Pinned in the menu bar's menu and in the Dock menu. It is off when nothing is pinned or all
+of the pinned ones run; a template is left out. A machine that cannot be started does not stop the others, and each that
+could not is said. As with Start, the app makes no check of its own that the Mac has memory for them all. Tried only in
+tests.
+
 ## Restart, and changes that wait
 
 - **Restart** (Machine menu, Power menu, command palette, menu bar, Dock menu) asks the system to shut down, then starts

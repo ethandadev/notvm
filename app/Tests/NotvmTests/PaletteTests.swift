@@ -54,7 +54,7 @@ private func found(_ query: String) -> [String] {
 }
 
 /// Verbs that have files and tests of their own.
-private let testedByThemselves: Set<String> = ["keys", "top", "copy-text", "timed-screenshot"]
+private let testedByThemselves: Set<String> = ["keys", "top", "copy-text", "timed-screenshot", "safe-start"]
 
 private let always: Set<String> = ["open", "look", "pin", "rename", "disk", "console"]
 

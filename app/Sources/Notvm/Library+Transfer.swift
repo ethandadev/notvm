@@ -173,7 +173,7 @@ extension Library {
         there.secondDisk = exportedSecondDisk(of: machine) == nil ? nil : machine.secondDisk
         // Typed names do not travel, and the launch record, which a changed setting is put back from, stays behind.
         return there.arguments(firmware: "f", capture: "c") == machine.arguments(firmware: "f", capture: "c")
-            && there.hardwareProfile == machine.hardwareProfile && asLaunched(machine) == nil
+            && there.hardwareProfile == machine.hardwareProfile && asLaunched(machine) == nil && launchRecord(of: machine.id)?.safeStart != true
             // The setup screen's choices go over those arguments, and are written again on the other side.
             && SetupChoices.keptWhole(
                 at: URL(fileURLWithPath: machine.disk + ".setup"), cores: other.cpus, memoryMB: other.memoryGB * 1024)

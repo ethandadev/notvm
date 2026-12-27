@@ -46,6 +46,7 @@ final class Library {
             // way to the report, which clears up after itself.
             if problem != nil { discardKept(problemKept) }
             (problemMachine, problemKept, problemResume, problemEject) = (nil, nil, nil, nil)
+            (problemSafeStart, problemSetting) = (nil, nil)
             guard let problem else { return }
             problemsRaised += 1
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
@@ -71,6 +72,14 @@ final class Library {
     /// The machine of `problem` when it has no room for another USB stick, so that ejecting them can be offered. Set it
     /// after `problem`, which clears it.
     var problemEject: UUID?
+    /// The machine of `problem` when it stopped soon after its start, so that a safe start can be offered. Set it after
+    /// `problem`, which clears it.
+    var problemSafeStart: UUID?
+    /// The setting that kept the machine of `problem` from starting, where that is known. Set it after `problem`, which
+    /// clears it.
+    var problemSetting: RefusedSetting?
+    /// The machines whose last run ended with an error.
+    @ObservationIgnored var stoppedWithError: Set<UUID> = []
     /// The machines being shut down to be started again.
     var restarts: [UUID: Restart] = [:]
     /// The restart being asked about.
@@ -261,6 +270,7 @@ final class Library {
             for machine in machines where machine.startWithApp == true && !running.contains(machine.id) {
                 start(machine, unattended: true)
             }
+            startWhatWasRunning()
         }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1298,6 +1308,8 @@ final class Library {
     /// choices that are not part of a saved state, and what the app noted or the person changed while it ran (its pin,
     /// tags, Mac rule and when it last started, which the launch record, written just before that, cannot know).
     nonisolated static func keepingLaunchedHardware(_ started: Machine, now: Machine) -> Machine {
+        // A safe start was made with less than the machine has, and none of that is ever put back into it.
+        if started.safeStart == true { return now }
         var kept = started
         kept.name = now.name
         kept.notes = now.notes

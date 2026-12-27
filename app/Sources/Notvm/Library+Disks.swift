@@ -433,6 +433,10 @@ extension Library {
         guard let machine = machines.first(where: { $0.id == id }), running.contains(id), machine.hasControls else {
             return String(localized: "Only a running Linux or Windows machine can be forked.")
         }
+        // Its memory fits only what it was started with, which the list does not have.
+        if runRecord(of: id)?.safeStart == true {
+            return String(localized: "It is running in a safe start. Shut it down and start it again first.")
+        }
         let started = asStarted(machine)
         // The record, not `started`, which has the setting as it is now: that one is for the next start.
         if (launchRecord(of: id) ?? machine).disposable == true {

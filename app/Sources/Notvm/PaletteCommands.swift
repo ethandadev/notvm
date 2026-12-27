@@ -149,6 +149,7 @@ struct PaletteCommand: Identifiable {
                     }
                 }
             }
+            commands += safeStart(of: machine, in: library)
             add("export", String(localized: "Export \(name)…"), "square.and.arrow.up", shortcut: "⌘E") {
                 library.exportWithPanel(machine)
             }
@@ -206,6 +207,7 @@ struct PaletteCommand: Identifiable {
             commands += pauseAll(in: library)
             add("shutdown-all", String(localized: "Shut Down All"), "poweroff") { library.shutDownAll() }
         }
+        commands += startPinned(in: library)
         add("new", String(localized: "New Machine…"), "plus", "⌘N") { library.creating = true }
         add("add", String(localized: "Use an Existing Disk…"), "externaldrive.badge.plus", "⌘O") { library.adding = true }
         add("all", String(localized: "All Machines"), "square.grid.2x2") { library.page = .overview }

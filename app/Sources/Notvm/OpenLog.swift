@@ -3,9 +3,9 @@ import AppKit
 /// The log of a machine that stopped with an error, opened from the message that says so.
 extension Library {
     /// The log the message of `problem` offers to open, if it offers one: that of its machine, or the copy kept of one
-    /// that was thrown away. A message that has a crash report or earlier settings to offer has buttons enough.
+    /// that was thrown away. A message that has a crash report, earlier settings or a setting's page to offer has buttons enough.
     var offeredLog: URL? {
-        guard let problemMachine, crashReport == nil, problemResume == nil else { return nil }
+        guard let problemMachine, crashReport == nil, problemResume == nil, problemSetting == nil else { return nil }
         let log = problemKept?.appendingPathComponent("\(problemMachine.uuidString).log") ?? log(of: problemMachine)
         return Self.isLog(log) ? log : nil
     }
