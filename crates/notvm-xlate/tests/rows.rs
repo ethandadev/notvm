@@ -491,7 +491,7 @@ const OPTIONS: Options =
 
 impl Program {
     /// A loop of three blocks, A, B and C, taken RCX times, with a CALL, a store and a load in it; then D,
-    /// which jumps through R8 to F, which jumps to E, in another page.
+    /// which jumps through R8 to F, which jumps to E, in another page. C goes back out of its middle.
     fn new(host: &mut Host) -> Program {
         let mut code = vec![0x90; E as usize + 1];
         let mut put = |at: u64, bytes: &[u8]| code[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
@@ -512,7 +512,7 @@ impl Program {
         // F: add rdi, [rsi]; jmp E
         put(F, &[0x48, 0x03, 0x3e, 0xe9]);
         put(F + 4, &to(F + 8, E));
-        let blocks: [(u64, usize); 6] = [(A, 2), (B, 3), (C, 3), (C + 10, 1), (D, 2), (F, 2)];
+        let blocks: [(u64, usize); 5] = [(A, 2), (B, 3), (C, 4), (D, 2), (F, 2)];
         host.clear();
         let (mut insns, mut placed) = (Vec::new(), Vec::new());
         for (at, count) in blocks {
@@ -567,14 +567,19 @@ impl Program {
         let mut mem = Flat::new(&self.code, &start.data);
         let mut left = left;
         while cpu.rip != end {
-            let count = self.insns[self.block(cpu.rip).expect("a block")].1.len();
-            if left < count as i64 {
+            let insns = &self.insns[self.block(cpu.rip).expect("a block")].1;
+            if left < insns.len() as i64 {
                 break;
             }
-            for _ in 0..count {
+            for insn in insns {
+                let next = cpu.rip + u64::from(insn.len);
                 step(&mut cpu, &mut mem, &mut NoPorts).expect("no fault");
+                left -= 1;
+                // What comes after a jump out of the middle was not run.
+                if cpu.rip != next {
+                    break;
+                }
             }
-            left -= count as i64;
         }
         (cpu, mem.data, left)
     }
