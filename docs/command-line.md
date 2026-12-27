@@ -203,6 +203,7 @@ notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
 notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
+notvm ctl disk.img on-top on              # keep its window above all other windows, and off
 notvm ctl disk.img touch scroll down 40   # fingers on the touchpad (docs/touchpad.md has the rest)
 notvm ctl disk.img log debug              # more in the log while it runs, and log normal
 ```
