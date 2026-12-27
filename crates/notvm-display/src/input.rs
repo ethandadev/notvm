@@ -412,6 +412,10 @@ impl<I: Input> Translator<I> {
             self.up(usage);
             return None;
         }
+        // The Mac still repeating a key that ended something here, as Escape does a frozen picture: no press of it.
+        if repeat && !self.held.contains(&usage) {
+            return None;
+        }
         let fresh = self.held.insert(usage);
         // A key that is typed, not held down in the guest, is not repeated by the guest either.
         if !(fresh || repeat && self.by_character && text.is_some()) {
@@ -1432,6 +1436,24 @@ mod tests {
         assert_eq!(taken(&log), ["key 4 true", "key 4 false"]);
         t.key(KeyCode::CapsLock, None, false);
         assert_eq!(taken(&log), ["key 57 true", "key 57 false"]);
+    }
+
+    #[test]
+    fn a_key_that_was_let_go_of_here_does_not_come_back_by_repeating() {
+        for by_character in [false, true] {
+            let pad = typist(Layout::Us, false);
+            let mut t = Translator::new(&pad);
+            t.set_by_character(by_character);
+            t.key_typing(KeyCode::KeyL, None, Some("l"), false, true);
+            t.release_all();
+            events(&pad);
+            t.key_typing(KeyCode::KeyL, None, Some("l"), true, true);
+            t.key_typing(KeyCode::KeyL, None, None, false, false);
+            assert!(events(&pad).is_empty());
+            // Pressed anew it is a key again.
+            t.key_typing(KeyCode::KeyL, None, Some("l"), false, true);
+            assert_eq!(events(&pad).len(), 1);
+        }
     }
 
     #[test]
