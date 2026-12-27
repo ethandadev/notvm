@@ -501,6 +501,11 @@ pub fn take_media() -> Vec<(u8, bool)> {
     PRESSED.lock().map(|mut pressed| std::mem::take(&mut *pressed)).unwrap_or_default()
 }
 
+/// Those of `pressed` the guest is to have: none goes down while its picture is frozen, as with the other keys.
+pub fn for_guest(pressed: Vec<(u8, bool)>, frozen: bool) -> impl Iterator<Item = (u8, bool)> {
+    pressed.into_iter().filter(move |&(_, down)| !(frozen && down))
+}
+
 /// What a system-defined event says, if it is one of the media keys.
 ///
 /// # Safety
@@ -682,6 +687,13 @@ mod tests {
             (media_code(176), media_code(144), media_code(0)),
             (Some(media::MIC_MUTE), Some(media::BRIGHTNESS_UP), None)
         );
+    }
+
+    #[test]
+    fn no_media_key_goes_down_in_a_guest_whose_picture_is_frozen() {
+        let pressed = || vec![(media::MUTE, true), (media::MUTE, false)];
+        assert_eq!(for_guest(pressed(), false).collect::<Vec<_>>(), pressed());
+        assert_eq!(for_guest(pressed(), true).collect::<Vec<_>>(), [(media::MUTE, false)]);
     }
 
     /// An event as the tap is handed one, made by AppKit, so that the messages are checked against its methods.

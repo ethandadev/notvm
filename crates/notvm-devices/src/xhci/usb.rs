@@ -370,6 +370,11 @@ impl HidDevice {
         self.left = (0, 0);
         self.awaiting_feature = false;
         self.mode = [0; 2];
+        // What was pressed before a system that takes these keys was there would all be played to it at once.
+        self.consumed.clear();
+        if self.consumer != 0 {
+            self.consumed.push_back(self.consumer);
+        }
     }
 
     /// Whether the control request being made has data for [`HidDevice::data_out`].
@@ -885,6 +890,21 @@ mod tests {
             keyboard.key(usage, false);
             assert_eq!((keyboard.poll_media(), keyboard.poll_media()), (Some(vec![bit]), Some(vec![0])));
         }
+    }
+
+    #[test]
+    fn media_keys_pressed_before_the_system_started_are_not_played_to_it() {
+        let mut keyboard = HidDevice::new(Kind::Keyboard);
+        keyboard.add_media_keys();
+        for down in [true, false, true, false] {
+            keyboard.key(media::VOLUME_UP, down);
+        }
+        // SET_CONFIGURATION.
+        keyboard.control(&[0, 9, 1, 0, 0, 0, 0, 0], &[]).unwrap();
+        assert!(!keyboard.has_media_report());
+        keyboard.key(media::MUTE, true);
+        keyboard.control(&[0, 9, 1, 0, 0, 0, 0, 0], &[]).unwrap();
+        assert_eq!((keyboard.poll_media(), keyboard.poll_media()), (Some(vec![4]), None), "one still held is");
     }
 
     #[test]

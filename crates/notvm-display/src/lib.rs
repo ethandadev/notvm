@@ -932,7 +932,7 @@ impl<I: Input> ApplicationHandler for App<I> {
             self.hint(self.current, what);
         }
         let now = Instant::now();
-        for (usage, down) in immersive::take_media() {
+        for (usage, down) in immersive::for_guest(immersive::take_media(), self.frozen.is_some()) {
             self.input.media(usage, down);
             self.stir();
         }
