@@ -15,7 +15,7 @@ import Testing
 }
 
 @Test func aMachinesPageIsRememberedByItsOwnAndConsoleViewsCanBeCleared() throws {
-    let store = try #require(UserDefaults(suiteName: "notvm.tests.tabs.\(UUID().uuidString)"))
+    let store = MemoryDefaults()
     let (one, two) = (UUID(), UUID())
     #expect(MachineTab.remembered(for: one, in: store) == nil)
     MachineTab.remember(.console, for: one, in: store)
@@ -71,9 +71,7 @@ import Testing
 }
 
 @Test func aRecordedInstallStaysTicked() throws {
-    let suite = "notvm.tests.checklist.\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suite))
-    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    let store = MemoryDefaults()
     var machine = Machine(name: "Dev", system: .linux, disk: "d.img")
     machine.installer = nil
     #expect(!Checklist.recorded(machine.id, in: store))
@@ -116,7 +114,7 @@ import Testing
 }
 
 @Test func showingATabOverridesWhatTheMachineWasLeftOn() throws {
-    let store = try #require(UserDefaults(suiteName: "notvm.tests.show.\(UUID().uuidString)"))
+    let store = MemoryDefaults()
     let id = UUID()
     MachineTab.remember(.console, for: id, in: store)
     MachineTab.show(.snapshots, for: id, in: store)

@@ -488,9 +488,7 @@ private func arguments(_ machine: Machine) -> [String] {
 }
 
 @Test func eachMachineHasItsOwnImmersiveChoices() throws {
-    let suite = "notvm-tests-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let defaults = MemoryDefaults()
     defaults.set(true, forKey: Immersion.fillNotch)
     defaults.set("ctrl+cmd+f5", forKey: Shortcut.Purpose.pause.setting)
     // What an earlier version saved for the whole app holds until a machine is given its own.
