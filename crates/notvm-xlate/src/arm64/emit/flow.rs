@@ -21,6 +21,9 @@ pub(super) enum Exit {
     To(u64),
 }
 
+/// How many words at a linked block's start look at the signals.
+pub const LOOK: usize = 5;
+
 impl Emit {
     /// The target that is in the instruction, if one is. One that is not canonical is left to the
     /// interpreter, which faults if it goes there.
@@ -150,6 +153,7 @@ impl Emit {
         self.asm.ldr(Width::X, ADDR2, context(offset_of!(Context, mask)))?;
         self.asm.logic(Logic::And, Size::W, ADDR, ADDR, ADDR2, Shift::Lsl, 0)?;
         self.asm.cbnz(Size::W, ADDR, not_now)?;
+        debug_assert_eq!(self.asm.words().len(), LOOK);
         let n = u32::try_from(instructions).map_err(|_| Error::Immediate)?;
         self.asm.sub_imm(Size::X, ADDR, SAVED, n)?;
         self.asm.tbnz(ADDR, SPENT, not_now)?;

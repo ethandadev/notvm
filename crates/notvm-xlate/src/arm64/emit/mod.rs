@@ -26,6 +26,7 @@ mod string;
 mod transfer;
 
 pub(crate) use flags::settle;
+pub use flow::LOOK;
 
 use core::mem::offset_of;
 

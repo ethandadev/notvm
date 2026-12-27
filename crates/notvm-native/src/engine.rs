@@ -12,7 +12,7 @@ use notvm_x86::rows::ROWS;
 use notvm_x86::state::{CS, FS, GS};
 use notvm_x86::{decode, Access, Blocks, Cpu, Engine, Exit, Insn, Mmu, Mode, Op, Physical, Ports, Signals};
 use notvm_xlate::arm64::asm::branch_word;
-use notvm_xlate::{translate_for, Block, Context, Jump, Options, Order, Through, JUMPS};
+use notvm_xlate::{translate_for, Block, Context, Jump, Options, Order, Through, JUMPS, LOOK};
 
 use crate::area::Area;
 use crate::cache::{Cache, Key, State};
@@ -284,8 +284,11 @@ impl Native {
                     && source.key.at >> 12 == key.at >> 12
                     && source.key.sse == key.sse
             };
-            if to == key.rip && self.cache.at_address(from).is_some_and(same) {
-                if let (Some(area), Ok(word)) = (self.area.as_mut(), branch_word(false, code as i64 - from as i64)) {
+            if let Some(source) = self.cache.at_address(from).filter(|source| to == key.rip && same(source)) {
+                // Any way round has a link that does not lead forward, so looking at the signals there is enough.
+                let look = if key.rip > source.key.rip { 4 * LOOK as i64 } else { 0 };
+                let word = branch_word(false, code as i64 + look - from as i64);
+                if let (Some(area), Ok(word)) = (self.area.as_mut(), word) {
                     self.cache.link(area, from, n, word);
                     self.counts.links += 1;
                 }
