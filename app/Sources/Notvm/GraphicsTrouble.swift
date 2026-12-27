@@ -67,23 +67,23 @@ struct GraphicsTrouble: Equatable {
         if news.full {
             return news.programs.isEmpty
                 ? String(localized: """
-                    “\(machine)” has used up its 3D memory. Close programs in it that you do not need, then start again \
-                    any that stopped drawing.
+                    “\(machine)” has used up its 3D memory. Close programs in it that you do not need, then start \
+                    again any that stopped drawing.
                     """)
                 : String(localized: """
-                    “\(machine)” has used up its 3D memory, and these lost their 3D graphics: \(list). Close programs \
-                    in it that you do not need, then start them again.
+                    “\(machine)” has used up its 3D memory, and these lost their 3D graphics: \(list). Close \
+                    programs in it that you do not need, then start them again.
                     """)
         }
         guard let program = news.programs.first else { return nil }
         return news.programs.count == 1
             ? String(localized: """
-                “\(program)” in “\(machine)” lost its 3D graphics and may stop drawing. Start that program again. If it \
-                is the desktop itself, log out and in.
+                “\(program)” in “\(machine)” lost its 3D graphics and may stop drawing. Start that program again. \
+                If it is the desktop itself, log out and in.
                 """)
             : String(localized: """
-                Programs in “\(machine)” lost their 3D graphics and may stop drawing: \(list). Start them again. If one \
-                is the desktop itself, log out and in.
+                Programs in “\(machine)” lost their 3D graphics and may stop drawing: \(list). Start them again. If \
+                one is the desktop itself, log out and in.
                 """)
     }
 }

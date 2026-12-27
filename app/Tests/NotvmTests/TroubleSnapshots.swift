@@ -4,8 +4,8 @@ import Testing
 
 @testable import Notvm
 
-/// Pictures, in light and dark, of what is said of a machine in trouble. Drawn only when NOTVM_TROUBLE_SNAPSHOTS names a
-/// folder to put them in. Drawn in the process, so glass and blur may be missing:
+/// Pictures, in light and dark, of what is said of a machine in trouble. Drawn only when NOTVM_TROUBLE_SNAPSHOTS names
+/// a folder to put them in. Drawn in the process, so glass and blur may be missing:
 ///
 ///     NOTVM_TROUBLE_SNAPSHOTS=/tmp/trouble swift test --filter troublePictures
 @MainActor
@@ -72,7 +72,8 @@ func troublePictures() async throws {
             let alert = stopped(crash: crash)
             alert.window.appearance = NSAppearance(named: appearance)
             alert.layout()
-            try draw(try #require(alert.window.contentView), "alert-\(crash ? "crash" : "log")-\(mode).png", appearance)
+            let name = "alert-\(crash ? "crash" : "log")-\(mode).png"
+            try draw(try #require(alert.window.contentView), name, appearance)
         }
     }
     NSApplication.shared.appearance = nil

@@ -3,12 +3,13 @@ import Testing
 
 @testable import Notvm
 
-private let full = "[notvm] the guest's programs hold 16384 pictures and buffers on the Mac's GPU, 3.9 GB together, and "
-    + "get no more now (the most is 16384, or 4.0 GB, and less while the Mac is short of memory). A program that stops "
+private let full = "[notvm] the guest's programs hold 16384 pictures and buffers on the Mac's GPU, 3.9 GB together, "
+    + "and get no more now (the most is 16384, or 4.0 GB, and less while the Mac is short of memory). A program that stops "
     + "drawing has to be started again; closing others first makes room"
 
 private func lost(_ name: String) -> String {
-    "[notvm] virglrenderer: check_copy_transfer3d_handles: context error reported 10 \"\(name)\" Illegal resource 13800"
+    "[notvm] virglrenderer: check_copy_transfer3d_handles: context error reported 10 \"\(name)\" "
+        + "Illegal resource 13800"
 }
 
 @Test func theEnginesTwoComplaintsAreRead() {
@@ -113,7 +114,8 @@ private func lost(_ name: String) -> String {
     watched.look(lost("c"), lost("d"), lost("e"), lost("f"), lost("g"))
     watched.look(lost("h"))
     #expect(watched.said.count == 3)
-    #expect(watched.said[0].hasPrefix("Programs in “Trouble once” lost their 3D graphics and may stop drawing: a and b."))
+    #expect(watched.said[0]
+        .hasPrefix("Programs in “Trouble once” lost their 3D graphics and may stop drawing: a and b."))
     #expect(watched.said[1].hasPrefix("“Trouble once” has used up its 3D memory. Close"))
     #expect(watched.said[2].contains(": c, d, and e."))
 
