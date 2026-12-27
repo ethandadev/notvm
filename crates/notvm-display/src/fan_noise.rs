@@ -100,6 +100,22 @@ type Speed = Arc<dyn Fn() -> u32 + Send + Sync>;
 struct Source {
     noise: FanNoise,
     rpm: Speed,
+    /// What the machine's volume makes of it, as far as it has come.
+    gain: f32,
+}
+
+/// Turn `samples` down to the machine's volume, getting there over one buffer.
+fn turn_down(samples: &mut [i16], gain: &mut f32, to: f32) {
+    let step = (to - *gain) / samples.len().max(1) as f32;
+    for sample in samples {
+        *gain += step;
+        *sample = (f32::from(*sample) * *gain) as i16;
+    }
+    *gain = to;
+}
+
+fn volume_gain() -> f32 {
+    notvm_core::sound::gain_of(notvm_core::sound::volume())
 }
 
 unsafe extern "C" fn refill(user: *mut c_void, queue: Queue, buffer: *mut Buffer) {
@@ -109,6 +125,7 @@ unsafe extern "C" fn refill(user: *mut c_void, queue: Queue, buffer: *mut Buffer
         let source = &mut *user.cast::<Source>();
         let samples = std::slice::from_raw_parts_mut((*buffer).data.cast::<i16>(), FRAMES);
         source.noise.fill((source.rpm)(), samples);
+        turn_down(samples, &mut source.gain, volume_gain());
         (*buffer).size = (FRAMES * 2) as u32;
         AudioQueueEnqueueBuffer(queue, buffer, 0, std::ptr::null());
     }
@@ -144,7 +161,7 @@ impl Output {
             bits: 16,
             reserved: 0,
         };
-        let source = Box::into_raw(Box::new(Source { noise: FanNoise::default(), rpm }));
+        let source = Box::into_raw(Box::new(Source { noise: FanNoise::default(), rpm, gain: volume_gain() }));
         let mut queue: Queue = std::ptr::null_mut();
         // SAFETY: the structures are Core Audio's; the Source lives as long as the queue, which the Output disposes
         // of before it.

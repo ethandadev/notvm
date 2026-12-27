@@ -186,12 +186,13 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 35] = [
+pub const VERBS: [&str; 36] = [
     "status",
     "address",
     "ports",
     "helper",
     "mute",
+    "volume",
     "unplugged",
     "shutdown",
     "stop",
@@ -513,25 +514,37 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
     }
 }
 
-/// The answer to `mute` and `mute on|off`, or None for any other request. `status` itself stays the one line that
-/// the app and `ps` read; `notvm ctl <disk> status` asks `mute` as well.
-fn sound(line: &str, card: bool) -> Option<&'static str> {
-    let set = match line {
-        "mute" => None,
-        "mute on" => Some(true),
-        "mute off" => Some(false),
-        _ => return None,
+/// The answer to `mute`, `mute on|off`, `volume` and `volume <0-100>`, or None for any other request. `status`
+/// itself stays the one line that the app and `ps` read; `notvm ctl <disk> status` asks these as well.
+fn sound(line: &str, card: bool) -> Option<String> {
+    enum Asked {
+        Muted,
+        Mute(bool),
+        Volume,
+        Turn(u8),
+    }
+    let asked = match line {
+        "mute" => Asked::Muted,
+        "mute on" => Asked::Mute(true),
+        "mute off" => Asked::Mute(false),
+        "volume" => Asked::Volume,
+        _ => Asked::Turn(line.strip_prefix("volume ")?.parse().ok().filter(|&v| v <= notvm_core::sound::FULL)?),
     };
     if !card {
-        return Some("this machine has no sound card");
+        return Some("this machine has no sound card".into());
     }
-    Some(match set {
-        Some(muted) => {
+    Some(match asked {
+        Asked::Muted if notvm_devices::hda::muted() => "muted yes".into(),
+        Asked::Muted => "muted no".into(),
+        Asked::Mute(muted) => {
             notvm_devices::hda::set_muted(muted);
-            "ok"
+            "ok".into()
         }
-        None if notvm_devices::hda::muted() => "muted yes",
-        None => "muted no",
+        Asked::Volume => format!("volume {}", notvm_core::sound::volume()),
+        Asked::Turn(volume) => {
+            notvm_core::sound::set_volume(volume);
+            "ok".into()
+        }
     })
 }
 
@@ -630,6 +643,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> address                              (the guest's IPv4 address, from DHCP; in `status` too)
        notvm ctl <disk> helper                               (whether the helper script in the guest is running)
        notvm ctl <disk> mute [on|off]                        (silence on the Mac; the guest is not told)
+       notvm ctl <disk> volume [<0-100>]                     (how loud on the Mac; the guest is not told)
        notvm ctl <disk> unplugged on|off                     (tell the guest its adapter is out)
        notvm ctl <disk> fork <new disk>                      (a copy that carries on from this moment)
        notvm ctl <disk> attach|detach <image>                (a USB drive, while it runs)
@@ -747,13 +761,16 @@ pub fn command(args: &[String]) -> ! {
         Ok(answer) => {
             println!("{answer}");
             let done = answer == "ok"
-                || ["running ", "paused ", "address ", "helper ", "muted "].iter().any(|a| answer.starts_with(a));
+                || ["running ", "paused ", "address ", "helper ", "muted ", "volume "]
+                    .iter()
+                    .any(|a| answer.starts_with(a));
             // A machine with no sound card or network, one whose guest has no address yet, or one started by an
             // earlier notvm, has no such line.
             if request == "status" && done {
-                for (more, said) in [("address", "address "), ("mute", "muted ")] {
+                for (more, said) in [("address", "address "), ("mute", "muted "), ("volume", "volume ")] {
                     if let Ok(line) = socket_of(Path::new(disk)).and_then(|socket| ask(&socket, more)) {
-                        if line.starts_with(said) && line != "address none" {
+                        // Full volume is as ever, and goes unsaid.
+                        if line.starts_with(said) && line != "address none" && line != "volume 100" {
                             println!("{line}");
                         }
                     }
@@ -812,12 +829,22 @@ mod tests {
         assert_eq!(words(&["mute", "off"]).as_deref(), Some("mute off"));
         assert_eq!(words(&["mute"]).as_deref(), Some("mute"));
         assert_eq!(words(&["mute", "maybe"]), None);
-        assert_eq!(sound("mute on", false), Some("this machine has no sound card"));
+        let said = |words: &str| Some(words.to_string());
+        assert_eq!(sound("mute on", false), said("this machine has no sound card"));
         assert_eq!(sound("status", true), None);
-        assert_eq!(sound("mute on", true), Some("ok"));
-        assert_eq!(sound("mute", true), Some("muted yes"));
-        assert_eq!(sound("mute off", true), Some("ok"));
-        assert_eq!(sound("mute", true), Some("muted no"));
+        assert_eq!(sound("mute on", true), said("ok"));
+        assert_eq!(sound("mute", true), said("muted yes"));
+        assert_eq!(sound("mute off", true), said("ok"));
+        assert_eq!(sound("mute", true), said("muted no"));
+        assert_eq!(words(&["volume", "40"]).as_deref(), Some("volume 40"));
+        assert_eq!(words(&["volume"]).as_deref(), Some("volume"));
+        for wrong in ["101", "-1", "loud", "1 2"] {
+            assert_eq!(sound(&format!("volume {wrong}"), true), None, "{wrong}");
+        }
+        assert_eq!(sound("volume 40", false), said("this machine has no sound card"));
+        assert_eq!(sound("volume 40", true), said("ok"));
+        assert_eq!(sound("volume", true), said("volume 40"));
+        assert_eq!(sound("volume 100", true), said("ok"));
     }
 
     #[test]

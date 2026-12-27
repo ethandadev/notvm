@@ -69,7 +69,7 @@ struct MenuBarIcon: View {
     var body: some View {
         MenuBarLabel(running: library.running.count, busy: !MenuBarWatch.shared.busy.isEmpty)
             .onAppear {
-                library.showMainWindow = { openWindow(id: "main") }
+                library.showMainWindow = { openWindow(id: "main") }; library.showStorage = { openWindow(id: "storage") }
                 MenuBarWatch.shared.start(library)
             }
     }
@@ -793,7 +793,7 @@ struct ContentView: View {
             .accessibilityHidden(true, isEnabled: covered)
         }
         .onAppear {
-            library.showMainWindow = { openWindow(id: "main") }
+            library.showMainWindow = { openWindow(id: "main") }; library.showStorage = { openWindow(id: "storage") }
             // With no machine yet, All Machines says how to get one.
             library.page = library.page ?? library.lastPage ?? .overview
             if !onboarded { library.welcoming = true }

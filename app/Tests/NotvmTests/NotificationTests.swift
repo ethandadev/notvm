@@ -18,7 +18,7 @@ import UserNotifications
         ($0.identifier, $0.actions.map(\.title))
     })
     #expect(actions == ["stopped": ["Start"], "suspended": ["Resume"], "quiet": ["Suspend", "Show Window"],
-                       "shutdown": ["Cancel"]])
+                       "shutdown": ["Cancel"], "room": ["Resume", "Storage"], "lowroom": ["Storage"]])
 }
 
 @MainActor @Test func anAnswerToANotificationIsCheckedAgainstTheMachineAsItIsNow() throws {

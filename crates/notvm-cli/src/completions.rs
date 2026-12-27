@@ -301,6 +301,7 @@ mod tests {
             "ports".to_string(),
             "helper".to_string(),
             "mute".to_string(),
+            "volume".to_string(),
         ];
         verbs.push("unplugged".to_string());
         for line in body.lines() {

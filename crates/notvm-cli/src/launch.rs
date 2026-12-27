@@ -392,8 +392,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         let fan = battery.fan();
         // For `ctl mute`, which has this to silence even with --no-audio.
         notvm_core::sound::fan_present();
-        // At rest as far as the ear goes, while the machine is muted.
-        notvm_display::fan_noise::play(move || if notvm_core::sound::muted() { 0 } else { fan() });
+        // At rest as far as the ear goes, while the machine is muted or its volume is nothing.
+        notvm_display::fan_noise::play(move || {
+            if notvm_core::sound::muted() || notvm_core::sound::volume() == 0 {
+                0
+            } else {
+                fan()
+            }
+        });
     }
     bus.add(boot::BATTERY_BASE, 0x1000, Arc::new(Mutex::new(battery.shown_as(&args.profile).telling(tell_power))));
 

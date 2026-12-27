@@ -115,6 +115,7 @@ struct MachineView: View {
             InstalledBanner(machine: machine).id(machine.id)
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
             ShutdownLaterBanner(machine: machine)
+            RoomBanner(machine: machine)
             SentNote(machine: machine)
             SafeStartNote(machine: machine)
             ScrollViewReader { scroll in

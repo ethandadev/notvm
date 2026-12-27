@@ -66,6 +66,7 @@ struct MachineToolsItems: View {
             .disabled(paused)
         SendKeysMenu(library: library, machine: machine)
         MuteButton(library: library, machine: machine.id)
+        VolumeMenu(library: library, machine: machine.id)
         Button(floating ? "Close Small Window" : "Float Small Window", systemImage: floating ? "pip.exit" : "pip.enter") {
             library.toggleFloating(machine.id)
         }

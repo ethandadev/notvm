@@ -480,6 +480,7 @@ extension Library {
         (twin.secondDisk, twin.disposable) = (nil, nil)
         // The crashes were the first one's.
         twin.rendererCrashes = nil
+        twin.use = nil
         // Ejected so that the fork could be made: a writable image is one machine's at a time.
         if let installer = twin.installer, driveRecord(of: id)?.ejected == installer { twin.installer = nil }
         // A port of the Mac leads into one machine only, and these go on leading into the first.

@@ -11,14 +11,14 @@ enum NotificationRoute {
     /// Whether the notification posted under `id` is shown though the app is the one in front, which the system does
     /// not do unless told. These are posted only when the window is not on the screen to say it.
     static func shownInFront(_ id: String) -> Bool {
-        id == suspendAllID || [".snapshot", ".shutdown", ".stuck", ".graphics"].contains { id.hasSuffix($0) }
+        id == suspendAllID || [".snapshot", ".shutdown", ".stuck", ".graphics", ".room", ".lowroom"].contains { id.hasSuffix($0) }
     }
 
-    enum Action: String { case start, resume, suspend, showWindow, keepRunning }
+    enum Action: String { case start, resume, suspend, showWindow, keepRunning, unpause, storage }
 
     /// What kind of news a notification is, which decides its buttons.
     enum Category: String, CaseIterable {
-        case stopped, suspended, quiet, shutdown
+        case stopped, suspended, quiet, shutdown, room, lowroom
 
         var actions: [Action] {
             switch self {
@@ -26,6 +26,8 @@ enum NotificationRoute {
             case .suspended: [.resume]
             case .quiet: [.suspend, .showWindow]
             case .shutdown: [.keepRunning]
+            case .room: [.unpause, .storage]
+            case .lowroom: [.storage]
             }
         }
     }
@@ -36,7 +38,7 @@ enum NotificationRoute {
         case page(UUID)
         /// The main window, for news that is of no one machine.
         case mainWindow
-        case start(UUID), suspend(UUID), machineWindow(UUID), keepRunning(UUID)
+        case start(UUID), suspend(UUID), machineWindow(UUID), keepRunning(UUID), unpause(UUID), storage
         case nothing
     }
 
@@ -46,7 +48,7 @@ enum NotificationRoute {
         let parts = id.split(separator: ".", maxSplits: 1).map(String.init)
         guard let first = parts.first, let machine = UUID(uuidString: first) else { return (nil, nil) }
         guard parts.count > 1 else { return (machine, .stopped) }
-        return (machine, ["suspend": .suspended, "quiet": .quiet, "shutdown": .shutdown][parts[1]])
+        return (machine, ["suspend": .suspended, "quiet": .quiet, "shutdown": .shutdown, "room": .room, "lowroom": .lowroom][parts[1]])
     }
 
     /// What to do when `action` is chosen on a notification about `machine`. A machine is looked at again as it is
@@ -69,6 +71,8 @@ enum NotificationRoute {
         case .suspend: allowed(.suspend) ? .suspend(id) : .nothing
         case .showWindow: state == .running || state == .paused ? .machineWindow(id) : .page(id)
         case .keepRunning: .keepRunning(id)
+        case .unpause: state == .paused ? .unpause(id) : .page(id)
+        case .storage: .storage
         case nil: .nothing
         }
     }
@@ -80,6 +84,8 @@ enum NotificationRoute {
         case .suspend: String(localized: "Suspend")
         case .showWindow: String(localized: "Show Window")
         case .keepRunning: String(localized: "Cancel")
+        case .unpause: String(localized: "Resume")
+        case .storage: String(localized: "Storage")
         }
     }
 
@@ -123,6 +129,10 @@ extension Library {
         case .suspend(let id): suspend(id)
         case .machineWindow(let id): showWindow(of: id)
         case .keepRunning(let id): MenuBarWatch.shared.cancel(id)
+        case .unpause(let id): togglePause(id)
+        case .storage:
+            showStorage?()
+            NSApp?.activate()
         case .nothing: break
         }
     }

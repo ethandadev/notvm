@@ -243,6 +243,16 @@
     "%lld cores" : {
 
     },
+    "%lld h %lld min" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld h %2$lld min"
+          }
+        }
+      }
+    },
     "%lld lines" : {
 
     },
@@ -1846,6 +1856,9 @@
     "Home" : {
 
     },
+    "How long this machine has been on. Time paused, suspended or with the Mac asleep is not counted." : {
+
+    },
     "How to Get It…" : {
 
     },
@@ -2752,6 +2765,9 @@
     "On" : {
 
     },
+    "On for %@" : {
+
+    },
     "On its battery the Mac then sleeps as usual." : {
 
     },
@@ -2763,6 +2779,26 @@
     },
     "One machine could not be read. The rest are here, and the old list is at %@." : {
 
+    },
+    "Only %@ is free on “%@”." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only %1$@ is free on “%2$@”."
+          }
+        }
+      }
+    },
+    "Only %@ is free on “%@”. The machine will be paused below %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only %1$@ is free on “%2$@”. The machine will be paused below %3$@."
+          }
+        }
+      }
     },
     "Only a running Linux or Windows machine can be forked." : {
 
@@ -2944,6 +2980,26 @@
     },
     "Paused" : {
 
+    },
+    "Paused: only %@ is free on “%@”. A full disk can damage the files inside the machine. Make room, or resume it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Paused: only %1$@ is free on “%2$@”. A full disk can damage the files inside the machine. Make room, or resume it."
+          }
+        }
+      }
+    },
+    "Paused: only %@ is free on “%@”. Make room, or resume it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Paused: only %1$@ is free on “%2$@”. Make room, or resume it."
+          }
+        }
+      }
     },
     "Performance" : {
 
@@ -4899,6 +4955,9 @@
     "Used by “%@”" : {
 
     },
+    "Used in all" : {
+
+    },
     "User name" : {
 
     },
@@ -4921,6 +4980,12 @@
 
     },
     "Virtual graphics card (needed for a desktop)" : {
+
+    },
+    "Volume" : {
+
+    },
+    "Volume on this Mac" : {
 
     },
     "Vulkan (experimental, Linux)" : {
@@ -5122,6 +5187,9 @@
 
     },
     "development build" : {
+
+    },
+    "less than 1 min" : {
 
     },
     "less than a minute left" : {
