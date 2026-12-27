@@ -237,6 +237,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   gives back their memory (77 MB more for 300 of 1 MB each), so a guest can fill the Mac's memory with them. Those made
   to be read as textures are given back (`patches/virglrenderer/0038`); these would have to move to another buffer when
   they are first read so
+- [ ] A machine suspended in the second between the end of one Linux and the first commands of the next (kexec): the
+  graphics card has stopped, but the suspended state does not say so, and the resumed one runs the old commands into the
+  new system's memory. Refuse to suspend for that moment, or keep it in the state
 - [ ] Textures of geometry and tessellation shaders after a change of program: virglrenderer sets only those of vertex
   and fragment shaders again, so such a draw can read the wrong ones (seen in a test of the library with 80 textures in
   one draw; no program is known to show it)
