@@ -690,7 +690,8 @@ mod tests {
         let still = std::env::var_os("NOTVM_TEST_STILL").is_some();
         let sound = std::env::var_os("NOTVM_TEST_SILENT").is_none();
         let recording = Recording::start(fb.clone(), Path::new(&path), None, sound).unwrap();
-        for step in 0..1500u32 {
+        // Longer than the test below waits.
+        for step in 0..4500u32 {
             if !still {
                 fb.write_scanout(step % 144, 0, 16, &[step.wrapping_mul(0x0004_0201); 16 * 16]);
             }
@@ -711,13 +712,17 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_secs(8));
+        let part = dir.join(format!("cut.mp4.{}.part.mp4", child.id()));
+        let enough = |found: &[(String, f64)]| found.len() == count && found.iter().all(|(_, seconds)| *seconds >= 3.0);
+        // A Mac that is busy, or slow as GitHub's are, takes its time to begin.
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(60) && !(part.exists() && enough(&tracks(&part))) {
+            std::thread::sleep(Duration::from_millis(500));
+        }
         child.kill().unwrap();
         child.wait().unwrap();
-        let part = dir.join(format!("cut.mp4.{}.part.mp4", child.id()));
         let found = tracks(&part);
-        assert_eq!(found.len(), count, "{found:?}");
-        assert!(found.iter().all(|(_, seconds)| *seconds >= 3.0), "{found:?}");
+        assert!(enough(&found), "{found:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
