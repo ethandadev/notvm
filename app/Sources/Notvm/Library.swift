@@ -1367,6 +1367,8 @@ final class Library {
         return Library.importAlert(name).runModal() == .alertFirstButtonReturn
     }
 
+    /// Whether links may do things without being asked about, which the settings say. Tests say it themselves.
+    @ObservationIgnored var linksAllowed: () -> Bool = { UserDefaults.app.bool(forKey: Settings.allowLinks) }
     /// Asks whether a link may do what it says, once links are not allowed to; tests answer for themselves.
     @ObservationIgnored var confirmLink: @MainActor (MachineLink) -> Bool = { link in
         NSApp?.activate()
@@ -1387,8 +1389,7 @@ final class Library {
     func follow(_ link: MachineLink) -> Task<Void, Never> {
         Task {
             await firstLook?.value
-            let allowed = UserDefaults.app.bool(forKey: Settings.allowLinks)
-            guard !link.needsConfirmation(linksAllowed: allowed) || confirmLink(link) else { return }
+            guard !link.needsConfirmation(linksAllowed: linksAllowed()) || confirmLink(link) else { return }
             act(on: link)
         }
     }

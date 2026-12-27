@@ -319,6 +319,8 @@ fn fsck_exfat_finds_nothing_wrong() {
     let big_file = |scratch: &Scratch| {
         let path = scratch.0.join("big.bin");
         let file = File::create(&path).unwrap();
+        // Its full length first: see `image::reach`.
+        file.set_len(FAT32_MOST_FILE + 1007).unwrap();
         file.write_all_at(b"the end", FAT32_MOST_FILE + 1000).unwrap();
         Some(path)
     };

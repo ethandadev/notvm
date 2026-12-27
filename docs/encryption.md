@@ -117,7 +117,9 @@ and refuses to open the disk if the result differs.
 | 64 KiB | one bit for each 64 KiB cluster of the disk: whether it holds data |
 | 8 MiB | cluster *n* at 8 MiB + *n* x 64 KiB; a hole where nothing was written |
 
-A cluster without its bit reads as zeros. The file stays sparse, and TRIM gives space back. Data is on the drive before
+A cluster without its bit reads as zeros. On APFS the file is as long as the whole disk from the start, or from the machine's
+first write if notvm 1.1 or before made it: a write far past the end of a shorter one can fill the gap with zeros. That
+length takes no room. The file stays sparse, and TRIM gives space back. Data is on the drive before
 the bit that says so, as with `.ndisk`.
 
 The header, little-endian: magic `NOTVMENC`; version (1); sector size (512); cluster size (65536); key derivation (1:

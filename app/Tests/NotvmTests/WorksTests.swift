@@ -9,8 +9,14 @@ import Testing
     let input = Library.machineInput()
     #expect(fcntl(input.fileHandleForWriting.fileDescriptor, F_GETNOSIGPIPE) == 1)
     try input.fileHandleForReading.close()
-    // Without the flag this write raises SIGPIPE, which ends the whole test run.
-    #expect(throws: (any Error).self) { try input.fileHandleForWriting.write(contentsOf: Data("root\r".utf8)) }
+    // Without the flag this write raises SIGPIPE, which ends the whole test run. While macOS starts a program, as other
+    // tests do, that program has a copy of the end closed above for a millisecond or so, and a write still succeeds.
+    #expect(throws: (any Error).self) {
+        for _ in 0..<1000 {
+            try input.fileHandleForWriting.write(contentsOf: Data("root\r".utf8))
+            usleep(5000)
+        }
+    }
 }
 
 /// A library of its own in a temporary folder, with one machine whose disk is there, that asks no machine how it is
