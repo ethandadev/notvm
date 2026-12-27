@@ -851,6 +851,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
   running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
+- The pictures the guest's programs have on the Mac's GPU are saved too, 4 GiB at the most. Past that suspend says
+  so, and the machine goes on.
 - A machine on an [encrypted disk](#encrypted-disks) is saved encrypted. One with an encrypted second disk and a
   first disk that is not cannot be suspended: the file would hold that disk's secrets in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.

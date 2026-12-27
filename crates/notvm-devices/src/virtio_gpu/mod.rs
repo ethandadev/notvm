@@ -32,6 +32,8 @@ mod journal;
 mod renderer;
 mod state;
 
+pub use accel_state::MOST_SAVED;
+
 // BAR0 layout.
 const COMMON: u64 = 0x0000;
 const ISR: u64 = 0x1000;

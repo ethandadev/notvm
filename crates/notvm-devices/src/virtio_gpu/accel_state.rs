@@ -13,8 +13,13 @@ use notvm_core::state::{Reader, Writer};
 /// The most resources and contexts a saved machine is believed to have had.
 const MOST: u32 = 1 << 20;
 
+/// The most bytes of pictures and buffers a suspended machine keeps. They are all in the Mac's memory while the file
+/// is written, besides being on the GPU. What was never drawn into takes nothing.
+pub const MOST_SAVED: usize = 4 << 30;
+
 /// What `save_3d` cannot keep.
 pub(super) const VULKAN_IN_USE: &str = "quit the programs that use Vulkan before suspending";
+const TOO_MUCH: &str = "the programs in the guest hold too many pictures to be kept; close some and try again";
 
 const TEXTURE_3D: u32 = 3;
 
@@ -57,6 +62,9 @@ impl Engine {
                     // What cannot be read is left empty.
                     let contents = gl.read_layer(id, level, layer, (width, height, layers)).unwrap_or_default();
                     let used = contents.iter().rposition(|&b| b != 0).map_or(0, |last| last + 1);
+                    if w.0.len() + used > MOST_SAVED {
+                        return Err(TOO_MUCH.into());
+                    }
                     w.bytes(&contents[..used]);
                 }
             }
