@@ -6,7 +6,7 @@
 //! hands it to the card at the speed of the stream, silence where there is none. The input is only opened while the
 //! guest records, so the Mac's microphone indicator means what it says.
 use super::{Command, Format, State};
-use notvm_core::sound::muted;
+use notvm_core::sound::{gain_of, muted, volume};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
@@ -240,15 +240,15 @@ fn run_output(ring: Arc<Ring>, commands: Receiver<Command>) {
     close(&mut output);
 }
 
-/// How long muting and unmuting take, in milliseconds: a step in the samples would click.
+/// How long muting, unmuting and a change of volume take at most, in milliseconds: a step in the samples would click.
 const FADE: u32 = 10;
 
-/// How loud the Mac is to be: all or nothing.
+/// How loud the Mac is to be: the machine's volume, or nothing while it is muted.
 fn loudness() -> f32 {
     if muted() {
         0.0
     } else {
-        1.0
+        gain_of(volume())
     }
 }
 
@@ -432,6 +432,12 @@ mod tests {
         let back: Vec<i16> = levels(&samples);
         assert!(smooth(&back), "a click coming back");
         assert!(back[0] < 100 && back[2 * 959] == 10000);
+        // Turned down to half: smoothly, and then it stays there.
+        let mut samples = loud.clone();
+        fade(&mut samples, format, &mut gain, gain_of(50));
+        let down: Vec<i16> = levels(&samples);
+        assert!(smooth(&down), "a click turning down");
+        assert!(down[0] > 9900 && down[2 * 500..].iter().all(|&s| s == 2500));
     }
 
     #[test]

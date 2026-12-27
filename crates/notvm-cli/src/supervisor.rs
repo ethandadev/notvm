@@ -28,6 +28,10 @@ const VMM_ENV: &str = "NOTVM_VMM";
 /// counts over how notvm was started, since the log can be switched while a machine runs.
 const DEBUG_ENV: &str = "NOTVM_DEBUG_CARRIED";
 
+/// Set for each child to the descriptor of a file without a name that holds the machine's volume, so that a reset
+/// keeps it.
+const VOLUME_ENV: &str = "NOTVM_VOLUME_FD";
+
 /// Set for a child that follows a reset of a muted machine.
 const MUTED_ENV: &str = "NOTVM_MUTED_CARRIED";
 
@@ -151,6 +155,14 @@ fn disposable_copy(disk: &Path) -> io::Result<File> {
     inheritable(file?)
 }
 
+/// An empty file that only this process and its children can reach.
+fn nameless_file(what: &str) -> io::Result<File> {
+    let name = std::env::temp_dir().join(format!("notvm-{what}-{}", std::process::id()));
+    let file = File::options().read(true).write(true).create_new(true).open(&name)?;
+    std::fs::remove_file(&name)?;
+    inheritable(file)
+}
+
 /// Let the children have the file too. A lock on it stays for as long as any of us has it open.
 fn inheritable(file: File) -> io::Result<File> {
     // SAFETY: an open descriptor of ours.
@@ -182,6 +194,10 @@ pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sa
             notvm_core::log::set_debug(level == "debug");
         }
         notvm_core::sound::set_muted(std::env::var_os(MUTED_ENV).is_some());
+        if let Some(fd) = std::env::var(VOLUME_ENV).ok().and_then(|v| v.parse().ok()) {
+            // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
+            notvm_core::sound::keep_volume_in(unsafe { File::from_raw_fd(fd) });
+        }
         return;
     }
     let held = disk.map(|disk| {
@@ -208,6 +224,8 @@ pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sa
             std::process::exit(1);
         })
     });
+    // Without it a reset starts at full volume, which is no reason not to run.
+    let volume = nameless_file("volume").ok();
     let code = supervise(|carried| {
         let debug = carried.map(|c| c.debug);
         // The supervisor's own lines follow the switch too.
@@ -226,6 +244,10 @@ pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sa
             match carried {
                 Some(Carried { muted: true, .. }) => child.env(MUTED_ENV, "1"),
                 _ => child.env_remove(MUTED_ENV),
+            };
+            match &volume {
+                Some(volume) => child.env(VOLUME_ENV, volume.as_raw_fd().to_string()),
+                None => child.env_remove(VOLUME_ENV),
             };
             if let Some(disk) = &held {
                 child.env(DISK_ENV, disk.as_raw_fd().to_string());

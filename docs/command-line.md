@@ -917,6 +917,12 @@ fork starts unmuted.
 
 In the app it is **Mute**, in a running machine's More menu.
 
+`notvm ctl <disk> volume 40` sets how loud a running machine is on the Mac, from 0 (silent) to 100 (as it plays), and
+`volume` alone says what it is. It changes neither the volume set inside the machine nor the Mac's own, the guest is
+not told, the change fades in as muting does, and a recording with `--sound` keeps the full level. A restart inside
+the guest keeps it; a machine carried on from a suspend or made by a fork starts at 100, and the app sets its own
+remembered volume again.
+
 ## On battery, or on power
 
 `notvm ctl <disk> unplugged on` tells the guest that its power adapter is out and its battery is discharging, at the
