@@ -79,8 +79,9 @@ struct Quiet: Equatable {
 
 /// What a machine's process shows of itself on the Mac's screen.
 enum WindowSight {
-    /// Where an ordinary window is, and one that Keep on Top has above the others.
-    private static let layers = [0, Int(CGWindowLevelForKey(.floatingWindow))]
+    /// Where an ordinary window is, one that Keep on Top has above the others, and one in immersive mode, which is above
+    /// the menu bar.
+    private static let layers = [0, Int(CGWindowLevelForKey(.floatingWindow)), Int(CGWindowLevelForKey(.statusWindow))]
 
     /// Whether `windows` (as `CGWindowListCopyWindowInfo` gives them) hold a machine's window of one of `owners`.
     static func hasWindow(in windows: [[String: Any]], owners: Set<Int32>) -> Bool {
