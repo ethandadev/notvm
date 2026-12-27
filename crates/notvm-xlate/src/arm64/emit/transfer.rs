@@ -1,11 +1,14 @@
 //! Moves, extensions, exchanges, the accumulator's and flags' own instructions, and the stack.
 
+use core::mem::offset_of;
+
 use notvm_x86::{Insn, MemRef, Op, Operand};
 
-use super::{mask, size, Emit};
+use super::flags::saved_bit;
+use super::{context, mask, size, Emit};
 use crate::arm64::asm::*;
 use crate::arm64::regs::*;
-use crate::ir::{Flags, Place};
+use crate::ir::{Context, Flags, Place};
 
 /// SS, for the accesses the stack instructions make, and DS.
 const SS: u8 = 2;
@@ -110,8 +113,9 @@ impl Emit {
     pub(super) fn conditional_move(&mut self, insn: &Insn) -> Result {
         let bytes = insn.opsize;
         let [to, from, _] = insn.operands;
-        let source = self.value(from, bytes, T1)?;
+        // No load touches NZCV.
         let cond = self.condition(insn.cc)?;
+        let source = self.value(from, bytes, T1)?;
         let Operand::Reg { n, .. } = to else { return Err(Error::Form) };
         let d = GUEST[usize::from(n)];
         if bytes == 2 {
@@ -155,18 +159,19 @@ impl Emit {
         self.save(low)?;
         // SF, ZF, AF, PF and CF are bits of the low byte, and bit 1 reads as set.
         self.asm.mov_imm(Size::X, T1, u64::from((Flags::ALL - Flags::OF).0))?;
-        self.asm.logic(Logic::And, Size::X, T1, T1, SAVED, Shift::Lsl, 0)?;
+        self.asm.logic(Logic::And, Size::X, T1, T1, SAVED, Shift::Lsr, FLAGS_AT)?;
         self.asm.orr_imm(Size::X, T1, T1, 2)?;
         self.asm.field(Field::Bfi, Size::X, GUEST[0], T1, 8, 8)
     }
 
     pub(super) fn sahf(&mut self) -> Result {
         let writes = self.effect.writes;
+        self.open()?;
         self.set_place(writes, Place::Saved);
         for flag in Flags::EACH {
             if writes.has(flag) {
                 self.asm.field(Field::Ubfx, Size::X, T1, GUEST[0], 8 + flag.bit(), 1)?;
-                self.asm.field(Field::Bfi, Size::X, SAVED, T1, flag.bit(), 1)?;
+                self.asm.field(Field::Bfi, Size::X, SAVED, T1, saved_bit(flag), 1)?;
             }
         }
         Ok(())
@@ -176,23 +181,29 @@ impl Emit {
         match insn.op {
             Op::Clc => self.set_place(Flags::CF, Place::Zero),
             Op::Stc => {
-                self.asm.orr_imm(Size::X, SAVED, SAVED, 1)?;
+                self.open()?;
+                self.asm.orr_imm(Size::X, SAVED, SAVED, 1 << FLAGS_AT)?;
                 self.set_place(Flags::CF, Place::Saved);
             }
             _ => {
                 self.save(Flags::CF)?;
-                self.asm.eor_imm(Size::X, SAVED, SAVED, 1)?;
+                self.asm.eor_imm(Size::X, SAVED, SAVED, 1 << FLAGS_AT)?;
+                // NZCV may have it as it was.
+                self.set_place(Flags::CF, Place::Saved);
             }
         }
         Ok(())
     }
 
     pub(super) fn direction_flag(&mut self, insn: &Insn) -> Result {
+        let flags = context(offset_of!(Context, flags));
+        self.asm.ldr(Width::X, T1, flags)?;
         if insn.op == Op::Std {
-            self.asm.orr_imm(Size::X, SAVED, SAVED, notvm_x86::flags::DF)
+            self.asm.orr_imm(Size::X, T1, T1, notvm_x86::flags::DF)?;
         } else {
-            self.asm.field(Field::Bfi, Size::X, SAVED, ZR, 10, 1)
+            self.asm.and_imm(Size::X, T1, T1, !notvm_x86::flags::DF)?;
         }
+        self.asm.str(Width::X, T1, flags)
     }
 
     /// The stack is addressed with 64 bits, whatever the instruction's prefix says of its operand.
@@ -251,7 +262,8 @@ impl Emit {
     /// PUSHF: VM and RF read as zero.
     pub(super) fn push_flags(&mut self, insn: &Insn) -> Result {
         self.save(Flags::ALL)?;
-        self.asm.mov(Size::X, T1, SAVED);
+        self.asm.ldr(Width::X, T1, context(offset_of!(Context, flags)))?;
+        self.asm.logic(Logic::Orr, Size::X, T1, T1, SAVED, Shift::Lsr, FLAGS_AT)?;
         self.asm.field(Field::Bfi, Size::X, T1, ZR, 16, 2)?;
         self.push_register(T1, insn.opsize)
     }
@@ -295,8 +307,8 @@ impl Emit {
             self.asm.sub_imm(counted, rcx, rcx, 1)?;
             self.asm.cbz(counted, rcx, out)?;
             match insn.op {
-                Op::Loope => self.asm.tbz(SAVED, Flags::ZF.bit(), out)?,
-                Op::Loopne => self.asm.tbnz(SAVED, Flags::ZF.bit(), out)?,
+                Op::Loope => self.asm.tbz(SAVED, saved_bit(Flags::ZF), out)?,
+                Op::Loopne => self.asm.tbnz(SAVED, saved_bit(Flags::ZF), out)?,
                 _ => {}
             }
         }

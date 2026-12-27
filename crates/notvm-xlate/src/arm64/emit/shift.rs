@@ -3,10 +3,11 @@
 
 use notvm_x86::{Insn, Op, Operand};
 
+use super::flags::saved_bit;
 use super::{size, Emit};
 use crate::arm64::asm::*;
 use crate::arm64::regs::*;
-use crate::ir::{Flags, Place};
+use crate::ir::{Flags, Kind, Place, Recipe, Source};
 use crate::x86::{shift_writes, static_count};
 
 /// Where the shifts leave the result, CF and OF.
@@ -53,18 +54,8 @@ impl Emit {
             return self.write(to, bytes, v);
         }
         let changed = shift_writes(op);
-        // The common case, a shift by a number that nobody asks about.
-        if let (Some(n), Operand::Reg { n: r, .. }, Op::Shl | Op::Shr | Op::Sar) = (known, to, op) {
-            if bytes >= 4 && self.after & changed == Flags::NONE {
-                let how = match op {
-                    Op::Shl => ShiftImm::Lsl,
-                    Op::Shr => ShiftImm::Lsr,
-                    _ => ShiftImm::Asr,
-                };
-                self.asm.shift_imm(how, size(bytes), GUEST[usize::from(r)], v, n)?;
-                self.set_place(self.effect.writes, Place::Saved);
-                return Ok(());
-            }
+        if let (Some(n), false) = (known, matches!(op, Op::Rcl | Op::Rcr)) {
+            return self.shift_by(op, to, v, n, bytes);
         }
         let want = self.after & changed;
         if op == Op::Sar {
@@ -73,7 +64,7 @@ impl Emit {
             self.zero_extend(V, v, bytes)?;
         }
         match op {
-            Op::Shl | Op::Shr | Op::Sar => self.plain_shift(insn, known)?,
+            Op::Shl | Op::Shr | Op::Sar => self.plain_shift(insn)?,
             Op::Rol | Op::Ror => {
                 // A byte or word repeated to fill 32 bits turns as it would on its own.
                 if bytes == 1 {
@@ -83,23 +74,14 @@ impl Emit {
                     self.asm.field(Field::Bfi, Size::W, V, V, 16, 16)?;
                 }
                 let s = size(bytes);
-                match known {
-                    Some(n) => {
-                        let by = n % bits;
-                        let turn = if op == Op::Rol { (s.bits() - by) % s.bits() } else { by % s.bits() };
-                        self.asm.extr(s, R, V, V, turn)?;
-                    }
-                    None => {
-                        self.count(insn, 1)?;
-                        let amount = if op == Op::Rol {
-                            self.asm.add_sub(AddSub::Sub, Size::X, O, ZR, N, Shift::Lsl, 0)?;
-                            O
-                        } else {
-                            N
-                        };
-                        self.asm.dp2(Dp2::Rorv, s, R, V, amount);
-                    }
-                }
+                self.count(insn, 1)?;
+                let amount = if op == Op::Rol {
+                    self.asm.add_sub(AddSub::Sub, Size::X, O, ZR, N, Shift::Lsl, 0)?;
+                    O
+                } else {
+                    N
+                };
+                self.asm.dp2(Dp2::Rorv, s, R, V, amount);
                 if op == Op::Rol {
                     self.bit_of(C, R, 0)?;
                     self.bit_of(O, R, bits - 1)?;
@@ -115,23 +97,99 @@ impl Emit {
         self.shift_flags(known.is_some(), changed, want, bytes)
     }
 
-    /// SHL, SHR and SAR of V, zero or sign-extended, into R, C and O.
-    fn plain_shift(&mut self, insn: &Insn, known: Option<u32>) -> Result {
+    /// The common case, a shift or a turn of `v` by a number that is not zero.
+    fn shift_by(&mut self, op: Op, to: Operand, v: Reg, n: u32, bytes: u8) -> Result {
+        let bits = 8 * u32::from(bytes);
+        let s = size(bytes);
+        let turn = matches!(op, Op::Rol | Op::Ror);
+        let writes = self.effect.writes;
+        let wanted = self.wanted() != Flags::NONE;
+        let number = Source::Number(n as i32);
+        // A shift is told from the value before it, a turn from what comes out.
+        let before = match (turn, wanted, to) {
+            (false, true, Operand::Mem { .. }) | (true, ..) | (_, false, _) => None,
+            _ => Some(self.source(v)?),
+        };
+        let out = match to {
+            Operand::Reg { n, .. } if bytes >= 4 => GUEST[usize::from(n)],
+            _ => R,
+        };
+        let from = if before.is_some() && out == v { self.taken_value(before).unwrap_or(v) } else { v };
+        match op {
+            Op::Shl if bytes >= 4 => self.asm.shift_imm(ShiftImm::Lsl, s, out, from, n)?,
+            Op::Shr if bytes >= 4 => self.asm.shift_imm(ShiftImm::Lsr, s, out, from, n)?,
+            Op::Sar if bytes >= 4 => self.asm.shift_imm(ShiftImm::Asr, s, out, from, n)?,
+            Op::Shl => self.asm.shift_imm(ShiftImm::Lsl, Size::X, out, from, n)?,
+            Op::Shr => {
+                self.zero_extend(out, from, bytes)?;
+                self.asm.shift_imm(ShiftImm::Lsr, Size::X, out, out, n)?;
+            }
+            Op::Sar => {
+                self.sign_extend(out, from, bytes)?;
+                self.asm.shift_imm(ShiftImm::Asr, Size::X, out, out, n)?;
+            }
+            _ => {
+                let mut from = from;
+                // A byte or word repeated to fill 32 bits turns as it would on its own.
+                if bytes < 4 {
+                    self.zero_extend(out, from, bytes)?;
+                    from = out;
+                }
+                if bytes == 1 {
+                    self.asm.field(Field::Bfi, Size::W, out, out, 8, 8)?;
+                }
+                if bytes <= 2 {
+                    self.asm.field(Field::Bfi, Size::W, out, out, 16, 16)?;
+                }
+                let by = n % bits;
+                let turn = if op == Op::Rol { (s.bits() - by) % s.bits() } else { by };
+                self.asm.extr(s, out, from, from, turn)?;
+            }
+        }
+        if out == R {
+            self.write(to, bytes, out)?;
+        }
+        if !wanted {
+            self.set_place(writes, Place::Saved);
+            return Ok(());
+        }
+        if turn {
+            let x = match to {
+                Operand::Reg { n, .. } => Source::Guest(n),
+                _ => self.source(out)?,
+            };
+            let kind = if op == Op::Rol { Kind::Rol } else { Kind::Ror };
+            self.set_place(writes, Place::From(Recipe { kind, bytes, x, y: number }));
+            return Ok(());
+        }
+        let x = match before {
+            Some(x) => x,
+            None => self.source(v)?,
+        };
+        let kind = match op {
+            Op::Shl => Kind::Shl,
+            Op::Shr => Kind::Shr,
+            _ => Kind::Sar,
+        };
+        let soon = self.wanted_soon() & (Flags::SF | Flags::ZF);
+        if soon != Flags::NONE {
+            self.free_nzcv_for_writes()?;
+            self.test_result(out, bytes)?;
+        }
+        self.set_place(writes, Place::From(Recipe { kind, bytes, x, y: number }));
+        if soon != Flags::NONE {
+            self.cache(Flags::SF | Flags::ZF, false);
+        }
+        Ok(())
+    }
+
+    /// SHL, SHR and SAR of V, zero or sign-extended, by CL into R, C and O.
+    fn plain_shift(&mut self, insn: &Insn) -> Result {
         let (op, bytes) = (insn.op, insn.opsize);
         let bits = 8 * u32::from(bytes);
-        if known.is_none() {
-            self.count(insn, 1)?;
-        }
-        match (op, known) {
-            (Op::Shl, Some(n)) => {
-                self.asm.shift_imm(ShiftImm::Lsl, Size::X, R, V, n)?;
-                if n <= bits {
-                    self.bit_of(C, V, bits - n)?;
-                } else {
-                    self.asm.mov_imm(Size::X, C, 0)?;
-                }
-            }
-            (Op::Shl, None) => {
+        self.count(insn, 1)?;
+        match op {
+            Op::Shl => {
                 self.asm.dp2(Dp2::Lslv, Size::X, R, V, N);
                 if bytes == 8 {
                     // Bit 64 - count.
@@ -142,12 +200,7 @@ impl Emit {
                     self.bit_of(C, R, bits)?;
                 }
             }
-            (_, Some(n)) => {
-                let how = if op == Op::Shr { ShiftImm::Lsr } else { ShiftImm::Asr };
-                self.asm.shift_imm(how, Size::X, R, V, n)?;
-                self.bit_of(C, V, n - 1)?;
-            }
-            (_, None) => {
+            _ => {
                 let how = if op == Op::Shr { Dp2::Lsrv } else { Dp2::Asrv };
                 self.asm.dp2(how, Size::X, R, V, N);
                 self.asm.sub_imm(Size::X, C, N, 1)?;
@@ -227,22 +280,23 @@ impl Emit {
         if known {
             let writes = self.effect.writes;
             self.free_nzcv_for_writes()?;
+            self.open()?;
             self.set_place(writes, Place::Saved);
             if want.has(Flags::CF) {
-                self.asm.field(Field::Bfi, Size::X, SAVED, C, 0, 1)?;
+                self.asm.field(Field::Bfi, Size::X, SAVED, C, saved_bit(Flags::CF), 1)?;
             }
             if want.has(Flags::OF) {
-                self.asm.field(Field::Bfi, Size::X, SAVED, O, 11, 1)?;
+                self.asm.field(Field::Bfi, Size::X, SAVED, O, saved_bit(Flags::OF), 1)?;
             }
             if whole {
-                if want.has(Flags::PF) {
-                    self.asm.mov(Size::W, RESULT, R);
-                    self.set_place(Flags::PF, Place::Lazy);
-                }
-                self.set_place(Flags::AF, Place::Zero);
-                if want.has(Flags::SF | Flags::ZF) {
+                // The rest are those of the result, and AF is clear.
+                let rest = Flags::ALL - (Flags::CF | Flags::OF);
+                let x = self.source(R)?;
+                let recipe = Recipe { kind: Kind::And, bytes, x, y: Source::Number(-1) };
+                self.set_place(rest, Place::From(recipe));
+                if self.soon.has(Flags::SF | Flags::ZF) {
                     self.test_result(R, bytes)?;
-                    self.set_place(Flags::SF | Flags::ZF, Place::Nzcv);
+                    self.cache(Flags::SF | Flags::ZF, false);
                 }
             }
             return Ok(());
@@ -253,19 +307,20 @@ impl Emit {
         // The old flags into their bits, and NZCV free.
         self.free_nzcv(self.after)?;
         self.save(want)?;
+        self.open()?;
         let new = V;
         self.asm.mov(Size::X, new, SAVED);
-        self.asm.field(Field::Bfi, Size::X, new, C, 0, 1)?;
-        self.asm.field(Field::Bfi, Size::X, new, O, 11, 1)?;
+        self.asm.field(Field::Bfi, Size::X, new, C, saved_bit(Flags::CF), 1)?;
+        self.asm.field(Field::Bfi, Size::X, new, O, saved_bit(Flags::OF), 1)?;
         if whole {
             self.parity(ADDR, R)?;
-            self.asm.field(Field::Bfi, Size::X, new, ADDR, 2, 1)?;
-            self.asm.field(Field::Bfi, Size::X, new, ZR, 4, 1)?;
+            self.asm.field(Field::Bfi, Size::X, new, ADDR, saved_bit(Flags::PF), 1)?;
+            self.asm.field(Field::Bfi, Size::X, new, ZR, saved_bit(Flags::AF), 1)?;
             self.test_result(R, bytes)?;
             self.asm.cset(Size::W, ADDR, Cond::Eq)?;
-            self.asm.field(Field::Bfi, Size::X, new, ADDR, 6, 1)?;
+            self.asm.field(Field::Bfi, Size::X, new, ADDR, saved_bit(Flags::ZF), 1)?;
             self.bit_of(ADDR, R, bits - 1)?;
-            self.asm.field(Field::Bfi, Size::X, new, ADDR, 7, 1)?;
+            self.asm.field(Field::Bfi, Size::X, new, ADDR, saved_bit(Flags::SF), 1)?;
         }
         self.asm.subs_imm(Size::X, ZR, N, 0)?;
         self.asm.select(Select::Csel, Size::X, SAVED, new, SAVED, Cond::Ne);

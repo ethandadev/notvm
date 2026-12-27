@@ -13,4 +13,4 @@ mod area;
 mod cache;
 mod engine;
 
-pub use engine::{Counts, Native};
+pub use engine::{Counts, Made, Native};

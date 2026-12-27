@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use notvm_x86::flags::{AF, CF, DF, OF, PF, SF, STATUS, ZF};
 use notvm_x86::{decode, step, Access, Cpu, Fault, Insn, Memory, Mode, Op, Operand, Ports, Stop};
-use notvm_xlate::{translate, translate_with, Block, Code, Order};
+use notvm_xlate::{translate, translate_with, Block, Code, Left, Order};
 
 const CODE: u64 = 0x3_0000_0000;
 const DATA: u64 = 0x3_0001_0000;
@@ -245,8 +245,8 @@ fn lockstep(
             wrong += &format!(" r{n} {:x} not {:x}", context.gpr[n], reference.gpr[n]);
         }
     }
-    if context.flags != reference.flags {
-        wrong += &format!(" flags {:x} not {:x}", context.flags, reference.flags);
+    if context.rflags() != reference.flags {
+        wrong += &format!(" flags {:x} not {:x}", context.rflags(), reference.flags);
     }
     let refused = done != translated.done;
     let expected = if refused { done as u64 + 1 } else { 0 };
@@ -275,7 +275,14 @@ fn lockstep(
             let (gpr, flags, memory, xmm) = &before[at];
             let mut e = entry(host);
             host.run_to(&translated.words, site, &mut e);
-            let rebuilt = site.flags.rebuild(e.saved, e.nzcv, e.result, e.operands);
+            let rebuilt = site.flags.rebuild(&Left {
+                flags: e.context.flags,
+                status: e.context.status,
+                nzcv: e.nzcv,
+                first: e.context.first,
+                second: e.context.second,
+                gpr: &e.context.gpr,
+            });
             let rip = cpu.rip + insns[..site.insn as usize].iter().map(|i| u64::from(i.len)).sum::<u64>();
             if e.context.gpr != *gpr
                 || e.context.xmm != *xmm
@@ -543,7 +550,7 @@ fn random_blocks(host: &mut Host, order: Order) {
                     assert!(
                         e.context.gpr == ran.cpu.gpr
                             && e.context.xmm == ran.cpu.xmm
-                            && e.context.flags == ran.cpu.flags
+                            && e.context.rflags() == ran.cpu.flags
                             && host.data == ran.mem.data,
                         "seed {} with flags kept",
                         seed.wrapping_add(n)
@@ -601,7 +608,7 @@ fn refused_targets(host: &mut Host, order: Order) {
         host.run(&translated.words, &mut e);
         assert_eq!(e.context.refused, 2, "{way:02x?}");
         assert_eq!(e.context.rip, CODE + 3, "{way:02x?}");
-        assert_eq!((e.context.gpr, e.context.flags), (reference.gpr, reference.flags), "{way:02x?}");
+        assert_eq!((e.context.gpr, e.context.rflags()), (reference.gpr, reference.flags), "{way:02x?}");
         assert_eq!(host.data, &mem.data[..], "{way:02x?}");
     }
 }
@@ -672,6 +679,23 @@ fn short_addresses(host: &mut Host, order: Order) {
     assert_eq!(ran.done, 1);
 }
 
+/// An instruction that writes what older flags are of, while the condition it takes itself is of a value that
+/// was put away and that nobody asks about after it.
+fn a_condition_and_older_flags(host: &mut Host, order: Order) {
+    for way in [&[0x41u8, 0x0f, 0x91, 0xc1][..], &[0x45, 0x0f, 0x41, 0xcb]] {
+        // test r9b, r15b; imul r10b; setno r9b or cmovno r9d, r11d; imul esi, r8d, 3
+        let code = [&[0x45, 0x84, 0xf9, 0x41, 0xf6, 0xea][..], way, &[0x41, 0x6b, 0xf0, 3]].concat();
+        for rax in [0xff, 0x7f] {
+            let mut gpr = [0; 16];
+            (gpr[0], gpr[8], gpr[9], gpr[10], gpr[11], gpr[15]) = (rax, 5, 0x6c, 0x4d, 0x1234, 0xff);
+            let start = Start { gpr, flags: 0, fs: 0, gs: 0, data: vec![0; REGION], xmm: [0; 16] };
+            let ran = lockstep(host, &processor(&start), &start.data, &code, order, true);
+            let ran = ran.expect("translated").unwrap_or_else(|why| panic!("{why}"));
+            assert_eq!(ran.done, 4);
+        }
+    }
+}
+
 #[test]
 fn lockstep_with_the_interpreter() {
     // One test, since the data must be at one fixed address.
@@ -680,6 +704,7 @@ fn lockstep_with_the_interpreter() {
         refused_targets(&mut host, order);
         refused_instructions(&mut host, order);
         short_addresses(&mut host, order);
+        a_condition_and_older_flags(&mut host, order);
         recorded(&mut host, order);
         sse::recorded(&mut host, order);
         random_blocks(&mut host, order);

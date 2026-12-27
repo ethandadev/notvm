@@ -286,7 +286,7 @@ fn with_rows(
             }
             let after = &states[insns.len()];
             if context.gpr != after.cpu.gpr
-                || context.flags != after.cpu.flags
+                || context.rflags() != after.cpu.flags
                 || context.rip != after.cpu.rip
                 || context.xmm != after.cpu.xmm
                 || !host.data_is(at, &after.data)
@@ -296,7 +296,7 @@ fn with_rows(
                      {}, memory {}",
                     context.gpr,
                     after.cpu.gpr,
-                    context.flags,
+                    context.rflags(),
                     after.cpu.flags,
                     context.rip,
                     after.cpu.rip,
@@ -313,10 +313,10 @@ fn with_rows(
         let (j, flags, rip) = if context.site != 0 {
             let word = (context.site - start) / 4;
             let site = code.faults.iter().find(|s| u64::from(s.word) == word).ok_or("no site there")?;
-            let flags = site.flags.rebuild(context.saved, context.nzcv, context.result, context.operands);
+            let flags = site.flags.rebuild(&context.left_with());
             (i + site.insn as usize, flags, site.rip)
         } else {
-            (i + context.refused as usize - 1, context.flags, context.rip)
+            (i + context.refused as usize - 1, context.rflags(), context.rip)
         };
         let was = states.get(j).ok_or("went on where the interpreter faults")?;
         let faults_here = faults && j + 1 == states.len();
@@ -491,7 +491,7 @@ const OPTIONS: Options =
 
 impl Program {
     /// A loop of three blocks, A, B and C, taken RCX times, with a CALL, a store and a load in it; then D,
-    /// which jumps through R8 to F, which jumps to E, in another page.
+    /// which jumps through R8 to F, which jumps to E, in another page. C goes back out of its middle.
     fn new(host: &mut Host) -> Program {
         let mut code = vec![0x90; E as usize + 1];
         let mut put = |at: u64, bytes: &[u8]| code[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
@@ -512,7 +512,7 @@ impl Program {
         // F: add rdi, [rsi]; jmp E
         put(F, &[0x48, 0x03, 0x3e, 0xe9]);
         put(F + 4, &to(F + 8, E));
-        let blocks: [(u64, usize); 6] = [(A, 2), (B, 3), (C, 3), (C + 10, 1), (D, 2), (F, 2)];
+        let blocks: [(u64, usize); 5] = [(A, 2), (B, 3), (C, 4), (D, 2), (F, 2)];
         host.clear();
         let (mut insns, mut placed) = (Vec::new(), Vec::new());
         for (at, count) in blocks {
@@ -567,14 +567,19 @@ impl Program {
         let mut mem = Flat::new(&self.code, &start.data);
         let mut left = left;
         while cpu.rip != end {
-            let count = self.insns[self.block(cpu.rip).expect("a block")].1.len();
-            if left < count as i64 {
+            let insns = &self.insns[self.block(cpu.rip).expect("a block")].1;
+            if left < insns.len() as i64 {
                 break;
             }
-            for _ in 0..count {
+            for insn in insns {
+                let next = cpu.rip + u64::from(insn.len);
                 step(&mut cpu, &mut mem, &mut NoPorts).expect("no fault");
+                left -= 1;
+                // What comes after a jump out of the middle was not run.
+                if cpu.rip != next {
+                    break;
+                }
             }
-            left -= count as i64;
         }
         (cpu, mem.data, left)
     }
@@ -602,7 +607,7 @@ impl Program {
         assert_eq!(context.site, 0, "{why}");
         assert_eq!(context.rip, cpu.rip, "{why}");
         assert_eq!(context.left, rest, "{why}");
-        assert_eq!((context.gpr, context.flags), (cpu.gpr, cpu.flags), "{why}");
+        assert_eq!((context.gpr, context.rflags()), (cpu.gpr, cpu.flags), "{why}");
         assert_eq!(context.refused, 0, "{why}");
         assert!(host.data_is(at, &data), "{why}");
     }

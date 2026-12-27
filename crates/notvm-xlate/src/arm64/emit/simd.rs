@@ -5,6 +5,7 @@
 use notvm_x86::decode::sse::{Shape, V};
 use notvm_x86::{Insn, MemRef, Operand};
 
+use super::flags::saved_bit;
 use super::{Emit, Error};
 use crate::arm64::asm::*;
 use crate::arm64::regs::*;
@@ -337,13 +338,14 @@ impl Emit {
         self.free_nzcv_for_writes()?;
         let writes = self.effect.writes;
         self.set_place(writes, Place::Saved);
+        self.open()?;
         for flag in [Flags::PF, Flags::AF, Flags::SF, Flags::OF] {
-            self.asm.field(Field::Bfi, Size::X, SAVED, ZR, flag.bit(), 1)?;
+            self.asm.field(Field::Bfi, Size::X, SAVED, ZR, saved_bit(flag), 1)?;
         }
         for (r, flag) in [(T1, Flags::ZF), (T2, Flags::CF)] {
             self.asm.subs_imm(Size::W, ZR, r, 0)?;
             self.asm.cset(Size::W, T3, Cond::Eq)?;
-            self.asm.field(Field::Bfi, Size::X, SAVED, T3, flag.bit(), 1)?;
+            self.asm.field(Field::Bfi, Size::X, SAVED, T3, saved_bit(flag), 1)?;
         }
         Ok(())
     }
