@@ -648,6 +648,13 @@ struct World {
 }
 
 impl World {
+    /// The completion queue of processor `q`.
+    fn answers(&self, q: usize) -> Vec<u8> {
+        let mut bytes = vec![0; ENTRIES as usize * 16];
+        self.ram.read(cq_at(q), &mut bytes);
+        bytes
+    }
+
     fn now(&self) -> u64 {
         self.clock.fetch_add(1, Ordering::SeqCst)
     }
@@ -1079,17 +1086,32 @@ impl Fate<'_> {
         then(self, &mut front);
     }
 
+    /// The drive is brought to rest while a processor carries out a command itself, and the guest goes on. As long as
+    /// no doorbell can be rung, nothing is answered then. (Such a command takes only a moment, which [`Fate::at_rest`]
+    /// hardly ever meets.)
+    fn rest_beside_a_processor(&mut self) {
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_millis(2) {
+            let mut front = self.world.front.lock().unwrap();
+            if front.n.shared.work.lock().unwrap().here > 0 {
+                front.n.freeze();
+                let answers = || (1..=self.world.load.processors).map(|q| self.world.answers(q)).collect::<Vec<_>>();
+                let answered = answers();
+                std::thread::sleep(Duration::from_micros(100));
+                assert!(answered == answers(), "a command was answered after the drive was brought to rest");
+                return;
+            }
+            drop(front);
+            std::hint::spin_loop();
+        }
+    }
+
     fn reset(&mut self) {
         let processors = self.world.load.processors;
         self.at_rest(
             |_, front| front.n.bar_write(0, 0x14, 4, 0),
             |me, front| {
-                let queue = |q| {
-                    let mut bytes = vec![0; ENTRIES as usize * 16];
-                    me.world.ram.read(cq_at(q), &mut bytes);
-                    bytes
-                };
-                let queues = (1..=processors).map(queue).collect();
+                let queues = (1..=processors).map(|q| me.world.answers(q)).collect();
                 let mut lives = me.world.lives.lock().unwrap();
                 lives.push(Ended { queues, given: front.given });
                 front.life = lives.len();
@@ -1171,6 +1193,7 @@ impl Fate<'_> {
             if self.world.load.small {
                 // As if the disk had been quick: else what is beside this test decides who carries commands out.
                 self.world.front.lock().unwrap().n.shared.recent.store(0, Ordering::Relaxed);
+                self.rest_beside_a_processor();
             }
             if self.world.load.full && self.rng.below(12) == 0 {
                 if !filler.exists() {
