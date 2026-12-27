@@ -1,0 +1,28 @@
+vrend: leave out a buffer texture past the 64th unit
+
+Apple's OpenGL notes in 64 bits which units have a buffer texture with a buffer in it (see the patch about the scratch
+unit), and one on unit 64 or above ends the process in the next glBufferData. A draw gets there with more than 64
+textures: 16 in each of four stages and one more in the fifth. No ordinary program is known to do that, but one in the
+guest that means harm could end its machine with it.
+
+Such a buffer texture is not bound any more. The draw reads zeros there, and the log says so once.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -5444,6 +5444,16 @@
+                target = GL_TEXTURE_BUFFER;
+             }
+ 
++#ifdef __APPLE__
++            /* glBufferData would crash after it, see max_texture_units: such a
++             * draw reads nothing there instead */
++            if (target == GL_TEXTURE_BUFFER && next_sampler_id >= 64) {
++               static bool warned;
++               if (!warned)
++                  virgl_warn("a draw reads a buffer texture past the 64th unit: left out\n");
++               warned = true;
++            } else
++#endif
+             glBindTexture(target, id);
+             vrend_apply_sampler_state(sub_ctx, tview->texture,
+                                       shader_view->samplers[i],
