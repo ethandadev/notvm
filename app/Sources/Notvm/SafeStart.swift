@@ -19,13 +19,33 @@ extension Machine {
             // Mac's side of it.
             (kept.mac, kept.profile, kept.forward, kept.sandbox) =
                 (developer.mac, developer.profile, developer.forward, developer.sandbox)
-            // Without the file its options name for them, the UEFI variables, and so what it boots, are others.
-            let words = developer.options.split(separator: " ")
-            if let at = words.lastIndex(of: "--nvram"), at + 1 < words.count { kept.options = "--nvram \(words[at + 1])" }
+            kept.options = Self.keptBySafeStart(developer.options)
             plain.developer = kept
         }
         plain.safeStart = true
         return plain
+    }
+
+    /// Of the options typed for a machine, those that say what it is, keep it from a network, or keep its disk as it
+    /// was. Without them its system would find another machine, or the machine reach what it is kept from.
+    static func keptBySafeStart(_ options: String) -> String {
+        let alone: Set<Substring> = [
+            "--no-tpm", "--secure-boot", "--stealth", "--no-usb", "--no-usb-display", "--no-audio", "--local-clock",
+            "--no-net", "--host-only", "--sandbox", "--no-sandbox", "--disposable",
+        ]
+        let withValue: Set<Substring> = [
+            "--nvram", "--mac", "--profile", "--midr", "--nic", "--vm-network", "--second-disk", "--password-keychain",
+        ]
+        var kept: [Substring] = []
+        var words = options.split(separator: " ")[...]
+        while let word = words.popFirst() {
+            if alone.contains(word) {
+                kept.append(word)
+            } else if withValue.contains(word), let value = words.popFirst() {
+                kept += [word, value]
+            }
+        }
+        return kept.joined(separator: " ")
     }
 }
 
@@ -48,11 +68,17 @@ extension Library {
         (running.contains(machine.id) || isSuspended(machine)) && runRecord(of: machine.id)?.safeStart == true
     }
 
-    /// What `start` is to run: `machine` itself, or its safe form where that is asked for, or where it is resuming a run
-    /// that was one.
+    /// What `start` is to run: `machine` itself, or its safe form where that is asked for. One resuming a run that was
+    /// a safe one gets the hardware of that run, as its saved state fits nothing else: the settings may have been
+    /// changed since, which waits for the next ordinary start.
     func toStart(_ machine: Machine, safe: Bool) -> Machine {
-        safe || FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
-            && launchRecord(of: machine.id)?.safeStart == true ? machine.safelyStarted : machine
+        if safe { return machine.safelyStarted }
+        guard FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)),
+              var started = launchRecord(of: machine.id), started.safeStart == true else { return machine }
+        started.safeStart = nil
+        var resumed = Self.keepingLaunchedHardware(started, now: machine)
+        (resumed.fullScreen, resumed.immersive, resumed.safeStart) = (nil, nil, true)
+        return resumed
     }
 }
 

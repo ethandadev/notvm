@@ -126,7 +126,11 @@ firmware and its variables, disks, TPM, Secure Boot, network card and its addres
 installer and the shared folder. What the setup screen (F2) kept for the disk still applies.
 
 A suspended machine is not offered it, as its saved state fits only what it was suspended with. A safe start that is
-suspended resumes as a safe start; it cannot be forked. Tried only in tests, with a script in the engine's place.
+suspended resumes as a safe start with the hardware it had, whatever was changed on its page since; it cannot be forked.
+Of what is typed under **More options**, only what says what the machine is (`--mac`, `--no-tpm`, `--stealth` and the
+like), keeps it from the network or throws its changes away is kept. A date set for the machine's clock is not. The
+engine was given the arguments of a safe start, without the window: Debian boots, and finds the same firmware tables,
+TPM measurements, serial numbers and network address as in an ordinary start.
 
 ## A setting that keeps a machine from starting
 

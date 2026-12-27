@@ -86,6 +86,14 @@ private func busyMachine() -> Machine {
     #expect(machine.safelyStarted.cpus == machine.cpus && machine.safelyStarted.memoryGB == machine.memoryGB)
 }
 
+/// Typed options that say what the machine is, or what it is kept from, hold in a safe start too.
+@Test func aSafeStartKeepsTypedOptionsThatTheSystemOrThePersonRelyOn() {
+    #expect(Machine.keptBySafeStart("--no-net --nested --no-tpm --screen 9x9 --mac 02:00:00:00:00:02 --stealth --disposable")
+        == "--no-net --no-tpm --mac 02:00:00:00:00:02 --stealth --disposable")
+    #expect(Machine.keptBySafeStart("--nvram a --cpus 3 --nvram b") == "--nvram a --nvram b")
+    #expect(Machine.keptBySafeStart("--nested --nvram") == "")
+}
+
 /// What a safe run was made with is never written into the machine, whatever puts launched hardware back.
 @Test func nothingOfASafeStartIsPutBack() {
     let machine = busyMachine()
@@ -136,6 +144,24 @@ private func busyMachine() -> Machine {
         #expect(!engine.library.canSafeStart(machine))
         #expect(engine.library.isSafeRun(machine))
         #expect(engine.library.toStart(machine, safe: false).width == 1280)
+    }
+
+    /// Memory given to it during the safe run waits for an ordinary start: the saved state has the old size.
+    @Test func aSuspendedSafeRunResumesWithTheHardwareItHad() async throws {
+        let engine = try Engine("safe-changed")
+        let machine = try engine.add("One") { ($0.cpus, $0.memoryGB) = (1, 2) }
+        engine.library.noteLaunch(of: machine.safelyStarted)
+        var changed = machine
+        (changed.cpus, changed.memoryGB, changed.name) = (2, 4, "Renamed")
+        engine.library.update(changed)
+        try engine.keep.file("One.img.suspend")
+        let resumed = engine.library.toStart(changed, safe: false)
+        #expect((resumed.cpus, resumed.memoryGB, resumed.width) == (1, 2, 1280))
+        #expect(resumed.safeStart == true && resumed.name == "Renamed")
+        #expect(engine.library.start(changed))
+        try await engine.ran()
+        #expect(engine.runs[0].contains("--cpus 1 --mem 2048"))
+        #expect(engine.library.machines.first?.memoryGB == 4)
     }
 
     @Test func aSafeStartThatFailsIsNotOfferedAgain() async throws {
