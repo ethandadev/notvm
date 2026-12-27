@@ -171,6 +171,8 @@ final class Library {
     @ObservationIgnored var startedWithHelper: [UUID: Bool] = [:]
     /// The machines whose own window was asked to stay above the other windows.
     var onTop: Set<UUID> = []
+    /// The running machines whose engine is known to have no Live Screen.
+    var withoutLiveScreen: Set<UUID> = []
     /// What has been said of each running machine's 3D.
     @ObservationIgnored var graphicsTrouble: [UUID: GraphicsTrouble] = [:]
     /// Raised when something on disk that the views show has changed.
@@ -1760,7 +1762,10 @@ final class Library {
             answers[id]?.volume = statuses[id]?.volume
         }
         // A machine that is reset runs on in another process, with another window.
-        for (id, answer) in answers where answer.pid != statuses[id]?.pid { noteWindow(of: id, pid: answer.pid) }
+        for (id, answer) in answers where answer.pid != statuses[id]?.pid {
+            noteWindow(of: id, pid: answer.pid)
+            if !stillLife { noteLiveScreen(of: id) }
+        }
         if statuses != answers { statuses = answers }
         // A machine that answers has opened its disk.
         for id in toKeep.keys where answers[id] != nil { opened(id) }

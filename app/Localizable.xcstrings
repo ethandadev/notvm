@@ -2125,9 +2125,6 @@
     "It was on a bridged network. It now uses the usual one, as a bridge needs an administrator." : {
 
     },
-    "It was started by an older version of notvm. Shut it down and start it again." : {
-
-    },
     "It was thrown away." : {
 
     },
@@ -4790,6 +4787,9 @@
     "This Mac" : {
 
     },
+    "This Mac cannot read text in pictures." : {
+
+    },
     "This Mac has no Wi-Fi to show." : {
 
     },
@@ -4854,6 +4854,9 @@
 
     },
     "This machine uses its own hardware names. The copy may see different hardware." : {
+
+    },
+    "This machine was started by an older version of notvm. Shut it down and start it again." : {
 
     },
     "This second disk is also used by %@." : {
@@ -5497,9 +5500,6 @@
 
     },
     "“%@” did not shut down" : {
-
-    },
-    "“%@” does not have Live Screen yet" : {
 
     },
     "“%@” does not start through UEFI, which notvm needs." : {

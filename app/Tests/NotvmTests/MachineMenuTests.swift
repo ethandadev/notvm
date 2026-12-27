@@ -31,13 +31,15 @@ struct MachineMenuTests {
                       "Start Pinned", "Suspend All", "Pause All", "Shut Down All", "Show Window", "Keep on Top", "Safe Start", "Enter Immersive Mode",
                       "Type Clipboard into Machine", "Screen Size", "Send Files…", "Eject USB Sticks",
                       "Send Control-Alt-Delete", "Send Keys", "Copy Screenshot", "Copy Screenshot in 5 Seconds",
-                      "Copy Text from the Screen", "Save Screenshot…", "Record the Screen…",
+                      "Copy Text from the Screen", "Freeze Live Screen", "Save Screenshot…", "Record the Screen…",
                       "Record the Screen with Sound…", "Take Snapshot", "Duplicate", "Rename", "Export…",
                       "Show Disk in Finder", "Copy ssh Command", "Set Up SSH…", "Run x86-64 Programs…",
                       "Report a Problem with This Machine…", "Remove…"] {
             #expect(titles.contains(title), "\(title)")
         }
         #expect(menu.items.filter { !$0.isSeparatorItem }.count <= 26)
+        let named = all.filter { !$0.isSeparatorItem }.map(\.title)
+        #expect(Dictionary(grouping: named) { $0 }.filter { $1.count > 1 }.keys.sorted() == [])
         let keys = Dictionary(all.filter { !$0.keyEquivalent.isEmpty }.map { ($0.title, $0.keyEquivalent.lowercased()) },
                               uniquingKeysWith: { first, _ in first })
         for (title, key) in ["Start": "r", "Shut Down": ".", "Quick Look": "y", "Pause": "p", "Suspend": "s",

@@ -90,7 +90,7 @@ final class ShowShortcut {
         let inside = machines.flatMap { machine in
             Shortcut.Purpose.allCases.map { machine.immersiveChoices().shortcut($0) }
         }
-        if inside.contains(shortcut) {
+        if inside.contains(shortcut) || shortcut == .liveScreen {
             return String(localized: "notvm uses \(shortcut.label) in a machine’s window.")
         }
         if let code = code(of: shortcut), system.contains(where: { $0 == code }) {

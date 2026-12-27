@@ -213,7 +213,7 @@ private struct ShortcutRecorder: View {
             return
         }
         let others = Shortcut.Purpose.allCases.filter { $0 != purpose }
-        guard !others.contains(where: { choices.shortcut($0) == pressed }) else {
+        guard pressed != .liveScreen, !others.contains(where: { choices.shortcut($0) == pressed }) else {
             refuse(String(localized: "\(pressed.label) is already in use."))
             return
         }

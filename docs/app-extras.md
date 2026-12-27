@@ -272,8 +272,10 @@ and clicks.
 
 The picture is read on this Mac, kept only in memory, and wiped when it is let go. A link shows where it leads, and macOS
 asks before your browser opens it. Two of Apple's own commands can send the words you selected, never the picture, to
-Apple: Translate, unless its languages are downloaded in System Settings, and Look Up, for suggestions from the web. A
-machine that an older notvm started has no Live Screen until it is started again, and macOS machines do not have it.
+Apple: Translate, unless its languages are downloaded in System Settings, and Look Up, for suggestions from the web. The
+menu's entry is greyed out for a machine that an older notvm started, until it is started again, for macOS machines, and
+on a Mac that cannot read pictures. A mouse that a game or the machine had is yours while the picture is frozen; click in
+the machine to give it back.
 
 ## Keys the Mac would keep
 
