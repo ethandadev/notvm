@@ -22,6 +22,7 @@ mod stick;
 mod supervisor;
 mod suspend;
 mod touch;
+mod weblink;
 
 use actions::{actions, Offers, Suspender};
 use options::{help_for, usage};

@@ -112,6 +112,8 @@ pub enum Request {
     Immersive(bool),
     /// Keep the window above all other windows, or no longer.
     OnTop(bool),
+    /// Freeze the picture of the window in front, to take text from it, or let it go.
+    LiveScreen(bool),
     /// Change the size of the screen.
     Resize(u32, u32),
     /// Type this text on the keyboard.
@@ -186,7 +188,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 35] = [
+pub const VERBS: [&str; 36] = [
     "status",
     "address",
     "ports",
@@ -206,6 +208,7 @@ pub const VERBS: [&str; 35] = [
     "pressure",
     "immersive",
     "on-top",
+    "live-screen",
     "log",
     "resize",
     "type",
@@ -249,6 +252,7 @@ pub fn parse(line: &str) -> Option<Request> {
         "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
         "on-top" if rest == "on" || rest == "off" => Request::OnTop(rest == "on"),
+        "live-screen" if rest == "on" || rest == "off" => Request::LiveScreen(rest == "on"),
         "log" if rest == "debug" || rest == "normal" => Request::Log(rest == "debug"),
         "pressure" if rest == "on" || rest == "off" => Request::Pressure(rest == "on"),
         "resize" => {
@@ -651,6 +655,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
        notvm ctl <disk> on-top on|off                        (keep the window above all other windows)
+       notvm ctl <disk> live-screen on|off                   (freeze the window's picture, to select text in it)
        notvm ctl <disk> log debug|normal
        notvm ctl <disk> pressure on|off                      (keep to the efficiency cores)";
 
@@ -838,6 +843,9 @@ mod tests {
         for bad in ["on-top", "on-top ", "on-top yes", "on-top on off", "on-top ON"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+        assert_eq!(parse("live-screen on"), Some(Request::LiveScreen(true)));
+        assert_eq!(words(&["live-screen", "off"]).as_deref(), Some("live-screen off"));
+        assert_eq!(parse("live-screen"), None);
         assert_eq!(words(&["on-top"]), None);
         assert_eq!(words(&["on-top", "maybe"]), None);
     }

@@ -6,7 +6,7 @@ use crate::{
     parse_args, password, percent_encode, press_power_button, privileges, put_on_bridge, raw_mode, readable,
     replug_after_route_change, replug_after_sleep, report, restore_terminal, save_screenshot, scorecard, second_serial,
     serial_device, serial_socket, setup, snapshot, ssh, stealth, stick, supervisor, suspend, unforkable, usage,
-    usb_mac, usb_type, yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
+    usb_mac, usb_type, weblink, yes_no, Offers, Suspender, UsbInput, FOCUSED, MOUSE, RUNNING,
 };
 use notvm_core::boot;
 use notvm_core::bus::Bus;
@@ -927,6 +927,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         let close_uart = uart.clone();
         let mut asked: Option<std::time::Instant> = None;
         let title = args.title.clone();
+        notvm_display::live::load_with(|| {
+            let name = notvm_display::live::LIBRARY;
+            // In a checkout, beside the program (`scripts/build-app.sh` puts it there).
+            let beside = std::env::current_exe().ok().and_then(|program| Some(program.parent()?.join(name)));
+            notvm_devices::dylib::open(name, &beside.unwrap_or_default().to_string_lossy())
+        });
+        // With the sandbox on, the supervisor opens them, and this does nothing.
+        let named = args.title.clone();
+        notvm_display::live::open_links_with(move |link| weblink::ask(link, &named));
         let looks = notvm_display::Looks {
             title: args.title.clone(),
             fullscreen: args.fullscreen,

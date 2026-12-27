@@ -30,6 +30,9 @@ const SHIFT: u8 = 2;
 const OPTION: u8 = 4;
 const COMMAND: u8 = 8;
 
+/// Live Screen, in a window and in immersive mode alike. A shortcut that was set to the same keys goes before it.
+pub(crate) const LIVE: Chord = Chord { modifiers: CONTROL | OPTION, key: 15 }; // L
+
 impl Default for Shortcuts {
     fn default() -> Shortcuts {
         let held = CONTROL | OPTION;
