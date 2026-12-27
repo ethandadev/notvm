@@ -1,5 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom"><title>notvm releases</title><subtitle>Release notes for notvm, a free virtual machine for Macs with Apple silicon</subtitle><id>https://notvm.ethandadev.com/feed.xml</id><link rel="self" type="application/atom+xml" href="https://notvm.ethandadev.com/feed.xml"/><link rel="alternate" type="text/html" href="https://notvm.ethandadev.com/changelog/"/><updated>2026-12-27T12:00:00Z</updated>
+<entry><title>notvm 1.2.1</title><id>https://github.com/ethandadev/notvm/releases/tag/v1.2.1</id><link rel="alternate" type="text/html" href="https://github.com/ethandadev/notvm/releases/tag/v1.2.1"/><updated>2026-12-27T12:00:00Z</updated><author><name>ethandadev</name></author><content type="html">&lt;h3&gt;What&amp;#x27;s new&lt;/h3&gt;
+&lt;p&gt;A small update with corrections only. Machines you already have keep the hardware they have.&lt;/p&gt;
+&lt;h3&gt;Fixed&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;A program that lets its shaders read plain buffers could end the whole machine&lt;/strong&gt;, as if its plug had been pulled. Minecraft 26.4 did when it made a world (&lt;a href=&quot;https://github.com/ethandadev/notvm/issues/2&quot; rel=&quot;noopener&quot;&gt;#2&lt;/a&gt;). Our 3D library ran into a fault of Apple&amp;#x27;s OpenGL in two ways, and both are closed.&lt;/li&gt;
+&lt;li&gt;Programs that share such buffers between two windows or threads could fill the Mac&amp;#x27;s memory within a minute. The memory is given back now, if the buffers were made to be read that way.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;A machine could freeze early in its start after a restart&lt;/strong&gt; that Linux does without going through the firmware (kexec), if something was being drawn at that moment: the graphics card went on with old commands and wrote into the memory of the new system.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;In Immersive, the Mac&amp;#x27;s own pointer stayed on the screen&lt;/strong&gt; above the machine&amp;#x27;s. It is hidden now, and comes back when another program is in front, on another display and when you leave.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;A machine in Immersive could be suspended while you used it&lt;/strong&gt;, if it was set to suspend when its window is out of sight. That setting is off unless you turned it on.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;On a large, sharp screen, a program in the machine could lose its 3D for good&lt;/strong&gt;: KDE&amp;#x27;s panel and menus turned to grey patches. All pictures of a machine together were held to 2 GB of the Mac&amp;#x27;s graphics memory. A machine may now have a quarter of the Mac&amp;#x27;s memory, and at least 3 GB: 4 GB on a Mac with 16 GB, 9 GB on one with 36 GB. While the Mac is very short of memory it is 2 GB. Pictures with more than 4 bytes for each point, as in HDR, now count with their full size, so a program with very many of those can get there sooner than before on a Mac with little memory. If a machine gets there all the same, its log says so.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;A suspended machine with more than 1 GB of 3D pictures could not be resumed&lt;/strong&gt;, and its session was lost. Up to 4 GB can be resumed now, also from a state that 1.2.0 wrote. A machine with more, or with more than a quarter of the Mac&amp;#x27;s memory, refuses to suspend and runs on.&lt;/li&gt;
+&lt;li&gt;A program that was drawing in 3D during a suspend could find its older pictures empty afterwards.&lt;/li&gt;
+&lt;li&gt;Making an &lt;code&gt;.ndisk&lt;/code&gt; disk larger could write up to 256 MB of zeros to the Mac that were not needed.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;Known limits&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;What &lt;a href=&quot;https://github.com/ethandadev/notvm/blob/main/docs/releases/1.2.0.md&quot; rel=&quot;noopener&quot;&gt;1.2.0&lt;/a&gt; listed still holds.&lt;/li&gt;
+&lt;li&gt;If the Mac itself loses power or crashes, a machine that was writing much and freeing space on its disk at that moment can lose what it had just saved, even where it had asked for it to be on the drive. We found this in a stress test after the corrections above were done: macOS can say that data is on the drive when it is not. By reading the code, earlier versions have it too. A machine that ends by itself is not touched by it. The correction is in work.&lt;/li&gt;
+&lt;li&gt;Several machines with 3D can together ask for more memory than the Mac has. A machine that wants to do harm can get around the limit of 3D memory, as it could before.&lt;/li&gt;
+&lt;li&gt;A program that makes a buffer for shapes alone and then has shaders read it as a picture, in two windows or threads, can still fill the Mac&amp;#x27;s memory. No program is known to do that.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;Not yet tried&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;The larger 3D limit with a KDE desktop on a sharp screen, and on a Mac with 8 or 16 GB. It was tried in Debian with a small program that draws many large pictures, on a Mac with 36 GB.&lt;/li&gt;
+&lt;li&gt;Minecraft itself: the crash was shown with a small program that ends in the same place in Apple&amp;#x27;s OpenGL, and that ran on for more than five minutes, in a Linux machine, with the correction.&lt;/li&gt;
+&lt;li&gt;The pointer with a second display.&lt;/li&gt;
+&lt;/ul&gt;</content></entry>
 <entry><title>notvm 1.2.0</title><id>https://github.com/ethandadev/notvm/releases/tag/v1.2.0</id><link rel="alternate" type="text/html" href="https://github.com/ethandadev/notvm/releases/tag/v1.2.0"/><updated>2026-12-27T12:00:00Z</updated><author><name>ethandadev</name></author><content type="html">&lt;h3&gt;What&amp;#x27;s new&lt;/h3&gt;
 &lt;h3&gt;What matters most&lt;/h3&gt;
 &lt;ul&gt;

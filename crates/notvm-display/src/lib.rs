@@ -43,7 +43,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::Key;
 use winit::platform::macos::EventLoopBuilderExtMacOS;
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId, WindowLevel};
 
 const FRAME: Duration = Duration::from_micros(8_333);
 /// How long a window has to keep its size before the guest is asked to take it on.
@@ -61,6 +61,8 @@ const STAY: Duration = Duration::from_secs(1);
 /// What can be asked of the window from another thread, through [`Looks::remote`].
 pub const IMMERSIVE_ON: u8 = 1;
 pub const IMMERSIVE_OFF: u8 = 2;
+pub const ON_TOP: u8 = 3;
+pub const NOT_ON_TOP: u8 = 4;
 
 struct App<I> {
     input: Translator<I>,
@@ -83,6 +85,8 @@ struct App<I> {
     display: Option<String>,
     fill_notch: bool,
     remote: Arc<AtomicU8>,
+    /// The window stays above all other windows, but for immersive mode, which has a level of its own.
+    on_top: bool,
     /// The size of the guest's screen before immersive mode.
     windowed: Option<(u32, u32)>,
     /// What immersive mode last fitted to.
@@ -326,6 +330,8 @@ impl<I: Input> App<I> {
         self.enter_at = None;
         let Some(immersive) = self.immersive.take() else { return };
         immersive.exit();
+        // Leaving puts back the level there was on the way in, which may have been asked to change since.
+        self.set_level();
         self.fit = None;
         // The size the guest had, without waiting for the window to settle.
         if let Some((width, height)) = self.windowed.take() {
@@ -336,6 +342,13 @@ impl<I: Input> App<I> {
         self.hint_until = None;
         self.say(None);
         self.update_capture();
+    }
+
+    /// Have the window stay above the others, or not. Immersive mode's own level is left alone.
+    fn set_level(&self) {
+        if let (Some((window, _)), None) = (&self.window, &self.immersive) {
+            window.set_window_level(if self.on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+        }
     }
 
     /// Follow the display: its size, scale and notch.
@@ -367,6 +380,10 @@ impl<I: Input> App<I> {
         match self.remote.swap(0, Ordering::SeqCst) {
             IMMERSIVE_ON => self.enter(),
             IMMERSIVE_OFF => self.leave(),
+            what @ (ON_TOP | NOT_ON_TOP) => {
+                self.on_top = what == ON_TOP;
+                self.set_level();
+            }
             _ => {}
         }
         if self.enter_at.is_some_and(|at| now >= at) {
@@ -691,7 +708,7 @@ pub struct Looks {
     pub swap_command: bool,
     /// Send what keys type on the Mac as the keys that type it on the guest's layout.
     pub by_character: bool,
-    /// Set to [`IMMERSIVE_ON`] or [`IMMERSIVE_OFF`] by whoever wants that.
+    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`] or [`NOT_ON_TOP`] by whoever wants that.
     pub remote: Arc<AtomicU8>,
 }
 
@@ -737,6 +754,7 @@ pub fn run(
         display: looks.display,
         fill_notch: looks.fill_notch,
         remote: looks.remote,
+        on_top: false,
         windowed: None,
         fit: None,
         hint_until: None,

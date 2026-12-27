@@ -79,11 +79,15 @@ struct Quiet: Equatable {
 
 /// What a machine's process shows of itself on the Mac's screen.
 enum WindowSight {
-    /// Whether `windows` (as `CGWindowListCopyWindowInfo` gives them) hold an ordinary window of one of `owners`.
+    /// Where an ordinary window is, one that Keep on Top has above the others, and one in immersive mode, which is above
+    /// the menu bar.
+    private static let layers = [0, Int(CGWindowLevelForKey(.floatingWindow)), Int(CGWindowLevelForKey(.statusWindow))]
+
+    /// Whether `windows` (as `CGWindowListCopyWindowInfo` gives them) hold a machine's window of one of `owners`.
     static func hasWindow(in windows: [[String: Any]], owners: Set<Int32>) -> Bool {
         windows.contains { window in
             guard let owner = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owners.contains(owner),
-                  (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue, layers.contains(layer),
                   (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
                   let bounds = window[kCGWindowBounds as String] as? [String: Any],
                   (bounds["Width"] as? NSNumber)?.doubleValue ?? 0 >= 50,
@@ -155,6 +159,15 @@ struct MacSuspend: Codable, Equatable {
 
     /// Reads the Mac as it is now: the HID system's idle time, and the power sources.
     static func readMac() -> Mac {
+        let power = readPower()
+        return Mac(idleSeconds: idleSeconds(), onBattery: power.onBattery, batteryPercent: power.percent)
+    }
+
+    /// Whether the Mac runs on its battery now. One without a battery counts as plugged in.
+    static func onBattery() -> Bool { readPower().onBattery }
+
+    /// What the Mac's own battery says, among the power sources.
+    private static func readPower() -> (onBattery: Bool, percent: Int?) {
         var onBattery = false
         var percent: Int?
         if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -169,7 +182,7 @@ struct MacSuspend: Codable, Equatable {
                 }
             }
         }
-        return Mac(idleSeconds: idleSeconds(), onBattery: onBattery, batteryPercent: percent)
+        return (onBattery, percent)
     }
 
     /// Seconds since the last input, from the HID system (`HIDIdleTime`, in nanoseconds). Zero when it cannot be read,
