@@ -1581,6 +1581,11 @@ mod tests {
             self.tails[q] = (self.tails[q] + 1) % 256;
         }
 
+        /// Where in memory the next command of queue `q` goes.
+        fn ram_of_next(&self, q: usize) -> u64 {
+            IO_SQ[q] + self.tails[q] as u64 * 64
+        }
+
         fn ring(&mut self, q: usize) {
             self.n.bar_write(0, 0x1000 + q as u64 * 8, 4, self.tails[q] as u64);
         }
@@ -1803,6 +1808,73 @@ mod tests {
         open().read(&mut back, 3 * 512).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(back, [5; 512]);
+    }
+
+    /// Reads, writes, deallocations and flushes at once, then one more flush: a clone of the disk's file has what is on
+    /// the drive, and that is to be all that reads show (see `image::barrier`).
+    #[test]
+    fn what_was_flushed_is_on_the_drive_whatever_was_deallocated_beside_it() {
+        const HOT: u64 = 192 << 10;
+        /// Without the page that `image::barrier` maps, one round in sixty or so goes wrong.
+        const ROUNDS: usize = 600;
+        let path = std::env::temp_dir().join(format!("notvm-nvme-flushed-{}.img", std::process::id()));
+        let copy = path.with_extension("copy");
+        let file = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        file.set_len(1 << 20).unwrap();
+        let mut rig = Rig::on(file.into());
+        let mut rng = crate::fuzz::Rng::new(u64::from(std::process::id()));
+        // The pages of 64 KiB of data, and after them the list of all but the first, and what is deallocated.
+        let data = |i: u64| DATA + (i % 16) * (64 << 10);
+        let (list, range) = (DATA + (1 << 20), DATA + (1 << 20) + 16 * PAGE);
+        for i in 0..16 {
+            (1..16).for_each(|p| rig.ram.write(list + i * PAGE + (p - 1) * 8, &(data(i) + p * PAGE).to_le_bytes()));
+        }
+        for round in 0..ROUNDS {
+            for i in 0..120 {
+                let q = 1 + (i % 2) as usize;
+                let (at, len) = match rng.below(3) {
+                    0 => (rng.below(3) << 16, 64 << 10),
+                    _ => (rng.below(HOT / PAGE) * PAGE, (3 + rng.below(4)) * PAGE),
+                };
+                let (lba, blocks) = (at / LBA, (len.min(HOT - at) / LBA) as u32);
+                let command = rig.ram_of_next(q);
+                match rng.below(10) {
+                    0..3 => {
+                        rig.ram.write(range + i * 16, &(u64::from(blocks) << 32).to_le_bytes());
+                        rig.ram.write(range + i * 16 + 8, &lba.to_le_bytes());
+                        // One range, to be deallocated.
+                        rig.put(q, 0x09, i as u16, 1 << 34, 1, 0, range + i * 16);
+                    }
+                    3 => rig.put(q, 0x00, i as u16, 0, 1, 0, 0),
+                    n => {
+                        let write = n >= 8;
+                        if write {
+                            rig.ram.write(data(i), &vec![1 + rng.below(255) as u8; 64 << 10]);
+                        }
+                        rig.put(q, if write { 0x01 } else { 0x02 }, i as u16, lba, blocks, 0, data(i));
+                        let second = if blocks <= 16 { data(i) + PAGE } else { list + i % 16 * PAGE };
+                        rig.ram.write(command + 32, &second.to_le_bytes());
+                    }
+                }
+            }
+            rig.ring(1);
+            rig.ring(2);
+            rig.put(1, 0x00, 200, 0, 1, 0, 0);
+            rig.ring(1);
+            rig.n.shared.drain();
+            let _ = std::fs::remove_file(&copy);
+            let name = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: two names that end in a zero.
+            assert_eq!(unsafe { libc::clonefile(name(&path).as_ptr(), name(&copy).as_ptr(), 0) }, 0);
+            let (shown, kept) = (std::fs::read(&path).unwrap(), std::fs::read(&copy).unwrap());
+            let missing: Vec<usize> = (0..shown.len()).step_by(4096).filter(|&p| shown[p] != kept[p]).collect();
+            assert!(missing.is_empty(), "round {round}: flushed, and not on the drive: {missing:x?}");
+        }
+        for q in 1..=2 {
+            assert!((0..256).filter_map(|i| rig.entry(q, i)).all(|(_, status, _)| status == 0));
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&copy).unwrap();
     }
 
     #[test]

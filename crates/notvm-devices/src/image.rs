@@ -11,13 +11,14 @@
 //! The format is picked by the file's name, never by looking inside: a guest can write anything it likes to a raw
 //! disk, including a header that names a file of the host's.
 use crate::encrypted::{self, Encrypted};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Error, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 pub const EXTENSION: &str = "ndisk";
 const MAGIC: &[u8; 8] = b"NOTVMDSK";
@@ -109,12 +110,83 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
 /// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
 /// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
 pub(crate) fn barrier(file: &File) -> io::Result<()> {
+    let begun = Instant::now();
+    let id = identity(file)?;
+    if punched().get(&id) == Some(&None) {
+        return plain_barrier(file);
+    }
+    {
+        let mapped = Mapped::new(file);
+        plain_barrier(file)?;
+        if mapped.is_none() {
+            return Ok(());
+        }
+    }
+    let mut punched = punched();
+    // A hole punched since then, or shortly before, may have met something that ends only now.
+    if punched.get(&id).copied().flatten().is_none_or(|last| last + SETTLED <= begun) {
+        punched.insert(id, None);
+    }
+    Ok(())
+}
+
+fn plain_barrier(file: &File) -> io::Result<()> {
     // SAFETY: an open descriptor, and a command that takes no argument.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
         return Ok(());
     }
     // Not every filesystem has barriers.
     file.sync_all()
+}
+
+/// A page of a file in this process's memory, which nobody looks at: with it a barrier puts all of the file on the
+/// drive.
+///
+/// macOS (seen on 26.6) can lose count of what is still to be written of a file, when some threads read and write it
+/// while others punch holes in it and wait for barriers. Reads show what was written, but the barrier, and even
+/// `F_FULLFSYNC`, says that it is on the drive when it is not: a clone of the file is without it, and so is the file
+/// itself after a loss of power. For a file that is mapped and may be written that way, it goes through all that is in
+/// memory instead, and what was left out before is written too.
+struct Mapped(*mut libc::c_void);
+
+/// No longer than any page of the Mac's.
+const MAPPED: usize = 4096;
+
+/// How long after a hole was punched the barriers still map the file, which takes time when much of it is in memory:
+/// longer than any read or write takes that was under way beside it.
+const SETTLED: Duration = Duration::from_secs(1);
+
+/// A file's device and number.
+type Identity = (u64, u64);
+
+/// For each file, when a hole was last punched in it, or `None` if a barrier has since put all of it on the drive. A
+/// file that is not in here may have been left by a program that punched some.
+static PUNCHED: Mutex<BTreeMap<Identity, Option<Instant>>> = Mutex::new(BTreeMap::new());
+
+fn punched() -> std::sync::MutexGuard<'static, BTreeMap<Identity, Option<Instant>>> {
+    PUNCHED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn identity(file: &File) -> io::Result<Identity> {
+    file.metadata().map(|m| (m.dev(), m.ino()))
+}
+
+impl Mapped {
+    /// `None` for a file that cannot be: the barrier is then as good as it is.
+    fn new(file: &File) -> Option<Mapped> {
+        // Only a shared mapping of a file open for writing counts, though it is only for reading.
+        let (read, shared) = (libc::PROT_READ, libc::MAP_SHARED);
+        // SAFETY: a new mapping of an open file, wherever there is room for it.
+        let at = unsafe { libc::mmap(std::ptr::null_mut(), MAPPED, read, shared, file.as_raw_fd(), 0) };
+        (at != libc::MAP_FAILED).then_some(Mapped(at))
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        // SAFETY: the mapping that `new` made, which nothing else knows of.
+        unsafe { libc::munmap(self.0, MAPPED) };
+    }
 }
 
 /// The furthest past a file's end that a write may begin with [`reach`] leaving the file as it is.
@@ -147,7 +219,8 @@ pub(crate) fn lengthen(file: &File, length: u64) -> io::Result<()> {
 /// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
 /// Whether there was such a block and the file system did.
 pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
-    let Ok(file_len) = file.metadata().map(|m| m.len()) else { return false };
+    let Ok(meta) = file.metadata() else { return false };
+    let (file_len, id) = (meta.len(), (meta.dev(), meta.ino()));
     let start = off.next_multiple_of(HOST_PAGE);
     let end = off.saturating_add(len).min(file_len) / HOST_PAGE * HOST_PAGE;
     if start >= end {
@@ -159,8 +232,12 @@ pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
         fp_offset: start as libc::off_t,
         fp_length: (end - start) as libc::off_t,
     };
+    // Before and after: a barrier may begin while this is under way (see `Mapped`).
+    punched().insert(id, Some(Instant::now()));
     // SAFETY: the structure is the one this request takes, and the descriptor is open.
-    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
+    let done = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 };
+    punched().insert(id, Some(Instant::now()));
+    done
 }
 
 /// Whether the file system of `file` says truly where the file has holes. Only of APFS is that taken for granted: a
@@ -1276,6 +1353,30 @@ mod tests {
         let file = File::options().read(true).write(true).create_new(true).open(dir.join("a.img")).unwrap();
         file.set_len(len).unwrap();
         file
+    }
+
+    /// Only a while after the last hole are barriers done without the page mapped, and for each file by itself.
+    #[test]
+    fn a_barrier_goes_through_all_of_a_file_until_its_holes_are_settled() {
+        let dir = directory("settled");
+        let file = raw(&dir, 1 << 20);
+        let other = File::options().read(true).write(true).create_new(true).open(dir.join("b.img")).unwrap();
+        let state = |file: &File| punched().get(&identity(file).unwrap()).copied();
+        assert_eq!(state(&file), None, "another program may have punched holes in it");
+        barrier(&file).unwrap();
+        assert_eq!(state(&file), Some(None));
+        assert!(punch(&file, 0, CLUSTER));
+        assert_eq!(state(&other), None);
+        barrier(&other).unwrap();
+        barrier(&file).unwrap();
+        assert!(matches!(state(&file), Some(Some(_))), "what was under way beside the hole may end only now");
+        assert_eq!(state(&other), Some(None));
+        std::thread::sleep(SETTLED);
+        barrier(&file).unwrap();
+        assert_eq!(state(&file), Some(None));
+        assert!(punch(&file, 0, CLUSTER));
+        assert!(matches!(state(&file), Some(Some(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
