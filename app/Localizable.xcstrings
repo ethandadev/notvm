@@ -1307,6 +1307,9 @@
     "Disk" : {
 
     },
+    "Disk and SSH" : {
+
+    },
     "Disk behavior" : {
 
     },
@@ -2921,6 +2924,9 @@
 
     },
     "Picture of the screen" : {
+
+    },
+    "Pictures and Recordings" : {
 
     },
     "Pin" : {
@@ -4950,6 +4956,9 @@
 
     },
     "Wi-Fi: %@" : {
+
+    },
+    "Window and Screen Size" : {
 
     },
     "Windows" : {

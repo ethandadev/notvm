@@ -50,11 +50,15 @@ private final class Held {
     }
 }
 
-/// The titles of a menu made of `view`, and those of them that can be chosen.
+/// The titles of a menu made of `view` and of its submenus, and those of them that can be chosen.
 @MainActor private func titles(of view: some View) -> (all: [String], enabled: [String]) {
-    let menu = NSHostingMenu(rootView: view)
-    menu.update()
-    let items = menu.items.filter { !$0.isSeparatorItem && !$0.isHidden }
+    func items(of menu: NSMenu) -> [NSMenuItem] {
+        menu.update()
+        return menu.items.filter { !$0.isSeparatorItem && !$0.isHidden }.flatMap { item in
+            [item] + (item.submenu.map(items) ?? [])
+        }
+    }
+    let items = items(of: NSHostingMenu(rootView: view))
     return (items.map(\.title), items.filter(\.isEnabled).map(\.title))
 }
 

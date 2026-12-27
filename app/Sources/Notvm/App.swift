@@ -316,7 +316,8 @@ struct MachineCommands: Commands {
         CommandMenu("Machine") { machineItems }
     }
 
-    /// The Machine menu's items, by themselves so that a picture of the app can draw them.
+    /// The Machine menu's items, by themselves so that a picture of the app can draw them. What is seldom used is in
+    /// submenus.
     @ViewBuilder var machineItems: some View {
         Button(suspended ? "Resume" : "Start") { if let selected { library.start(selected) } }
             .keyboardShortcut("r")
@@ -335,11 +336,17 @@ struct MachineCommands: Commands {
             library.stopping = selected?.id
         }
         .disabled(!running)
-        Button(selected != nil && library.floating == selected?.id ? "Close Small Window" : "Float Small Window") {
-            if let selected { library.toggleFloating(selected.id) }
-        }
-        .help("Keep the machine’s screen in a small window over everything else")
-        .disabled(!(selected.map { library.canFloat($0) || library.floating == $0.id } ?? false))
+        Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
+            .keyboardShortcut("p")
+            .disabled(!running || !controls || suspending)
+        Button("Suspend") { if let selected { library.suspend(selected.id) } }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+            .disabled(!running || !controls || selected?.disposable == true || suspending)
+        Menu("All Machines") { allMachinesItems }
+        Divider()
+        Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+            .disabled(!running)
         Button("Quick Look") {
             openWindow(id: "main")
             if library.previewing != nil {
@@ -351,31 +358,15 @@ struct MachineCommands: Commands {
         .keyboardShortcut("y")
         // Also with a card's preview up over All Machines, where nothing is selected, to close it.
         .disabled(selected == nil && library.previewing == nil)
-        Button(paused ? "Resume" : "Pause") { if let selected { library.togglePause(selected.id) } }
-            .keyboardShortcut("p")
-            .disabled(!running || !controls || suspending)
-        Button("Suspend") { if let selected { library.suspend(selected.id) } }
-            .keyboardShortcut("s", modifiers: [.command, .option])
-            .disabled(!running || !controls || selected?.disposable == true || suspending)
-        Button("Suspend All") { Task { await library.suspendAll() } }
-            .help("Save every running machine as it is, one after another, and stop it")
-            .disabled(library.running.count < 2 || library.suspendingAllAt != nil)
-        PauseAllButton(library: library)
-        Button("Shut Down All") { library.shutDownAll() }
-            .help("Ask every running machine to turn itself off")
-            .disabled(library.running.count < 2)
-        Divider()
-        Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
-            .keyboardShortcut("w", modifiers: [.command, .shift])
-            .disabled(!running)
-        KeepOnTopButton(library: library, machine: selected)
         Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
             .keyboardShortcut(selected?.immersiveChoices().shortcut(.immersive).menuEquivalent)
             .disabled(!running || !controls || paused)
+        Menu("Window and Screen Size") { windowItems }
+        Menu("Pictures and Recordings") { pictureItems }
+        Divider()
         Button("Type Clipboard into Machine") { if let selected { library.typeClipboard(into: selected.id) } }
             .keyboardShortcut("v", modifiers: [.command, .shift])
             .disabled(!running || !controls || paused)
-        ScreenSizeMenu(library: library)
         if let selected { MuteButton(library: library, machine: selected.id) }
         Button("Send Files…") {
             if let selected {
@@ -391,25 +382,6 @@ struct MachineCommands: Commands {
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
             .disabled(!running || !controls || paused)
         SendKeysMenu(library: library, machine: selected)
-        Divider()
-        Button("Copy Screenshot") { if let selected { library.copyScreenshot(of: selected.id) } }
-            .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(!running || !controls)
-        TimedScreenshotButton(library: library, machine: selected)
-        CopyTextButton(library: library, machine: selected)
-        Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
-            .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(!running || !controls)
-        if let selected, Recordings.shared.active[selected.id] != nil, running {
-            Button("Stop Recording") { library.stopRecording(of: selected.id) }
-        } else {
-            Button("Record the Screen…") { if let selected { library.startRecording(of: selected.id, sound: false) } }
-                .disabled(!running || !controls || paused)
-            Button("Record the Screen with Sound…") {
-                if let selected { library.startRecording(of: selected.id, sound: true) }
-            }
-            .disabled(!running || !controls || paused)
-        }
         Divider()
         Button("Take Snapshot") {
             if let machine = selected { Task { await library.takeSnapshotAnnounced(of: machine) } }
@@ -439,6 +411,67 @@ struct MachineCommands: Commands {
             .help("Save the machine as one file, which notvm on another Mac can open")
             .disabled(selected == nil || running || busy)
         Divider()
+        Menu("Disk and SSH") { diskItems }
+        Button("Run x86-64 Programs…") { if let selected { openWindow(id: "x86", value: selected.id) } }
+            .help("Set the Linux machine up to run programs made for x86-64")
+            .disabled(!(selected.map { X86Setup.isFor($0) } ?? false))
+        ReportMachineButton(library: library, machine: selected?.id)
+        Divider()
+        Button("Remove…") {
+            openWindow(id: "main")
+            let machine = selected
+            library.closePreview()
+            library.removing = machine
+        }
+        .disabled(selected == nil || running || busy)
+    }
+
+    /// What is done to every running machine at once.
+    @ViewBuilder private var allMachinesItems: some View {
+        Button("Suspend All") { Task { await library.suspendAll() } }
+            .help("Save every running machine as it is, one after another, and stop it")
+            .disabled(library.running.count < 2 || library.suspendingAllAt != nil)
+        PauseAllButton(library: library)
+        Button("Shut Down All") { library.shutDownAll() }
+            .help("Ask every running machine to turn itself off")
+            .disabled(library.running.count < 2)
+    }
+
+    /// Where the machine's screen is seen, and how large it is.
+    @ViewBuilder private var windowItems: some View {
+        KeepOnTopButton(library: library, machine: selected)
+        Button(selected != nil && library.floating == selected?.id ? "Close Small Window" : "Float Small Window") {
+            if let selected { library.toggleFloating(selected.id) }
+        }
+        .help("Keep the machine’s screen in a small window over everything else")
+        .disabled(!(selected.map { library.canFloat($0) || library.floating == $0.id } ?? false))
+        ScreenSizeMenu(library: library)
+    }
+
+    @ViewBuilder private var pictureItems: some View {
+        Button("Copy Screenshot") { if let selected { library.copyScreenshot(of: selected.id) } }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(!running || !controls)
+        TimedScreenshotButton(library: library, machine: selected)
+        CopyTextButton(library: library, machine: selected)
+        Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(!running || !controls)
+        if let selected, Recordings.shared.active[selected.id] != nil, running {
+            Button("Stop Recording") { library.stopRecording(of: selected.id) }
+        } else {
+            Button("Record the Screen…") { if let selected { library.startRecording(of: selected.id, sound: false) } }
+                .disabled(!running || !controls || paused)
+            Button("Record the Screen with Sound…") {
+                if let selected { library.startRecording(of: selected.id, sound: true) }
+            }
+            .disabled(!running || !controls || paused)
+        }
+    }
+
+    /// The machine's disk, and the ways in over ssh. Nothing here turns the submenu itself off, which would take the
+    /// shortcuts in it along.
+    @ViewBuilder private var diskItems: some View {
         if let selected, DiskPassword.isNeeded(selected.disk) {
             Button("Change Disk Password…") { Task { await library.changePassword(selected) } }
                 .disabled(!library.canChangePassword(selected))
@@ -466,18 +499,6 @@ struct MachineCommands: Commands {
                 .help("Sign in to the machine over ssh, in Terminal")
                 .disabled(!running || selected?.sshCommand() == nil)
         }
-        Button("Run x86-64 Programs…") { if let selected { openWindow(id: "x86", value: selected.id) } }
-            .help("Set the Linux machine up to run programs made for x86-64")
-            .disabled(!(selected.map { X86Setup.isFor($0) } ?? false))
-        ReportMachineButton(library: library, machine: selected?.id)
-        Divider()
-        Button("Remove…") {
-            openWindow(id: "main")
-            let machine = selected
-            library.closePreview()
-            library.removing = machine
-        }
-        .disabled(selected == nil || running || busy)
     }
 }
 

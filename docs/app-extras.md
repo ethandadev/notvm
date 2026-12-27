@@ -123,8 +123,8 @@ suspend it first.
   **Restart…**.
 - **Shut Down, Snapshot and Start Again**, on the Snapshots tab of a running machine, does the three in a row. If the
   system does not shut down, no snapshot is taken.
-- **Shut Down All** and **Suspend All** are in the Machine menu when two or more machines run. Quitting offers **Suspend
-  and Quit** when every running machine can be suspended.
+- **Suspend All**, **Pause All** and **Shut Down All** are in Machine › All Machines when two or more machines run.
+  Quitting offers **Suspend and Quit** when every running machine can be suspended.
 - A system that has not acted on **Shut Down** in 90 seconds is said at the foot of the window, with **Force Stop…**,
   which asks first. The power is never cut by itself.
 
@@ -201,17 +201,19 @@ The Console tab has a find bar (⌘F), and stays where you are reading while new
 
 - **Quick Look**: Space on a machine in the sidebar or on its card, or ⌘Y. The picture is live while the machine runs, and
   the last one seen while it is off. Return goes to the machine's page.
-- **Float Small Window** (Machine menu) keeps a running machine's screen in a small window over everything else. You can
-  only look at it; click it to go to the machine's own window.
+- **Float Small Window** (Machine › Window and Screen Size) keeps a running machine's screen in a small window over
+  everything else. You can only look at it; click it to go to the machine's own window.
 - **Copy Screenshot** and **Save Screenshot** show a small picture in a notice. You can drag it out or share it.
-- **Copy Screenshot in 5 Seconds** (Machine menu) leaves time to open a menu in the machine first. Its notice has Cancel.
-- **Copy Text from the Screen** (Machine menu) reads the text on a machine's screen with the Mac's own text recognition and
-  copies it. Nothing leaves the Mac. If a QR code there leads to a web page, the notice names the host and offers
-  **Open Link** and **Copy Link**; it is never opened by itself.
-- **Keep on Top** (Machine and More menus) holds the machine's own window above all other windows until the machine stops.
+- **Copy Screenshot in 5 Seconds** (Machine › Pictures and Recordings) leaves time to open a menu in the machine first.
+  Its notice has Cancel.
+- **Copy Text from the Screen** (Machine › Pictures and Recordings) reads the text on a machine's screen with the Mac's
+  own text recognition and copies it. Nothing leaves the Mac. If a QR code there leads to a web page, the notice names
+  the host and offers **Open Link** and **Copy Link**; it is never opened by itself.
+- **Keep on Top** (Machine › Window and Screen Size, and the More menu) holds the machine's own windows above all others
+  until the machine stops.
 - **Processor** and **Memory** at the top of a running machine's page: click one to copy its figure.
-- **Record the Screen** is in the More menu of a running machine's toolbar and in the Machine menu, with or without sound. It writes an MP4,
-  as `notvm ctl <disk> record` does.
+- **Record the Screen** is in the More menu of a running machine's toolbar and in Machine › Pictures and
+  Recordings, with or without sound. It writes an MP4, as `notvm ctl <disk> record` does.
 
 ## Keys the Mac would keep
 
