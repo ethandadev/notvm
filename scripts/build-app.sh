@@ -7,6 +7,19 @@
 #                                                saved by `xcrun notarytool store-credentials name`
 #   HARDENED=1                                   the hardened runtime without a certificate, to try it out
 set -e
+
+# codesign with Apple's timestamp, which its server does not always give the first time.
+timestamped() {
+    for attempt in 1 2 3 4 5 6 7 8; do
+        said=$(codesign "$@" 2>&1) && { echo "$said"; return 0; }
+        case $said in
+            *timestamp*) echo "$said (try $attempt)"; sleep $((attempt * 5)) ;;
+            *) break ;;
+        esac
+    done
+    echo "$said" >&2
+    return 1
+}
 # What was asked for is kept here, because `set --` below takes over the arguments.
 WANT_DMG=
 if [ "$1" = --dmg ]; then WANT_DMG=1; fi
@@ -89,7 +102,7 @@ cp target/release/notvm "$APP/Contents/Helpers/notvm"
 # sign <entitlements for this Mac only> <entitlements for the hardened runtime> <what>
 sign() {
     if [ "$IDENTITY" != - ]; then
-        codesign --force --sign "$IDENTITY" --timestamp --options runtime --entitlements "$2" "$3"
+        timestamped --force --sign "$IDENTITY" --timestamp --options runtime --entitlements "$2" "$3"
     elif [ -n "$HARDENED" ]; then
         codesign --force --sign - --options runtime --entitlements "$2" "$3"
     elif [ -n "$1" ]; then
@@ -190,7 +203,7 @@ fi
 for library in "$FRAMEWORKS"/*.dylib; do
     [ -f "$library" ] || continue
     if [ "$IDENTITY" != - ]; then
-        codesign --force --sign "$IDENTITY" --timestamp --options runtime "$library"
+        timestamped --force --sign "$IDENTITY" --timestamp --options runtime "$library"
     else
         codesign --force --sign - "$library"
     fi
@@ -256,7 +269,7 @@ if [ -n "$WANT_DMG" ]; then
     ./scripts/make-dmg.sh "$APP" build/notvm.dmg
     echo "built build/notvm.dmg"
     if [ "$IDENTITY" != - ]; then
-        codesign --force --sign "$IDENTITY" --timestamp build/notvm.dmg
+        timestamped --force --sign "$IDENTITY" --timestamp build/notvm.dmg
     fi
     if [ -n "$NOTARY_PROFILE" ]; then
         notarize build/notvm.dmg build/notvm.dmg
