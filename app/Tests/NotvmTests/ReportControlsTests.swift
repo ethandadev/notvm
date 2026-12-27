@@ -161,7 +161,8 @@ struct ReportControls {
             }
         }
         try #require(bound == 0 && listen(listener, 1) == 0)
-        let line = Task.detached { () -> String? in
+        // On a thread of its own: it waits, and the test needs the threads tasks share to get as far as sending.
+        let line = Task.detached { try? await offTheCooperativePool { () -> String? in
             defer { close(listener) }
             // Not for ever, if nothing is sent.
             var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
@@ -172,7 +173,7 @@ struct ReportControls {
             let length = read(connection, &bytes, bytes.count)
             _ = write(connection, "ok\n", 3)
             return length > 0 ? String(decoding: bytes[..<length], as: UTF8.self) : nil
-        }
+        } }
         return (line, path)
     }
 
