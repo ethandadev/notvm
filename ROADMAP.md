@@ -319,3 +319,20 @@ Little changes to the app, none needed for 1.0.0. Each keeps the rule that nothi
 - [x] A one-time hint of which keys release the mouse, the first time a window captures it (not yet seen in a window)
 - [x] A display scale choice: Fit, 100% and 200%, with ⌃⌘0, 1 and 2 (not yet seen in a window)
 - [x] A small dot on the menu bar icon while a machine is working hard
+
+Ten more, for 1.3. All are checked by tests and by pictures of the app; none was tried in the running app with a real machine.
+- [x] Copy Text from the Screen: the Mac reads the text on a machine's screen and copies it, and offers the link of a QR
+  code (tried on pictures drawn by the tests, in English only)
+- [x] Copy Screenshot in 5 Seconds, for a picture of an open menu
+- [x] Send Keys: Print Screen, Alt-Tab, Alt-F4, the Windows or Super key, and Control-Alt-F1, F2, F3 and F7 (no key was sent to
+  a real machine yet)
+- [x] Keep on Top for a machine's own window, also as `notvm ctl <disk> on-top on|off` (not yet tried with a real window, nor
+  together with immersive mode)
+- [x] A notice when a machine's 3D memory is full or a program in it lost its 3D, saying what to do (read from the log's
+  lines, never yet from real trouble; the engine writes at most 40 lines about lost 3D in one run, so what comes later is missed)
+- [x] Open Log in the message about a machine that stopped with an error (left out when the message offers a crash report
+  or the earlier settings; not yet pressed in the running app)
+- [x] Pause All and Resume All, as one item that changes its name (not yet tried with running machines)
+- [x] Keep the Mac awake only when plugged in, a second switch under the first (not yet tried on an unplugged Mac)
+- [x] The search finds a machine by the words in its notes
+- [x] A click on the processor or memory figure of a running machine copies it (not yet clicked in the running app)
