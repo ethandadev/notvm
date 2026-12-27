@@ -104,6 +104,9 @@ struct ReportMachineButton: View {
             Task { @MainActor in library.reporting = ReportRequest(mode: .bug, machine: machine, kept: kept) }
         }
     }
+    if let log = library.offeredLog {
+        Button("Open Log") { library.showLog(log, kept: kept) }
+    }
     if let crash {
         Button("Show Crash Report") {
             NSWorkspace.shared.activateFileViewerSelecting([crash])
