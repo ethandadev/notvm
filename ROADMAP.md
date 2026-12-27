@@ -91,8 +91,11 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 
 - [ ] Trackpad gestures: smooth scrolling and pinch to zoom (partly: pinch is Control and the wheel; untried in guests). The real thing is the opt-in touchpad below
 - [x] Keyboard layouts: non-US and Unicode input: `--guest-layout` (adds `jp`), `--keys-by-character` (a Mac key types its character on the guest's layout), `--unicode-input ctrl-shift-u` (what the layout lacks, by code, in Linux guests with GTK or IBus). Tried in the Debian lab guest by `ctl type`; not yet with a real foreign Mac keyboard, or with IBus on AZERTY
-- [x] Shortcut remapping: Command as Super or Ctrl (`--command-as-control`)
+- [x] Shortcut remapping: Command as Super, Control, Alt or automatic (`--command-key`, `notvm ctl <disk> command-key`, and in
+  Settings; the keys reached a Debian guest without a window; not yet tried by hand, nor in Windows)
 - [x] Seamless mouse with an absolute pointer
+- [x] The mouse held by itself for a Linux game that hides the pointer, and given back when the game shows it (tried with
+  Minecraft 26.4.1 in an Arch guest with Plasma)
 - [ ] Game controllers (partly: `--gamepad` adds a USB HID gamepad fed by the Mac's controller and by
   `notvm ctl … gamepad`; read by a Debian guest, in the app under Input. `--gamepad-kind xinput`, or
   Xbox 360 in the app, gives an XInput pad with rumble, which Debian drove. Not yet tried with a real controller, a game or
@@ -130,7 +133,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Disk encryption (partly: `.nenc` disks, AES-256-XTS under a password, with the UEFI variables, TPM state and
   suspended memory sealed too, from the command line and in the app ([docs/encryption.md](docs/encryption.md)); tried
   with a Debian guest, not with Windows; in the app only for a disk it makes empty, and not for a second disk)
-- [x] A flush of a raw disk puts all of it on the drive, whatever was deallocated beside it: macOS 26.6 could say so when a few blocks were not. The tag v1.2.1 and what came before it have the fault; the notes of the first version with the correction should say so
+- [x] A flush of a raw disk puts all of it on the drive, whatever was deallocated beside it: macOS 26.6 could say so when a few blocks were not. Versions up to 1.3.0 have the fault. Tried with a stress test, a killed process and copies of the disk of a writing guest, not with a real power cut
 - [ ] For a second after a deallocation, a write into part of a hole, zeros over blocks that hold zeros, and Write Zeroes still wait for a raw disk's flush under way, because macOS tells no holes of a file that is mapped; other writes into parts of blocks of that disk can wait with the first of these
 - [ ] The same fault of macOS in shared folders: seen in a C program that cuts and lengthens a file while others read and write it, not corrected for a folder used from several sides at once
 
@@ -254,11 +257,13 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   (suspend says so): save such a picture, or have the guest let go of it
 - [ ] The virtio network card, shared folders and the balloon do not stop when the guest clears Bus Master, as the graphics
   card does since 1.2.1; a kexec of an older Linux may not reset them (seen by reading)
-- [ ] Two requests to a machine's window within one turn of its loop may overwrite each other (seen by reading, not shown)
+- [x] Two requests to a machine's window within one turn of its loop no longer overwrite each other
 - [ ] The tests of Send to Another Mac now and then hang or fail on a busy Mac; their helper waits without a limit
 - [ ] Textures of geometry and tessellation shaders after a change of program: virglrenderer sets only those of vertex
   and fragment shaders again, so such a draw can read the wrong ones (seen in a test of the library with 80 textures in
   one draw; no program is known to show it)
+- [ ] Rare shaders that Apple's OpenGL still refuses or draws wrongly: some separable programs, some with double precision,
+  and tessellation into lines or points (seen in tests of the library; no program is known to show it)
 - [ ] Sandboxing the VMM (partly: the process that runs the guest confines itself to the files the machine was given,
   tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend, and now
   with 3D and a window's profile, written, window path not run in a window; machines with `--camera`, `--microphone`,
@@ -362,3 +367,17 @@ Ten more, for 1.3. All are checked by tests and by pictures of the app; none was
 - [x] Keep the Mac awake only when plugged in, a second switch under the first (not yet tried on an unplugged Mac)
 - [x] The search finds a machine by the words in its notes
 - [x] A click on the processor or memory figure of a running machine copies it (not yet clicked in the running app)
+
+For 1.4: [Live Screen](docs/app-extras.md#live-screen), and ten more small things. All are checked by tests; none was tried in the
+running app with a real machine. What each does is in [docs/app-extras.md](docs/app-extras.md).
+- [x] Live Screen: a machine's picture is frozen, to select its text, click its links and lift objects out of it
+- [x] Safe Start, once with the plainest settings (Debian boots with them, without a window)
+- [x] The setting that keeps a machine from starting is named, with a button that opens it
+- [x] Start again what was running when notvm was quit (off until turned on)
+- [x] Start Pinned
+- [x] A volume for each running machine, also as `notvm ctl <disk> volume <0-100>` (nobody has listened to it)
+- [x] How long a machine has been on, and used in all
+- [x] A machine is paused before the Mac's disk is full (tried with made-up figures only)
+- [x] Send What You Copied: the picture or files on the Mac's clipboard
+- [x] Copy Settings and Paste Settings
+- [x] Show notvm from anywhere, with a shortcut of one's own

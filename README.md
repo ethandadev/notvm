@@ -128,7 +128,11 @@ not work, and 20 were only started or not tried. Three of the problems were in n
 - **Plug in disk images** while it runs, as a CD or a USB stick.
 - **Cut it off** from the internet, or give several machines a private network of their own.
 - **Give a Linux machine up to four monitors**, each in a window of its own. Not tried on real displays yet.
+- **Freeze a machine's picture** with <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>L</kbd> to select text and click links in it. Not tried in a
+  real machine's window yet. [Live Screen](docs/app-extras.md#live-screen)
 - **Copy the text** on a machine's screen, and send it keys that the Mac keeps for itself, such as Alt-Tab.
+- **Play games in Linux**: a game gets the mouse by itself. Minecraft 26.4.1 was played with 3D on.
+- **Choose what the Command key is** in the machine: Super, Control, Alt or automatic.
 - **Record the screen** to an MP4, with the machine's sound if you like.
 - **Choose what it calls itself**, Arm laptops included: Surface Laptop 7, ThinkPad T14s, XPS 13.
 - **Hold it back**: limit its network, keep it on the efficiency cores. Its process runs in a macOS
@@ -164,7 +168,8 @@ runs):
 
 Measured on 12 December 2026 with an early build, and not measured again on 1.0.0. The disk reads are of data the Mac
 already had in memory; reads from the drive itself are slower. The last row is slower on purpose: notvm puts a write
-barrier after each flushed write, so the machine's files survive if the Mac crashes.
+barrier after each flushed write, so that what the machine has saved is still there if the Mac crashes. Up to 1.3.0 a raw
+disk could lose some of it. A real power cut was not tried.
 
 3D in Linux got faster in 1.0.0. In the lab machine glmark2 (OpenGL) went from 460 to 1049, on the Mac's efficiency
 cores, and vkmark (Vulkan) from 907 to 1465, at normal priority. [All the numbers, and how they were
