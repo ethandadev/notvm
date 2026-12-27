@@ -5,6 +5,8 @@ import SwiftUI
 enum Settings {
     static let menuBar = "showInMenuBar"
     static let startInMenuBar = "startInMenuBar"
+    /// Whether notvm starts again what was running when it was quit. Off until turned on.
+    static let startAgain = "startAgainWhatWasRunning"
     static let keepAwake = "keepAwake"
     /// Whether that holds only while the Mac is plugged in. Off until turned on.
     static let keepAwakePluggedIn = "keepAwakeOnlyPluggedIn"
@@ -60,7 +62,7 @@ enum Settings {
     /// The settings a person makes, which Reset All Settings puts back. Not where the app last was (the page, the tab),
     /// that the welcome has been seen, or what is kept for the updates: those are not choices made in the settings.
     static var resettable: [String] {
-        [menuBar, startInMenuBar, keepAwake, keepAwakePluggedIn, notify, allowLinks, easeOff, cpus, memory, disk, model,
+        [menuBar, startInMenuBar, startAgain, keepAwake, keepAwakePluggedIn, notify, allowLinks, easeOff, cpus, memory, disk, model,
          debugLog, autoSnapshots, autoSnapshotsKept, scheduledSnapshots, snapshotLayout, Immersion.commandAsControl,
          Immersion.display, Immersion.fillNotch]
     }
@@ -158,6 +160,7 @@ struct SettingsView: View {
             }
             .disabled(!menuBar)
             Toggle("Show machines in the menu bar", isOn: $menuBar)
+            StartAgainToggle()
         } header: {
             Text("Startup")
         } footer: {

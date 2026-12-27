@@ -177,6 +177,7 @@ extension Library {
         }
         noteLaunch(of: machine)
         forced.remove(machine.id)
+        stoppedWithError.remove(machine.id)
         saved[machine.id] = nil
         startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
@@ -216,6 +217,7 @@ extension Library {
         let machine = machines.first { $0.id == id }
         let thrownAway = machine.map(isUntouchedTrial) ?? false
         let failed = !cut && status != 0
+        if failed { stoppedWithError.insert(id) }
         // One that stopped with an error did not shut down, and is not started again.
         let restarting = failed ? restarts.removeValue(forKey: id) : nil
         if let machine { noteInstall(machine, status: status, cut: cut) }

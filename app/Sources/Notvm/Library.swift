@@ -78,6 +78,8 @@ final class Library {
     /// The setting that kept the machine of `problem` from starting, where that is known. Set it after `problem`, which
     /// clears it.
     var problemSetting: RefusedSetting?
+    /// The machines whose last run ended with an error.
+    @ObservationIgnored var stoppedWithError: Set<UUID> = []
     /// The machines being shut down to be started again.
     var restarts: [UUID: Restart] = [:]
     /// The restart being asked about.
@@ -268,6 +270,7 @@ final class Library {
             for machine in machines where machine.startWithApp == true && !running.contains(machine.id) {
                 start(machine, unattended: true)
             }
+            startWhatWasRunning()
         }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {

@@ -213,14 +213,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !library.suspending.isEmpty, Self.suspendingAlert().runModal() == .alertFirstButtonReturn {
             return .terminateCancel
         }
-        guard !library.running.isEmpty else { return .terminateNow }
+        guard !library.running.isEmpty else {
+            library.noteRunningAtQuit([])
+            return .terminateNow
+        }
         let alert = Self.runningAlert(count: library.running.count, canSuspend: library.canSuspendAll,
                                       planned: !MenuBarWatch.shared.plans.isEmpty)
-        switch alert.runModal() {
+        let answer = alert.runModal()
+        let were = library.running
+        switch answer {
         case Self.suspendAndQuit:
             library.callOffRestarts()
             // The app stays when a machine could not be saved, and has said which.
-            Task { sender.reply(toApplicationShouldTerminate: await library.suspendAll().isEmpty) }
+            Task {
+                let done = await library.suspendAll().isEmpty
+                if done { library.noteRunningAtQuit(were) }
+                sender.reply(toApplicationShouldTerminate: done)
+            }
             return .terminateLater
         case .alertFirstButtonReturn:
             library.callOffRestarts()
@@ -235,10 +244,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         A machine has not shut down. Look at its window, or use Force Stop.
                         """))
                 }
+                if library.running.isEmpty { library.noteRunningAtQuit(were) }
                 sender.reply(toApplicationShouldTerminate: library.running.isEmpty)
             }
             return .terminateLater
         case .alertThirdButtonReturn:
+            library.noteRunningAtQuit(were, left: true)
             return .terminateNow
         default:
             return .terminateCancel

@@ -136,6 +136,16 @@ page. Covered: resolution, monitors, processor cores, memory, cores to use, netw
 speed limits, port forwarding, MAC address, USB device, and anything typed under **More options**. Any other complaint is
 shown as the engine said it. Tried only in tests, with a script in the engine's place.
 
+## Start again what was running
+
+**Start again what was running when you quit**, under Startup in Settings, off until turned on: when notvm next opens it
+starts, or resumes, the machines that were running when it was quit, whether quitting suspended them, shut them down or
+left them running. One left running is started only if the Mac has been restarted since; otherwise it ended by itself. One
+that stopped with an error is not started again, nor is a throwaway machine. It acts once for each quit: after a crash or
+a force quit of notvm, nothing is started. A machine's own **Start when notvm opens** is apart from it and starts that
+machine every time; a machine with both is started once. An encrypted machine whose password is not in the Keychain is
+treated as **Start when notvm opens** treats it. Tried only in tests; quitting itself was not.
+
 ## Restart, and changes that wait
 
 - **Restart** (Machine menu, Power menu, command palette, menu bar, Dock menu) asks the system to shut down, then starts
