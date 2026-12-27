@@ -2448,4 +2448,24 @@ mod revision_tests {
     fn a_controller_of_the_current_revision_is_a_pcie_integrated_endpoint() {
         check(notvm_core::hardware::V1_0, include_str!("../../tests/fixtures/xhci_v1_0.txt"));
     }
+
+    /// A guest looks at its keyboard again whenever it starts, so one that has been running must find it as it was.
+    #[test]
+    fn only_a_keyboard_of_1_5_has_media_keys() {
+        use notvm_core::hardware::{V0_9, V1_0, V1_1, V1_2, V1_4, V1_5};
+        let configuration = |revision: u32| {
+            let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+            let (mut x, input) = Xhci::with_irq(ram, Box::new(|_| {}));
+            x.set_hardware(revision);
+            assert_eq!(input.has_media_keys(), revision >= V1_5, "revision {revision}");
+            let mut inner = x.inner.lock().unwrap();
+            let Some(Attached::Hid(keyboard)) = inner.devs[0].as_mut() else { panic!("no keyboard") };
+            keyboard.control(&[0x80, 6, 0, 2, 0, 0, 0xff, 0], &[]).unwrap()
+        };
+        let before = configuration(V0_9);
+        for revision in [V1_0, V1_1, V1_2, V1_4] {
+            assert_eq!(configuration(revision), before, "revision {revision}");
+        }
+        assert_ne!(configuration(V1_5), before);
+    }
 }
