@@ -202,7 +202,20 @@
         }
       }
     },
+    "%@: %@ is not something this machine can start with." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: %2$@ is not something this machine can start with."
+          }
+        }
+      }
+    },
     "%@: Suspending…" : {
+
+    },
+    "%@: what is chosen is not something this machine can start with." : {
 
     },
     "%lld" : {
@@ -1990,6 +2003,9 @@
     "It is ready. Its installer is starting." : {
 
     },
+    "It is running in a safe start. Shut it down and start it again first." : {
+
+    },
     "It needs macOS %@ or newer, and this Mac has macOS %@." : {
       "localizations" : {
         "en" : {
@@ -2483,6 +2499,9 @@
     "More options" : {
 
     },
+    "More options: “%@”, or what follows it, is not something this machine can start with." : {
+
+    },
     "Motherboard" : {
 
     },
@@ -2682,6 +2701,9 @@
     "Not every machine was suspended" : {
 
     },
+    "Not every pinned machine was started" : {
+
+    },
     "Not everything can be exported" : {
 
     },
@@ -2766,10 +2788,22 @@
     "Open %@" : {
 
     },
+    "Open Advanced Settings" : {
+
+    },
     "Open Bluetooth Privacy Settings" : {
 
     },
     "Open Bluetooth Settings" : {
+
+    },
+    "Open Display Settings" : {
+
+    },
+    "Open Hardware Settings" : {
+
+    },
+    "Open Input Settings" : {
 
     },
     "Open Link" : {
@@ -2785,6 +2819,9 @@
 
     },
     "Open Microsoft’s page. Under “Select Download”, pick Windows 11 (multi-edition ISO for Arm64), then press Download Now." : {
+
+    },
+    "Open Network Settings" : {
 
     },
     "Open Release Page" : {
@@ -3273,6 +3310,9 @@
     "Resolution" : {
 
     },
+    "Resolution: %@ is not a size this machine can start with." : {
+
+    },
     "Restart" : {
 
     },
@@ -3383,6 +3423,12 @@
 
     },
     "Safe" : {
+
+    },
+    "Safe Start" : {
+
+    },
+    "Safe Start %@" : {
 
     },
     "Save" : {
@@ -3918,7 +3964,13 @@
     "Start Machine" : {
 
     },
+    "Start Pinned" : {
+
+    },
     "Start afresh next time, losing what was not saved in the machine" : {
+
+    },
+    "Start again what was running when you quit" : {
 
     },
     "Start at date" : {
@@ -3937,6 +3989,12 @@
 
     },
     "Start it on this Mac too?" : {
+
+    },
+    "Start once at 1280 × 800, with one monitor and no 3D, camera, microphone or USB devices" : {
+
+    },
+    "Start or resume every pinned machine" : {
 
     },
     "Start or resume the machine" : {
@@ -4076,6 +4134,9 @@
 
     },
     "Suspended" : {
+
+    },
+    "Suspended in a safe start. Resume goes on with the same plain settings." : {
 
     },
     "Suspended · %@ · %lld cores · %lld GB" : {
@@ -4592,6 +4653,9 @@
     "This is a disk from another program. The machine gets a copy of it, at least as large as the size above, and your file is not changed." : {
 
     },
+    "This is a safe start: 1280 × 800, one monitor, no 3D, camera, microphone or USB devices. Your settings are unchanged, and the next start is an ordinary one." : {
+
+    },
     "This is for the Linux and Windows machines you make. A macOS machine stays a Mac." : {
 
     },
@@ -4929,6 +4993,9 @@
 
     },
     "When its window is out of sight" : {
+
+    },
+    "When notvm next opens, it starts or resumes the machines that were running when you quit it." : {
 
     },
     "Where the machine was last restored from" : {
@@ -5366,6 +5433,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "“%1$@” went to “%2$@”, and running both would be the same machine twice."
+          }
+        }
+      }
+    },
+    "“%@”: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@”: %2$@"
           }
         }
       }
