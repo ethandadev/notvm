@@ -336,3 +336,12 @@ Some of what the 1.0.0 release notes list as not tried, as far as it goes withou
 - **Building without the App Intents flags**: the app builds (Xcode 27.2).
 - **The welcome's film**: the released app's copy decodes to its end without an error (52.5 seconds, 1920×1080). It was
   not played in the app.
+
+## A volume for each machine
+
+A running machine with a sound card has **Volume on this Mac** on the General part of its page, beside its mute
+button, and **Volume** in steps under Mute in its More menu. It sets how loud the machine is on the Mac, from silent to
+full; the volume set inside the machine and the Mac's own stay as they are, the guest is not told, and a recording with
+sound keeps the full level. The figure is kept for that machine and given to it again at each start. A machine that an
+earlier notvm still runs offers no slider. In a terminal it is `notvm ctl <disk> volume <0-100>`
+([command line](command-line.md#muting)). Tried in tests only, not by ear.

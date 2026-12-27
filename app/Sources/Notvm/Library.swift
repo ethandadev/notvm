@@ -24,6 +24,8 @@ final class Library {
     nonisolated static let historyLength = 60
     /// When the app first saw each running machine.
     var since: [UUID: Date] = [:]
+    /// The volumes being set.
+    let volumes = Volumes()
     /// The last picture of each machine's screen.
     private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
@@ -1314,6 +1316,7 @@ final class Library {
         (kept.diskBytes, kept.diskGrown, kept.diskGrownMost) = (now.diskBytes, now.diskGrown, now.diskGrownMost)
         kept.macSuspend = now.macSuspend
         kept.lastStarted = now.lastStarted
+        kept.volume = now.volume
         kept.pinned = now.pinned
         kept.tags = now.tags
         kept.accent = now.accent
@@ -1732,6 +1735,9 @@ final class Library {
         for (id, answer) in answers where answer.muted == nil && answer.pid == statuses[id]?.pid {
             answers[id]?.muted = statuses[id]?.muted
         }
+        for (id, answer) in answers where answer.volume == nil && answer.pid == statuses[id]?.pid {
+            answers[id]?.volume = statuses[id]?.volume
+        }
         // A machine that is reset runs on in another process, with another window.
         for (id, answer) in answers where answer.pid != statuses[id]?.pid { noteWindow(of: id, pid: answer.pid) }
         if statuses != answers { statuses = answers }
@@ -1779,6 +1785,7 @@ final class Library {
         }
         refreshDockPicture()
         watchQuiet()
+        tickVolumes()
         keepAwake(KeepAwake.isWanted(for: running))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.
@@ -1855,6 +1862,13 @@ extension Library {
     func pose(working messages: [String]) {
         precondition(stillLife, "a library that watches real machines is not posed")
         working = messages
+    }
+
+    /// Show a posed machine as saying how loud it is.
+    func poseVolume(_ id: UUID, _ percent: Int) {
+        precondition(stillLife, "a library that watches real machines is not posed")
+        statuses[id]?.muted = false
+        statuses[id]?.volume = percent
     }
 
     /// Show `id` as doing what `pose` says. Only for a library whose `stillLife` is set, which nothing then undoes.

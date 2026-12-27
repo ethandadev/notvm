@@ -159,6 +159,8 @@ struct Machine: Identifiable, Codable, Equatable {
     /// When the machine was last started, as far as the app saw it. Optional, so that a list saved by an earlier version
     /// still reads.
     var lastStarted: Date?
+    /// How loud it is on the Mac, in percent, when it was turned down. Nil is full.
+    var volume: Int?
     /// Kept at the top of the list. Nil is not.
     var pinned: Bool?
     /// The person's own labels for the machine, such as "work" or "testing". Nil is none.

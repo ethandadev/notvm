@@ -6,6 +6,7 @@ extension MachineView {
         ChecklistSection(machine: machine) { step in
             if step == .snapshot { tab = .snapshots }
         }
+        VolumeSection(machine: machine.id)
         Section("Identity") {
             TextField("Name", text: $machine.name)
             // Under the field as it is typed, where a notice for each letter would not do.

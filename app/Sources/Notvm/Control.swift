@@ -16,6 +16,8 @@ enum Control {
         var paused: Bool
         /// Whether its sound is off. Nil for a notvm that cannot turn it off.
         var muted: Bool?
+        /// How loud it is on the Mac, in percent. Nil for a notvm that cannot set it.
+        var volume: Int?
 
         /// From the answer to `status`: `running <process> <disk>`, or `paused` in place of `running`.
         init?(_ answer: String) {
@@ -60,6 +62,8 @@ enum Control {
     static func status(_ disk: String, within milliseconds: Int32 = 200) -> Status? {
         guard var status = ask(disk, "status", within: milliseconds).flatMap(Status.init) else { return nil }
         status.muted = ask(disk, "mute", within: milliseconds).flatMap(muted(in:))
+        // Only where there is sound to set. An earlier notvm answers "unknown request".
+        if status.muted != nil { status.volume = ask(disk, "volume", within: milliseconds).flatMap(volume(in:)) }
         return status
     }
 
@@ -67,6 +71,12 @@ enum Control {
     /// with no sound card.
     static func muted(in answer: String) -> Bool? {
         answer == "muted yes" ? true : answer == "muted no" ? false : nil
+    }
+
+    /// From the answer to `volume`: `volume <0-100>`. Nil for any other, as for `muted(in:)`.
+    static func volume(in answer: String) -> Int? {
+        guard answer.hasPrefix("volume "), let percent = Int(answer.dropFirst(7)), (0...100).contains(percent) else { return nil }
+        return percent
     }
 
     /// Where the sockets may be, in the order notvm looks (`directory` in `crates/notvm-cli/src/control.rs`): /tmp, whose
