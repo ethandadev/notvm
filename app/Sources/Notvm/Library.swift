@@ -489,6 +489,9 @@ final class Library {
     /// The disks that take their whole size at once and are still being made.
     @ObservationIgnored var making: [UUID: Task<Bool, Never>] = [:]
 
+    /// The machines whose screen's text is being copied.
+    @ObservationIgnored var readingScreens: Set<UUID> = []
+
     /// The disks being made longer away from the main thread, and how long each is to be.
     @ObservationIgnored var coming: [String: UInt64] = [:]
 

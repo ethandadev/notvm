@@ -250,14 +250,6 @@ final class Updater {
 
     /// Says whether the new copy is in place and can be opened. Its private folder is gone by the time it returns:
     /// quitting ends the process there and then, and nothing left for later would be done.
-    /// Work that waits (mounting a disk image, copying an app) on a thread of its own. Swift's cooperative threads are
-    /// as many as the Mac has cores, so a few of these waiting at once would leave nothing to run what they wait for.
-    private func offTheCooperativePool<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
-        }
-    }
-
     private func replace(_ offer: Offer, library: Library, run this: Int) async -> Bool {
         guard this == run else { return false }
         let workspace = FileManager.default.temporaryDirectory
