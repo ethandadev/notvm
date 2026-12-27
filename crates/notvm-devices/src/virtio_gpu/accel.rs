@@ -99,16 +99,90 @@ fn sysctl(name: &std::ffi::CStr) -> Option<u64> {
 pub(super) const MAX_LAYERS: u32 = 1 << 16;
 pub(super) const MAX_LAST_LEVEL: u32 = 31;
 
-/// About how much memory a resource takes: its pixels, four bytes each unless it is a buffer, over every layer, face,
-/// sample and the levels of detail below the first. Where the guest's formats are wider this is less than the truth,
-/// by a small factor; where its numbers are wild, it is far above any limit.
+/// The bytes one texel of the guest's format takes on the GPU, from the numbers in virglrenderer's `virgl_hw.h`. A GPU
+/// has no texels of three parts, so those take as much as four. A number past the last one known is taken for the widest.
+fn texel_bytes(format: u32) -> u128 {
+    match format {
+        // Four doubles, or three.
+        26 | 27 | 412..=415 => 32,
+        // 128 and 96 bits, and two doubles.
+        25
+        | 30
+        | 31
+        | 34
+        | 35
+        | 38
+        | 39
+        | 42
+        | 43
+        | 46
+        | 47
+        | 89
+        | 90
+        | 195
+        | 196
+        | 199
+        | 200
+        | 239..=241
+        | 416
+        | 417 => 16,
+        // 64 and 48 bits.
+        24
+        | 29
+        | 33
+        | 37
+        | 41
+        | 45
+        | 50
+        | 51
+        | 54
+        | 55
+        | 58
+        | 59
+        | 62
+        | 63
+        | 88
+        | 93
+        | 94
+        | 126
+        | 138
+        | 161
+        | 187
+        | 188
+        | 191
+        | 192
+        | 194
+        | 198
+        | 220
+        | 224
+        | 234..=238
+        | 246
+        | 251
+        | 252
+        | 418
+        | 419
+        | 436
+        | 442 => 8,
+        0..481 => 4,
+        _ => 16,
+    }
+}
+
+/// About how much memory a resource takes: its pixels as wide as its format has them, and no less than four bytes,
+/// unless it is a buffer, over every layer, face, sample and the levels of detail below the first. Where its numbers
+/// are wild, it is far above any limit.
 fn estimated_bytes(a: &ResourceArgs) -> u128 {
+    counted(a, texel_bytes(a.format))
+}
+
+/// The same with `texel` bytes to a texel.
+fn counted(a: &ResourceArgs, texel: u128) -> u128 {
     const BUFFER: u32 = 0;
     const CUBE: u32 = 4;
     const CUBE_ARRAY: u32 = 8;
     let (w, h, d) = (u128::from(a.width.max(1)), u128::from(a.height.max(1)), u128::from(a.depth.max(1)));
     let layers = u128::from(a.array_size.max(1)) * if matches!(a.target, CUBE | CUBE_ARRAY) { 6 } else { 1 };
-    let (bytes, rest) = if a.target == BUFFER { (1, 1) } else { (4, h * d) };
+    let (bytes, rest) = if a.target == BUFFER { (1, 1) } else { (texel, h * d) };
     // The product of numbers as large as these can be does not fit in 128 bits.
     let one = [bytes, rest, layers, u128::from(a.nr_samples.max(1))].into_iter().fold(w, u128::saturating_mul);
     if a.last_level > 0 {
@@ -123,16 +197,21 @@ pub(super) fn held_bytes(hosted: &HashMap<u32, HostResource>) -> u128 {
     hosted.values().map(|r| estimated_bytes(&r.args)).sum()
 }
 
+/// Whether one resource is more than any guest may have. It is counted at four bytes a texel whatever its format, as
+/// 1.2.0 did, so that none it made is refused now.
+fn too_large(a: &ResourceArgs) -> bool {
+    counted(a, 4) > MAX_HOSTED_ONE
+}
+
 /// Whether the guest may have one more resource like `a` on the GPU, given those it has.
 fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs, room: &Room) -> Result<(), u32> {
     if a.last_level > MAX_LAST_LEVEL || a.array_size.max(a.depth) > MAX_LAYERS {
         return Err(ERR_PARAMETER);
     }
-    let one = estimated_bytes(a);
-    if hosted.len() >= MAX_HOSTED || one > MAX_HOSTED_ONE {
+    if hosted.len() >= MAX_HOSTED || too_large(a) {
         return Err(ERR_NO_MEMORY);
     }
-    if !room.holds(held_bytes(hosted) + one) {
+    if !room.holds(held_bytes(hosted) + estimated_bytes(a)) {
         return Err(ERR_NO_MEMORY);
     }
     Ok(())
@@ -444,7 +523,7 @@ impl Engine {
         }
         if let Err(e) = may_host(&self.hosted, &args, &self.gpu_room) {
             // One too large by itself says nothing about the others.
-            if e == ERR_NO_MEMORY && estimated_bytes(&args) <= MAX_HOSTED_ONE {
+            if e == ERR_NO_MEMORY && !too_large(&args) {
                 self.say_full();
             }
             return Err(e);
@@ -677,6 +756,22 @@ mod tests {
         assert!(mac >= 4 << 30 && mac.is_multiple_of(1 << 20), "{mac}");
         assert!(sysctl(c"kern.memorystatus_vm_pressure_level").is_some_and(|level| (1..=4).contains(&level)));
         assert_eq!(sysctl(c"kern.no_such_thing"), None);
+    }
+
+    #[test]
+    fn a_wide_format_counts_for_what_it_takes() {
+        // RGBA8 (67), RGBA16F (94), RGBA32F (31) and a number virglrenderer does not have.
+        let of = |format| ResourceArgs { format, ..texture(8192, 4096, 1) };
+        let bytes = [67, 94, 31, 4000].map(|format| estimated_bytes(&of(format)));
+        assert_eq!(bytes, [128, 256, 512, 512].map(|mib| mib << 20));
+        // 18 of RGBA32F are all a Mac of 36 GB gives, where four bytes a texel would make room for 72.
+        assert_eq!(may_host(&holding(&[of(31); 17]), &of(31), &room(36)), Ok(()));
+        assert_eq!(may_host(&holding(&[of(31); 18]), &of(31), &room(36)), Err(ERR_NO_MEMORY));
+        // One alone may be as large as it could be in 1.2.0.
+        let large = ResourceArgs { format: 31, ..texture(8192, 8192, 1) };
+        assert_eq!(may_host(&HashMap::new(), &large, &room(8)), Ok(()));
+        // A buffer has bytes, whatever format it names.
+        assert_eq!(estimated_bytes(&ResourceArgs { target: 0, ..of(31) }), 8192);
     }
 
     #[test]
