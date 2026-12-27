@@ -74,6 +74,12 @@ struct RoomWatch: Equatable {
         return .nothing
     }
 
+    /// The machine has been seen paused, between two looks. Were that left to the next one, a person who resumes it
+    /// before then would have it paused again.
+    mutating func seenPaused() {
+        if case .pausing = hold { hold = .held }
+    }
+
     /// The machine would not pause: ask again at the next look.
     mutating func pauseFailed() { hold = .none }
 }
@@ -142,6 +148,15 @@ extension Library {
     /// Look at the room now and then, only while machines run.
     func tickRoom(now: Double = MachineUse.uptime()) {
         room.forget(except: running)
+        for id in running {
+            guard let watch = room.watches[id], watch.hold != .none, let status = statuses[id] else { continue }
+            if status.paused {
+                if watch.hold != .held { room.watches[id]?.seenPaused() }
+            } else if watch.hold == .held {
+                // Resumed: it writes again, and the looks at a paused one are far apart.
+                room.next = now
+            }
+        }
         if running.isEmpty {
             attend(false)
         } else if room.isDue(running, now: now) {

@@ -115,3 +115,31 @@ private func look(_ watch: inout RoomWatch, _ free: Int64, paused: Bool = false,
     library.tickRoom(now: 30)
     #expect(library.room.watches.isEmpty)
 }
+
+/// Resumed at once, before the next look at the room: that is the person's word all the same.
+@MainActor @Test func aMachineResumedBeforeTheNextLookIsNotPausedAgain() async throws {
+    let keep = try Keep("room-quick")
+    let machine = try keep.add(Machine(name: "a", system: .linux, disk: try keep.file("a.img").path))
+    let library = keep.library
+    library.stillLife = true
+    let asked = OSAllocatedUnfairLock(initialState: 0)
+    library.control = { _, _, _ in
+        asked.withLock { $0 += 1 }
+        return "ok"
+    }
+    library.notify = { _, _, _ in }
+    library.room.read = { _ in .init(free: gb, total: 250 * gb, volume: "Made up") }
+    library.pose(machine.id, .init(running: true, pid: 99_999))
+    await library.lookAtRoom(now: 0)
+    library.pose(machine.id, .init(running: true, paused: true, pid: 99_999))
+    library.tickRoom(now: 0.5)
+    #expect(library.room.watches[machine.id]?.hold == .held)
+    library.pose(machine.id, .init(running: true, pid: 99_999))
+    // Looked at right away, not when the next look was due.
+    library.tickRoom(now: 1)
+    #expect(library.room.looking)
+    try await until("the look") { !library.room.looking }
+    for second in 2..<12 { await library.lookAtRoom(now: Double(second)) }
+    #expect(asked.withLock { $0 } == 1)
+    #expect(library.room.watches[machine.id]?.lowered == gb / 2)
+}
