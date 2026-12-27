@@ -3,6 +3,7 @@
 //! The guest is not trusted with anything outside that directory. Every path is walked from it one name at a time
 //! without following symbolic links (the guest resolves those itself, inside its own view), and a name is never
 //! `..` or holds a `/`.
+use crate::image::reach;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::File;
@@ -470,11 +471,14 @@ impl Server {
                     0
                 };
                 self.allow(old, end)?;
-                self.file(handle)?.write_all_at(data, offset)?;
+                let file = self.file(handle)?;
+                let written = reach(file, offset, size as u64).and_then(|()| file.write_all_at(data, offset));
+                // Also after a write that failed, which may have made the file longer.
                 if self.limits.quota.is_some() {
                     let now = self.file(handle)?.metadata()?.len();
                     self.resized(old, now);
                 }
+                written?;
                 Ok(Bytes::default().u32(size as u32).u32(0).0)
             }
             17 => self.statfs(),
@@ -1367,6 +1371,23 @@ mod tests {
         assert_eq!(std::fs::metadata(dir.join("share/a")).unwrap().len(), (1 << 30) + 1);
         // At the cap itself is allowed.
         assert_eq!(truncate(&mut s, file, 1 << 40), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_far_past_the_end_of_a_file_does_not_fill_the_gap() {
+        use crate::image::{fills_no_gap, TRUNCATED};
+        let dir = scratch("gap");
+        let mut s = Server::new(&dir.join("share"), false).unwrap();
+        let file = create(&mut s, "a");
+        assert_eq!(truncate(&mut s, file, TRUNCATED), 0);
+        fills_no_gap(&dir.join("share/a"), |off| {
+            assert_eq!(write(&mut s, file, TRUNCATED + off, &[3; 64 << 10]), 0);
+        });
+        let bytes = std::fs::read(dir.join("share/a")).unwrap();
+        assert_eq!(bytes.len(), (56 << 20) + (64 << 10));
+        assert!(bytes[56 << 20..].iter().all(|&b| b == 3));
+        assert!(bytes[9 << 20..56 << 20].iter().all(|&b| b == 0));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
