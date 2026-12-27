@@ -1,0 +1,88 @@
+vrend: integer operations for each component
+
+~, unary -, bitCount, findLSB, findMSB and bitfieldReverse were written without the mask of the components they go to, so
+a result for .xz was made of x and y. bitfieldExtract and bitfieldInsert lacked it too, and took the offset and the width
+of the first component for all: TGSI has one for each.
+
+--- a/src/vrend/vrend_shader.c
++++ b/src/vrend/vrend_shader.c
+@@ -2540,6 +2540,26 @@
+ #define emit_compare(op) emit_buff(&ctx->glsl_strbufs, "%s = %s(%s((%s(%s(%s), %s(%s))))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), op, get_string(sinfo.svec4), srcs[0], get_string(sinfo.svec4), srcs[1], writemask)
+ 
+ #define emit_ucompare(op) emit_buff(&ctx->glsl_strbufs, "%s = %s(uintBitsToFloat(%s(%s(%s(%s), %s(%s))%s) * %s(0xffffffff)));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.udstconv), op, get_string(sinfo.svec4), srcs[0], get_string(sinfo.svec4), srcs[1], writemask, get_string(dinfo.udstconv))
++
++/* TGSI gives each component an offset and a width of its own; GLSL takes one of each for all. The last two of the
++ * sources are those. */
++static void emit_bitfield_op(struct dump_ctx *ctx, const char *function,
++                             enum vrend_type_qualifier to_float,
++                             const char *dst, const char *dstconv,
++                             const char *const srcs[4], int num_srcs,
++                             const char *writemask)
++{
++   emit_buff(&ctx->glsl_strbufs, "%s = %s(vec4(", dst, dstconv);
++   for (int c = 0; c < 4; c++) {
++      const char comp = "xyzw"[c];
++      emit_buff(&ctx->glsl_strbufs, "%s%s(%s(", c ? ", " : "", get_string(to_float), function);
++      for (int i = 0; i < num_srcs - 2; i++)
++         emit_buff(&ctx->glsl_strbufs, "(%s).%c, ", srcs[i], comp);
++      emit_buff(&ctx->glsl_strbufs, "int((%s).%c), int((%s).%c)))",
++                srcs[num_srcs - 2], comp, srcs[num_srcs - 1], comp);
++   }
++   emit_buff(&ctx->glsl_strbufs, ")%s);\n", writemask);
++}
+ 
+ static void handle_vertex_proc_exit(const struct dump_ctx *ctx,
+                                     struct vrend_glsl_strbufs *glsl_strbufs,
+@@ -5851,10 +5871,10 @@
+       emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(%s));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0]);
+       break;
+    case TGSI_OPCODE_NOT:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(uintBitsToFloat(~(uvec4(%s))));\n", dsts[0], get_string(dinfo.dstconv), srcs[0]);
++      emit_buff(&ctx->glsl_strbufs, "%s = %s(uintBitsToFloat(~(uvec4(%s)))%s);\n", dsts[0], get_string(dinfo.dstconv), srcs[0], writemask);
+       break;
+    case TGSI_OPCODE_INEG:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(intBitsToFloat(-(ivec4(%s))));\n", dsts[0], get_string(dinfo.dstconv), srcs[0]);
++      emit_buff(&ctx->glsl_strbufs, "%s = %s(intBitsToFloat(-(ivec4(%s)))%s);\n", dsts[0], get_string(dinfo.dstconv), srcs[0], writemask);
+       break;
+    case TGSI_OPCODE_DNEG:
+       emit_buff(&ctx->glsl_strbufs, "%s = %s(-%s);\n", dsts[0], get_string(dinfo.dstconv), srcs[0]);
+@@ -6028,32 +6048,32 @@
+       break;
+ 
+    case TGSI_OPCODE_IBFE:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(bitfieldExtract(%s, int(%s.x), int(%s.x))));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], srcs[1], srcs[2]);
++      emit_bitfield_op(ctx, "bitfieldExtract", dinfo.dtypeprefix, dsts[0], get_string(dinfo.dstconv), srcs, 3, writemask);
+       ctx->shader_req_bits |= SHADER_REQ_GPU_SHADER5;
+       break;
+    case TGSI_OPCODE_UBFE:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(bitfieldExtract(%s, int(%s.x), int(%s.x))));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], srcs[1], srcs[2]);
++      emit_bitfield_op(ctx, "bitfieldExtract", dinfo.dtypeprefix, dsts[0], get_string(dinfo.dstconv), srcs, 3, writemask);
+       ctx->shader_req_bits |= SHADER_REQ_GPU_SHADER5;
+       break;
+    case TGSI_OPCODE_BFI:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(uintBitsToFloat(bitfieldInsert(%s, %s, int(%s), int(%s))));\n", dsts[0], get_string(dinfo.dstconv), srcs[0], srcs[1], srcs[2], srcs[3]);
++      emit_bitfield_op(ctx, "bitfieldInsert", UINT_BITS_TO_FLOAT, dsts[0], get_string(dinfo.dstconv), srcs, 4, writemask);
+       ctx->shader_req_bits |= SHADER_REQ_GPU_SHADER5;
+       break;
+    case TGSI_OPCODE_BREV:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(bitfieldReverse(%s)));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0]);
++      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(bitfieldReverse(%s))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], writemask);
+       ctx->shader_req_bits |= SHADER_REQ_GPU_SHADER5;
+       break;
+    case TGSI_OPCODE_POPC:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(bitCount(%s)));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0]);
++      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(bitCount(%s))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], writemask);
+       ctx->shader_req_bits |= SHADER_REQ_GPU_SHADER5;
+       break;
+    case TGSI_OPCODE_LSB:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(findLSB(%s)));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0]);
++      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(findLSB(%s))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], writemask);
+       ctx->shader_req_bits |= SHADER_REQ_GPU_SHADER5;
+       break;
+    case TGSI_OPCODE_IMSB:
+    case TGSI_OPCODE_UMSB:
+-      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(findMSB(%s)));\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0]);
++      emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(findMSB(%s))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], writemask);
+       ctx->shader_req_bits |= SHADER_REQ_GPU_SHADER5;
+       break;
+    case TGSI_OPCODE_BARRIER:

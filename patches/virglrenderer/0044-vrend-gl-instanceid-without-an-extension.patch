@@ -1,0 +1,19 @@
+vrend: gl_InstanceID without an extension
+
+It is in GLSL since version 1.40. GL_ARB_draw_instanced, which only adds it to older versions, was required all the same,
+and Apple's OpenGL 4.1 has no such extension: every shader that reads gl_InstanceID failed to compile, and the program's
+context was lost with it.
+
+--- a/src/vrend/vrend_shader.c
++++ b/src/vrend/vrend_shader.c
+@@ -6350,6 +6350,10 @@
+ 
+       for (uint32_t i = 0; i < ARRAY_SIZE(shader_req_table); i++) {
+          if (shader_req_table[i].key == SHADER_REQ_SAMPLER_RECT && ctx->glsl_ver_required >= 140)
++            continue;
++
++         /* gl_InstanceID is in the language since 140, and Apple's has no such extension */
++         if (shader_req_table[i].key == SHADER_REQ_INSTANCE_ID && ctx->glsl_ver_required >= 140)
+             continue;
+ 
+          if (ctx->shader_req_bits & shader_req_table[i].key) {

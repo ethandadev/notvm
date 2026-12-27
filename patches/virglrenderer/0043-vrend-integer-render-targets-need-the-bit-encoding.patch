@@ -1,0 +1,22 @@
+vrend: name the extension for the bits of a float where an output is of integers
+
+A shader that only passes a value on to an integer render target is written with floatBitsToUint, but asked for
+GL_ARB_shader_bit_encoding only if it did something else with integers too. Without it Apple's OpenGL does not know the
+function below version 330 of the language: the shader failed to compile, and the program's context was lost with it.
+
+--- a/src/vrend/vrend_shader.c
++++ b/src/vrend/vrend_shader.c
+@@ -4486,11 +4486,13 @@
+                dinfo->dstconv = INT;
+             }
+             else if (output->type == VEC_UINT) {
++               ctx->shader_req_bits |= SHADER_REQ_INTS;
+                if (dinfo->dtypeprefix == TYPE_CONVERSION_NONE)
+                   dinfo->dtypeprefix = FLOAT_BITS_TO_UINT;
+                dinfo->dstconv = dinfo->udstconv;
+             }
+             else if (output->type == VEC_INT) {
++               ctx->shader_req_bits |= SHADER_REQ_INTS;
+                if (dinfo->dtypeprefix == TYPE_CONVERSION_NONE)
+                   dinfo->dtypeprefix = FLOAT_BITS_TO_INT;
+                dinfo->dstconv = dinfo->idstconv;

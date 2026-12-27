@@ -1,0 +1,32 @@
+vrend: shift by the low five bits of the count
+
+A shift in TGSI uses the low five bits of its count, and Mesa counts on it: it leaves the "& 31" of a shader out. The
+count was handed to GLSL as it was, where a shift by 32 or more is undefined, and Apple's OpenGL gives 0 for many. A
+shader that keeps a few bits for each vertex in shared words and shifts by (gl_VertexID * 16) & 31 read right values for
+two vertices of eight and 0 for the others.
+
+--- a/src/vrend/vrend_shader.c
++++ b/src/vrend/vrend_shader.c
+@@ -2533,6 +2533,9 @@
+ }
+ 
+ #define emit_arit_op2(op) emit_buff(&ctx->glsl_strbufs, "%s = %s(%s((%s %s %s))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], op, srcs[1], writemask)
++/* TGSI shifts by the low five bits of the count, and the guest's compiler leaves the "& 31" of a shader out for that.
++ * In GLSL a shift by 32 or more is undefined; Apple's gives 0. */
++#define emit_shift(op) emit_buff(&ctx->glsl_strbufs, "%s = %s(%s((%s %s (uvec4(%s) & 31u)))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), srcs[0], op, srcs[1], writemask)
+ #define emit_op1(op) emit_buff(&ctx->glsl_strbufs, "%s = %s(%s(%s(%s))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), op, srcs[0], writemask)
+ #define emit_compare(op) emit_buff(&ctx->glsl_strbufs, "%s = %s(%s((%s(%s(%s), %s(%s))))%s);\n", dsts[0], get_string(dinfo.dstconv), get_string(dinfo.dtypeprefix), op, get_string(sinfo.svec4), srcs[0], get_string(sinfo.svec4), srcs[1], writemask)
+ 
+@@ -5772,10 +5775,10 @@
+       break;
+    case TGSI_OPCODE_ISHR:
+    case TGSI_OPCODE_USHR:
+-      emit_arit_op2(">>");
++      emit_shift(">>");
+       break;
+    case TGSI_OPCODE_SHL:
+-      emit_arit_op2("<<");
++      emit_shift("<<");
+       break;
+    case TGSI_OPCODE_MAD:
+       emit_buff(&ctx->glsl_strbufs, "%s = %s((%s * %s + %s)%s);\n", dsts[0], get_string(dinfo.dstconv), srcs[0], srcs[1], srcs[2], writemask);
