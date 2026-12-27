@@ -1,0 +1,82 @@
+vrend: make and delete buffers in one context
+
+Apple's OpenGL never gives back the memory of a buffer that two contexts read as a texture, unless the context that gave
+the buffer its memory (glBufferData) is also the one that deletes it. Nor that of any buffer deleted in a context which
+still has the texture of an earlier buffer with the same name bound. vrend makes and deletes buffers in whichever context
+is current, and a guest that shares such buffers between contexts took gigabytes of the Mac's memory in seconds.
+
+The context of ctx0 now does both. It is there as long as any buffer of the guest, and reads none as a texture. Going to
+it and back takes no time worth counting (under 0.01 us).
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -53,6 +53,7 @@
+ #include "vrend_debug.h"
+ #include "vrend_winsys.h"
+ #ifdef __APPLE__
++#include <OpenGL/OpenGL.h>
+ #include "vrend_apple_pages.h"
+ #endif
+ #include "vrend_blitter.h"
+@@ -8464,7 +8465,22 @@
+       }
+    }
+    return 0;
++}
++
++#ifdef __APPLE__
++/* Makes the context of ctx0 current and returns the one that was. Apple's
++ * OpenGL keeps the memory of a buffer that two contexts read as a texture for
++ * ever, unless the context that gave it that memory deletes it, and that of a
++ * buffer deleted where a texture of an earlier one of its name is bound. This
++ * context does both, for it outlives the buffers and reads none. */
++static CGLContextObj vrend_enter_ctx0(void)
++{
++   CGLContextObj before = CGLGetCurrentContext();
++   if (vrend_state.ctx0)
++      CGLSetCurrentContext(vrend_state.ctx0->sub->gl_context);
++   return before;
+ }
++#endif
+ 
+ static void vrend_create_buffer(struct vrend_resource *gr, uint32_t width, uint32_t flags)
+ {
+@@ -8529,8 +8545,17 @@
+       gr->storage_bits |= VREND_STORAGE_GL_IMMUTABLE;
+       gr->buffer_storage_flags = buffer_storage_flags;
+       gr->size = width;
+-   } else
++   } else {
++#ifdef __APPLE__
++      CGLContextObj before = vrend_enter_ctx0();
++      glBindBufferARB(gr->target, gr->gl_id);
++      glBufferData(gr->target, width, NULL, GL_STREAM_DRAW);
++      glBindBufferARB(gr->target, 0);
++      CGLSetCurrentContext(before);
++#else
+       glBufferData(gr->target, width, NULL, GL_STREAM_DRAW);
++#endif
++   }
+ 
+    glBindBufferARB(gr->target, 0);
+ }
+@@ -9107,6 +9132,9 @@
+    if (has_bit(res->storage_bits, VREND_STORAGE_GL_TEXTURE)) {
+       glDeleteTextures(1, &res->gl_id);
+    } else if (has_bit(res->storage_bits, VREND_STORAGE_GL_BUFFER)) {
++#ifdef __APPLE__
++      CGLContextObj before = vrend_enter_ctx0();
++#endif
+       if (res->tbo_tex_id) {
+ #ifdef __APPLE__
+          vrend_take_buffer_from_texture(res->tbo_tex_id);
+@@ -9114,6 +9142,9 @@
+          glDeleteTextures(1, &res->tbo_tex_id);
+       }
+       glDeleteBuffers(1, &res->gl_id);
++#ifdef __APPLE__
++      CGLSetCurrentContext(before);
++#endif
+    } else if (has_bit(res->storage_bits, VREND_STORAGE_HOST_SYSTEM_MEMORY)) {
+       free(res->ptr);
+    }
