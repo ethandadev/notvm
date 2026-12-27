@@ -24,7 +24,7 @@ import Testing
 
 @MainActor @Test func theFilmOfAKilledMachineIsGivenItsName() throws {
     let keep = try Keep("film-killed")
-    let store = try #require(UserDefaults(suiteName: "notvm-takes-\(UUID().uuidString)"))
+    let store = MemoryDefaults()
     let dead = Process()
     dead.executableURL = URL(fileURLWithPath: "/usr/bin/true")
     try dead.run()
@@ -51,9 +51,7 @@ private func status(_ pid: Int) throws -> Control.Status {
 }
 
 @MainActor @Test func aFilmIsFoundAgainForTheProcessThatBeganIt() throws {
-    let suite = "notvm-takes-\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suite))
-    defer { store.removePersistentDomain(forName: suite) }
+    let store = MemoryDefaults()
     let (still, restarted, stopped) = (UUID(), UUID(), UUID())
     let before = Recordings(store: store)
     for (id, pid) in [(still, 100), (restarted, 200), (stopped, 300)] {
@@ -74,9 +72,7 @@ private func status(_ pid: Int) throws -> Control.Status {
 }
 
 @MainActor @Test func aFilmThatHadEndedIsSaidSoAndOneThatCannotBeAskedIsKept() async throws {
-    let suite = "notvm-takes-\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suite))
-    defer { store.removePersistentDomain(forName: suite) }
+    let store = MemoryDefaults()
     let keep = try Keep("film")
     let machine = Machine(name: "Film", system: .linux, disk: try keep.file("a.img").path)
     try keep.add(machine)
@@ -95,9 +91,7 @@ private func status(_ pid: Int) throws -> Control.Status {
 }
 
 @MainActor @Test func aFilmThatCouldNotBeFinishedSaysWhyAndASecondStopWaitsForTheFirst() async throws {
-    let suite = "notvm-takes-\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suite))
-    defer { store.removePersistentDomain(forName: suite) }
+    let store = MemoryDefaults()
     let keep = try Keep("film-failed")
     let machine = Machine(name: "Film", system: .linux, disk: try keep.file("a.img").path)
     try keep.add(machine)

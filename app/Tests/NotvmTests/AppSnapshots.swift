@@ -650,9 +650,7 @@ struct AppSnapshots {
         try #require(CGPreflightScreenCaptureAccess(), "Pictures of windows need the permission to record the screen.")
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("app-snapshots-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
-        let suite = "notvm-app-snapshots-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         store.set(true, forKey: Settings.onboarded)
         // No Dock icon and never the active app: the pictures are taken without anything showing on the user's screen.
         NSApplication.shared.setActivationPolicy(.accessory)

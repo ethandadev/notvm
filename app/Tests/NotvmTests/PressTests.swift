@@ -118,9 +118,7 @@ struct PressTests {
         let disk = try keep.file("s.img", "first", in: keep.disks)
         let machine = try keep.add(Machine(name: "Debian", system: .linux, disk: disk.path))
         defer { UserDefaults.app.removeObject(forKey: SnapshotOrder.restoredKey(machine.id)) }
-        let suite = "notvm.tests.press.\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         MachineTab.show(.snapshots, for: machine.id, in: store)
         let view = MachineView(machine: machine).environment(keep.library).defaultAppStorage(store)
         let window = FrontWindow(view, width: 700, height: 1800)
@@ -159,9 +157,7 @@ struct PressTests {
         let keep = try Keep("press-settings")
         keep.library.stillLife = true
         // Settings of the test's own, so that no other test finds them changed.
-        let suite = "notvm.tests.press.\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         store.set(SettingsView.Pane.general.rawValue, forKey: Settings.pane)
         let view = SettingsView().environment(keep.library).defaultAppStorage(store)
         let window = FrontWindow(view, width: 520, height: 900)
@@ -184,9 +180,7 @@ struct PressTests {
 
     @Test func checkNowLooksForAnUpdate() async throws {
         let looked = Mutex(0)
-        let suite = "notvm.tests.press.\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { store.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         struct No: Error {}
         let services = Updater.Services(
             latest: { looked.withLock { $0 += 1 }; return nil },

@@ -285,8 +285,14 @@ So Zink is the way for programs that need OpenGL 4.3, but for everything that ru
 - **Games with thousands of textures** (`crates/notvm-devices/src/virtio_gpu/accel.rs`). notvm let a guest hold
   4096 GPU resources at once, and answered "out of memory" past that. SuperTux keeps over 5,000 small textures, so
   the rest never existed on the Mac and its window stayed black (the log showed `GPU command 0x204 failed (0x1201)`,
-  then virglrenderer's "Illegal resource"). The count is now 65,536; the 2 GiB total in bytes is unchanged and is what
-  bounds the Mac's memory.
+  then virglrenderer's "Illegal resource"). The count is now 65,536, beside a total in bytes.
+- **A desktop's bar and menus gone for good on a sharp screen** (the same file). That total was 2 GiB on every Mac. KDE
+  with Firefox at about 4112x2658, where one picture takes 50 MB, reached it, and a program that is refused a picture
+  never draws again. The total is now a quarter of the Mac's memory and at least 3 GiB; past 2 GiB nothing more is
+  given while macOS calls its want of memory critical. notvm says so once on the console when it gives no more. A
+  picture takes its memory only when it is drawn into, so that check does not bound what pictures already made take
+  later, and several machines, each within its own total, can together take more than the Mac has. Nor does the total
+  stop a hostile guest: a picture it gives back while a view of it lives stays on the GPU and is no longer counted.
 
 - **Godot's particles froze the window** (`patches/virglrenderer/0023`, `0025`) with the Compatibility renderer: "Unknown
   1282", then "Illegal command buffer". The host ended a transform feedback while another program was in use, which

@@ -98,9 +98,7 @@ private func silence(seconds: Int = 30) throws -> URL {
     @Test func theFilmStopsWhenItsWindowCloses() async throws {
         let film = try silence()
         defer { try? FileManager.default.removeItem(at: film) }
-        let suite = "notvm-film-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         let hosting = NSHostingView(rootView: OnboardingView(film: film, opensFilm: false)
@@ -132,9 +130,7 @@ private func silence(seconds: Int = 30) throws -> URL {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         setenv("NOTVM_LIBRARY", scratch.path, 1)
-        let suite = "notvm-film-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         let hosting = NSHostingView(rootView: OnboardingView(film: film)
@@ -170,9 +166,7 @@ private func silence(seconds: Int = 30) throws -> URL {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         setenv("NOTVM_LIBRARY", scratch.path, 1)
-        let suite = "notvm-film-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         // The welcome has been through once, so the film waits to be asked for.
@@ -200,9 +194,7 @@ private func silence(seconds: Int = 30) throws -> URL {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("film-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         setenv("NOTVM_LIBRARY", scratch.path, 1)
-        let suite = "notvm-film-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         // SwiftUI describes its controls only once an assistive app asks; this asks as one would.
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")

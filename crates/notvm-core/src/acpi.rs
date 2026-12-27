@@ -515,6 +515,19 @@ mod tests {
     }
 
     #[test]
+    fn a_hypervisor_in_the_guest_finds_what_it_needs() {
+        // With --nested the guest starts at EL2, where only these tables tell KVM what is there.
+        let b = blob();
+        let xsdt = table_at(&b, u64::from_le_bytes(b[24..32].try_into().unwrap()));
+        let fadt = table_at(&b, u64::from_le_bytes(xsdt[36..44].try_into().unwrap()));
+        // PSCI by SMC (bit 1 would say HVC, which at EL2 is the guest's own).
+        assert_eq!(u16::from_le_bytes(fadt[129..131].try_into().unwrap()), 1);
+        // The virtual interrupt interface's maintenance interrupt in each processor's entry, and EL2's timer.
+        assert_eq!(u32::from_le_bytes(madt(1)[44 + 56..44 + 60].try_into().unwrap()), 25);
+        assert_eq!(u32::from_le_bytes(gtdt()[72..76].try_into().unwrap()), 26);
+    }
+
+    #[test]
     fn madt_gives_each_cpu_its_affinity_and_its_own_uid() {
         let t = madt(20);
         let mut found = Vec::new();
