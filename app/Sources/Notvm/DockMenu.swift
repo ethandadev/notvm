@@ -95,6 +95,15 @@ enum DockMenu {
         if entries.filter({ $0.state == .running || $0.state == .paused }).count > 1 {
             menu.addItem(.separator())
             add(String(localized: "Suspend All"), #selector(DockMenuTarget.suspendAll))
+            // Those that offer to be paused or to go on: not macOS ones, nor one that is being saved.
+            let pausable = entries.filter { $0.actions.contains(.pause) || $0.actions.contains(.unpause) }
+            if !pausable.isEmpty {
+                if pausable.allSatisfy({ $0.state == .paused }) {
+                    add(String(localized: "Resume All"), #selector(DockMenuTarget.resumeAll))
+                } else {
+                    add(String(localized: "Pause All"), #selector(DockMenuTarget.pauseAll))
+                }
+            }
             add(String(localized: "Shut Down All"), #selector(DockMenuTarget.shutDownAll))
         }
         if !entries.isEmpty { menu.addItem(.separator()) }
@@ -132,6 +141,10 @@ final class DockMenuTarget: NSObject {
     }
 
     @objc func suspendAll() { Task { await library?.suspendAll() } }
+
+    @objc func pauseAll() { Task { await library?.setAllPaused(true) } }
+
+    @objc func resumeAll() { Task { await library?.setAllPaused(false) } }
 
     @objc func shutDownAll() { library?.shutDownAll() }
 
