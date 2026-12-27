@@ -4,7 +4,7 @@ vrend binds textures that no draw reads yet on the last unit there is, which is 
 in 64 bits which units have a buffer texture with a buffer in it, and takes the number of the unit modulo 64: a buffer
 texture on unit 79 is noted for unit 15. The next glBufferData of the context looks for the buffer on unit 15, finds a
 texture without one, and the process ends with a segmentation fault (gleUpdateCtxDirtyStateForBufStampChange). No buffer
-has to be deleted for it. Minecraft brought a whole machine down so when it made a world.
+has to be deleted for it. When Minecraft brought a whole machine down as it made a world, the driver was at unit 15 too.
 
 The unit is now 63 at most. What a draw reads itself can still reach unit 64 and more, if its shaders have more than 64
 textures together: 16 in each of four stages and one more in the fifth.
