@@ -447,3 +447,12 @@ the usual limit counts again. The warning is said again once the room has been w
 Nothing is watched while notvm is closed. A Mac machine is warned of but not paused, as the app cannot pause it.
 Something that fills the volume by many gigabytes within seconds can still come first. Tried with made-up figures only:
 no volume was filled.
+
+## The Command key
+
+Settings, Keyboard, **Command key** says what Command is in Linux and Windows: the Windows or Super key (the usual
+choice), Control, Alt, or Automatic, which is Control with other keys and the Windows or Super key when pressed by
+itself. It is one choice for all machines: it follows the hand on the Mac's keyboard rather than the machine. Running
+machines change at once; one started by an older notvm changes the next time it starts. The keys of each way are in
+[command-line.md](command-line.md) and on the shortcut sheet in the Help menu. The former switch "Command key acts as
+Control", where it was on, reads as Control.

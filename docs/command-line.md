@@ -133,9 +133,20 @@ picture, as Linux does with `--gpu` or `--3d`; a game that looks around only whi
 
 On a notched display, `--fill-notch` gives the guest the space beside the notch in [immersive mode](immersive.md).
 
-Command is the guest's Super (Windows) key. With `--command-as-control` (in the app: Settings, "Command key acts as
-Control") Command and Control trade places, so Command+C and Command+X work in the guest as on the Mac and Control
-becomes Super. Command+V still types the Mac's clipboard, and the shortcuts above keep their Mac keys.
+Command is the guest's Super (Windows) key. `--command-key <way>` (in the app: Settings, Keyboard, "Command key")
+changes that:
+
+| Way | Command in the guest | What else changes |
+| --- | --- | --- |
+| `super` | Super (Windows). The default | Nothing |
+| `control` | Control, so Command+C copies as on the Mac | Control is Super |
+| `alt` | Alt, as the key next to a PC's space bar; the right one is AltGr | Option is Super |
+| `auto` | Control with another key, a click or the wheel; Super when pressed and let go by itself | Control is Super |
+
+`--command-as-control` is the same as `--command-key control`. In a terminal, Command+C sent as Control+C interrupts
+the program that is running. In every way Command+V types the Mac's clipboard (in immersive mode it is the guest's),
+and the shortcuts above keep their Mac keys. With `--keys-by-character`, Option still types the Mac's characters, also
+where it is Super. With `auto`, Command pressed while a key or button is already down is Control only.
 
 To copy text out, use the [clipboard helper](sharing.md) or the serial console, for example `dmesg > /dev/ttyAMA0`. With
 `--pointer mouse` the guest gets an ordinary mouse instead: click in the window to capture it and press
@@ -218,6 +229,7 @@ notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folder
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
 notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
 notvm ctl disk.img on-top on              # keep its window above all other windows, and off
+notvm ctl disk.img command-key auto       # what Command is in the guest: super, control, alt or auto
 notvm ctl disk.img touch scroll down 40   # fingers on the touchpad (docs/touchpad.md has the rest)
 notvm ctl disk.img log debug              # more in the log while it runs, and log normal
 ```
