@@ -679,6 +679,23 @@ fn short_addresses(host: &mut Host, order: Order) {
     assert_eq!(ran.done, 1);
 }
 
+/// An instruction that writes what older flags are of, while the condition it takes itself is of a value that
+/// was put away and that nobody asks about after it.
+fn a_condition_and_older_flags(host: &mut Host, order: Order) {
+    for way in [&[0x41u8, 0x0f, 0x91, 0xc1][..], &[0x45, 0x0f, 0x41, 0xcb]] {
+        // test r9b, r15b; imul r10b; setno r9b or cmovno r9d, r11d; imul esi, r8d, 3
+        let code = [&[0x45, 0x84, 0xf9, 0x41, 0xf6, 0xea][..], way, &[0x41, 0x6b, 0xf0, 3]].concat();
+        for rax in [0xff, 0x7f] {
+            let mut gpr = [0; 16];
+            (gpr[0], gpr[8], gpr[9], gpr[10], gpr[11], gpr[15]) = (rax, 5, 0x6c, 0x4d, 0x1234, 0xff);
+            let start = Start { gpr, flags: 0, fs: 0, gs: 0, data: vec![0; REGION], xmm: [0; 16] };
+            let ran = lockstep(host, &processor(&start), &start.data, &code, order, true);
+            let ran = ran.expect("translated").unwrap_or_else(|why| panic!("{why}"));
+            assert_eq!(ran.done, 4);
+        }
+    }
+}
+
 #[test]
 fn lockstep_with_the_interpreter() {
     // One test, since the data must be at one fixed address.
@@ -687,6 +704,7 @@ fn lockstep_with_the_interpreter() {
         refused_targets(&mut host, order);
         refused_instructions(&mut host, order);
         short_addresses(&mut host, order);
+        a_condition_and_older_flags(&mut host, order);
         recorded(&mut host, order);
         sse::recorded(&mut host, order);
         random_blocks(&mut host, order);

@@ -138,8 +138,9 @@ impl Emit {
             let before = self.those(stay, |e, f| e.place(f) == Place::Before);
             self.save(before)?;
         }
-        // Before a fault every flag counts, and what they need must stay where it is.
-        let live = if self.effect.faults { Flags::ALL } else { stay };
+        // Before a fault every flag counts, and what they need must stay where it is, as must what the
+        // instruction's own condition is still to be made from.
+        let live = if self.effect.faults { Flags::ALL } else { stay | reads };
         let written = x86::written(insn);
         for n in (0..16).filter(|n| written >> n & 1 != 0) {
             let from = Source::Guest(n);
