@@ -8,7 +8,8 @@
 #
 # The machine is the one of scripts/lab-vm.sh, so that script's variables say which ($NOTVM_LAB, $LAB_SSH_PORT, $NOTVM_BIN
 # and so on). Also: SOAK_MODE=vulkan|3d, SOAK_DESKTOP=plasma|plasmax11, SOAK_SUSPEND=N (every Nth round; 0 for never),
-# SOAK_OUT (a folder for soak.csv, and pictures, samples and logs of what hung).
+# SOAK_OUT (a folder for soak.csv, and pictures, samples and logs of what hung), SOAK_FREE_MB (40000; the run ends when
+# the Mac has less room than that).
 #
 # A step that does not end in its time, a guest that no longer answers, a screen that no longer changes when it should,
 # and an end of the machine or of its render server each count as a hang; the machine is then started afresh. Memory is
@@ -168,6 +169,17 @@ step_suspend() {
     close_windows
 }
 
+# Hours of work must not fill the Mac: says why not to go on. A disk whose file takes much more room than it is long, or
+# little room left on the Mac, has ended in a crash of the whole Mac before.
+no_room() {
+    local free blocks size
+    free=$(df -m "$OUT" | awk 'END { print $4 }')
+    [ "$free" -ge "${SOAK_FREE_MB:-40000}" ] || { echo "only $free MB are free on the Mac"; return 0; }
+    read -r blocks size < <(stat -f '%b %z' "$DISK")
+    [ $((blocks / 2048 - size / 1048576)) -le 1024 ] || { echo "the disk takes $((blocks / 2048)) MB for $((size / 1048576))"; return 0; }
+    return 1
+}
+
 # ---- the run ---------------------------------------------------------------------------------------------------------
 
 round=0 life=1 hangs=0 server=""
@@ -221,7 +233,7 @@ do_step() {
 }
 
 run() {
-    local hours=${1:-24} end
+    local hours=${1:-24} end words
     mkdir -p "$OUT"
     echo 'time,seconds,round,life,step,took,notvm_mb,server_mb,guest_free_mb,result' >"$CSV"
     end=$(awk -v h="$hours" -v now="$(date +%s)" 'BEGIN { printf "%d", now + h * 3600 }')
@@ -238,6 +250,7 @@ run() {
         for name in windows glmark2 vkmark game suspend; do
             [ "$(date +%s)" -lt "$end" ] || break
             if [ "$name" = suspend ] && { [ "$SUSPEND" = 0 ] || [ $((round % SUSPEND)) != 0 ]; }; then continue; fi
+            if words=$(no_room); then say "ends early: $words"; break 2; fi
             do_step "$name" || break 2
         done
     done
