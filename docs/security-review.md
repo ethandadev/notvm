@@ -27,7 +27,8 @@ section 1a with the commit for each. Where each stands on the main branch after 
 Not reviewed, listed again in section 4: the NVMe, xHCI and passthrough logic line by line, the unsafe blocks beyond a
 sample, the cargo-fuzz targets, the renderer at run time and the C libraries it bundles, and signing and notarization.
 Since then, notvm's own handling of 3D commands, command streams and saved 3D state has been given random and mutated
-input behind a stand-in for the renderer; the C decoders inside virglrenderer have not.
+input behind a stand-in for the renderer. The C decoder of OpenGL inside virglrenderer was fuzzed on 27 December 2026:
+seven faults, corrected by patches 0029 to 0035. That of Vulkan (Venus) has not been.
 
 The text below is the review as written, with the Fixed section added on 17 and 18 December. File and line numbers refer
 to 0.8.0.

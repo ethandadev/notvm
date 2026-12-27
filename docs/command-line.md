@@ -230,6 +230,9 @@ process of its own, in a sandbox; OpenGL does not.)
 Homebrew's virglrenderer has two faults that make some games draw wrongly. The library `./scripts/build-virgl.sh`
 builds has them fixed, and `./scripts/build-app.sh` puts that one in the app when it has been built. See [benchmarks.md](benchmarks.md#problems-found-while-measuring).
 
+When the 3D renderer crashes, notvm prints `[notvm] the 3D renderer crashed`. After two such runs in a row the app turns
+3D acceleration off for that machine and says so; it stays on while there is a saved state, which needs it.
+
 **Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
 through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
 and "Vulkan" for the machine. The guest needs Mesa's driver (on Arch, `pacman -S vulkan-virtio`). Programs then see

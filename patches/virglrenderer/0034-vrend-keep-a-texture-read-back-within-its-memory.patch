@@ -1,0 +1,50 @@
+vrend: keep a texture read back within its memory
+
+A guest may ask for a box with no layers. The memory for it was then empty, and glReadPixels wrote a layer into it, over
+whatever of the process came next. A box of negative size passed the check of its bounds as well, and the size of a
+transfer was cut to 32 bits before it was compared with the memory it goes to.
+
+What is read back is also cleared first, so that a guest does not get the process's old memory where OpenGL writes
+nothing.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -9266,6 +9266,7 @@ static inline bool resource_contains_box(struct vrend_resource *res,
+ 
+    /* check that the starting point is not outside of the range */
+    if (unlikely(box->x < 0 || box->y < 0 || box->z < 0 ||
++                box->width < 0 || box->height < 0 || box->depth < 0 ||
+                 box->x > width || box->y > height || box->z > depth))
+       return false;
+ 
+@@ -9320,8 +9321,8 @@ static bool check_iov_bounds(struct vrend_resource *res,
+                              const struct vrend_transfer_info *info,
+                              const struct iovec *iov, int num_iovs)
+ {
+-   GLuint transfer_size;
+-   GLuint iovsize = vrend_get_iovec_size(iov, num_iovs);
++   uint64_t transfer_size;
++   uint64_t iovsize = vrend_get_iovec_size(iov, num_iovs);
+    GLuint valid_stride, valid_layer_stride;
+ 
+    /* If the transfer specifies a stride, verify that it's at least as large as
+@@ -9971,7 +9972,8 @@ static int vrend_transfer_send_readpixels(struct vrend_context *ctx,
+ 
+    if (need_temp) {
+       send_size = util_format_get_nblocks(res->base.format, info->box->width, info->box->height);
+-      send_size *= info->box->depth;
++      /* One layer is read even where the box has none. */
++      send_size *= MAX2(info->box->depth, 1);
+       send_size *= util_format_get_blocksize(res->base.format);
+ 
+       /* glReadnPixels only supports a buffer size of GLsizei = uint32_t, anything larger
+@@ -9981,7 +9983,8 @@ static int vrend_transfer_send_readpixels(struct vrend_context *ctx,
+          return EINVAL;
+       }
+ 
+-      data = malloc(send_size);
++      /* Cleared: what OpenGL does not write is not to show the guest the host's memory. */
++      data = calloc(1, send_size);
+       if (!data) {
+          virgl_error("Memory allocation failed for %"PRIu64"\n", send_size);
+          return ENOMEM;

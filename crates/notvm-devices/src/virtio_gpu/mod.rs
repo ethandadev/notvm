@@ -8,6 +8,7 @@ use crate::dylib::renderer_environment;
 use crate::pci::{PciConfig, PciFunction};
 use crate::shared_memory::MemoryPort;
 use crate::virgl::Virgl;
+use doorbell::{doorbell, Bell};
 use notvm_core::fb::{Cursor, Framebuffer, CURSOR_SIZE};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{Reader, Writer};
@@ -25,6 +26,7 @@ use std::time::Duration;
 mod accel;
 mod accel_state;
 mod blob;
+mod doorbell;
 pub mod edid;
 #[cfg(test)]
 mod fuzzing;
@@ -79,6 +81,11 @@ const ERR_PARAMETER: u32 = 0x1205;
 
 /// How long the thread that runs commands waits for the GPU before it looks at the doorbell again.
 const GPU_WAIT: Duration = Duration::from_micros(50);
+/// How long it sleeps for a fence of Vulkan's, which wakes it: this long only if the renderer process is gone, which
+/// is then seen.
+const FENCE_WAIT: Duration = Duration::from_millis(100);
+/// How long it sleeps before it looks at those fences again if the renderer cannot wake it (Homebrew's cannot).
+const FENCE_TICK: Duration = Duration::from_micros(100);
 
 /// Limits that keep a misbehaving guest from exhausting the host.
 const MAX_SIDE: u32 = 8192;
@@ -686,15 +693,19 @@ enum Wait {
     Doorbell,
     /// Only OpenGL work is out: wait for the GPU, looking at the doorbell between waits.
     Gpu,
-    /// Vulkan work is out, whose fences the renderer process reports: look at it again and again.
+    /// Only Vulkan work is out: sleep until the renderer process says that a fence is passed, or the doorbell rings.
+    Fence,
+    /// Both are out, or only Vulkan's and nobody would say: look at them again and again.
     Tick,
 }
 
-fn wait_for(nothing_held: bool, no_context_fences: bool, has_gl: bool) -> Wait {
-    match (nothing_held && no_context_fences, no_context_fences && has_gl) {
-        (true, _) => Wait::Doorbell,
-        (false, true) => Wait::Gpu,
-        (false, false) => Wait::Tick,
+/// `wakes` is whether the renderer process says when a fence is passed.
+fn wait_for(nothing_held: bool, no_context_fences: bool, has_gl: bool, wakes: bool) -> Wait {
+    match (nothing_held, no_context_fences) {
+        (true, true) => Wait::Doorbell,
+        (false, true) if has_gl => Wait::Gpu,
+        (true, false) if wakes => Wait::Fence,
+        _ => Wait::Tick,
     }
 }
 
@@ -722,7 +733,7 @@ pub struct VirtioGpu {
     events: Arc<Mutex<(u32, u8)>>,
     engine: Arc<Mutex<Engine>>,
     irq: Arc<Mutex<Irq>>,
-    kick: Sender<Work>,
+    kick: Bell<Work>,
     rung: Rung,
 }
 
@@ -731,8 +742,13 @@ pub struct VirtioGpu {
 type Rung = Arc<[AtomicBool; QUEUES]>;
 
 impl VirtioGpu {
-    pub fn new(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, intid: u32) -> VirtioGpu {
+    /// `hardware` is the revision the machine is shown ([`notvm_core::hardware`]).
+    pub fn new(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, intid: u32, hardware: u32) -> VirtioGpu {
         let want_3d = std::env::var("NOTVM_3D").is_ok_and(|v| v == "1");
+        // For the renderer process, which `with_irq` starts. No other thread of ours reads the environment this early.
+        if let Some(limit) = blob::heap_limit(hardware) {
+            std::env::set_var("VKR_HEAP_LIMIT", limit.to_string());
+        }
         Self::with_irq(ram, screen, Box::new(move |level| Gic::set_spi(intid, level)), want_3d)
     }
 
@@ -794,7 +810,7 @@ impl VirtioGpu {
         }));
         let irq = Arc::new(Mutex::new(Irq { isr: 0, line }));
         // Commands copy whole screens, so they run off the vCPU thread that rang the doorbell.
-        let (kick, doorbell) = channel::<Work>();
+        let (kick, doorbell) = doorbell::<Work>();
         let rung = Rung::default();
         let answered = rung.clone();
         let (started, has_3d) = channel();
@@ -803,16 +819,21 @@ impl VirtioGpu {
             // GL contexts belong to a thread, so the renderer is created and used only here.
             let mut gl = if want_3d { Virgl::new() } else { None };
             let _ = started.send((gl.is_some(), gl.as_ref().is_some_and(Virgl::has_vulkan)));
+            let wakes = match (&mut gl, doorbell.descriptor()) {
+                // SAFETY: open as long as `doorbell`, which this thread drops after the renderer.
+                (Some(gl), Some(fd)) => unsafe { gl.tell_of_fences(fd) },
+                _ => false,
+            };
             let mut cores = notvm_core::cores::Follow::new(notvm_core::cores::Role::Worker);
             loop {
                 cores.keep_up();
-                // While something waits for the GPU, look at it again and again.
                 let waiting = {
                     let engine = worker.lock().unwrap();
-                    wait_for(engine.held.is_empty(), engine.context_held.is_empty(), gl.is_some())
+                    wait_for(engine.held.is_empty(), engine.context_held.is_empty(), gl.is_some(), wakes)
                 };
                 let work = match (waiting, gl.as_mut()) {
-                    (Wait::Doorbell, _) => doorbell.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    (Wait::Doorbell, _) => doorbell.recv(),
+                    (Wait::Fence, _) => doorbell.sleep(FENCE_WAIT),
                     // Only OpenGL work is out: sleep inside the wait for the GPU, which ends when it does, and look
                     // at the doorbell between waits.
                     (Wait::Gpu, Some(gl)) => match doorbell.try_recv() {
@@ -823,7 +844,7 @@ impl VirtioGpu {
                         }
                         Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
                     },
-                    _ => doorbell.recv_timeout(Duration::from_micros(100)),
+                    _ => doorbell.recv_timeout(FENCE_TICK),
                 };
                 let raise = match work {
                     Ok(Work::Reset) => {
@@ -1597,7 +1618,7 @@ mod tests {
     fn doorbells_do_not_pile_up_behind_a_busy_command() {
         let mut t = rig();
         // Stands in for the thread that runs commands, and never gets to them.
-        let (kick, doorbell) = channel();
+        let (kick, doorbell) = doorbell();
         let usual = std::mem::replace(&mut t.gpu.kick, kick);
         (0..10_000).for_each(|_| t.gpu.bar_write(0, NOTIFY, 2, 0));
         assert_eq!(doorbell.try_iter().count(), 1);
@@ -1645,7 +1666,7 @@ mod tests {
     fn nothing_from_before_a_reset_is_answered_after_it() {
         let mut t = rig();
         // Stands in for the thread that runs commands, which has not come to the reset yet.
-        let (kick, _doorbell) = channel();
+        let (kick, _doorbell) = doorbell();
         let usual = std::mem::replace(&mut t.gpu.kick, kick);
         let reply = || Held::Reply { queue: 0, head: 0, response: Vec::new(), reply: Vec::new() };
         {
@@ -1740,13 +1761,17 @@ mod wait_tests {
 
     #[test]
     fn the_command_thread_sleeps_when_idle_and_waits_on_the_gpu_when_only_opengl_is_out() {
-        assert_eq!(wait_for(true, true, true), Wait::Doorbell);
-        assert_eq!(wait_for(true, true, false), Wait::Doorbell);
-        assert_eq!(wait_for(false, true, true), Wait::Gpu);
-        // Vulkan fences come from the renderer process, which only looking at it again and again finds out.
-        assert_eq!(wait_for(false, false, true), Wait::Tick);
-        assert_eq!(wait_for(true, false, true), Wait::Tick);
-        // Without a renderer nothing can be out, but if it were, the thread would not block forever on a wait.
-        assert_eq!(wait_for(false, true, false), Wait::Tick);
+        for wakes in [false, true] {
+            assert_eq!(wait_for(true, true, true, wakes), Wait::Doorbell);
+            assert_eq!(wait_for(true, true, false, wakes), Wait::Doorbell);
+            assert_eq!(wait_for(false, true, true, wakes), Wait::Gpu);
+            // OpenGL's fences are found in one place and Vulkan's in another: with both out, look at them in turn.
+            assert_eq!(wait_for(false, false, true, wakes), Wait::Tick);
+            // Without a renderer nothing can be out, but if it were, the thread would not block forever on a wait.
+            assert_eq!(wait_for(false, true, false, wakes), Wait::Tick);
+        }
+        // Vulkan's fences come from the renderer process, which says so or has to be looked at again and again.
+        assert_eq!(wait_for(true, false, true, true), Wait::Fence);
+        assert_eq!(wait_for(true, false, true, false), Wait::Tick);
     }
 }

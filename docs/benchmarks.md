@@ -69,10 +69,18 @@ frame (`vrend_resource_read_pages`, patch 0009 of virglrenderer). That is fixed 
 in this table (128 to 207) were taken with the virtual machine started under `taskpolicy -b`, which runs it on the
 efficiency cores: see the next section for why they are not comparable with the 947 further down.
 
-Not done: replacing the 100 µs poll of the command thread while Vulkan work is out. Waking on the renderer's
-fence instead is not possible with this library on macOS: the per-context fence descriptor
-(`virgl_renderer_context_get_poll_fd`) exists only with `VIRGL_RENDERER_THREAD_SYNC`, which virglrenderer drops without
-`eventfd`.
+Since then the command thread no longer looks every 100 µs for Vulkan's fences either: with patch 0027 the renderer
+process writes to a pipe when one is passed, and the thread sleeps on it. Measured on 27 December 2026 (M3 Max, KDE on
+Wayland, 4 vCPUs, the same notvm with a renderer that cannot write and one that can, in turn, two runs of 20 s each,
+other work on the Mac): **no difference beyond noise**.
+
+| | Looking every 100 µs | Woken |
+|---|---|---|
+| vkmark 1280x720, vertex (FPS) | 1902, 1835 | 2003, 2219 |
+| vkmark 1280x720, desktop (FPS) | 1543, 1644 | 2109, 1321 |
+| vkmark `--present-mode fifo`, vertex (FPS) | 157, 162 | 162, 162 |
+| the same, processor time of notvm (s) | 14.8, 10.7 | 11.1, 11.0 |
+| vkcube, processor time of notvm (s) | 7.5, 8.9 | 8.7, 9.5 |
 
 ## Not copying Vulkan's pictures into OpenGL textures (20 December 2026)
 
@@ -310,8 +318,9 @@ is 0.28). No percentage of native is given for those.
   vCPUs, 4 GiB, otherwise as above): **57.4 FPS** (57.3, 57.4, 57.8), drawing correctly, with the VM using 40% of a
   core and the render server 11%. One run of the OpenGL backend in the same boot gave 57.4 FPS with 87%. Both are close
   to 60, where the game itself seems to stop. The 0 A.D. row of the table is from before (4 vCPUs, OpenGL backend).
-  A program that wants more than 4 GiB of Vulkan memory still gets the same error, although `vulkaninfo` reports a heap
-  of 28 GiB. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
+  A program that wants more than 4 GiB of Vulkan memory still got the same error, although `vulkaninfo` reported a heap
+  of 28 GiB; since patch 0028 (27 December 2026) a machine of hardware revision 5 or
+  later is told of 3.75 GiB, and a test that allocates blocks of 256 MiB maps 15 of them, which is all. A machine suspended with Vulkan on by an earlier notvm cannot be resumed by this one.
 - 0 A.D. is set to `vsync:false`; SuperTuxKart runs in a window, with whatever the X server does.
 
 ## Heat: what an idle and a busy machine cost the Mac (16 December 2026)

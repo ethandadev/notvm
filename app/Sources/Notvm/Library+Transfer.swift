@@ -161,6 +161,7 @@ extension Library {
         var settings = machine
         settings.disk = "disk." + Self.ending(of: machine.disk)
         (settings.installer, settings.share, settings.advanced.profile) = (nil, nil, nil)
+        settings.rendererCrashes = nil
         settings.secondDisk = exportedSecondDisk(of: machine).map { "second." + Self.ending(of: $0.path) }
         return settings
     }
