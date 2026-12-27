@@ -17,7 +17,7 @@ use std::io::{self, Error, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub const EXTENSION: &str = "ndisk";
@@ -116,7 +116,8 @@ pub(crate) fn barrier(file: &File) -> io::Result<()> {
         return plain_barrier(file);
     }
     {
-        let _untold = UNTOLD.read().unwrap_or_else(|e| e.into_inner());
+        let untold = untold(id);
+        let _untold = untold.read().unwrap_or_else(|e| e.into_inner());
         let mapped = Mapped::new(file);
         plain_barrier(file)?;
         if mapped.is_none() {
@@ -153,9 +154,6 @@ struct Mapped(*mut libc::c_void);
 /// No longer than any page of the Mac's.
 const MAPPED: usize = 4096;
 
-/// Held while a file is [`Mapped`], for then it says that it has no holes, and alone by who asks for them.
-static UNTOLD: RwLock<()> = RwLock::new(());
-
 /// How long after a hole was punched the barriers still map the file, which takes time when much of it is in memory:
 /// longer than any read or write takes that was under way beside it.
 const SETTLED: Duration = Duration::from_secs(1);
@@ -169,6 +167,14 @@ static PUNCHED: Mutex<BTreeMap<Identity, Option<Instant>>> = Mutex::new(BTreeMap
 
 fn punched() -> std::sync::MutexGuard<'static, BTreeMap<Identity, Option<Instant>>> {
     PUNCHED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// For each file, what is held while it is [`Mapped`], for then it says that it has no holes, and alone by who asks for
+/// them. One for each, so that a slow drive's barrier holds up no write to another disk.
+static UNTOLD: Mutex<BTreeMap<Identity, Arc<RwLock<()>>>> = Mutex::new(BTreeMap::new());
+
+fn untold(id: Identity) -> Arc<RwLock<()>> {
+    UNTOLD.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
 }
 
 fn identity(file: &File) -> io::Result<Identity> {
@@ -264,7 +270,9 @@ fn all_zeros(buf: &[u8]) -> bool {
 /// Whether all of `[off, off+len)` is inside the file and in a hole of it.
 fn is_hole(file: &File, off: u64, len: u64) -> bool {
     let Some(end) = off.checked_add(len) else { return false };
-    let _told = UNTOLD.write().unwrap_or_else(|e| e.into_inner());
+    let Ok(id) = identity(file) else { return false };
+    let untold = untold(id);
+    let _told = untold.write().unwrap_or_else(|e| e.into_inner());
     // Data is the usual answer, so that is asked first.
     next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
         && tells_holes(file)
@@ -326,11 +334,12 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
 fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
     let mut zeros = Vec::new();
     let holes = tells_holes(file);
+    let untold = untold(identity(file)?);
     let mut at = off;
     while at < end {
         let mut to = end;
         if holes {
-            let _told = UNTOLD.write().unwrap_or_else(|e| e.into_inner());
+            let _told = untold.write().unwrap_or_else(|e| e.into_inner());
             let Some(data) = next_in_file(file, at)?.filter(|&data| data < end) else { break };
             at = data;
             // SAFETY: an open descriptor. As in `next_in_file`, moving its offset is harmless.
@@ -1409,6 +1418,31 @@ mod tests {
         });
         file.sync_all().unwrap();
         assert!(allocated(&file) < 1 << 20, "zeros over a hole took {} bytes", allocated(&file));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What `ask` says of a file while a barrier has `mapped` in memory, or `None` if it waits for that barrier.
+    fn beside_a_barrier<T: Send>(mapped: &File, ask: impl FnOnce() -> T + Send) -> Option<T> {
+        let untold = untold(identity(mapped).unwrap());
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let barrier = untold.read().unwrap();
+            let _mapped = Mapped::new(mapped).unwrap();
+            threads.spawn(move || tell.send(ask()));
+            let answer = told.recv_timeout(Duration::from_secs(5)).ok();
+            drop(barrier);
+            answer
+        })
+    }
+
+    #[test]
+    fn a_barrier_of_one_disk_holds_up_no_write_to_another() {
+        let dir = directory("two-disks");
+        let file = raw(&dir, 1 << 20);
+        let other = File::options().read(true).write(true).create_new(true).open(dir.join("b.img")).unwrap();
+        other.set_len(1 << 20).unwrap();
+        assert_eq!(beside_a_barrier(&file, || is_hole(&other, 0, HOST_PAGE)), Some(true));
+        assert!(beside_a_barrier(&file, || zero_range(&other, 0, 1 << 20, false).unwrap()).is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
