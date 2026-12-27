@@ -230,6 +230,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   each for `.ndisk` and `.nenc`, found nothing. `fuzz/` has cargo-fuzz targets for the NAT, NVMe and xHCI, which have
   not been run: they need a nightly compiler and `cargo-fuzz`. Not covered by coverage-guided fuzzing, and nothing was
   run for hours)
+- [ ] A bound on the GPU memory a hostile guest takes: virglrenderer keeps a texture the guest has unreferenced while a
+  sampler view or surface of it lives, and notvm stops counting it at once. Have the renderer tell when a texture is
+  really destroyed, and take its bytes off then
 - [ ] Sandboxing the VMM (partly: the process that runs the guest confines itself to the files the machine was given,
   tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend, and now
   with 3D and a window's profile, written, window path not run in a window; machines with `--camera`, `--microphone`,
