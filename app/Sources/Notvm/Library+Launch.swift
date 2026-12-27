@@ -252,6 +252,8 @@ extension Library {
     /// What a run did to the machine's 3D acceleration.
     enum Renderer {
         case fine, crashed
+        /// It crashed while the machine was resuming from a saved state, which keeps 3D on.
+        case keptBySavedState
         /// It crashed for the second time, and the machine goes on without it.
         case off
     }
@@ -280,19 +282,25 @@ extension Library {
         } else if status == 0 {
             machine.rendererCrashes = nil
         }
-        let off = (machine.rendererCrashes ?? 0) >= Self.rendererCrashesAllowed && crashed
-            && !FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
+        // notvm removes a saved state once it has resumed from it: one still there after an error did not get that far.
+        let saved = FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
+        let off = (machine.rendererCrashes ?? 0) >= Self.rendererCrashesAllowed && crashed && !saved
         if off { (machine.acceleration, machine.rendererCrashes) = (false, nil) }
         if off || machine.rendererCrashes != before { update(machine) }
-        return off ? .off : crashed ? .crashed : .fine
+        return off ? .off : !crashed ? .fine : saved && status != 0 ? .keptBySavedState : .crashed
     }
 
     /// What is said of a machine that stopped with an error, from the reason it gave and whether it left a report.
     nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool, renderer: Renderer = .fine)
         -> (title: String, message: String) {
         if renderer != .fine, !thrownAway {
-            return (String(localized: "“\(name)” stopped unexpectedly"), renderer == .off ? without3D
-                : String(localized: "Its 3D graphics crashed. Start it again. If they crash once more, it goes on without them."))
+            let said = switch renderer {
+            case .off: without3D
+            case .keptBySavedState:
+                String(localized: "Its 3D graphics crashed while it was resuming. To start it afresh, use Discard Saved State on the machine’s page.")
+            default: String(localized: "Its 3D graphics crashed. Start it again. If they crash once more, it goes on without them.")
+            }
+            return (String(localized: "“\(name)” stopped unexpectedly"), said)
         }
         let title = report ? String(localized: "“\(name)” stopped unexpectedly")
             : String(localized: "“\(name)” stopped with an error")

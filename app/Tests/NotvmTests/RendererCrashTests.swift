@@ -99,7 +99,10 @@ import Testing
             let (library, id) = try machine(in: folder)
             let state = Library.savedState(of: now(library, id).disk)
             try Data("state".utf8).write(to: URL(fileURLWithPath: state))
-            for _ in 0..<3 { try run(library, id, printing: line, status: 11) }
+            for _ in 0..<3 {
+                try run(library, id, printing: line, status: 11)
+                #expect(library.problem?.contains("Discard Saved State") == true)
+            }
             #expect(now(library, id).acceleration)
             try FileManager.default.removeItem(atPath: state)
             try run(library, id, printing: line, status: 11)

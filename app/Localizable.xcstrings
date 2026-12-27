@@ -1981,6 +1981,9 @@
     "Its 3D graphics crashed twice, so it goes on without them. To try again, turn on “3D acceleration” on the machine’s page." : {
 
     },
+    "Its 3D graphics crashed while it was resuming. To start it afresh, use Discard Saved State on the machine’s page." : {
+
+    },
     "Its 3D graphics crashed. Start it again. If they crash once more, it goes on without them." : {
 
     },
