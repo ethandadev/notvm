@@ -861,7 +861,8 @@ its own. It needs an Apple M3 or newer and macOS 15 or later, and is off by defa
   one stops at its boot menu, waiting for a timer that does not run at EL2 ([firmware.md](firmware.md#nested-virtualization)).
 - The machine cannot be suspended or forked, and `--gdb` cannot be used with it.
 - The guest runs KVM in its non-VHE mode, since the processor it sees has no VHE.
-- The app does not offer it yet.
+- The app does not offer it yet, and the firmware that comes with it is still an older one: build it from the source
+  ([firmware.md](firmware.md)).
 
 Tried on an M3 Max with macOS 26: Debian 13 (kernel 6.12) installed on a disk, started by the firmware and GRUB, also
 with Secure Boot, with a 2D desktop, with `--stealth` and with 12 processors, and restarted from inside. In it QEMU
