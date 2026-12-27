@@ -268,26 +268,52 @@ fn all_zeros(buf: &[u8]) -> bool {
 }
 
 /// Whether all of `[off, off+len)` is inside the file and in a hole of it.
+///
+/// This waits for a barrier that has the file mapped only where there is nothing but zeros that are not known to be a
+/// hole. Most of what is asked about holds something else.
 fn is_hole(file: &File, off: u64, len: u64) -> bool {
     let Some(end) = off.checked_add(len) else { return false };
     let Ok(id) = identity(file) else { return false };
+    let hole = || {
+        // Data is the usual answer, so that is asked first.
+        next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
+            && tells_holes(file)
+            && file.metadata().is_ok_and(|m| end <= m.len())
+    };
     let untold = untold(id);
+    if let Ok(_told) = untold.try_write() {
+        return hole();
+    }
+    // A mapped file says "data" of its holes, but never "hole" of its data.
+    if hole() {
+        return true;
+    }
+    if !reads_as_zeros(file, off, end) {
+        return false;
+    }
     let _told = untold.write().unwrap_or_else(|e| e.into_inner());
-    // Data is the usual answer, so that is asked first.
-    next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
-        && tells_holes(file)
-        && file.metadata().is_ok_and(|m| end <= m.len())
+    hole()
+}
+
+/// Whether there is nothing but zeros in `[off, end)`, read only up to the first piece that has something else.
+fn reads_as_zeros(file: &File, off: u64, end: u64) -> bool {
+    let mut piece = [0; HOST_PAGE as usize];
+    (off..end).step_by(piece.len()).all(|at| {
+        let piece = &mut piece[..(end - at).min(HOST_PAGE) as usize];
+        read_zero_filled(file, piece, at).is_ok() && all_zeros(piece)
+    })
 }
 
 /// The shortest write that is worth asking the file system about: where the holes are is told to one thread at a time,
-/// which for a small write takes as long as writing it. What fills a new disk with zeros writes far more at once.
+/// which for a small write takes as long as writing it, and beside a barrier it can take as long as that does (see
+/// [`is_hole`]). What fills a new disk with zeros writes far more at once.
 const HOLE_WORTH: usize = 16 << 10;
 
 /// Write `buf` at `off`. Zeros over a hole are there already, and writing them would only take up room.
 pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
-    // Its beginning tells most data from zeros, and all of it is only read where there is a hole to keep.
-    let starts_blank = buf.len() >= HOLE_WORTH && all_zeros(&buf[..128]);
-    if starts_blank && is_hole(file, off, buf.len() as u64) && all_zeros(buf) {
+    // Its beginning tells most data from zeros. All of it is read before the question, which may have to wait.
+    let blank = buf.len() >= HOLE_WORTH && all_zeros(buf);
+    if blank && is_hole(file, off, buf.len() as u64) {
         return Ok(());
     }
     if off.is_multiple_of(HOST_PAGE) && (buf.len() as u64).is_multiple_of(HOST_PAGE) {
@@ -1443,6 +1469,60 @@ mod tests {
         other.set_len(1 << 20).unwrap();
         assert_eq!(beside_a_barrier(&file, || is_hole(&other, 0, HOST_PAGE)), Some(true));
         assert!(beside_a_barrier(&file, || zero_range(&other, 0, 1 << 20, false).unwrap()).is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Writes that ask where the holes are wait for a barrier only where that cannot be known without.
+    #[test]
+    fn a_barrier_holds_up_no_write_over_data() {
+        let dir = directory("beside");
+        // A file of a megabyte has no holes any more once a barrier has put it on the drive.
+        let file = raw(&dir, 64 << 20);
+        file.write_all_at(&[7; 128 << 10], 0).unwrap();
+        let mut zero_head = [9; 16 << 10];
+        zero_head[..256].fill(0);
+        for (what, buf, off) in [
+            ("part of a block of data", &[1; 512][..], 512),
+            ("zeros over data", &[0; 32 << 10], 32 << 10),
+            ("data that begins with zeros, over a hole", &zero_head, 16 << 20),
+        ] {
+            let written = beside_a_barrier(&file, || write_at(&file, buf, off).unwrap());
+            assert!(written.is_some(), "{what} waited for the barrier");
+            let mut back = vec![5; buf.len()];
+            file.read_exact_at(&mut back, off).unwrap();
+            assert!(back == buf, "{what}");
+        }
+        // A hole says that it is data as long as the file is mapped, so this has to wait to leave it one.
+        assert_eq!(beside_a_barrier(&file, || is_hole(&file, 32 << 20, HOST_PAGE)), None);
+        assert!(is_hole(&file, 32 << 20, HOST_PAGE));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Zeros over what is called a hole are not written: what was just written must never be called one.
+    #[test]
+    fn data_is_never_called_a_hole_beside_barriers() {
+        let dir = directory("never");
+        let file = raw(&dir, 16 << 20);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    file.write_all_at(&[1; 4096], 0).unwrap();
+                    punch(&file, 0, 4096);
+                    barrier(&file).unwrap();
+                }
+            });
+            let mut wrong = 0;
+            for i in 0..5000 {
+                let at = (1 + i % 1000) * HOST_PAGE;
+                file.write_all_at(&[1; HOST_PAGE as usize], at).unwrap();
+                wrong += usize::from(is_hole(&file, at, HOST_PAGE));
+                wrong += usize::from(next_in_file(&file, at).unwrap() != Some(at));
+                punch(&file, at, HOST_PAGE);
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(wrong, 0, "times that data was taken for a hole");
+        });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
