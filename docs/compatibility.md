@@ -65,7 +65,7 @@ taken only as far as they go without. The internet line was slow, so anything ov
 ### Everything tried
 
 <!-- compat:apps -->
-98 in all: 73 work, 4 work with issues, 1 does not work, 11 were only started, 9 were not tried or have no ARM build.
+99 in all: 74 work, 4 work with issues, 1 does not work, 11 were only started, 9 were not tried or have no ARM build.
 
 #### Office and web
 
