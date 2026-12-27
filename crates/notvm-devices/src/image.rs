@@ -88,7 +88,8 @@ impl Flush {
     ///   that is asked for waits for one that begins later ([`crate::group_commit::GroupCommit`]).
     /// - So the first barrier begins after the data of every entry in the copied pages was written, and after every hole
     ///   that belongs to them. Holes and writes beside it are what macOS loses count over, so it is [`barrier`]'s rule
-    ///   that decides how it is done: with the file mapped until its holes are settled.
+    ///   that decides how it is done: with the file mapped until its holes are settled, and once more if one was punched
+    ///   beside it.
     /// - What changes meanwhile marks its page again, for the next flush. The room it lets go was perhaps still pointed
     ///   at by the pages written here, and is not used again before that next flush is over.
     pub fn write_out(&self, file: &File) -> io::Result<()> {
@@ -317,7 +318,7 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
 pub(crate) fn barrier(file: &File) -> io::Result<()> {
     #[cfg(test)]
     let watched = Watched::begins(file);
-    let done = barrier_begun(file, Instant::now());
+    let done = barrier_begun(file, Instant::now(), plain_barrier);
     #[cfg(test)]
     if let Some(watched) = watched.filter(|_| done.is_ok()) {
         watched.done();
@@ -325,16 +326,23 @@ pub(crate) fn barrier(file: &File) -> io::Result<()> {
     done
 }
 
-fn barrier_begun(file: &File, begun: Instant) -> io::Result<()> {
+/// `barrier` is [`plain_barrier`], but for a test that has something happen beside it.
+fn barrier_begun(file: &File, begun: Instant, barrier: impl Fn(&File) -> io::Result<()>) -> io::Result<()> {
     let id = identity(file)?;
-    if punched().get(&id) == Some(&Holes::default()) {
-        return plain_barrier(file);
+    let settled = || punched().get(&id) == Some(&Holes::default());
+    if settled() {
+        barrier(file)?;
+        // A hole that was punched beside it may have made it leave something out that was written before both. What
+        // begins now, with the file mapped, puts that on the drive.
+        if settled() {
+            return Ok(());
+        }
     }
     {
         let untold = untold(id);
         let _untold = untold.read().unwrap_or_else(|e| e.into_inner());
         let mapped = Mapped::new(file);
-        plain_barrier(file)?;
+        barrier(file)?;
         if mapped.is_none() {
             return Ok(());
         }
@@ -2017,26 +2025,52 @@ mod tests {
         assert_eq!(state(&other), None);
         barrier(&other).unwrap();
         let first = last();
-        barrier_begun(&file, first + SETTLED - Duration::from_millis(1)).unwrap();
+        barrier_begun(&file, first + SETTLED - Duration::from_millis(1), plain_barrier).unwrap();
         assert_eq!(last(), first, "what was under way beside the hole may end only now");
         assert_eq!(state(&other), settled);
-        barrier_begun(&file, first + SETTLED).unwrap();
+        barrier_begun(&file, first + SETTLED, plain_barrier).unwrap();
         assert_eq!(state(&file), settled);
         assert!(punch(&file, 0, CLUSTER));
         // One that takes long, and another beside it that does not.
         let long = Punching::new(identity(&file).unwrap());
         assert!(punch(&file, 0, CLUSTER));
-        barrier_begun(&file, last() + 2 * SETTLED).unwrap();
+        barrier_begun(&file, last() + 2 * SETTLED, plain_barrier).unwrap();
         assert_ne!(state(&file), settled, "a hole was still being punched");
         drop(long);
         // Opened again, which changes nothing as long as a hole is not settled.
         let image = Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
         assert!(state(&file).is_some_and(|holes| holes.last.is_some()));
-        barrier_begun(&file, last() + SETTLED).unwrap();
+        barrier_begun(&file, last() + SETTLED, plain_barrier).unwrap();
         assert_eq!(state(&file), settled);
         drop(image);
         Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
         assert_eq!(state(&file), None, "another program may have punched holes in it since");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The file was settled when the barrier began, and a hole was punched before it was over.
+    #[test]
+    fn a_barrier_is_done_again_if_a_hole_was_punched_beside_it() {
+        let dir = directory("beside-plain");
+        let file = raw(&dir, 64 << 20);
+        file.write_all_at(&[7; CLUSTER as usize], 0).unwrap();
+        // What a barrier sees of the file: whether it was mapped, for then its holes look like data.
+        let seen = |punches: bool| {
+            let seen = Mutex::new(Vec::new());
+            let one = |file: &File| {
+                seen.lock().unwrap().push(!says_hole(file, 32 << 20, HOST_PAGE));
+                if punches {
+                    assert!(punch(file, 0, CLUSTER));
+                }
+                plain_barrier(file)
+            };
+            barrier_begun(&file, Instant::now(), one).unwrap();
+            seen.into_inner().unwrap()
+        };
+        assert_eq!(seen(false), [true], "nothing is known of the file yet");
+        assert_eq!(seen(false), [false], "settled");
+        assert_eq!(seen(true), [false, true], "a hole beside it");
+        assert_eq!(seen(false), [true], "not settled again so soon");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2089,7 +2123,7 @@ mod tests {
         other.set_len(1 << 20).unwrap();
         assert_eq!(beside_a_barrier(&file, || is_hole(&other, 0, HOST_PAGE)), Some(true));
         assert!(beside_a_barrier(&file, || zero_range(&other, 0, 1 << 20, false).unwrap()).is_some());
-        // Nor when a write into part of a hole of the first one waits for it.
+        // Nor when there is a write into part of a hole of the first one.
         let written = std::thread::scope(|threads| {
             beside_a_barrier(&file, || {
                 threads.spawn(|| write_at(&file, &[1; 512], 512).unwrap());
@@ -2114,6 +2148,7 @@ mod tests {
             ("part of a block of data", &[1; 512][..], 512),
             ("zeros over data", &[0; 32 << 10], 32 << 10),
             ("data that begins with zeros, over a hole", &zero_head, 16 << 20),
+            ("part of a block in a hole", &[1; 512], (24 << 20) + 512),
         ] {
             let written = beside_a_barrier(&file, || write_at(&file, buf, off).unwrap());
             assert!(written.is_some(), "{what} waited for the barrier");
