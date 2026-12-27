@@ -25,6 +25,7 @@ const SHELLS: [&str; 3] = ["zsh", "bash", "fish"];
 /// The arguments of the verbs that take one of a few words.
 const ON_OFF: [&str; 2] = ["on", "off"];
 const LOG_LEVELS: [&str; 2] = ["debug", "normal"];
+const COMMAND_KEYS: [&str; 4] = ["super", "control", "alt", "auto"];
 
 fn words(list: &[&str]) -> String {
     list.join(" ")
@@ -68,6 +69,8 @@ _notvm() {{
         compadd -a ctl_verbs
       elif [[ $words[4] == (immersive|on-top) ]]; then
         compadd {on_off}
+      elif [[ $words[4] == command-key ]]; then
+        compadd {command_keys}
       elif [[ $words[4] == log ]]; then
         compadd {log_levels}
       elif [[ $words[4] == (screenshot|send|fork|attach|detach|record) ]]; then
@@ -100,6 +103,7 @@ fi
         verbs = verbs,
         on_off = words(&ON_OFF),
         log_levels = words(&LOG_LEVELS),
+        command_keys = words(&COMMAND_KEYS),
         snapshot_verbs = words(&SNAPSHOT_VERBS),
         img_verbs = words(&IMG_VERBS),
         shells = words(&SHELLS),
@@ -134,6 +138,8 @@ _notvm() {{
         COMPREPLY=($(compgen -W "{verbs}" -- "$current"))
       elif [[ ${{COMP_WORDS[3]}} == immersive || ${{COMP_WORDS[3]}} == on-top ]]; then
         COMPREPLY=($(compgen -W "{on_off}" -- "$current"))
+      elif [[ ${{COMP_WORDS[3]}} == command-key ]]; then
+        COMPREPLY=($(compgen -W "{command_keys}" -- "$current"))
       elif [[ ${{COMP_WORDS[3]}} == log ]]; then
         COMPREPLY=($(compgen -W "{log_levels}" -- "$current"))
       else
@@ -164,6 +170,7 @@ complete -o filenames -F _notvm notvm
         verbs = words(&VERBS),
         on_off = words(&ON_OFF),
         log_levels = words(&LOG_LEVELS),
+        command_keys = words(&COMMAND_KEYS),
         snapshot_verbs = words(&SNAPSHOT_VERBS),
         img_verbs = words(&IMG_VERBS),
         shells = words(&SHELLS),
@@ -197,6 +204,10 @@ pub fn fish() -> String {
             words(&ON_OFF)
         );
     }
+    out += &format!(
+        "complete -c notvm -n '__fish_seen_subcommand_from ctl; and contains command-key (commandline -opc)' -a '{}'\n",
+        words(&COMMAND_KEYS)
+    );
     out += &format!(
         "complete -c notvm -n '__fish_seen_subcommand_from ctl; and contains log (commandline -opc)' -a '{}'\n",
         words(&LOG_LEVELS)

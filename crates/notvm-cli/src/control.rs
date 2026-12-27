@@ -112,6 +112,8 @@ pub enum Request {
     Immersive(bool),
     /// Keep the window above all other windows, or no longer.
     OnTop(bool),
+    /// Change what the Command keys are to the guest.
+    CommandKey(notvm_display::CommandKey),
     /// Change the size of the screen.
     Resize(u32, u32),
     /// Type this text on the keyboard.
@@ -186,7 +188,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 36] = [
+pub const VERBS: [&str; 37] = [
     "status",
     "address",
     "ports",
@@ -207,6 +209,7 @@ pub const VERBS: [&str; 36] = [
     "pressure",
     "immersive",
     "on-top",
+    "command-key",
     "log",
     "resize",
     "type",
@@ -250,6 +253,7 @@ pub fn parse(line: &str) -> Option<Request> {
         "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
         "on-top" if rest == "on" || rest == "off" => Request::OnTop(rest == "on"),
+        "command-key" => Request::CommandKey(notvm_display::CommandKey::parse(rest)?),
         "log" if rest == "debug" || rest == "normal" => Request::Log(rest == "debug"),
         "pressure" if rest == "on" || rest == "off" => Request::Pressure(rest == "on"),
         "resize" => {
@@ -665,6 +669,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
        notvm ctl <disk> on-top on|off                        (keep the window above all other windows)
+       notvm ctl <disk> command-key super|control|alt|auto   (what Command is in the guest)
        notvm ctl <disk> log debug|normal
        notvm ctl <disk> pressure on|off                      (keep to the efficiency cores)";
 
@@ -867,6 +872,18 @@ mod tests {
         }
         assert_eq!(words(&["on-top"]), None);
         assert_eq!(words(&["on-top", "maybe"]), None);
+    }
+
+    #[test]
+    fn the_command_key_can_be_changed() {
+        let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        for (word, (_, way)) in ["super", "control", "alt", "auto"].into_iter().zip(notvm_display::COMMAND_KEYS) {
+            assert_eq!(parse(&format!("command-key {word}")), Some(Request::CommandKey(way)));
+            assert_eq!(words(&["command-key", word]), Some(format!("command-key {word}")));
+        }
+        for bad in ["command-key", "command-key ctrl", "command-key auto on"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

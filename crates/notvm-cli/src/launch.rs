@@ -940,7 +940,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             display: args.immersive_display.clone(),
             fill_notch: args.fill_notch,
             shortcuts: args.shortcuts,
-            swap_command: args.swap_command,
+            command_key: args.command_key,
             by_character: args.keys_by_character,
             remote,
         };

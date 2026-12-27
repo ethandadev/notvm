@@ -22,7 +22,7 @@ mod touches;
 mod view;
 mod vsync;
 
-pub use input::{Finger, Input, MOST_FINGERS, POINTER_MAX, TOUCH_HEIGHT, TOUCH_WIDTH};
+pub use input::{CommandKey, Finger, Input, MOST_FINGERS, POINTER_MAX, TOUCH_HEIGHT, TOUCH_WIDTH};
 pub use shortcuts::{Chord, Shortcuts};
 pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 
@@ -67,6 +67,9 @@ pub const IMMERSIVE_ON: u8 = 1;
 pub const IMMERSIVE_OFF: u8 = 2;
 pub const ON_TOP: u8 = 3;
 pub const NOT_ON_TOP: u8 = 4;
+/// What Command is to the guest, from now on.
+pub const COMMAND_KEYS: [(u8, CommandKey); 4] =
+    [(5, CommandKey::Super), (6, CommandKey::Control), (7, CommandKey::Alt), (8, CommandKey::Auto)];
 
 struct App<I> {
     input: Translator<I>,
@@ -401,7 +404,11 @@ impl<I: Input> App<I> {
                 self.on_top = what == ON_TOP;
                 self.set_level();
             }
-            _ => {}
+            asked => {
+                if let Some(&(_, way)) = COMMAND_KEYS.iter().find(|&&(what, _)| what == asked) {
+                    self.input.set_command_key(way);
+                }
+            }
         }
         if self.enter_at.is_some_and(|at| now >= at) {
             self.enter_at = None;
@@ -917,11 +924,11 @@ pub struct Looks {
     /// In immersive mode, give the guest the strips beside a notch too, rather than leave them black.
     pub fill_notch: bool,
     pub shortcuts: Shortcuts,
-    /// Send Command as Control and Control as Command.
-    pub swap_command: bool,
+    /// What Command is to the guest.
+    pub command_key: CommandKey,
     /// Send what keys type on the Mac as the keys that type it on the guest's layout.
     pub by_character: bool,
-    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`] or [`NOT_ON_TOP`] by whoever wants that.
+    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`], [`NOT_ON_TOP`] or of [`COMMAND_KEYS`].
     pub remote: Arc<AtomicU8>,
 }
 
@@ -948,7 +955,7 @@ pub fn run(
     }
     let mut translator = Translator::new(input);
     translator.set_shortcuts(looks.shortcuts);
-    translator.set_swap_command(looks.swap_command);
+    translator.set_command_key(looks.command_key);
     translator.set_by_character(looks.by_character);
     let now = Instant::now();
     let keeper = place::keeper();

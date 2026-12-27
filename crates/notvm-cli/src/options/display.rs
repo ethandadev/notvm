@@ -41,7 +41,8 @@ pub(super) fn take(a: &mut Args, k: &str, val: &mut dyn FnMut() -> String) -> bo
         "--immersive" => a.immersive = true,
         "--immersive-display" => a.immersive_display = Some(val()),
         "--fill-notch" => a.fill_notch = true,
-        "--command-as-control" => a.swap_command = true,
+        "--command-as-control" => a.command_key = notvm_display::CommandKey::Control,
+        "--command-key" => a.command_key = notvm_display::CommandKey::parse(&val()).unwrap_or_else(|| refuse(k)),
         "--shortcuts" => {
             a.shortcuts = notvm_display::Shortcuts::parse(&val()).unwrap_or_else(|e| {
                 eprintln!("notvm: {e}");

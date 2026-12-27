@@ -142,8 +142,8 @@ pub(crate) struct Args {
     pub(crate) immersive_display: Option<String>,
     pub(crate) fill_notch: bool,
     pub(crate) shortcuts: notvm_display::Shortcuts,
-    /// Command is the guest's Control key, and Control its Super key.
-    pub(crate) swap_command: bool,
+    /// What the Command keys are to the guest.
+    pub(crate) command_key: notvm_display::CommandKey,
     /// A Unix socket that the serial console is also reachable through.
     pub(crate) serial_socket: Option<String>,
     /// A serial device of the Mac's that the console is also on, and its speed.
@@ -251,7 +251,7 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
         immersive_display: None,
         fill_notch: false,
         shortcuts: notvm_display::Shortcuts::default(),
-        swap_command: false,
+        command_key: notvm_display::CommandKey::Super,
         serial_socket: None,
         serial_device: None,
         serial_baud: None,
