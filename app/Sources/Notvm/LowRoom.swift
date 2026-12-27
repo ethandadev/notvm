@@ -130,7 +130,8 @@ final class RoomWatcher {
 
     func forget(except running: Set<UUID>) {
         for id in watches.keys where !running.contains(id) { (watches[id], readings[id]) = (nil, nil) }
-        dismissed.formIntersection(running)
+        // Only when there is something to take out: each change has the banners drawn anew.
+        if !dismissed.isSubset(of: running) { dismissed.formIntersection(running) }
     }
 
     /// Whether a look is due: the time has come, or other machines run than at the last.
