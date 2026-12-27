@@ -512,6 +512,7 @@ struct MenuBarMenu: View {
             Divider()
             Button("Suspend All") { Task { await library.suspendAll() } }
                 .disabled(library.suspendingAllAt != nil)
+            if library.canPauseAll { PauseAllButton(library: library) }
             Button("Shut Down All") { library.shutDownAll() }
         }
         Divider()

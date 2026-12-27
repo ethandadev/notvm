@@ -12,7 +12,7 @@ use notvm_x86::rows::ROWS;
 use notvm_x86::state::{CS, FS, GS};
 use notvm_x86::{decode, Access, Blocks, Cpu, Engine, Exit, Insn, Mmu, Mode, Op, Physical, Ports, Signals};
 use notvm_xlate::arm64::asm::branch_word;
-use notvm_xlate::{translate_for, Block, Context, Jump, Options, Order, Through, JUMPS};
+use notvm_xlate::{translate_for, Block, Context, Jump, Options, Order, Through, JUMPS, LOOK};
 
 use crate::area::Area;
 use crate::cache::{Cache, Key, State};
@@ -42,6 +42,14 @@ pub struct Counts {
     /// Blocks made to lead straight to another, and times all blocks went for want of room.
     pub links: u64,
     pub flushes: u64,
+}
+
+/// A translated block, for whoever wants to read what became of the guest's code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    pub rip: u64,
+    pub instructions: u64,
+    pub words: Vec<u32>,
 }
 
 /// How often a block start is entered before it is translated. Measured on loops of blocks of five
@@ -154,6 +162,17 @@ impl Native {
         self.counts
     }
 
+    /// The blocks that are kept, in the order they were made, with the links as they are now.
+    pub fn code(&self) -> Vec<Made> {
+        let Some(area) = &self.area else { return Vec::new() };
+        let made = |b: &crate::cache::Block| Made {
+            rip: b.key.rip,
+            instructions: b.done(),
+            words: (0..b.words).map(|n| area.word(b.code + 4 * u64::from(n))).collect(),
+        };
+        self.cache.blocks().iter().map(made).collect()
+    }
+
     /// Drop what came from pages written since last asked, here and in the interpreter.
     fn hear<P: Physical>(&mut self, mem: &mut Mmu<P>) {
         while let Some(at) = mem.physical.written() {
@@ -215,7 +234,7 @@ impl Native {
             let Ok(insn) = decode(&bytes[offset..], Mode::Long64) else { break };
             offset += usize::from(insn.len);
             insns.push(insn);
-            if matches!(insn.op, Op::Jmp | Op::Jcc | Op::Call | Op::Ret) {
+            if matches!(insn.op, Op::Jmp | Op::Call | Op::Ret) {
                 break;
             }
         }
@@ -244,7 +263,14 @@ impl Native {
             }
         };
         self.counts.blocks += 1;
-        Some(self.cache.keep(crate::cache::Block::new(key, at, starts, code.faults, code.links)))
+        Some(self.cache.keep(crate::cache::Block::new(
+            key,
+            at,
+            code.words.len() as u32,
+            starts,
+            code.faults,
+            code.links,
+        )))
     }
 
     /// Make what led here lead straight to the block, and what only knows where it goes when it runs find it.
@@ -258,8 +284,11 @@ impl Native {
                     && source.key.at >> 12 == key.at >> 12
                     && source.key.sse == key.sse
             };
-            if to == key.rip && self.cache.at_address(from).is_some_and(same) {
-                if let (Some(area), Ok(word)) = (self.area.as_mut(), branch_word(false, code as i64 - from as i64)) {
+            if let Some(source) = self.cache.at_address(from).filter(|source| to == key.rip && same(source)) {
+                // Any way round has a link that does not lead forward, so looking at the signals there is enough.
+                let look = if key.rip > source.key.rip { 4 * LOOK as i64 } else { 0 };
+                let word = branch_word(false, code as i64 + look - from as i64);
+                if let (Some(area), Ok(word)) = (self.area.as_mut(), word) {
                     self.cache.link(area, from, n, word);
                     self.counts.links += 1;
                 }
@@ -296,7 +325,8 @@ impl Native {
         let area = self.area.as_ref()?;
         let block = self.cache.block(n);
         let code = block.code;
-        let given = left.min(i64::MAX as u64) as i64;
+        // As many as the code can count.
+        let given = left.min((1 << 47) - 1) as i64;
         let rows = mem.rows(cpu);
         let mut mask = Signals::LOOK;
         if interruptible(cpu) {
@@ -316,6 +346,7 @@ impl Native {
                 mask: mask.into(),
                 miss: area.miss,
                 leave: area.leave,
+                settle: area.settle,
                 helper: miss::<P> as *const () as u64,
                 xmm: cpu.xmm,
                 ..Context::default()
@@ -336,12 +367,12 @@ impl Native {
         let c = frame.context;
         // Each block takes its instructions off as it starts.
         let taken = (given - c.left) as u64;
-        let (mut rip, mut flags, mut undone, mut interpret) = (c.rip, c.flags, 0, false);
+        let (mut rip, mut flags, mut undone, mut interpret) = (c.rip, c.rflags(), 0, false);
         if c.site != 0 {
             let block = self.cache.at_address(c.site).expect("a miss is in a block");
             let word = ((c.site - block.code) / 4) as u32;
             let site = block.faults[block.faults.binary_search_by_key(&word, |s| s.word).expect("a site")];
-            (rip, flags) = (site.rip, site.flags.rebuild(c.saved, c.nzcv, c.result, c.operands));
+            (rip, flags) = (site.rip, site.flags.rebuild(&c.left_with()));
             (undone, interpret) = (block.done() - u64::from(site.insn), true);
             self.counts.unanswered += 1;
         } else if c.refused != 0 {

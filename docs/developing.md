@@ -123,3 +123,23 @@ cargo +nightly fuzz run nvme -- -max_total_time=600   # or nat, xhci
 A crash leaves its input in `fuzz/artifacts/<target>/`; `cargo +nightly fuzz run nvme <file>` runs it again. Turn it
 into a `survives_...` case in the device's tests before fixing it. The NAT target passes on only the frames the
 translator answers by itself, as its unit tests do, so nothing is sent to the network.
+
+`scripts/fuzz-virgl.sh` does the same for the OpenGL command streams that a guest's programs send to virglrenderer, the
+library in C that draws them on the Mac: random streams (`fuzz/virgl/streams.c`), under AddressSanitizer, on the Mac's
+own OpenGL. AddressSanitizer does not see what Apple's OpenGL writes, so what was found is worth one more run under
+Guard Malloc. Correct what falls over with a patch in `patches/virglrenderer`.
+
+## Long runs with 3D
+
+`scripts/soak-3d.sh` works on a KDE desktop in the [lab machine](lab-vm.md) for as many hours as asked: windows, glmark2,
+vkmark, a game, and now and then a suspend and a resume. It writes the memory of notvm and of the render server into a
+table after each step, and keeps a picture, stack samples and logs of whatever hung.
+
+```sh
+scripts/soak-3d.sh prepare    # once: downloads KDE into the lab machine (250 MB)
+scripts/soak-3d.sh run 24
+```
+
+A run of half an hour on 27 December 2026 (Plasma on Wayland, Vulkan, a suspend and a resume every second round) did 38
+steps with no hang and no crash of the renderer; notvm took at most 1,280 MB beside the guest's memory, right after a
+resume, and the render server 22 MB. A run of 24 hours has not been made.

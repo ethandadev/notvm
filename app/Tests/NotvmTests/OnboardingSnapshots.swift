@@ -99,9 +99,7 @@ struct OnboardingSnapshots {
         library.downloads.freeBytes = { _ in 20_000_000_000 }
         library.downloads.showInDock = { _ in }
         library.downloads.measure(library)
-        let suite = "notvm-snapshots-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
 
         for shot in Self.shots {
             for scheme in [ColorScheme.light, .dark] {

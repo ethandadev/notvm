@@ -55,9 +55,7 @@ extension Downloads.Offer {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("welcome-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         setenv("NOTVM_LIBRARY", scratch.path, 1)
-        let suite = "notvm-welcome-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         let library = Library()

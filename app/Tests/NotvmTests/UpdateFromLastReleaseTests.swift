@@ -119,7 +119,7 @@ private func end(_ pid: pid_t) {
         relaunch: { relaunched.withLock { $0 += 1 } })
     setenv("NOTVM_LIBRARY", folder.appendingPathComponent("library").path, 1)
     let library = Library()
-    let store = try #require(UserDefaults(suiteName: folder.appendingPathComponent("preferences").path))
+    let store = MemoryDefaults()
     let updater = Updater(services: services, store: store, current: old)
 
     // It is found and offered.

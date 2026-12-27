@@ -203,6 +203,7 @@ notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
 notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
+notvm ctl disk.img on-top on              # keep its window above all other windows, and off
 notvm ctl disk.img touch scroll down 40   # fingers on the touchpad (docs/touchpad.md has the rest)
 notvm ctl disk.img log debug              # more in the log while it runs, and log normal
 ```
@@ -228,6 +229,9 @@ process of its own, in a sandbox; OpenGL does not.)
 
 Homebrew's virglrenderer has two faults that make some games draw wrongly. The library `./scripts/build-virgl.sh`
 builds has them fixed, and `./scripts/build-app.sh` puts that one in the app when it has been built. See [benchmarks.md](benchmarks.md#problems-found-while-measuring).
+
+When the 3D renderer crashes, notvm prints `[notvm] the 3D renderer crashed`. After two such runs in a row the app turns
+3D acceleration off for that machine and says so; it stays on while there is a saved state, which needs it.
 
 **Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
 through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
@@ -867,6 +871,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
   running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
+- The pictures the guest's programs have on the Mac's GPU are saved too, a quarter of the Mac's memory and 4 GiB at the most. Past that suspend says
+  so, and the machine goes on.
 - A machine on an [encrypted disk](#encrypted-disks) is saved encrypted. One with an encrypted second disk and a
   first disk that is not cannot be suspended: the file would hold that disk's secrets in the clear.
 - Disposable machines cannot be suspended. Open network connections may not survive.

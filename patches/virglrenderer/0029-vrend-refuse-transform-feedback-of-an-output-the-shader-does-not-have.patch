@@ -1,0 +1,41 @@
+vrend: refuse transform feedback of an output the shader does not have
+
+The guest names the outputs to record by number, apart from the shader's text. One that the shader does not declare was
+looked up, not found, and read through a null pointer; only an assertion, which a release build leaves out, said so.
+
+--- a/src/vrend/vrend_shader.c
++++ b/src/vrend/vrend_shader.c
+@@ -2357,6 +2357,11 @@ static void emit_so_movs(const struct dump_ctx *ctx,
+ 
+    for (i = 0; i < ctx->so->num_outputs; i++) {
+       const struct vrend_shader_io *output = get_io_slot(&ctx->outputs[0], ctx->num_outputs, ctx->so->output[i].register_index);
++      if (!output) {
++         virgl_error("Transform feedback of an output the shader does not have\n");
++         set_buf_error(glsl_strbufs);
++         return;
++      }
+       if (ctx->so->output[i].start_component != 0) {
+          int wm_idx = 0;
+          writemask[wm_idx++] = '.';
+@@ -6778,6 +6783,11 @@ static void emit_ios_streamout(const struct dump_ctx *ctx,
+          else  {
+             const struct vrend_shader_io *output = get_io_slot(&ctx->outputs[0], ctx->num_outputs,
+                   ctx->so->output[i].register_index);
++            if (!output) {
++               virgl_error("Transform feedback of an output the shader does not have\n");
++               set_hdr_error(glsl_strbufs);
++               return;
++            }
+             if (ctx->so->output[i].need_temp || output->name == TGSI_SEMANTIC_CLIPDIST ||
+                 ctx->prog_type == TGSI_PROCESSOR_GEOMETRY || output->glsl_predefined_no_emit) {
+ 
+@@ -8224,7 +8234,8 @@ bool vrend_convert_shader(const struct vrend_context *rctx,
+                                     &ctx.force_color_two_side,
+                                     &ctx.shadow_samp_mask);
+ 
+-   if (strbuf_get_error(&ctx.glsl_strbufs.glsl_hdr))
++   if (strbuf_get_error(&ctx.glsl_strbufs.glsl_hdr) ||
++       strbuf_get_error(&ctx.glsl_strbufs.glsl_main))
+       goto fail;
+ 
+    bret = fill_interpolants(&ctx, var_sinfo);

@@ -874,8 +874,7 @@ private let newer = Release(
 
     init(onboarded: Bool = true) throws {
         folder = try scratch("updater")
-        // Named by a path, so that the preferences go with the folder rather than stay among the user's.
-        store = UserDefaults(suiteName: folder.appendingPathComponent("preferences").path)!
+        store = MemoryDefaults()
         store.set(onboarded, forKey: Settings.onboarded)
         setenv("NOTVM_LIBRARY", folder.appendingPathComponent("library").path, 1)
         library = Library()

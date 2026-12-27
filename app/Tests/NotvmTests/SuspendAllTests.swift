@@ -84,6 +84,7 @@ private final class Three {
         #expect(NotificationRoute.shownInFront(UUID().uuidString + ".snapshot"))
         #expect(NotificationRoute.shownInFront(UUID().uuidString + ".shutdown"))
         #expect(NotificationRoute.shownInFront(UUID().uuidString + ".stuck"))
+        #expect(NotificationRoute.shownInFront(UUID().uuidString + ".graphics"))
         #expect(!NotificationRoute.shownInFront(UUID().uuidString))
     }
 

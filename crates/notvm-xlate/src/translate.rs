@@ -43,12 +43,12 @@ pub enum Through {
 pub struct Options {
     pub order: Order,
     pub through: Through,
-    /// The block counts its instructions off [`Context::left`](crate::Context) and looks at the signals at
-    /// its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
+    /// The block does not end at a conditional jump, which is a way out of its middle. It counts its
+    /// instructions off [`Context::left`](crate::Context) and looks at the signals at its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
     /// be made to go straight on. x30 is then its own to use. It goes out by a jump to
     /// [`Context::leave`](crate::Context), so it too is entered through [`glue`](crate::glue()), and
-    /// [`Context::jumps`](crate::Context), [`rows`](crate::Context), [`signals`](crate::Context) and
-    /// [`leave`](crate::Context) must be set.
+    /// [`Context::jumps`](crate::Context), [`rows`](crate::Context), [`signals`](crate::Context),
+    /// [`leave`](crate::Context) and [`settle`](crate::Context) must be set.
     pub linked: bool,
     /// The guest may use SSE as it is now: CR0 has neither EM nor TS, CR4 has OSFXSR. Without it no
     /// instruction on an XMM register is translated.
@@ -77,21 +77,25 @@ pub struct Link {
 
 /// Translated code.
 ///
-/// A linked block writes `rip` only when it leaves, and leaves [`Context::flags`](crate::Context) right
-/// wherever it goes. It goes straight only to addresses in the page of its own start: whoever links must
-/// undo the links into a block when its page is written or no longer there.
+/// A linked block writes `rip` only when it leaves. It goes straight only to addresses in the page of its own
+/// start: whoever links must undo the links into a block when its page is written or no longer there.
 ///
 /// A near CALL, JMP or RET whose target turns out not to be canonical is not done: see
 /// [`Context::refused`](crate::Context::refused). One with such a target in the instruction itself
 /// ends the block before it.
 ///
-/// It is entered with a `BLR`, x28 pointing at a [`Context`](crate::Context), the guest's registers
-/// in x0 to x15 and v0 to v15, and returns with them there, the new RIP and RFLAGS in the context. It uses x16,
-/// x17, x19 to x27 and v16 to v31, keeps x30 and the stack pointer, and never touches x18.
+/// It is entered through [`Glue::enter`](crate::Glue) and no other way: besides x28 pointing at a
+/// [`Context`](crate::Context) and the guest's registers in x0 to x15 and v0 to v15, it needs the flags and
+/// the budget packed in x19 and the rows' address in x29. When `enter` returns, the registers and the new RIP
+/// are in the context, and [`Context::rflags`](crate::Context::rflags) gives RFLAGS: the field
+/// [`flags`](crate::Context) alone does not have the status flags. After a miss they come from
+/// [`FlagState::rebuild`](crate::FlagState::rebuild) with the [`Site`]'s places. The code uses x16, x17, x19
+/// to x27 and v16 to v31, keeps the stack pointer, and never touches x18.
 ///
-/// With [`Through::Rows`] it uses x29 and x30 too and leaves with a jump to [`Context::leave`](crate::Context),
-/// which must be [`Glue::leave`](crate::Glue) of the glue that entered it; [`Context::miss`](crate::Context)
-/// and [`Context::rows`](crate::Context) must be set.
+/// Unless it is linked or [`Through::Rows`], it keeps x30 and ends with a `RET` to the glue. Else x30 is its
+/// own and it leaves with a jump to [`Context::leave`](crate::Context), which must be
+/// [`Glue::leave`](crate::Glue) of the glue that entered it. With [`Through::Rows`],
+/// [`Context::miss`](crate::Context) and [`Context::rows`](crate::Context) must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     /// Runs anywhere: nothing in it depends on its own address.
@@ -153,7 +157,7 @@ mod tests {
     use notvm_x86::decode;
 
     use super::*;
-    use crate::{FlagState, Place};
+    use crate::{FlagState, Kind, Left, Place, Recipe, Source};
 
     fn block(bytes: &[u8]) -> Vec<Insn> {
         let (mut at, mut all) = (0, Vec::new());
@@ -182,18 +186,45 @@ mod tests {
         for site in &code.faults {
             assert_eq!(code.words[site.word as usize] >> 30, 3);
         }
-        // Before the first ADD to memory, the flags are the first ADD's: all from NZCV and the
-        // last result, so that nothing was spent on them.
-        let flags = FlagState([Place::Nzcv, Place::Lazy, Place::Lazy, Place::Nzcv, Place::Nzcv, Place::Nzcv]);
+        // Before the first ADD to memory, the flags are the first ADD's, to be told from its sum and what was
+        // added, so that nothing was spent on them.
+        let sum = Recipe { kind: Kind::Added, bytes: 8, x: Source::Guest(0), y: Source::Guest(3) };
+        let flags = FlagState([Place::From(sum); 6]);
         assert_eq!(code.faults[0].flags, flags);
         assert_eq!(code.faults[1].flags, flags);
+        assert_eq!(code.words[0], 0x8b03_0000);
     }
 
     #[test]
     fn the_flags_are_rebuilt_from_where_the_row_says() {
-        let state = FlagState([Place::NzcvInverted, Place::Lazy, Place::Lazy, Place::Nzcv, Place::Zero, Place::Saved]);
+        let low = Place::From(Recipe { kind: Kind::Carried, bytes: 8, x: Source::First, y: Source::Second });
+        let state = FlagState([Place::NzcvInverted, low, low, Place::Nzcv, Place::Zero, Place::Saved]);
+        let left =
+            Left { flags: 0x202, status: 1 << 11 | 1 << 7, nzcv: 1 << 30, first: 3, second: 0x10, gpr: &[0; 16] };
         // C clear, Z set; the result 3 has two ones; bit 4 differs from the operands'.
-        assert_eq!(state.rebuild(0x202 | 1 << 11 | 1 << 7, 1 << 30, 3, 0x10), 0x202 | 1 << 11 | 0x55);
+        assert_eq!(state.rebuild(&left), 0x202 | 1 << 11 | 0x55);
+        // 3 - 0x10 of 8 bytes, remembered by the block before: CF, PF and SF.
+        let before = FlagState([Place::Before; 6]);
+        assert_eq!(before.rebuild(&Left { status: 0x800b, ..left }), 0x202 | 0x85);
+        assert_eq!(before.rebuild(&Left { status: 0x40, ..left }), 0x242);
+    }
+
+    #[test]
+    fn flags_are_worked_out_as_the_instruction_would_leave_them() {
+        let of = |kind, bytes, x: u64, y: i32| {
+            Recipe { kind, bytes, x: Source::First, y: Source::Number(y) }.flags(x, y as u64)
+        };
+        // 0xff + 1 in a byte: CF, PF, AF and ZF; and the same from the sum.
+        assert_eq!(of(Kind::Add, 1, 0x12ff, 1), 0x55);
+        assert_eq!(of(Kind::Added, 1, 0x1200, 1), 0x55);
+        // 0 - 1: CF, PF, AF and SF.
+        assert_eq!(of(Kind::Sub, 4, 0, 1), 0x95);
+        assert_eq!(of(Kind::Subtracted, 4, 0xffff_ffff, 1), 0x95);
+        assert_eq!(of(Kind::Negated, 4, 0xffff_ffff, 0), 0x95);
+        // 0x80 shifted out of a byte: CF, PF, ZF and OF.
+        assert_eq!(of(Kind::Shl, 1, 0x80, 1), 0x845);
+        assert_eq!(of(Kind::MulSigned, 4, 0x7fff_ffff, 2), 0x801);
+        assert_eq!(of(Kind::MulUnsigned, 4, 0x7fff_ffff, 2), 0);
     }
 
     #[test]

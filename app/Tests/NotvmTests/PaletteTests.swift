@@ -46,10 +46,15 @@ private func found(_ query: String) -> [String] {
     let listed = query.isEmpty ? PaletteCommand.shown(all, for: "") : all
     return Set(listed.compactMap { command in
         let words = command.id.split(separator: " ")
-        guard words.last.map(String.init) == machine.id.uuidString else { return nil }
+        guard words.last.map(String.init) == machine.id.uuidString, !testedByThemselves.contains(String(words[0])) else {
+            return nil
+        }
         return String(words[0])
     })
 }
+
+/// Verbs that have files and tests of their own.
+private let testedByThemselves: Set<String> = ["keys", "top", "copy-text", "timed-screenshot"]
 
 private let always: Set<String> = ["open", "look", "pin", "rename", "disk", "console"]
 
@@ -177,8 +182,9 @@ private final class Holder: NSView {
     for running in [false, true] {
         keep.library.running = running ? [linux.id] : []
         let symbols = PaletteCommand.all(in: keep.library, hooks: .init())
-            // The screen sizes are one thing said several ways, and going to a machine shows its system.
-            .filter { !$0.id.hasPrefix("size ") && !$0.id.hasPrefix("open ") }
+            // The screen sizes are one thing said several ways, as the keys to send are, and going to a machine shows
+            // its system.
+            .filter { command in !["size ", "keys ", "open "].contains { command.id.hasPrefix($0) } }
             .map(\.symbol)
         // Wi-Fi's and Bluetooth's, Suspend's and the rest are each their own.
         #expect(Set(symbols).count == symbols.count, "\(symbols.sorted())")

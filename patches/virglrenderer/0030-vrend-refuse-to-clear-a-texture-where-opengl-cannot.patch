@@ -1,0 +1,19 @@
+vrend: refuse to clear a texture where OpenGL cannot
+
+The capability is only told to a guest whose host has it, but nothing kept a guest from sending the command. libepoxy
+ends the process at a function that the system's OpenGL does not have, and macOS has no glClearTexSubImage.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -4901,6 +4901,11 @@ int vrend_clear_texture(struct vrend_context* ctx,
+ {
+    GLenum format, type;
+ 
++   if (!has_feature(feat_clear_texture)) {
++      vrend_report_context_error(ctx, VIRGL_ERROR_CTX_ILLEGAL_CMD_BUFFER, VIRGL_CCMD_CLEAR_TEXTURE);
++      return EINVAL;
++   }
++
+    enum virgl_formats fmt = res->base.format;
+    format = tex_conv_table[fmt].glformat;
+    type = tex_conv_table[fmt].gltype;

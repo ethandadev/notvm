@@ -59,6 +59,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var acceleration = false
     /// Vulkan as well as OpenGL, when 3D acceleration is on.
     var vulkan: Bool?
+    /// How often in a row the 3D renderer crashed. The app keeps it, not the person: see `noteRenderer`.
+    var rendererCrashes: Int?
     // Optional, so that a list saved by an earlier version still reads.
     /// An installer image, attached as a USB DVD drive.
     var installer: String?

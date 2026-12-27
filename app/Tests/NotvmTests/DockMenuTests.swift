@@ -47,12 +47,20 @@ private let machines = [
         DockMenu.menu(for: entries, target: target).items.filter { !$0.isSeparatorItem }.map(\.title)
     }
     func entry(_ name: String, _ state: MachineState) -> DockMenu.Entry {
-        .init(id: UUID(), title: name, state: state, actions: [])
+        let actions: [DockMenu.Action] = state == .running ? [.pause] : state == .paused ? [.unpause] : []
+        return .init(id: UUID(), title: name, state: state, actions: actions)
     }
     #expect(titles([]) == ["New Machine…"])
     #expect(titles([entry("A", .running), entry("B", .off)]) == ["A", "B", "New Machine…"])
     #expect(titles([entry("A", .running), entry("B", .paused)])
-        == ["A", "B", "Suspend All", "Shut Down All", "New Machine…"])
+        == ["A", "B", "Suspend All", "Pause All", "Shut Down All", "New Machine…"])
+    #expect(titles([entry("A", .paused), entry("B", .paused)])
+        == ["A", "B", "Suspend All", "Resume All", "Shut Down All", "New Machine…"])
+    // Nothing to pause among them, as with two macOS machines.
+    func held(_ name: String) -> DockMenu.Entry {
+        .init(id: UUID(), title: name, state: .running, actions: [.showWindow])
+    }
+    #expect(titles([held("A"), held("B")]) == ["A", "B", "Suspend All", "Shut Down All", "New Machine…"])
 }
 
 @MainActor @Test func aMachineGivenALookHasItInTheDockMenu() {

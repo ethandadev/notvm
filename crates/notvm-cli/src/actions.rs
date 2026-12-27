@@ -141,6 +141,10 @@ pub(crate) fn actions(
                 let what = if on { notvm_display::IMMERSIVE_ON } else { notvm_display::IMMERSIVE_OFF };
                 window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
             }
+            Request::OnTop(on) => {
+                let what = if on { notvm_display::ON_TOP } else { notvm_display::NOT_ON_TOP };
+                window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
+            }
             Request::Shutdown => {
                 // A held system cannot hear the button.
                 machine.resume();

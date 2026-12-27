@@ -186,9 +186,7 @@ struct ReportControls {
         // SwiftUI describes its controls only once an assistive app asks; this asks as one would.
         NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
                                      with: NSNumber(value: true), with: "AXEnhancedUserInterface")
-        let suite = "notvm-controls-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         store.set(MachineTab.advanced.rawValue, forKey: "machineTab")
         let window = window(
             of: MachineView(machine: machine).environment(library).defaultAppStorage(store), height: 2000)
