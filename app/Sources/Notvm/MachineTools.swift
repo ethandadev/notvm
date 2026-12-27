@@ -69,6 +69,7 @@ struct MachineToolsItems: View {
         Button(floating ? "Close Small Window" : "Float Small Window", systemImage: floating ? "pip.exit" : "pip.enter") {
             library.toggleFloating(machine.id)
         }
+        KeepOnTopButton(library: library, machine: machine)
         Divider()
         Button("Save Screenshot…", systemImage: "square.and.arrow.down") { library.saveScreenshot(of: machine.id) }
         if Recordings.shared.active[machine.id] != nil {
