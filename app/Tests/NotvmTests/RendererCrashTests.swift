@@ -110,9 +110,35 @@ import Testing
         }
     }
 
-    @Test func onlyTheWholeLineCounts() {
-        #expect(Library.rendererCrashed(in: line))
-        #expect(!Library.rendererCrashed(in: "echo [notvm] the 3D renderer crashed\n"))
-        #expect(!Library.rendererCrashed(in: ""))
+    /// A Vulkan machine goes on after the crash, and may print far more than the console keeps.
+    @Test func aCrashFollowedByMuchMoreIsStillCounted() throws {
+        try withFolder { folder in
+            let (library, id) = try machine(in: folder) { $0.vulkan = true }
+            let more = String(repeating: "[    9.9] a line of the system\n", count: 2000)
+            try run(library, id, printing: line + more, status: 0)
+            #expect(library.consoles[id]?.contains("renderer crashed") == false)
+            #expect(now(library, id).rendererCrashes == 1)
+        }
+    }
+
+    @Test func onlyTheWholeLineCounts() throws {
+        try withFolder { folder in
+            let log = folder.appendingPathComponent("log")
+            func crashed(_ text: String) throws -> Bool {
+                try Data(text.utf8).write(to: log)
+                return Library.rendererCrashed(inLog: log)
+            }
+            let notice = "[notvm] the 3D renderer crashed"
+            #expect(try crashed(line))
+            #expect(try crashed(notice))
+            #expect(try !crashed("echo \(notice)\n"))
+            #expect(try !crashed("\(notice), it says\n"))
+            #expect(try !crashed(""))
+            // Cut in two by the pieces the log is read in.
+            #expect(try crashed(String(repeating: "x", count: (1 << 20) - 10) + "\n\(notice)\nmore\n"))
+            let link = folder.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: log)
+            #expect(!Library.rendererCrashed(inLog: link))
+        }
     }
 }

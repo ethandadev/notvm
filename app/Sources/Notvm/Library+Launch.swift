@@ -208,7 +208,7 @@ extension Library {
         refresh()
         stateRevision += 1
         let cut = forced.remove(id) != nil
-        let renderer = noteRenderer(id, crashed: Self.rendererCrashed(in: consoles[id] ?? ""), status: status)
+        let renderer = noteRenderer(id, status: status)
         let machine = machines.first { $0.id == id }
         let thrownAway = machine.map(isUntouchedTrial) ?? false
         let failed = !cut && status != 0
@@ -265,17 +265,40 @@ extension Library {
         String(localized: "Its 3D graphics crashed twice, so it goes on without them. To try again, turn on “3D acceleration” on the machine’s page.")
     }
 
-    /// Whether notvm said on the console that the 3D renderer crashed: `renderer_crash.rs` has the line. The system in
-    /// the machine prints there too, and can turn off no more than its own 3D with it.
-    nonisolated static func rendererCrashed(in console: String) -> Bool {
-        console.split(whereSeparator: \.isNewline).contains("[notvm] the 3D renderer crashed")
+    /// Whether notvm said in the log of a run that the 3D renderer crashed: `renderer_crash.rs` has the line. The whole
+    /// log is read, in pieces: with Vulkan the machine goes on after the crash, and may print any amount more. The system
+    /// in the machine prints there too, and can turn off no more than its own 3D with it.
+    nonisolated static func rendererCrashed(inLog log: URL) -> Bool {
+        guard let file = openToRead(log) else { return false }
+        defer { try? file.close() }
+        let line = Data("\n[notvm] the 3D renderer crashed\n".utf8)
+        // The end of what was read before, so that a line cut in two is found. The first line has a break before it too.
+        var tail = Data("\n".utf8)
+        while let piece = try? file.read(upToCount: 1 << 20), !piece.isEmpty {
+            tail.append(piece)
+            if tail.range(of: line) != nil { return true }
+            tail = Data(tail.suffix(line.count - 1))
+        }
+        tail.append(contentsOf: "\n".utf8)
+        return tail.range(of: line) != nil
+    }
+
+    /// A log, open for reading. A machine's process may write where its log is: a link in its place is not followed, nor
+    /// a pipe waited for, and only a file is read.
+    nonisolated static func openToRead(_ log: URL) -> FileHandle? {
+        let descriptor = open(log.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var found = stat()
+        return fstat(descriptor, &found) == 0 && found.st_mode & S_IFMT == S_IFREG ? file : nil
     }
 
     /// Count a crash of the 3D renderer, and turn 3D acceleration off at the second in a row. A saved state was made
     /// with 3D and opens with nothing else, so while there is one the setting stays.
-    private func noteRenderer(_ id: UUID, crashed: Bool, status: Int32) -> Renderer {
+    private func noteRenderer(_ id: UUID, status: Int32) -> Renderer {
         guard var machine = machines.first(where: { $0.id == id }), machine.system != .windows, machine.graphics,
               machine.acceleration else { return .fine }
+        let crashed = Self.rendererCrashed(inLog: log(of: id))
         let before = machine.rendererCrashes
         if crashed {
             machine.rendererCrashes = (before ?? 0) + 1
