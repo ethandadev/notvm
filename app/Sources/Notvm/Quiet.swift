@@ -79,11 +79,14 @@ struct Quiet: Equatable {
 
 /// What a machine's process shows of itself on the Mac's screen.
 enum WindowSight {
-    /// Whether `windows` (as `CGWindowListCopyWindowInfo` gives them) hold an ordinary window of one of `owners`.
+    /// Where an ordinary window is, and one that Keep on Top has above the others.
+    private static let layers = [0, Int(CGWindowLevelForKey(.floatingWindow))]
+
+    /// Whether `windows` (as `CGWindowListCopyWindowInfo` gives them) hold a machine's window of one of `owners`.
     static func hasWindow(in windows: [[String: Any]], owners: Set<Int32>) -> Bool {
         windows.contains { window in
             guard let owner = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owners.contains(owner),
-                  (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue, layers.contains(layer),
                   (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
                   let bounds = window[kCGWindowBounds as String] as? [String: Any],
                   (bounds["Width"] as? NSNumber)?.doubleValue ?? 0 >= 50,
