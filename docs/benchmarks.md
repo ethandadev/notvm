@@ -553,3 +553,26 @@ The network between the Mac and a machine ran at about 1.8 GB/s down and 1.7 GB/
 
 These, and the README's table against Apple's Virtualization.framework, come from `run.py`, `host.py` and `net.py` in
 [scripts/bench](../scripts/bench).
+
+## The app's own KosmicKrisp (27 December 2026)
+
+The app went from Homebrew's KosmicKrisp (Mesa 26.3.1) to our build (26.3.2 with
+[patches/mesa-kosmickrisp](../patches/mesa-kosmickrisp/), `scripts/build-kosmickrisp.sh`). Two ad-hoc signed apps were
+built from one checkout, differing in the driver alone, and the `notvm` in each ran the Debian 13 lab VM headless with
+`--vulkan` (4 vCPUs, 4 GiB, guest Mesa 26.1.6 Venus, M3 Max). Boots alternated, two for each driver, with three runs of
+each test in a boot, so each figure is the median of six (with the lowest and highest). The Mac was shared, at a load
+average of 6 to 10. A third pair of boots, at a load of 40 to 66, was thrown out.
+
+| | Homebrew's 26.3.1 (before) | ours (after) |
+|---|---|---|
+| `vkmark -s 1280x720 --present-mode mailbox` (score) | 1272 (1170 to 1434) | 1359 (1313 to 1422) |
+| `vkcube --present_mode 1 --c 3000` (frames a second, start included) | 843 (802 to 852) | 813 (778 to 853) |
+| The disk image to download (bytes) | 26,460,536 | 26,639,836 (**+179,300**, 0.7%) |
+| The app on disk (KB, `du -sk`) | 63,440 | 63,360 |
+
+Neither speed differs by more than the runs do among themselves. What a guest gains is features: its Venus device now
+reports `geometryShader`, `fillModeNonSolid` and custom border colours, all missing before. The driver itself is 0.6 MB
+larger than Homebrew's, and the app no longer carries the eight X11 libraries that Homebrew's loads. The image would
+differ a little from these figures when signed with a Developer ID and built with another Xcode.
+
+The OpenGL rows of the tables above go through virglrenderer and not through this driver, and were not run again.

@@ -10,8 +10,8 @@
 #
 # SIGN_IDENTITY and NOTARY_PROFILE are build-app.sh's. NOTVM_FIRMWARE=file gives firmware built from the commit, which is
 # needed only if the firmware's source has changed since the last release; otherwise the last release's is used.
-# What comes out is in build/release-<version>. Needs gh, meson, ninja and what build-app.sh needs, and takes seven to
-# ten minutes, some of them waiting for Apple.
+# What comes out is in build/release-<version>. Needs gh, meson, ninja and what build-app.sh needs, and takes some
+# twenty-five minutes, the longest part building the Vulkan driver, and some waiting for Apple.
 set -eu
 REPO=ethandadev/notvm
 TAP=ethandadev/homebrew-tap
@@ -135,7 +135,8 @@ xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 ||
     xcodebuild -version
     swift --version 2>/dev/null
     rustc --version
-    brew list --versions libtpms libusb libepoxy mesa vulkan-loader openssl@4 spirv-tools zstd 2>/dev/null || true
+    brew list --versions libtpms libusb libepoxy vulkan-loader openssl@4 spirv-tools zstd meson ninja llvm libclc \
+        spirv-llvm-translator glslang vulkan-headers bison 2>/dev/null || true
 } >"$OUT/built-with.txt"
 ok "it can sign and notarize; what it builds with is in built-with.txt"
 
@@ -150,7 +151,7 @@ LAST=$WORK/last.app
 team=$(codesign -dv "$LAST" 2>&1 | sed -n 's/^TeamIdentifier=//p')
 ok "$last is signed by the team $team"
 
-step "The firmware and the renderer"
+step "The firmware, the renderer and the Vulkan driver"
 mkdir -p "$SRC/artifacts"
 if [ -n "${NOTVM_FIRMWARE:-}" ]; then
     cp "$NOTVM_FIRMWARE" "$SRC/artifacts/notvm-efi.fd"
@@ -167,6 +168,13 @@ for archive in "$ROOT"/build/virglrenderer-*.tar.bz2; do [ ! -f "$archive" ] || 
 logged virgl "$SRC/scripts/build-virgl.sh"
 cp "$SRC"/build/virglrenderer-*.tar.bz2 "$ROOT/build/"
 ok "virglrenderer is built from the $(ls "$SRC"/patches/virglrenderer/*.patch | wc -l | tr -d ' ') patches of $short"
+
+mkdir -p "$SRC/build/kosmickrisp" "$ROOT/build/kosmickrisp"
+# The source that was fetched once is kept; the script checks it each time.
+for archive in "$ROOT"/build/kosmickrisp/mesa-*.tar.xz; do [ ! -f "$archive" ] || cp "$archive" "$SRC/build/kosmickrisp/"; done
+logged kosmickrisp "$SRC/scripts/build-kosmickrisp.sh"
+cp "$SRC"/build/kosmickrisp/mesa-*.tar.xz "$ROOT/build/kosmickrisp/"
+ok "the Vulkan driver is built from the $(ls "$SRC"/patches/mesa-kosmickrisp/*.patch | wc -l | tr -d ' ') patches of $short"
 
 step "The app: building, signing, and waiting for Apple twice"
 export SIGN_IDENTITY NOTARY_PROFILE

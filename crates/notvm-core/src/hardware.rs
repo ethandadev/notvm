@@ -4,6 +4,9 @@
 //! given. Everything a guest can see that was changed after v0.9.0 depends on the machine's revision, kept beside its
 //! disk in `<disk>.identity` (a line `hardware 2`). A machine without the line, and one without a file, has
 //! [`V0_9`]: exactly what v0.9.0 showed.
+//!
+//! What the Mac's Vulkan driver can do is not part of this: the app carries one driver for every machine, so with
+//! Vulkan on, the features a guest is offered follow the app's version, as they follow the Mac's GPU.
 
 /// What v0.9.0 and every earlier version showed, and what a machine with no revision stored has.
 pub const V0_9: u32 = 1;

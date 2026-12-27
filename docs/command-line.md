@@ -236,7 +236,9 @@ When the 3D renderer crashes, notvm prints `[notvm] the 3D renderer crashed`. Af
 **Vulkan** (experimental, Linux guests) is a second switch on top of 3D: the guest's Vulkan 1.4 runs on the Mac's GPU
 through Mesa's Venus and KosmicKrisp. The app carries everything it needs on the Mac's side; turn on "3D acceleration"
 and "Vulkan" for the machine. The guest needs Mesa's driver (on Arch, `pacman -S vulkan-virtio`). Programs then see
-`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. From a checkout:
+`Virtio-GPU Venus (Apple …)`, which says plainly that this is a virtual machine. Which Vulkan features a program is
+offered depends on the driver the app carries, so an update of notvm can add to them for a machine that already exists:
+the machine's [hardware revision](stealth.md#the-hardware-revision) does not hold them back. From a checkout:
 
 ```sh
 brew install mesa libepoxy vulkan-loader
@@ -246,23 +248,22 @@ NOTVM_3D=1 NOTVM_VULKAN=1 NOTVM_VIRGL_LIBRARY=$PWD/build/virgl/lib/libvirglrende
     NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 ```
 
-**Geometry shaders (opt-in).** Homebrew's KosmicKrisp has no `geometryShader` (Metal has no such stage), so a guest's
-Vulkan reports it false. [scripts/build-kosmickrisp.sh](../scripts/build-kosmickrisp.sh) builds Mesa 26.3.2's
-KosmicKrisp with [a patch](../patches/mesa-kosmickrisp/) that emulates geometry shaders with compute, into
-`build/kosmickrisp` (about 15 minutes; Homebrew's Mesa is not touched). Use it by naming the folder it prints, which
-holds the driver and its manifest, for the machine's renderer:
+**The driver.** The app carries its own build of KosmicKrisp: Mesa 26.3.2 with
+[our patches](../patches/mesa-kosmickrisp/), which add geometry shaders (emulated with compute, Metal having no such
+stage), lines for `fillModeNonSolid` and custom border colours, spend less of the Mac's time on each draw, and fix a
+crash. A checkout builds the same one into `build/kosmickrisp` (about 15 minutes at `-j2`; Homebrew's Mesa is not
+touched), and `scripts/build-app.sh` puts it in the app:
 
 ```sh
-./scripts/build-kosmickrisp.sh
+brew install meson ninja llvm libclc spirv-llvm-translator spirv-tools zstd glslang vulkan-headers bison
+./scripts/build-kosmickrisp.sh   # also needs a python3 with mako, PyYAML and packaging
 VK_DRIVER_FILES=$PWD/build/kosmickrisp/icd RENDER_SERVER_EXEC_PATH=$PWD/build/virgl/libexec/virgl_render_server \
   scripts/lab-vm.sh start --vulkan
 ```
 
-(Run it from a checkout's render server, as above: the app's own is signed with the hardened runtime, which refuses a
-driver that nobody signed.)
-
-Leave `VK_DRIVER_FILES` out and the machine uses Homebrew's driver, as before; the app does not carry this one. The
-folder, not the manifest inside it, is what has to be named: the render server's sandbox lets it read that folder.
+(Run it with a checkout's render server, as above: an app's own is signed with the hardened runtime, which refuses a
+driver that was signed by no one it trusts. `scripts/lab-vm.sh` picks the built driver by itself.) The folder, not the
+manifest inside it, is what has to be named: the render server's sandbox lets it read that folder.
 `patches/mesa-kosmickrisp/tests/run.sh` checks the driver on the Mac without a guest. See
 [gl-on-angle.md](gl-on-angle.md) for what it gives a guest.
 
