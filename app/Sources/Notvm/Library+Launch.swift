@@ -208,6 +208,7 @@ extension Library {
         refresh()
         stateRevision += 1
         let cut = forced.remove(id) != nil
+        let renderer = noteRenderer(id, status: status)
         let machine = machines.first { $0.id == id }
         let thrownAway = machine.map(isUntouchedTrial) ?? false
         let failed = !cut && status != 0
@@ -233,9 +234,12 @@ extension Library {
            FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {
             resume = asLaunched(machine) != nil
         }
-        guard failed else { return }
-        let words = Self.stopped(machine?.name ?? String(localized: "The machine"), why: why, report: report != nil,
-                                 thrownAway: thrownAway)
+        let name = machine?.name ?? String(localized: "The machine")
+        guard failed else {
+            if renderer == .off { alert(String(localized: "3D acceleration is now off for “\(name)”"), Self.without3D) }
+            return
+        }
+        let words = Self.stopped(name, why: why, report: report != nil, thrownAway: thrownAway, renderer: renderer)
         let said = restarting.map {
             words.message + " " + ($0.snapshot ? String(localized: "No snapshot was taken and it was not started again.")
                 : String(localized: "It was not started again."))
@@ -245,9 +249,82 @@ extension Library {
         if resume { problemResume = id }
     }
 
+    /// What a run did to the machine's 3D acceleration.
+    enum Renderer {
+        case fine, crashed
+        /// It crashed while the machine was resuming from a saved state, which keeps 3D on.
+        case keptBySavedState
+        /// It crashed for the second time, and the machine goes on without it.
+        case off
+    }
+
+    /// How often the 3D renderer may crash, one run after another, before a machine goes on without it.
+    nonisolated static let rendererCrashesAllowed = 2
+
+    nonisolated static var without3D: String {
+        String(localized: "Its 3D graphics crashed twice, so it goes on without them. To try again, turn on “3D acceleration” on the machine’s page.")
+    }
+
+    /// Whether notvm said in the log of a run that the 3D renderer crashed: `renderer_crash.rs` has the line. The whole
+    /// log is read, in pieces: with Vulkan the machine goes on after the crash, and may print any amount more. The system
+    /// in the machine prints there too, and can turn off no more than its own 3D with it.
+    nonisolated static func rendererCrashed(inLog log: URL) -> Bool {
+        guard let file = openToRead(log) else { return false }
+        defer { try? file.close() }
+        let line = Data("\n[notvm] the 3D renderer crashed\n".utf8)
+        // The end of what was read before, so that a line cut in two is found. The first line has a break before it too.
+        var tail = Data("\n".utf8)
+        while let piece = try? file.read(upToCount: 1 << 20), !piece.isEmpty {
+            tail.append(piece)
+            if tail.range(of: line) != nil { return true }
+            tail = Data(tail.suffix(line.count - 1))
+        }
+        tail.append(contentsOf: "\n".utf8)
+        return tail.range(of: line) != nil
+    }
+
+    /// A log, open for reading. A machine's process may write where its log is: a link in its place is not followed, nor
+    /// a pipe waited for, and only a file is read.
+    nonisolated static func openToRead(_ log: URL) -> FileHandle? {
+        let descriptor = open(log.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var found = stat()
+        return fstat(descriptor, &found) == 0 && found.st_mode & S_IFMT == S_IFREG ? file : nil
+    }
+
+    /// Count a crash of the 3D renderer, and turn 3D acceleration off at the second in a row. A saved state was made
+    /// with 3D and opens with nothing else, so while there is one the setting stays.
+    private func noteRenderer(_ id: UUID, status: Int32) -> Renderer {
+        guard var machine = machines.first(where: { $0.id == id }), machine.system != .windows, machine.graphics,
+              machine.acceleration else { return .fine }
+        let crashed = Self.rendererCrashed(inLog: log(of: id))
+        let before = machine.rendererCrashes
+        if crashed {
+            machine.rendererCrashes = (before ?? 0) + 1
+        } else if status == 0 {
+            machine.rendererCrashes = nil
+        }
+        // notvm removes a saved state once it has resumed from it: one still there after an error did not get that far.
+        let saved = FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk))
+        let off = (machine.rendererCrashes ?? 0) >= Self.rendererCrashesAllowed && crashed && !saved
+        if off { (machine.acceleration, machine.rendererCrashes) = (false, nil) }
+        if off || machine.rendererCrashes != before { update(machine) }
+        return off ? .off : !crashed ? .fine : saved && status != 0 ? .keptBySavedState : .crashed
+    }
+
     /// What is said of a machine that stopped with an error, from the reason it gave and whether it left a report.
-    nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool)
+    nonisolated static func stopped(_ name: String, why: String?, report: Bool, thrownAway: Bool, renderer: Renderer = .fine)
         -> (title: String, message: String) {
+        if renderer != .fine, !thrownAway {
+            let said = switch renderer {
+            case .off: without3D
+            case .keptBySavedState:
+                String(localized: "Its 3D graphics crashed while it was resuming. To start it afresh, use Discard Saved State on the machine’s page.")
+            default: String(localized: "Its 3D graphics crashed. Start it again. If they crash once more, it goes on without them.")
+            }
+            return (String(localized: "“\(name)” stopped unexpectedly"), said)
+        }
         let title = report ? String(localized: "“\(name)” stopped unexpectedly")
             : String(localized: "“\(name)” stopped with an error")
         let message = if report {

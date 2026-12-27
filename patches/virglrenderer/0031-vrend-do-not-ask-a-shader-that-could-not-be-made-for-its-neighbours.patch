@@ -1,0 +1,51 @@
+vrend: do not ask a shader that could not be made for its neighbours
+
+A shader is made anew for each state it is drawn with, and where that fails it has no current variant. The shader before
+or after it in the pipeline read its clip distances from there, through a null pointer.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -4070,10 +4070,12 @@ static inline void vrend_sync_shader_io(struct vrend_sub_context *sub_ctx,
+       key->ssbo_binding_offset = prev->sinfo.ssbo_last_binding + 1;
+       key->image_binding_offset = prev->sinfo.image_last_binding + 1;
+ 
+-      key->num_in_clip = sub_ctx->shaders[prev_type]->current->var_sinfo.num_out_clip;
+-      key->num_in_cull = sub_ctx->shaders[prev_type]->current->var_sinfo.num_out_cull;
++      if (prev->current) {
++         key->num_in_clip = prev->current->var_sinfo.num_out_clip;
++         key->num_in_cull = prev->current->var_sinfo.num_out_cull;
++      }
+ 
+-      if (vrend_state.use_gles && type == PIPE_SHADER_FRAGMENT)
++      if (vrend_state.use_gles && type == PIPE_SHADER_FRAGMENT && prev->current)
+          key->fs.available_color_in_bits = sub_ctx->shaders[prev_type]->current->var_sinfo.legacy_color_bits;
+    }
+ 
+@@ -4151,14 +4153,13 @@ static inline void vrend_sync_shader_io(struct vrend_sub_context *sub_ctx,
+          /* FS gets the clip/cull info in the key from this shader, so
+           * we can avoid re-translating this shader by not updating the
+           * info in the key */
+-         if (next_type != PIPE_SHADER_FRAGMENT) {
++         if (next_type != PIPE_SHADER_FRAGMENT && next->current) {
+             key->num_out_clip = sub_ctx->shaders[next_type]->current->var_sinfo.num_in_clip;
+             key->num_out_cull = sub_ctx->shaders[next_type]->current->var_sinfo.num_in_cull;
+          }
+ 
+-         if (next_type == PIPE_SHADER_FRAGMENT) {
+-            struct vrend_shader *fs =
+-                  sub_ctx->shaders[PIPE_SHADER_FRAGMENT]->current;
++         if (next_type == PIPE_SHADER_FRAGMENT && next->current) {
++            struct vrend_shader *fs = next->current;
+             key->fs_info = fs->var_sinfo.fs_info;
+             if (type == PIPE_SHADER_VERTEX && sub_ctx->shaders[type]) {
+                uint32_t fog_input = sub_ctx->shaders[next_type]->sinfo.fog_input_mask;
+@@ -6006,7 +6007,8 @@ void vrend_link_program_hook(struct vrend_context *ctx, uint32_t *handles)
+ 
+    /* Force early-linking for separable shaders, since they don't depend on other stages */
+    for (uint32_t type = 0; type < PIPE_SHADER_TYPES; ++type) {
+-       if (ctx->sub->shaders[type] && ctx->sub->shaders[type]->sinfo.separable_program) {
++       if (ctx->sub->shaders[type] && ctx->sub->shaders[type]->current &&
++           ctx->sub->shaders[type]->sinfo.separable_program) {
+            if (!ctx->sub->shaders[type]->current->is_compiled)
+                vrend_compile_shader(ctx->sub, ctx->sub->shaders[type]->current);
+            if (!ctx->sub->shaders[type]->current->is_linked)
