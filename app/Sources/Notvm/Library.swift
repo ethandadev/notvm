@@ -249,6 +249,7 @@ final class Library {
         for machine in machines { _ = forgettingOutgrownSize(machine) }
         // Pictures a notice was showing when the app was quit, or that were being shared.
         try? FileManager.default.removeItem(at: shots)
+        Self.discardPassingPictures(in: directory)
         for machine in machines {
             // One of an encrypted machine was left by an app that quit or crashed while it was being taken.
             discardLeftPictures(of: machine)
@@ -270,6 +271,19 @@ final class Library {
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    /// Delete the pictures of screens that are only there while they are being copied, saved or read. An app that quit
+    /// or crashed just then, or a machine that answered too late, left one, and it may be of an encrypted machine.
+    private nonisolated static func discardPassingPictures(in folder: URL) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files {
+            let name = file.lastPathComponent
+            // Named after the machine: a file of the person's own is left alone.
+            guard [".text.png", ".clip.png", ".shot.png"].contains(where: name.hasSuffix),
+                  UUID(uuidString: String(name.prefix(36))) != nil else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// Make the library folder for the person alone: it holds disks, pictures of screens and captures of traffic. One

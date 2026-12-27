@@ -90,7 +90,10 @@ extension Library {
         let temporary = folder.appendingPathComponent("\(id.uuidString).\(UUID().uuidString).text.png")
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
-        let read = await Task.detached { try? ScreenText.read(Data(contentsOf: temporary)) }.value
+        // Gone before the reading, which takes a while, in which the app may be quit.
+        let picture = try? Data(contentsOf: temporary)
+        try? FileManager.default.removeItem(at: temporary)
+        let read = await Task.detached { picture.flatMap { try? ScreenText.read($0) } }.value
         guard let read else {
             problem = String(localized: "Could not read the screen.")
             return

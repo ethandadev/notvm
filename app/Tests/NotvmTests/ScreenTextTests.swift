@@ -197,3 +197,15 @@ final class Shown {
         #expect(all.filter { $0.symbol == command.symbol }.map(\.id) == [command.id])
     }
 }
+
+@MainActor @Test func aPictureLeftWhileItWasBeingTakenGoesWhenTheAppIsOpenedAgain() throws {
+    let keep = try Keep("left-pictures")
+    let folder = keep.library.folder
+    let id = UUID().uuidString
+    let left = try ["\(id).\(UUID().uuidString).text.png", "\(id).\(UUID().uuidString).clip.png", "\(id).shot.png"]
+        .map { try keep.file($0, in: folder) }
+    let own = try keep.file("holiday.clip.png", in: folder)
+    _ = Library()
+    #expect(left.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    #expect(FileManager.default.fileExists(atPath: own.path))
+}
