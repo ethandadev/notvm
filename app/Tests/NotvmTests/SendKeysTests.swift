@@ -63,7 +63,16 @@ private func submenu(_ keep: Keep, _ machine: Machine) throws -> [String] {
 
 @MainActor @Test func aPausedMachineOrAMacIsSentNoKeys() throws {
     let keep = try Keep("nokeys")
-    _ = try running(keep, .linux, paused: true)
-    _ = try running(keep, .macos)
+    let paused = try running(keep, .linux, paused: true)
+    let mac = try running(keep, .macos)
     #expect(commands(keep).isEmpty)
+    // macOS draws a submenu's own title as ever, so it is what is inside that has to be greyed.
+    for machine in [paused, mac, nil] {
+        let menu = NSHostingMenu(rootView: SendKeysMenu(library: keep.library, machine: machine))
+        menu.update()
+        let inner = try #require(menu.items.first?.submenu)
+        inner.update()
+        let chords = inner.items.filter { !$0.isSeparatorItem }
+        #expect(!chords.isEmpty && chords.allSatisfy { !$0.isEnabled })
+    }
 }

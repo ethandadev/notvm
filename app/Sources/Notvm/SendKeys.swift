@@ -7,8 +7,8 @@ struct SentKey {
     let name: String
 
     /// Those that mean something to `machine`: Windows has no text consoles, and a key of its own name.
-    static func all(for machine: Machine) -> [SentKey] {
-        let windows = machine.system == .windows
+    static func all(for machine: Machine?) -> [SentKey] {
+        let windows = machine?.system == .windows
         return [
             SentKey(chord: "printscreen", name: String(localized: "Print Screen")),
             SentKey(chord: "alt+tab", name: String(localized: "Alt-Tab")),
@@ -31,7 +31,8 @@ struct SendKeysMenu: View {
     let machine: Machine?
 
     var body: some View {
-        let keys = machine.map(SentKey.all(for:)) ?? []
+        // With no machine selected they are all there still, greyed, rather than a submenu with nothing in it.
+        let keys = SentKey.all(for: machine)
         let ready = machine.map {
             library.running.contains($0.id) && $0.hasControls && library.statuses[$0.id]?.paused != true
         } ?? false
