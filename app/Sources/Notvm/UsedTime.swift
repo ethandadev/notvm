@@ -20,7 +20,8 @@ struct MachineUse: Codable, Equatable {
 struct UseClock {
     private(set) var total: Double
     private(set) var run: Double
-    let began: Double?
+    /// Set anew when the machine is reset, which carries on in another process.
+    var began: Double?
     private var last: Double
     private var paused: Bool
     private var unsaved = 0.0
@@ -67,6 +68,8 @@ struct UseClock {
 @Observable
 final class UseTimes {
     @ObservationIgnored var clocks: [UUID: UseClock] = [:]
+    /// The process each count is of.
+    @ObservationIgnored var pids: [UUID: Int32] = [:]
     /// Whole minutes, so that the views are drawn anew only as a minute passes.
     var minutes: [UUID: (run: Int, total: Int)] = [:]
     @ObservationIgnored var quitWatch: (any NSObjectProtocol)?
@@ -83,19 +86,24 @@ extension Library {
             if let counting = use.clocks[id] {
                 clock = counting
                 save = clock.tick(now: now, paused: status.paused)
+                if use.pids[id] != status.pid {
+                    // Written down, or the count would not be known for this run's after notvm is opened again.
+                    clock.began = runStarted(status.pid)?.timeIntervalSince1970
+                    save = true
+                }
             } else {
                 clock = UseClock(machine.use, began: runStarted(status.pid)?.timeIntervalSince1970, now: now,
                                  paused: status.paused)
                 save = true
             }
             if save { write[id] = clock.written(running: true) }
-            use.clocks[id] = clock
+            (use.clocks[id], use.pids[id]) = (clock, status.pid)
             let minutes = (run: Int(clock.run) / 60, total: Int(clock.total) / 60)
             if use.minutes[id].map({ $0 != minutes }) ?? true { use.minutes[id] = minutes }
         }
         for (id, var clock) in use.clocks where !running.contains(id) {
             write[id] = clock.written(running: false)
-            (use.clocks[id], use.minutes[id]) = (nil, nil)
+            (use.clocks[id], use.pids[id], use.minutes[id]) = (nil, nil, nil)
         }
         keep(write)
         if use.quitWatch == nil, !stillLife {

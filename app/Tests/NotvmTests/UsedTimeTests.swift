@@ -77,3 +77,19 @@ import Testing
     machine.use = MachineUse(total: 5, run: 5)
     #expect(machine.imported().use == nil)
 }
+
+/// A restart inside the machine carries on in another process, which is the one found after notvm is opened again.
+@MainActor @Test func theCountOutlivesARestartInsideTheMachine() throws {
+    let keep = try Keep("used-reset")
+    let machine = try keep.add(Machine(name: "a", system: .linux, disk: try keep.file("a.img").path))
+    let library = keep.library
+    library.stillLife = true
+    library.runStarted = { Date(timeIntervalSince1970: Double($0)) }
+    library.pose(machine.id, .init(running: true, pid: 500))
+    library.tickUse(now: 0)
+    library.tickUse(now: 60)
+    library.pose(machine.id, .init(running: true, pid: 900))
+    library.tickUse(now: 61)
+    #expect(keep.listed(machine)?.use == MachineUse(total: 61, run: 61, began: 900, mark: 61))
+    #expect(UseClock(keep.listed(machine)?.use, began: 900, now: 161, paused: false).run == 161)
+}
