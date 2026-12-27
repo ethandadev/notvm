@@ -661,6 +661,9 @@
     "Anything worth remembering about this machine" : {
 
     },
+    "Apple publishes no signature or checksum for this download. The macOS installer checks it." : {
+
+    },
     "Apple, actually" : {
 
     },
@@ -2061,6 +2064,12 @@
 
     },
     "Its firmware's variables were not brought over. If it does not start, pick the boot file in the firmware's menu." : {
+
+    },
+    "Its makers publish no signature for this download. Only its checksum is checked." : {
+
+    },
+    "Its makers’ signature is checked." : {
 
     },
     "Its options keep the UEFI variables elsewhere (--nvram), which a fork cannot copy." : {
@@ -4459,7 +4468,16 @@
     "The shared folder “%@” is served to this machine over this network." : {
 
     },
+    "The signature of %@’s list of checksums could not be fetched, so nothing was downloaded. Try again later." : {
+
+    },
+    "The signature of the %@ image could not be fetched, so nothing was downloaded. Try again later." : {
+
+    },
     "The signature on %@’s list of checksums is not right, so nothing was downloaded. Try again later." : {
+
+    },
+    "The signature on the %@ image is not right, so it was deleted. Try again later." : {
 
     },
     "The system inside is asked to shut down, as by its power button, and the machine is started again once it has. Save your work first." : {

@@ -247,9 +247,10 @@ runs there until you press Return.
 
 An installer's download shows beside **Get an Installer**, as a card in All Machines and as a bar on the Dock icon,
 with how much has come and about how long is left. One that would not fit on the Mac is not begun. The Mac stays awake
-until it ends. The lists of checksums of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0 are checked against their
-makers' signatures, with keys built into the app; if one is wrong, nothing is downloaded. Alpine and FreeBSD are
-checked by checksum only. This was not tried from the running app. An image that is built for Intel, going by its
+until it ends. Makers' signatures are checked with keys built into the app: over the list of checksums of Debian,
+Ubuntu, Fedora 45, Archboot, FreeBSD 15.2 and OpenBSD 8.0 (nothing is downloaded if one is wrong), and over the image
+of Alpine (which is deleted if it is wrong). Apple publishes none for macOS. An offered image says which it is. Keys'
+and signatures' expiry dates are not looked at. This was not tried from the running app. An image that is built for Intel, going by its
 name, is warned of but not refused: notvm runs ARM systems only.
 
 After an install, when the machine has been shut down, its page asks once whether you want to eject the installer or take

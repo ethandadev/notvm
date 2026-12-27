@@ -128,7 +128,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [ ] Debian set up by itself from the app: written, and hidden until a run has gone from the click to the login untouched
 - [x] IP fragments in the NAT, so that datagrams over 1,472 bytes pass (tried over IPv4; IPv6 in unit tests)
 - [x] The guest asks for its address again when the Mac's routes change; not tried with a real VPN
-- [x] Checksum lists checked against the signatures of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0
+- [x] Signatures checked for Debian, Ubuntu, Fedora 45, Archboot, FreeBSD 15.2, OpenBSD 8.0 and Alpine
 - [x] Hardware breakpoints and watchpoints over `--gdb`, tried with LLDB
 - [x] Ambient light sensor (`--light-sensor`), read by a Debian guest
 - [ ] Fan noise (`--fan-noise`): written, never heard
