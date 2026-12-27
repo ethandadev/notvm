@@ -11,13 +11,14 @@
 //! The format is picked by the file's name, never by looking inside: a guest can write anything it likes to a raw
 //! disk, including a header that names a file of the host's.
 use crate::encrypted::{self, Encrypted};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Error, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 pub const EXTENSION: &str = "ndisk";
 const MAGIC: &[u8; 8] = b"NOTVMDSK";
@@ -109,12 +110,145 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
 /// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
 /// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
 pub(crate) fn barrier(file: &File) -> io::Result<()> {
+    barrier_begun(file, Instant::now())
+}
+
+fn barrier_begun(file: &File, begun: Instant) -> io::Result<()> {
+    let id = identity(file)?;
+    if punched().get(&id) == Some(&Holes::default()) {
+        return plain_barrier(file);
+    }
+    {
+        let untold = untold(id);
+        let _untold = untold.read().unwrap_or_else(|e| e.into_inner());
+        let mapped = Mapped::new(file);
+        plain_barrier(file)?;
+        if mapped.is_none() {
+            return Ok(());
+        }
+    }
+    let mut punched = punched();
+    let holes = punched.entry(id).or_default();
+    // A hole punched since then, or shortly before, may have met something that ends only now.
+    if holes.last.is_some_and(|last| last + SETTLED <= begun) {
+        holes.last = None;
+    }
+    Ok(())
+}
+
+fn plain_barrier(file: &File) -> io::Result<()> {
     // SAFETY: an open descriptor, and a command that takes no argument.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
         return Ok(());
     }
     // Not every filesystem has barriers.
     file.sync_all()
+}
+
+/// A page of a file in this process's memory, which nobody looks at: with it a barrier puts all of the file on the
+/// drive.
+///
+/// macOS (seen on 26.6) can lose count of what is still to be written of a file, when some threads read and write it
+/// while others punch holes in it and wait for barriers. Reads show what was written, but the barrier, and even
+/// `F_FULLFSYNC`, says that it is on the drive when it is not: a clone of the file is without it, and so is the file
+/// itself after a loss of power. For a file that is mapped and may be written that way, it goes through all that is in
+/// memory instead, and what was left out before is written too.
+struct Mapped(*mut libc::c_void);
+
+/// No longer than any page of the Mac's.
+const MAPPED: usize = 4096;
+
+/// How long after a hole was punched the barriers still map the file, which takes time when much of it is in memory:
+/// longer than any read or write takes that was under way beside it.
+const SETTLED: Duration = Duration::from_secs(1);
+
+/// A file's device and number.
+type Identity = (u64, u64);
+
+/// The holes that are punched in a file. Without any, a barrier has put all of it on the drive.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Holes {
+    /// How many are being punched now, which for a large one can take longer than [`SETTLED`].
+    under_way: usize,
+    /// When the last one was done or begun, or `None` if a barrier has since put all of the file on the drive.
+    last: Option<Instant>,
+}
+
+/// The holes of each file. One that is not in here may have been left by a program that punched some.
+static PUNCHED: Mutex<BTreeMap<Identity, Holes>> = Mutex::new(BTreeMap::new());
+
+fn punched() -> std::sync::MutexGuard<'static, BTreeMap<Identity, Holes>> {
+    PUNCHED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Know nothing of a file that is opened again: while it was closed another program may have punched holes in it, or its
+/// number may have gone to another file.
+fn forget_settled(file: &File) {
+    if let Ok(id) = identity(file) {
+        let mut punched = punched();
+        if punched.get(&id) == Some(&Holes::default()) {
+            punched.remove(&id);
+        }
+    }
+}
+
+/// A hole that is being punched, from before it is until after (see [`Mapped`]).
+struct Punching(Identity);
+
+impl Punching {
+    fn new(id: Identity) -> Punching {
+        let mut punched = punched();
+        let holes = punched.entry(id).or_default();
+        holes.under_way += 1;
+        holes.last = Some(Instant::now());
+        Punching(id)
+    }
+}
+
+impl Drop for Punching {
+    fn drop(&mut self) {
+        let mut punched = punched();
+        let holes = punched.entry(self.0).or_default();
+        holes.under_way = holes.under_way.saturating_sub(1);
+        holes.last = Some(Instant::now());
+    }
+}
+
+/// For each file, what is held while it is [`Mapped`], for then it says that it has no holes, and alone by who asks for
+/// them. One for each, so that a slow drive's barrier holds up no write to another disk.
+static UNTOLD: Locks = Mutex::new(BTreeMap::new());
+
+/// A lock for each file.
+type Locks = Mutex<BTreeMap<Identity, Arc<RwLock<()>>>>;
+
+fn lock_of(id: Identity, locks: &Locks) -> Arc<RwLock<()>> {
+    locks.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
+}
+
+fn untold(id: Identity) -> Arc<RwLock<()>> {
+    lock_of(id, &UNTOLD)
+}
+
+fn identity(file: &File) -> io::Result<Identity> {
+    file.metadata().map(|m| (m.dev(), m.ino()))
+}
+
+impl Mapped {
+    /// `None` for a file that cannot be: the barrier is then as good as it is.
+    fn new(file: &File) -> Option<Mapped> {
+        // Only a shared mapping of a file open for writing counts, though it is only for reading.
+        let (read, shared) = (libc::PROT_READ, libc::MAP_SHARED);
+        // SAFETY: a new mapping of an open file, wherever there is room for it.
+        let at = unsafe { libc::mmap(std::ptr::null_mut(), MAPPED, read, shared, file.as_raw_fd(), 0) };
+        (at != libc::MAP_FAILED).then_some(Mapped(at))
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        // SAFETY: the mapping that `new` made, which nothing else knows of.
+        unsafe { libc::munmap(self.0, MAPPED) };
+    }
 }
 
 /// The furthest past a file's end that a write may begin with [`reach`] leaving the file as it is.
@@ -147,7 +281,8 @@ pub(crate) fn lengthen(file: &File, length: u64) -> io::Result<()> {
 /// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
 /// Whether there was such a block and the file system did.
 pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
-    let Ok(file_len) = file.metadata().map(|m| m.len()) else { return false };
+    let Ok(meta) = file.metadata() else { return false };
+    let (file_len, id) = (meta.len(), (meta.dev(), meta.ino()));
     let start = off.next_multiple_of(HOST_PAGE);
     let end = off.saturating_add(len).min(file_len) / HOST_PAGE * HOST_PAGE;
     if start >= end {
@@ -159,6 +294,7 @@ pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
         fp_offset: start as libc::off_t,
         fp_length: (end - start) as libc::off_t,
     };
+    let _punching = Punching::new(id);
     // SAFETY: the structure is the one this request takes, and the descriptor is open.
     unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
 }
@@ -181,23 +317,52 @@ fn all_zeros(buf: &[u8]) -> bool {
 }
 
 /// Whether all of `[off, off+len)` is inside the file and in a hole of it.
+///
+/// This waits for a barrier that has the file mapped only where there is nothing but zeros that are not known to be a
+/// hole. Most of what is asked about holds something else.
 fn is_hole(file: &File, off: u64, len: u64) -> bool {
     let Some(end) = off.checked_add(len) else { return false };
-    // Data is the usual answer, so that is asked first.
-    next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
-        && tells_holes(file)
-        && file.metadata().is_ok_and(|m| end <= m.len())
+    let Ok(id) = identity(file) else { return false };
+    let hole = || {
+        // Data is the usual answer, so that is asked first.
+        next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
+            && tells_holes(file)
+            && file.metadata().is_ok_and(|m| end <= m.len())
+    };
+    let untold = untold(id);
+    if let Ok(_told) = untold.try_write() {
+        return hole();
+    }
+    // A mapped file says "data" of its holes, but never "hole" of its data.
+    if hole() {
+        return true;
+    }
+    if !reads_as_zeros(file, off, end) {
+        return false;
+    }
+    let _told = untold.write().unwrap_or_else(|e| e.into_inner());
+    hole()
+}
+
+/// Whether there is nothing but zeros in `[off, end)`, read only up to the first piece that has something else.
+fn reads_as_zeros(file: &File, off: u64, end: u64) -> bool {
+    let mut piece = [0; HOST_PAGE as usize];
+    (off..end).step_by(piece.len()).all(|at| {
+        let piece = &mut piece[..(end - at).min(HOST_PAGE) as usize];
+        read_zero_filled(file, piece, at).is_ok() && all_zeros(piece)
+    })
 }
 
 /// The shortest write that is worth asking the file system about: where the holes are is told to one thread at a time,
-/// which for a small write takes as long as writing it. What fills a new disk with zeros writes far more at once.
+/// which for a small write takes as long as writing it, and beside a barrier it can take as long as that does (see
+/// [`is_hole`]). What fills a new disk with zeros writes far more at once.
 const HOLE_WORTH: usize = 16 << 10;
 
 /// Write `buf` at `off`. Zeros over a hole are there already, and writing them would only take up room.
 pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
-    // Its beginning tells most data from zeros, and all of it is only read where there is a hole to keep.
-    let starts_blank = buf.len() >= HOLE_WORTH && all_zeros(&buf[..128]);
-    if starts_blank && is_hole(file, off, buf.len() as u64) && all_zeros(buf) {
+    // Its beginning tells most data from zeros. All of it is read before the question, which may have to wait.
+    let blank = buf.len() >= HOLE_WORTH && all_zeros(buf);
+    if blank && is_hole(file, off, buf.len() as u64) {
         return Ok(());
     }
     if off.is_multiple_of(HOST_PAGE) && (buf.len() as u64).is_multiple_of(HOST_PAGE) {
@@ -207,8 +372,9 @@ pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
 }
 
 /// Held by writes that begin or end inside a host block. One into a hole has it alone: if it fails it punches blocks
-/// it does not fill, which no other such write must be in. The others, which punch nothing, share it.
-static PART_WRITES: RwLock<()> = RwLock::new(());
+/// it does not fill, which no other such write must be in. The others, which punch nothing, share it. One for each
+/// file, for [`is_hole`] may wait for a barrier of that file while this is held.
+static PART_WRITES: Locks = Mutex::new(BTreeMap::new());
 
 /// A write that fills only part of its first or last block. On APFS with the disk full, such a write into a hole can
 /// fail and leave bytes nobody wrote in the rest of the block: the block is made a hole again, so that it reads as the
@@ -222,13 +388,14 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
         let last = block(end.saturating_sub(1));
         [first, was_hole(!end.is_multiple_of(HOST_PAGE) && last != block(off), last)]
     };
+    let part_writes = lock_of(identity(file)?, &PART_WRITES);
     {
-        let _shared = PART_WRITES.read().unwrap_or_else(|e| e.into_inner());
+        let _shared = part_writes.read().unwrap_or_else(|e| e.into_inner());
         if holes() == [None, None] {
             return file.write_all_at(buf, off);
         }
     }
-    let _alone = PART_WRITES.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = part_writes.write().unwrap_or_else(|e| e.into_inner());
     // Looked at again: another may have filled them meanwhile, and then they are not to be punched.
     let found = holes();
     let written = file.write_all_at(buf, off);
@@ -244,10 +411,12 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
 fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
     let mut zeros = Vec::new();
     let holes = tells_holes(file);
+    let untold = untold(identity(file)?);
     let mut at = off;
     while at < end {
         let mut to = end;
         if holes {
+            let _told = untold.write().unwrap_or_else(|e| e.into_inner());
             let Some(data) = next_in_file(file, at)?.filter(|&data| data < end) else { break };
             at = data;
             // SAFETY: an open descriptor. As in `next_in_file`, moving its offset is harmless.
@@ -533,6 +702,7 @@ impl Image {
     pub fn open_with(file: File, path: &Path, key: Option<&encrypted::DataKey>) -> io::Result<Image> {
         match key {
             Some(key) if encrypted::is_encrypted(path) => {
+                forget_settled(&file);
                 Ok(Image::Encrypted(Box::new(Mutex::new(Encrypted::open(file, key)?))))
             }
             _ => Image::open(file, path),
@@ -543,6 +713,7 @@ impl Image {
         if encrypted::is_encrypted(path) {
             return Err(invalid("the disk is encrypted: it can be a machine's disk or second disk, with its password"));
         }
+        forget_settled(&file);
         if !is_cow(path) {
             return Ok(Image::Raw(file));
         }
@@ -1279,6 +1450,160 @@ mod tests {
         let file = File::options().read(true).write(true).create_new(true).open(dir.join("a.img")).unwrap();
         file.set_len(len).unwrap();
         file
+    }
+
+    /// Only a while after the last hole are barriers done without the page mapped, and for each file by itself.
+    #[test]
+    fn a_barrier_goes_through_all_of_a_file_until_its_holes_are_settled() {
+        let dir = directory("settled");
+        let file = raw(&dir, 1 << 20);
+        let other = File::options().read(true).write(true).create_new(true).open(dir.join("b.img")).unwrap();
+        let state = |file: &File| punched().get(&identity(file).unwrap()).copied();
+        assert_eq!(state(&file), None, "another program may have punched holes in it");
+        barrier(&file).unwrap();
+        let settled = Some(Holes::default());
+        let last = || state(&file).and_then(|holes| holes.last).expect("a hole was punched");
+        assert_eq!(state(&file), settled);
+        assert!(punch(&file, 0, CLUSTER));
+        assert_eq!(state(&other), None);
+        barrier(&other).unwrap();
+        let first = last();
+        barrier_begun(&file, first + SETTLED - Duration::from_millis(1)).unwrap();
+        assert_eq!(last(), first, "what was under way beside the hole may end only now");
+        assert_eq!(state(&other), settled);
+        barrier_begun(&file, first + SETTLED).unwrap();
+        assert_eq!(state(&file), settled);
+        assert!(punch(&file, 0, CLUSTER));
+        // One that takes long, and another beside it that does not.
+        let long = Punching::new(identity(&file).unwrap());
+        assert!(punch(&file, 0, CLUSTER));
+        barrier_begun(&file, last() + 2 * SETTLED).unwrap();
+        assert_ne!(state(&file), settled, "a hole was still being punched");
+        drop(long);
+        // Opened again, which changes nothing as long as a hole is not settled.
+        let image = Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
+        assert!(state(&file).is_some_and(|holes| holes.last.is_some()));
+        barrier_begun(&file, last() + SETTLED).unwrap();
+        assert_eq!(state(&file), settled);
+        drop(image);
+        Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
+        assert_eq!(state(&file), None, "another program may have punched holes in it since");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A barrier that maps the file must not make a hole look like data to a write beside it.
+    #[test]
+    fn a_hole_is_told_while_barriers_run() {
+        const LEN: u64 = 64 << 20;
+        let dir = directory("told");
+        let file = raw(&dir, LEN);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    file.write_all_at(&[1; 4096], 0).unwrap();
+                    punch(&file, 0, 4096);
+                    barrier(&file).unwrap();
+                }
+            });
+            let wrong = (0..3000).filter(|_| !is_hole(&file, 32 << 20, HOST_PAGE)).count();
+            for _ in 0..300 {
+                zero_range(&file, 16 << 20, 1 << 20, false).unwrap();
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(wrong, 0, "times that a hole was taken for data");
+        });
+        file.sync_all().unwrap();
+        assert!(allocated(&file) < 1 << 20, "zeros over a hole took {} bytes", allocated(&file));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What `ask` says of a file while a barrier has `mapped` in memory, or `None` if it waits for that barrier.
+    fn beside_a_barrier<T: Send>(mapped: &File, ask: impl FnOnce() -> T + Send) -> Option<T> {
+        let untold = untold(identity(mapped).unwrap());
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let barrier = untold.read().unwrap();
+            let _mapped = Mapped::new(mapped).unwrap();
+            threads.spawn(move || tell.send(ask()));
+            let answer = told.recv_timeout(Duration::from_secs(5)).ok();
+            drop(barrier);
+            answer
+        })
+    }
+
+    #[test]
+    fn a_barrier_of_one_disk_holds_up_no_write_to_another() {
+        let dir = directory("two-disks");
+        let file = raw(&dir, 1 << 20);
+        let other = File::options().read(true).write(true).create_new(true).open(dir.join("b.img")).unwrap();
+        other.set_len(1 << 20).unwrap();
+        assert_eq!(beside_a_barrier(&file, || is_hole(&other, 0, HOST_PAGE)), Some(true));
+        assert!(beside_a_barrier(&file, || zero_range(&other, 0, 1 << 20, false).unwrap()).is_some());
+        // Nor when a write into part of a hole of the first one waits for it.
+        let written = std::thread::scope(|threads| {
+            beside_a_barrier(&file, || {
+                threads.spawn(|| write_at(&file, &[1; 512], 512).unwrap());
+                std::thread::sleep(Duration::from_millis(200));
+                write_at(&other, &[1; 512], 512).unwrap();
+            })
+        });
+        assert!(written.is_some(), "a write to the other disk waited");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Writes that ask where the holes are wait for a barrier only where that cannot be known without.
+    #[test]
+    fn a_barrier_holds_up_no_write_over_data() {
+        let dir = directory("beside");
+        // A file of a megabyte has no holes any more once a barrier has put it on the drive.
+        let file = raw(&dir, 64 << 20);
+        file.write_all_at(&[7; 128 << 10], 0).unwrap();
+        let mut zero_head = [9; 16 << 10];
+        zero_head[..256].fill(0);
+        for (what, buf, off) in [
+            ("part of a block of data", &[1; 512][..], 512),
+            ("zeros over data", &[0; 32 << 10], 32 << 10),
+            ("data that begins with zeros, over a hole", &zero_head, 16 << 20),
+        ] {
+            let written = beside_a_barrier(&file, || write_at(&file, buf, off).unwrap());
+            assert!(written.is_some(), "{what} waited for the barrier");
+            let mut back = vec![5; buf.len()];
+            file.read_exact_at(&mut back, off).unwrap();
+            assert!(back == buf, "{what}");
+        }
+        // A hole says that it is data as long as the file is mapped, so this has to wait to leave it one.
+        assert_eq!(beside_a_barrier(&file, || is_hole(&file, 32 << 20, HOST_PAGE)), None);
+        assert!(is_hole(&file, 32 << 20, HOST_PAGE));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Zeros over what is called a hole are not written: what was just written must never be called one.
+    #[test]
+    fn data_is_never_called_a_hole_beside_barriers() {
+        let dir = directory("never");
+        let file = raw(&dir, 16 << 20);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    file.write_all_at(&[1; 4096], 0).unwrap();
+                    punch(&file, 0, 4096);
+                    barrier(&file).unwrap();
+                }
+            });
+            let mut wrong = 0;
+            for i in 0..5000 {
+                let at = (1 + i % 1000) * HOST_PAGE;
+                file.write_all_at(&[1; HOST_PAGE as usize], at).unwrap();
+                wrong += usize::from(is_hole(&file, at, HOST_PAGE));
+                wrong += usize::from(next_in_file(&file, at).unwrap() != Some(at));
+                punch(&file, at, HOST_PAGE);
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(wrong, 0, "times that data was taken for a hole");
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
