@@ -195,8 +195,10 @@ fn another_programs_settings_are_not_read_but_the_ones_a_profile_names_are() {
         settings(NAMED_DOMAIN);
         return;
     }
-    // Another run of this test on the same Mac would take the two domains away in the middle of this one.
-    let lock = fs::File::create(std::env::temp_dir().join("notvm-sandbox-test-settings.lock")).unwrap();
+    // Another run of this test on the same Mac would take the two domains away in the middle of this one. The lock is
+    // in the user's own folder: each run may have a temporary folder of its own.
+    let library = PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library");
+    let lock = fs::File::create(library.join("Caches/notvm-sandbox-test-settings.lock")).unwrap();
     lock.lock().unwrap();
     let defaults = |args: &[&str]| Command::new("/usr/bin/defaults").args(args).status().unwrap().success();
     let written = defaults(&["write", OTHER_DOMAIN, "key", "-string", "other"])
@@ -207,11 +209,10 @@ fn another_programs_settings_are_not_read_but_the_ones_a_profile_names_are() {
         .status()
         .unwrap();
     // The two domains made for this, and their files, are taken away again whatever happened.
-    let library = PathBuf::from(std::env::var_os("HOME").unwrap()).join("Library/Preferences");
     for domain in [OTHER_DOMAIN, NAMED_DOMAIN] {
         defaults(&["delete", domain]);
         // `delete` leaves an emptied file behind.
-        match fs::remove_file(library.join(format!("{domain}.plist"))) {
+        match fs::remove_file(library.join(format!("Preferences/{domain}.plist"))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => panic!("{domain}: {e}"),
             _ => {}
         }
