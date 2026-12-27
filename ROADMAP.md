@@ -233,6 +233,13 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] A bound on the GPU memory a hostile guest takes: virglrenderer keeps a texture the guest has unreferenced while a
   sampler view or surface of it lives, and notvm stops counting it at once. Have the renderer tell when a texture is
   really destroyed, and take its bytes off then
+- [ ] Buffers made for vertices alone that two contexts of a guest read as a texture all the same: Apple's OpenGL never
+  gives back their memory (77 MB more for 300 of 1 MB each), so a guest can fill the Mac's memory with them. Those made
+  to be read as textures are given back (`patches/virglrenderer/0038`); these would have to move to another buffer when
+  they are first read so
+- [ ] Textures of geometry and tessellation shaders after a change of program: virglrenderer sets only those of vertex
+  and fragment shaders again, so such a draw can read the wrong ones (seen in a test of the library with 80 textures in
+  one draw; no program is known to show it)
 - [ ] Sandboxing the VMM (partly: the process that runs the guest confines itself to the files the machine was given,
   tried in a Debian guest with disks, shares, USB, network, helper, printing, recording, snapshots and suspend, and now
   with 3D and a window's profile, written, window path not run in a window; machines with `--camera`, `--microphone`,
