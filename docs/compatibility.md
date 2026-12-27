@@ -304,6 +304,10 @@ So Zink is the way for programs that need OpenGL 4.3, but for everything that ru
   past the 64th unit, where virglrenderer binds what it prepares. A small program in the guest that does the same now
   runs; Minecraft itself has not been tried again. Such buffers also stayed in the Mac's memory for ever (`0038`). A draw
   that reads more than 64 textures, with buffers among the last, reads zeros from those instead of crashing (`0039`).
+- **Shaders that work on whole numbers drew wrong values** (`0040`, `0041`, `0042`). A shift by a computed count of 32 or
+  more gave 0, where the guest's Mesa expects the low five bits of the count; some operations put the result for one
+  component into another; and the lowest bit set of 0 was 32, not -1. A game that keeps the light of its terrain packed
+  in a buffer can come out nearly black this way. Minecraft 26.4 did look so; it has not been tried with this.
 - **One program could stop the 3D of all** (`0024`): on Vulkan, by asking for the sync file of a semaphore nobody
   signals, or after its own device was lost. Now only that program loses its device.
 
