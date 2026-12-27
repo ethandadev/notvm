@@ -23,6 +23,9 @@ renderer work on macOS and run it in a sandbox. The loader is from the Khronos G
 The Vulkan driver is built by `scripts/build-kosmickrisp.sh` from the released source of Mesa 26.3.2
 (https://archive.mesa3d.org) with the patches in `patches/mesa-kosmickrisp`.
 
+`Contents/Frameworks/libNotvmLive.dylib`, which makes a frozen picture of a machine's screen touchable, is notvm's own
+and under its licence. It carries nothing of others: what reads the picture is macOS.
+
 libusb is loaded as a separate library, so it can be replaced with another build of it: put one at
 `Contents/Frameworks/libusb-1.0.0.dylib` and sign the app again. Its source is at https://libusb.info.
 
