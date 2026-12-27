@@ -11,6 +11,7 @@ final class ClipboardState {
 
     /// True until a menu has been opened, so that nothing is grey that has not been looked at.
     private(set) var hasSendable = true
+    private(set) var hasSettings = true
 
     /// The clipboard looked at. A test process has one of its own, so that no test reads the person's.
     @ObservationIgnored var pasteboard: () -> NSPasteboard = {
@@ -31,13 +32,14 @@ final class ClipboardState {
 
     /// Whether `menu`, or a submenu of it, has one of the entries that go by the clipboard.
     static func shows(_ menu: NSMenu) -> Bool {
-        let titles = [String(localized: "Send What You Copied")]
+        let titles = [String(localized: "Send What You Copied"), String(localized: "Paste Settings…")]
         return menu.items.contains { titles.contains($0.title) || $0.submenu.map(shows) == true }
     }
 
     func look() {
         let pasteboard = pasteboard()
         hasSendable = Self.sendable(pasteboard)
+        hasSettings = pasteboard.types?.contains(CopiedSettings.type) == true
     }
 
     /// Whether it holds files of the Mac or a picture. Text alone is for Type Clipboard into Machine.
@@ -145,6 +147,7 @@ struct CarryCommands: Commands {
         CommandGroup(after: .pasteboard) {
             Divider()
             SendCopiedButton(library: library, machine: library.commandTarget)
+            SettingsCopyButtons(library: library, machine: library.commandTarget)
         }
     }
 }

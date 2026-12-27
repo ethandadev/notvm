@@ -1120,6 +1120,7 @@ struct MachineMenu: View {
             .help("Make another machine with a copy of this one’s disk")
             .disabled(running || busy)
         }
+        SettingsCopyButtons(library: library, machine: machine)
         if machine.hasControls {
             Button("Take Snapshot") { Task { await library.takeSnapshotAnnounced(of: machine) } }
                 .help("Keep the disk as it is now, to go back to")

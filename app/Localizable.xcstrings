@@ -571,6 +571,9 @@
     "After" : {
 
     },
+    "After %lld min" : {
+
+    },
     "After idle for" : {
 
     },
@@ -697,6 +700,9 @@
     "Asks you to confirm first." : {
 
     },
+    "At %lld%% or below" : {
+
+    },
     "At or below" : {
 
     },
@@ -749,6 +755,9 @@
 
     },
     "British" : {
+
+    },
+    "Camera" : {
 
     },
     "Camera (the machine can see you)" : {
@@ -1016,6 +1025,9 @@
     "Copied 1 word from the screen. A QR code leads to %@." : {
 
     },
+    "Copied the settings of “%@”" : {
+
+    },
     "Copies and snapshots made before still open with the old password." : {
 
     },
@@ -1055,6 +1067,12 @@
     "Copy Screenshot of %@ in 5 Seconds" : {
 
     },
+    "Copy Settings" : {
+
+    },
+    "Copy Settings of %@" : {
+
+    },
     "Copy Text from the Screen" : {
 
     },
@@ -1089,6 +1107,9 @@
 
     },
     "Copy the disk’s path" : {
+
+    },
+    "Copy this machine’s settings, to paste onto another" : {
 
     },
     "Copying %@…" : {
@@ -1478,6 +1499,9 @@
     "Efficiency (slower, uses less power)" : {
 
     },
+    "Efficiency cores on battery" : {
+
+    },
     "Eject" : {
 
     },
@@ -1752,6 +1776,12 @@
     "Give the machine a name." : {
 
     },
+    "Give this machine the copied settings, after showing what changes" : {
+
+    },
+    "Give unused memory back to the Mac" : {
+
+    },
     "Give unused memory back to the Mac (Linux)" : {
 
     },
@@ -1849,6 +1879,12 @@
 
     },
     "Immersive mode" : {
+
+    },
+    "Immersive mode display" : {
+
+    },
+    "Immersive mode shortcuts" : {
 
     },
     "Import" : {
@@ -2144,6 +2180,9 @@
     "Keyboard capture" : {
 
     },
+    "Keyboard layout" : {
+
+    },
     "Laptop" : {
 
     },
@@ -2202,6 +2241,9 @@
 
     },
     "Left out while changes are thrown away." : {
+
+    },
+    "Left out, as this machine cannot have them: %@." : {
 
     },
     "Left out, for a name that cannot be sent: %lld." : {
@@ -2448,6 +2490,9 @@
 
     },
     "Messages copied" : {
+
+    },
+    "Microphone" : {
 
     },
     "Microphone (the machine can hear you)" : {
@@ -2888,6 +2933,21 @@
 
     },
     "Password for “%@”" : {
+
+    },
+    "Paste" : {
+
+    },
+    "Paste Settings onto %@…" : {
+
+    },
+    "Paste Settings…" : {
+
+    },
+    "Paste settings onto “%@”?" : {
+
+    },
+    "Pasted settings onto “%@”" : {
 
     },
     "Pause" : {
@@ -3348,6 +3408,9 @@
     "Right Arrow" : {
 
     },
+    "Run at low priority" : {
+
+    },
     "Run at low priority (slower, keeps the Mac responsive)" : {
 
     },
@@ -3624,6 +3687,9 @@
 
     },
     "Settings…" : {
+
+    },
+    "Setup screen at start" : {
 
     },
     "Setup screen at start (F2 or Delete)" : {
@@ -4535,6 +4601,9 @@
     "Then: check, make the machine, start the installer" : {
 
     },
+    "There are no settings on the clipboard" : {
+
+    },
     "There is no machine called “%@” in notvm." : {
 
     },
@@ -4871,6 +4940,9 @@
     "View only. Click to show the machine’s window." : {
 
     },
+    "Virtual graphics card" : {
+
+    },
     "Virtual graphics card (needed for a desktop)" : {
 
     },
@@ -4943,7 +5015,13 @@
     "When idle" : {
 
     },
+    "When idle for %lld min" : {
+
+    },
     "When its window is out of sight" : {
+
+    },
+    "When out of sight for %lld min" : {
 
     },
     "Where the machine was last restored from" : {
@@ -5218,6 +5296,9 @@
 
     },
     "·" : {
+
+    },
+    "“%@” already has these settings" : {
 
     },
     "“%@” can still be put back" : {

@@ -250,6 +250,14 @@ the Mac's clipboard the same way; a picture arrives as a PNG named after the tim
 only text, which **Type Clipboard into Machine** is for. The clipboard is looked at only when such a menu or the palette
 is opened. A picture that the helper has yet to fetch is kept until the machine stops.
 
+## Copy Settings, Paste Settings
+
+**Copy Settings** (Edit menu, a machine's menu in the sidebar, the command palette) takes a machine's processors, memory,
+screen, sound, 3D, sharing, keyboard, pointer, devices, power and window choices. **Paste Settings…** gives them to a
+machine that is stopped: it first shows what changes, old to new, and afterwards offers **Undo**. What that machine
+cannot have, being another system or on a Mac with less, is left out and named. Never taken: the name, disk, system,
+notes, tags, snapshots, network and ports, identity, serial numbers, passwords, or hiding that it is virtual.
+
 ## Downloads
 
 An installer's download shows beside **Get an Installer**, as a card in All Machines and as a bar on the Dock icon,
