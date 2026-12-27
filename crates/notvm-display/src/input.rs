@@ -271,6 +271,11 @@ impl<I: Input> Translator<I> {
         self.grab.held()
     }
 
+    /// Whether the user has the mouse back from a game that would have it again on a click.
+    pub fn given_back(&self) -> bool {
+        self.grab.given_back()
+    }
+
     /// What the guest now shows of a pointer. True if that lets go of the mouse.
     pub fn guest_pointer(&mut self, pointer: Pointer, now: Instant) -> bool {
         let lets_go = self.grab.held() && pointer != Pointer::Hidden;
@@ -374,7 +379,7 @@ impl<I: Input> Translator<I> {
         if self.grab.held() && control && command {
             self.let_go();
             self.lift_beside();
-            self.grab.release();
+            self.grab.give_back(Instant::now());
             return Some(Action::ReleaseMouse);
         }
         if self.immersive {
@@ -744,7 +749,7 @@ impl<I: Input> Translator<I> {
             }
         }
         self.captured = false;
-        self.grab.release();
+        self.grab.release(Instant::now());
         self.motion = (0.0, 0.0);
         self.scroll = (0.0, 0.0);
     }
@@ -1222,7 +1227,7 @@ mod tests {
             assert!(take(&mut t));
             t.key(KeyCode::ControlLeft, None, true);
             assert_eq!(t.key(KeyCode::SuperLeft, None, true), Some(Action::ReleaseMouse));
-            assert!(!t.grabbed(), "immersive: {immersive}");
+            assert!(!t.grabbed() && t.given_back(), "immersive: {immersive}");
             assert!(!(0..100).any(|n| t.hover(8.0, Instant::now() + Duration::from_millis(20 * n))));
         }
         let log = Log::default();

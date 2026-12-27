@@ -113,8 +113,13 @@ A game that looks around by the mouse is the exception, and the window sees to i
 you have clicked (while it was hidden, or just before) and the Mac's pointer has then moved over the picture for half a
 second without the guest showing a pointer again, the Mac's pointer is held and the guest is given its movement, as
 from an ordinary mouse. It is let go of when the guest shows a pointer, as for a game's menu, when the window loses the
-keyboard, and on Control+Command, after which another click is needed. Video players and typing hide the pointer too,
-but show it again as soon as it moves, so they are left alone. This needs a guest that draws its pointer apart from the
+keyboard, and on Control+Command, after which another click is needed (click, then keep moving; the title says so).
+
+Once a game has had the mouse and given it up by showing its pointer, as when its inventory is opened, it gets the mouse
+back without a click: a quarter of a second of movement after it hides the pointer again is enough. This lasts until
+Control+Command, a restart of the guest, or five minutes without the mouse being held. Video players and typing hide the
+pointer too, but show it again as soon as it moves, so they are left alone; should one be so slow that the mouse is
+taken, it is let go of when the pointer appears. This needs a guest that draws its pointer apart from the
 picture, as Linux does with `--gpu` or `--3d`; a game that looks around only while a mouse button is held still needs
 `--pointer mouse`.
 

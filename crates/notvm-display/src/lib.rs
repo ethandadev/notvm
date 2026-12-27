@@ -142,6 +142,8 @@ impl<I: Input> App<I> {
                 window.set_cursor_visible(!held && !screen.in_use());
                 if held {
                     window.set_title(&format!("{title} - Control+Command releases the mouse"));
+                } else if self.input.given_back() {
+                    window.set_title(&format!("{title} - click and move to give the game the mouse"));
                 } else {
                     window.set_title(&title);
                 }
@@ -542,8 +544,12 @@ impl<I: Input> App<I> {
         } else {
             Pointer::Hidden
         };
-        if self.input.guest_pointer(pointer, Instant::now()) {
+        let given_back = self.input.given_back();
+        let lets_go = self.input.guest_pointer(pointer, Instant::now());
+        if lets_go || given_back != self.input.given_back() {
             self.update_capture();
+        }
+        if lets_go {
             self.follow_guest();
         }
     }
