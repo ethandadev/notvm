@@ -215,6 +215,23 @@ The Console tab has a find bar (⌘F), and stays where you are reading while new
 - **Record the Screen** is in the More menu of a running machine's toolbar and in Machine › Pictures and
   Recordings, with or without sound. It writes an MP4, as `notvm ctl <disk> record` does.
 
+## Live Screen
+
+Press ⌃⌥L in a machine's window, or choose **Freeze Live Screen** (Machine › Pictures and Recordings, or the More menu). The
+picture freezes and everything on it can be touched, whatever the machine shows, with nothing installed in it: drag over
+text and copy it with ⌘C, click a link to open it, click a phone number, e-mail or postal address to copy it, or hold the
+pointer on an object in a photo to lift it out. Tab goes from link to link. Right-click a selection for Look Up and
+Translate.
+
+Hold the shortcut and the picture is live again when you let go; press it briefly and the picture stays until Escape, ⌃⌥L
+or **Done**. It also stays if you have selected something. The machine keeps running meanwhile, and gets none of your keys
+and clicks.
+
+The picture is read on this Mac, kept only in memory, and wiped when it is let go. A link shows where it leads, and macOS
+asks before your browser opens it. Two of Apple's own commands can send the words you selected, never the picture, to
+Apple: Translate, unless its languages are downloaded in System Settings, and Look Up, for suggestions from the web. A
+machine that an older notvm started has no Live Screen until it is started again, and macOS machines do not have it.
+
 ## Keys the Mac would keep
 
 **Send Keys**, in the Machine and More menus and the command palette, sends Print Screen, Alt-Tab, Alt-F4 and the Windows or
