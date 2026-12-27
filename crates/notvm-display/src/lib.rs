@@ -360,6 +360,10 @@ impl<I: Input> App<I> {
             }
         }
         self.ticked = now;
+        let hide = self.input.absolute() || self.input.captured();
+        if let Some(immersive) = &mut self.immersive {
+            immersive.hide_pointer(hide);
+        }
         match self.remote.swap(0, Ordering::SeqCst) {
             IMMERSIVE_ON => self.enter(),
             IMMERSIVE_OFF => self.leave(),
