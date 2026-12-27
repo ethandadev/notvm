@@ -7,8 +7,9 @@ import Testing
 /// The calls that tell the Mac's settings service of a settings file. `nil` names nothing new: it is what
 /// `MemoryDefaults` itself starts from.
 private func settingsTheMacKeeps() throws -> Regex<AnyRegexOutput> {
-    try Regex(#"suiteName\s*:(?!\s*nil\b)|\b(set|remove)PersistentDomain\b|\bpersistentDomain\s*\(|"#
-              + #"\baddSuite\s*\(|\bCFPreferences[A-Z]"#)
+    // No `\b` before a name: to this engine `store.addSuite` is one word, with no boundary inside it.
+    try Regex(#"suiteName\s*:(?!\s*nil\b)|(set|remove)PersistentDomain|persistentDomain\s*\(|"#
+              + #"addSuite\s*\(|CFPreferences[A-Z]"#)
 }
 
 /// Put together from halves, so that this file is not itself what the sources are searched for.
