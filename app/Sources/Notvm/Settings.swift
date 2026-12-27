@@ -6,6 +6,8 @@ enum Settings {
     static let menuBar = "showInMenuBar"
     static let startInMenuBar = "startInMenuBar"
     static let keepAwake = "keepAwake"
+    /// Whether that holds only while the Mac is plugged in. Off until turned on.
+    static let keepAwakePluggedIn = "keepAwakeOnlyPluggedIn"
     static let page = "page"
     /// The tab of the settings window last looked at.
     static let pane = "settingsPane"
@@ -58,9 +60,9 @@ enum Settings {
     /// The settings a person makes, which Reset All Settings puts back. Not where the app last was (the page, the tab),
     /// that the welcome has been seen, or what is kept for the updates: those are not choices made in the settings.
     static var resettable: [String] {
-        [menuBar, startInMenuBar, keepAwake, notify, allowLinks, easeOff, cpus, memory, disk, model, debugLog, autoSnapshots,
-         autoSnapshotsKept, scheduledSnapshots, snapshotLayout, Immersion.commandAsControl, Immersion.display,
-         Immersion.fillNotch]
+        [menuBar, startInMenuBar, keepAwake, keepAwakePluggedIn, notify, allowLinks, easeOff, cpus, memory, disk, model,
+         debugLog, autoSnapshots, autoSnapshotsKept, scheduledSnapshots, snapshotLayout, Immersion.commandAsControl,
+         Immersion.display, Immersion.fillNotch]
     }
 
     /// Forget what was chosen under `resettable`, so each reads as it did before anything was.
@@ -90,6 +92,8 @@ struct SettingsView: View {
     @AppStorage(Settings.startInMenuBar) private var startInMenuBar = false
     @AppStorage(Immersion.commandAsControl) private var commandAsControl = false
     @AppStorage(Settings.keepAwake) private var keepAwake = false
+    @AppStorage(Settings.keepAwakePluggedIn) private var keepAwakePluggedIn = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(Settings.notify) private var notify = true
     @AppStorage(Settings.allowLinks) private var allowLinks = false
     @AppStorage(Settings.easeOff) private var easeOff = true
@@ -161,13 +165,16 @@ struct SettingsView: View {
         }
         Section {
             Toggle("Keep the Mac awake while a machine runs", isOn: $keepAwake)
+            // Not there for those who let the Mac sleep as it likes.
+            if keepAwake { Toggle("Only when plugged in", isOn: $keepAwakePluggedIn) }
             Toggle("Tell me when a machine stops or a download ends", isOn: $notify)
             Toggle("Ease machines off when the Mac is hot or in Low Power Mode", isOn: $easeOff)
         } header: {
             Text("While machines run")
         } footer: {
-            Text("Keeping the Mac awake lets a long job finish. A notification that a machine has stopped, or that a download has finished or failed, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts.")
+            Text(whileRunningNote)
         }
+        .animation(.moves(still: reduceMotion), value: keepAwake)
         Section {
             Toggle("Allow links to control machines", isOn: $allowLinks)
         } header: {
@@ -230,6 +237,14 @@ struct SettingsView: View {
                     + "the Control key becomes the Windows or Super key. Applies the next time a machine starts. "
                     + "Immersive mode is set up for each machine, on its Display page.")
         }
+    }
+
+    /// What the switches for running machines do. The second sentence belongs to the switch shown with the first.
+    private var whileRunningNote: String {
+        [String(localized: "Keeping the Mac awake lets a long job finish."),
+         keepAwake ? String(localized: "On its battery the Mac then sleeps as usual.") : nil,
+         String(localized: "A notification that a machine has stopped, or that a download has finished or failed, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts.")]
+            .compactMap { $0 }.joined(separator: " ")
     }
 
     /// Whether macOS opens the app at login. Machines set to start when notvm opens then start with the Mac.
