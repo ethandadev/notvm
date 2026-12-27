@@ -109,6 +109,15 @@ NOTVM_ARGS="--window" ./scripts/run-uefi.sh
 
 Typing goes to the guest, and the guest's pointer follows the Mac's: there is nothing to capture or release.
 
+A game that looks around by the mouse is the exception, and the window sees to it: once the guest has hidden its pointer,
+you have clicked (while it was hidden, or just before) and the Mac's pointer has then moved over the picture for half a
+second without the guest showing a pointer again, the Mac's pointer is held and the guest is given its movement, as
+from an ordinary mouse. It is let go of when the guest shows a pointer, as for a game's menu, when the window loses the
+keyboard, and on Control+Command, after which another click is needed. Video players and typing hide the pointer too,
+but show it again as soon as it moves, so they are left alone. This needs a guest that draws its pointer apart from the
+picture, as Linux does with `--gpu` or `--3d`; a game that looks around only while a mouse button is held still needs
+`--pointer mouse`.
+
 | Keys | What they do |
 | --- | --- |
 | Command+V | Types the Mac's clipboard into the guest (see keyboard layouts below) |
