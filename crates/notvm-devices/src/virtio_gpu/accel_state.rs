@@ -141,6 +141,9 @@ impl Engine {
                 }
             }
         }
+        // The contents were written in a context of the renderer's own. The guest's would not see them before they are
+        // with the GPU: a program found its older pictures black.
+        gl.finish();
         for _ in 0..damaged_if(r.u32()?, |&n| n > MOST)? {
             let id = r.u32()?;
             let context = Context::restore(r)?;
