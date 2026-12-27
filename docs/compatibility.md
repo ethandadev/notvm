@@ -308,6 +308,8 @@ So Zink is the way for programs that need OpenGL 4.3, but for everything that ru
   more gave 0, where the guest's Mesa expects the low five bits of the count; some operations put the result for one
   component into another; and the lowest bit set of 0 was 32, not -1. A game that keeps the light of its terrain packed
   in a buffer can come out nearly black this way. Minecraft 26.4 did look so; it has not been tried with this.
+- **Programs lost their picture for good** (`0043`, `0044`) when a shader read `gl_InstanceID`, or only passed whole
+  numbers on to a render target of whole numbers: Apple's OpenGL refused the shader.
 - **One program could stop the 3D of all** (`0024`): on Vulkan, by asking for the sync file of a semaphore nobody
   signals, or after its own device was lost. Now only that program loses its device.
 
