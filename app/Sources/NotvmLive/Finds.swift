@@ -48,6 +48,14 @@ struct Finds: Equatable {
     /// Where each line of text is, in parts of the picture from its top left, from the top down.
     var lines: [CGRect] = []
 
+    /// `read` on a thread of its own. Vision holds the thread it is called on while it waits for more work to be done,
+    /// which may need one of Swift's: those are as many as the Mac has cores, and a few readings would hold them all.
+    nonisolated static func readAside(_ picture: CGImage) async -> Finds {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: read(picture)) }
+        }
+    }
+
     nonisolated static func read(_ picture: CGImage) -> Finds {
         let text = VNRecognizeTextRequest()
         text.recognitionLevel = .accurate

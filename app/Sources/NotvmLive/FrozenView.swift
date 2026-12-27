@@ -67,7 +67,7 @@ final class FrozenView: NSView, ImageAnalysisOverlayViewDelegate {
             // The two read the same picture at once: one makes its text selectable, the other finds the links.
             async let analysis = try? ImageAnalyzer().analyze(
                 picture, orientation: .up, configuration: .init([.text, .machineReadableCode]))
-            async let found = Task.detached(priority: .userInitiated) { Finds.read(picture) }.value
+            async let found = Finds.readAside(picture)
             let (read, links) = await (analysis, found)
             guard !Task.isCancelled, let self else { return }
             await self.show(read, links)
