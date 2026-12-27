@@ -350,12 +350,12 @@ that Debian does not package), and Direct3D 10 and 11 need what macOS's graphics
   device, but only at feature level 9_3, because macOS's OpenGL 4.1 lacks what wined3d needs for 10_0 and later. Its
   shaders then failed in Wine itself ("Failed to parse DXBC" from shaders Wine's own compiler made).
 - **wined3d over Vulkan** (`WINE_D3D_CONFIG=renderer=vulkan`) refuses Venus (`DXGI_ERROR_UNSUPPORTED`), and **DXVK**
-  needs geometry shaders, which Venus does not have (KosmicKrisp, under it, has none, as Metal has none; an opt-in
-  patched KosmicKrisp has them, emulated with compute, and DXVK has not been tried on it: [gl-on-angle.md](gl-on-angle.md)). Debian's
+  needs geometry shaders, which Venus did not have then. Since 1.3 the app's own KosmicKrisp has them, emulated with
+  compute, and DXVK has not been tried on it ([gl-on-angle.md](gl-on-angle.md)). Debian's
   DXVK package, built the old Winelib way, did not load into Wine 10 at all.
 
-So older Direct3D 9-class programs built for ARM64 have a chance through wined3d; Direct3D 10/11 games do not, until
-there are geometry shaders on Metal or an OpenGL past 4.1.
+So older Direct3D 9-class programs built for ARM64 have a chance through wined3d. Direct3D 10/11 games did not when this
+was tried; with the geometry shaders of 1.3 they have not been tried.
 
 ### Not tried
 

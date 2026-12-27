@@ -331,8 +331,8 @@ Some of what the 1.0.0 release notes list as not tried, as far as it goes withou
   had Homebrew.
 - **Disks in other programs' formats**, written by `qemu-img` 10.0.13, not by VMware or VirtualBox: `notvm img import`
   gave the original's contents byte for byte from VMDK monolithicSparse, streamOptimized, monolithicFlat,
-  twoGbMaxExtentSparse and twoGbMaxExtentFlat (3 GB), and from a monolithicSparse snapshot on its parent. It refused
-  VDI, VHD (growing and fixed) and VHDX, which it does not read, and made no disk of them.
+  twoGbMaxExtentSparse and twoGbMaxExtentFlat (3 GB), and from a monolithicSparse snapshot on its parent. At that
+  time it refused VDI, VHD and VHDX; since 1.3 it reads them ([what was tried](command-line.md#disks-from-other-programs)).
 - **Building without the App Intents flags**: the app builds (Xcode 27.2).
 - **The welcome's film**: the released app's copy decodes to its end without an error (52.5 seconds, 1920×1080). It was
   not played in the app.

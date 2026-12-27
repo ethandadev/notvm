@@ -42,12 +42,12 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] The guest was told of a 28 GiB Vulkan heap but could map 4 GiB: a machine of hardware revision 5 is told of 3.75 GiB, and a program can map all of it
 - [x] Games with thousands of textures (SuperTux): the 3D resource count went from 4096 to 65,536
 - [ ] Blender 4 on the GPU and Direct3D 10/11 in Wine: OpenGL past 4.1 needs geometry shaders in KosmicKrisp; virgl on
-  ANGLE would give the guest less, and Zink with a 4.3 override already runs Blender, viewport included. With the opt-in
-  patched KosmicKrisp (geometry shaders emulated with compute, `scripts/build-kosmickrisp.sh`) Solid X-ray with Outline
+  ANGLE would give the guest less, and Zink with a 4.3 override already runs Blender, viewport included. With the app's own
+  KosmicKrisp since 1.3 (geometry shaders emulated with compute, `scripts/build-kosmickrisp.sh`) Solid X-ray with Outline
   Selected draws the silhouette right; on stock Homebrew it still needs "Outline Selected" off. Not upstream, and Blender's own
   Vulkan backend then crashes the render server in `kk_image_layout_init` ([gl-on-angle.md](gl-on-angle.md))
-- [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejects Venus's device (no `geometryShader`, no `fillModeNonSolid`, which the Mac's
-  own KosmicKrisp lacks too), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
+- [ ] Direct3D on a Linux guest: DXVK 3.2.1 rejected Venus's device for want of `geometryShader` and `fillModeNonSolid`, which the app's
+  own KosmicKrisp has since 1.3 (DXVK not tried again), VKD3D-Proton 3.2 needs `VK_EXT_transform_feedback`. A DXVK patched to drop the two checks
   rendered a D3D9 and a D3D11 sample on Venus ([directx-on-linux.md](directx-on-linux.md))
 - [x] Zero-copy present: a 3D frame goes from the GPU into an IOSurface that the window layer shows, with no CPU copy
 - [x] The command thread waits on the GPU's fence instead of sleeping and looking again, and listens briefly for the
@@ -122,7 +122,7 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
   of the power cable. Tried in Debian, not in Windows. Older machines keep theirs
 - [x] Hardware revision 4 for new machines: an Arm laptop's drive, host bridge and USB controller, its network on USB, and a
   sound controller Linux drives under `--stealth` without `--gpu`. Tried in Debian, not in Windows
-- [x] Several monitors for Linux (`--gpu --monitors`), two tried in Debian in 2D, headless. With `--window`
+- [x] Several monitors for Linux (`--gpu --monitors`), three tried in Debian, headless. With `--window`
   each has a window of its own, not yet tried on real monitors, nor together with immersive mode or Keep on Top
 - [x] A virtio network card (`--nic virtio`), tried in Debian; not in OpenWrt, which it is for
 - [ ] Sending a machine to another Mac, and importing UTM and Parallels bundles: written and tested on one Mac with files
