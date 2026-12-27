@@ -5,6 +5,8 @@
 //! Command+V pastes the host clipboard, Control+Command+F toggles full screen, Control+Command+C copies a picture of
 //! the screen and Control+Command+Delete sends Control+Alt+Delete.
 //!
+//! A tablet's guest that hides its pointer, as a game does, can also be given the Mac's: see [`crate::grab`].
+//!
 //! Pinching the trackpad is Control and the wheel, which zooms in browsers, editors and viewers on any system.
 //!
 //! Command is the guest's Super key, but its press is held back until another key or button needs it, so that
@@ -13,10 +15,12 @@
 //!
 //! In immersive mode the whole keyboard is the guest's: none of the above, only the [`Shortcuts`].
 
+use crate::grab::{Grab, Pointer};
 use crate::shortcuts::{modifier, Shortcuts};
 use crate::text::{Stroke, Typing};
 use crate::view::Zoom;
 use std::collections::BTreeSet;
+use std::time::Instant;
 use winit::event::TouchPhase;
 use winit::keyboard::KeyCode;
 
@@ -45,6 +49,13 @@ pub trait Input {
     /// Relative motion of a second, plain mouse beside an absolute pointer, which the guest sees as the pointer being
     /// pushed against an edge of its screen. Nothing happens if the machine has none.
     fn push(&self, _dx: i8, _dy: i8) {}
+    /// Whether there is such a mouse.
+    fn has_beside(&self) -> bool {
+        false
+    }
+    /// Like [`Input::mouse`], but of that second mouse, which stands in for the absolute pointer while the Mac's is
+    /// held ([`crate::grab`]).
+    fn beside(&self, _dx: i8, _dy: i8, _buttons: u8, _wheel: i16) {}
     /// The layout the guest reads the keyboard by, and what else it can be typed at with, for typing text on it.
     fn typing(&self) -> Typing {
         Typing::default()
@@ -171,6 +182,8 @@ pub struct Translator<I> {
     fingers: Vec<(u64, Finger)>,
     /// Where an absolute pointer is.
     position: (u16, u16),
+    /// Whether the Mac's pointer is held although the guest has a tablet.
+    grab: Grab,
     shortcuts: Shortcuts,
     immersive: bool,
     /// Command and Control trade places in the guest, so that Command+C copies there as on the Mac.
@@ -195,6 +208,7 @@ impl<I: Input> Translator<I> {
             pinch: None,
             fingers: Vec::new(),
             position: (0, 0),
+            grab: Grab::default(),
             shortcuts: Shortcuts::default(),
             immersive: false,
             swap_command: false,
@@ -250,6 +264,40 @@ impl<I: Input> Translator<I> {
 
     pub fn absolute(&self) -> bool {
         self.sink.absolute()
+    }
+
+    /// Whether the Mac's pointer is to be held for a tablet's guest that looks around by the mouse.
+    pub fn grabbed(&self) -> bool {
+        self.grab.held()
+    }
+
+    /// What the guest now shows of a pointer. True if that lets go of the mouse.
+    pub fn guest_pointer(&mut self, pointer: Pointer, now: Instant) -> bool {
+        let lets_go = self.grab.held() && pointer != Pointer::Hidden;
+        if lets_go {
+            self.lift_beside();
+        }
+        self.grab.guest(pointer, now);
+        lets_go
+    }
+
+    /// The Mac's pointer moved this far over the picture, in the window's pixels. True if the mouse is now held.
+    pub fn hover(&mut self, distance: f64, now: Instant) -> bool {
+        // Not with a button down: the guest would be left with it pressed on the tablet.
+        let can = self.sink.absolute() && self.sink.has_beside() && self.buttons == 0;
+        let taken = can && self.grab.moved(distance, now);
+        if taken {
+            (self.motion, self.scroll) = ((0.0, 0.0), (0.0, 0.0));
+        }
+        taken
+    }
+
+    /// Let the buttons of the mouse beside the tablet come up, before it stops standing in for it.
+    fn lift_beside(&mut self) {
+        if std::mem::take(&mut self.buttons) != 0 {
+            self.sink.beside(0, 0, 0, 0);
+        }
+        self.motion = (0.0, 0.0);
     }
 
     /// Whether the pointer is a touchpad.
@@ -321,6 +369,13 @@ impl<I: Input> Translator<I> {
                 self.withheld.insert(usage);
                 return None;
             }
+        }
+        // Also in immersive mode, where the keys are otherwise all the guest's.
+        if self.grab.held() && control && command {
+            self.let_go();
+            self.lift_beside();
+            self.grab.release();
+            return Some(Action::ReleaseMouse);
         }
         if self.immersive {
             if COMMAND.contains(&usage) {
@@ -457,6 +512,9 @@ impl<I: Input> Translator<I> {
     /// A mouse button (mask bit) went down or up. Returns true if this captured the mouse.
     pub fn button(&mut self, bit: u8, down: bool) -> bool {
         if self.sink.absolute() {
+            if down {
+                self.grab.click(Instant::now());
+            }
             let buttons = if down { self.buttons | bit } else { self.buttons & !bit };
             if buttons != self.buttons {
                 self.flush_command();
@@ -489,6 +547,10 @@ impl<I: Input> Translator<I> {
         if self.sink.touchpad() {
             return;
         }
+        if self.grab.held() {
+            self.send_motion(dx, dy, false);
+            return;
+        }
         if self.sink.absolute() {
             // The guest's pointer is where the Mac's is, and an edge of the screen stops it there. The Mac's pointer
             // goes on pushing, which the guest learns of from a second mouse, as many desktops need for their screen
@@ -515,6 +577,8 @@ impl<I: Input> Translator<I> {
             let (sx, sy) = (x.clamp(-127, 127) as i8, y.clamp(-127, 127) as i8);
             if beside_tablet {
                 self.sink.push(sx, sy);
+            } else if self.grab.held() {
+                self.sink.beside(sx, sy, self.buttons, 0);
             } else {
                 self.sink.mouse(sx, sy, self.buttons, 0);
             }
@@ -524,14 +588,19 @@ impl<I: Input> Translator<I> {
 
     /// The Mac's pointer is now over this place of the guest's screen.
     pub fn moved(&mut self, position: (u16, u16)) {
-        if self.sink.absolute() && position != self.position {
+        if self.sink.absolute() && !self.grab.held() && position != self.position {
             self.position = position;
             self.point(position, 0, 0);
         }
     }
 
     fn point(&self, (x, y): (u16, u16), wheel: i16, pan: i16) {
-        self.sink.pointer(x, y, self.buttons, wheel, pan);
+        if self.grab.held() {
+            // A place would move nothing, and a mouse has no wheel sideways.
+            self.sink.beside(0, 0, self.buttons, wheel);
+        } else {
+            self.sink.pointer(x, y, self.buttons, wheel, pan);
+        }
     }
 
     /// Scrolling, in notches of a wheel, fractions and all: positive `steps` scrolls up, positive `sideways` to the
@@ -675,6 +744,7 @@ impl<I: Input> Translator<I> {
             }
         }
         self.captured = false;
+        self.grab.release();
         self.motion = (0.0, 0.0);
         self.scroll = (0.0, 0.0);
     }
@@ -747,6 +817,7 @@ mod tests {
     use super::*;
     use crate::text::Layout;
     use std::cell::RefCell;
+    use std::time::Duration;
 
     #[derive(Default)]
     struct Log(RefCell<Vec<String>>);
@@ -1085,6 +1156,101 @@ mod tests {
             self.0 .0.borrow_mut().push(format!("at {x} {y} {buttons} {wheel} {pan}"));
         }
         fn type_keys(&self, _: Vec<Stroke>) {}
+    }
+
+    /// A tablet with a plain mouse beside it.
+    struct Both<'a>(&'a Log);
+
+    impl Input for Both<'_> {
+        fn key(&self, usage: u8, down: bool) {
+            self.0 .0.borrow_mut().push(format!("key {usage} {down}"));
+        }
+        fn mouse(&self, _: i8, _: i8, _: u8, _: i16) {
+            panic!("a tablet is not a mouse");
+        }
+        fn absolute(&self) -> bool {
+            true
+        }
+        fn pointer(&self, x: u16, y: u16, buttons: u8, wheel: i16, _: i16) {
+            self.0 .0.borrow_mut().push(format!("at {x} {y} {buttons} {wheel}"));
+        }
+        fn has_beside(&self) -> bool {
+            true
+        }
+        fn beside(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
+            self.0 .0.borrow_mut().push(format!("beside {dx} {dy} {buttons} {wheel}"));
+        }
+        fn type_keys(&self, _: Vec<Stroke>) {}
+    }
+
+    /// Hide the guest's pointer, click and move until the mouse is taken.
+    fn take<I: Input>(t: &mut Translator<I>) -> bool {
+        let start = Instant::now();
+        t.guest_pointer(Pointer::Shown, start);
+        t.guest_pointer(Pointer::Hidden, start);
+        t.button(1, true);
+        t.button(1, false);
+        (0..50).any(|n| t.hover(8.0, start + Duration::from_millis(20 * n)))
+    }
+
+    #[test]
+    fn a_held_mouse_moves_clicks_and_scrolls_beside_the_tablet() {
+        let log = Log::default();
+        let mut t = Translator::new(Both(&log));
+        t.moved((10, 20));
+        assert!(take(&mut t) && t.grabbed());
+        taken(&log);
+        t.moved((30, 40));
+        t.motion(3.0, -200.0);
+        t.button(1, true);
+        t.scroll(1.0, 1.0);
+        assert_eq!(taken(&log), ["beside 3 -127 0 0", "beside 0 -73 0 0", "beside 0 0 1 0", "beside 0 0 1 120"]);
+        // The guest's menu comes up with the button still down: nothing stays pressed, and the tablet is back.
+        assert!(t.guest_pointer(Pointer::Shown, Instant::now()));
+        assert!(!t.grabbed());
+        t.button(1, false);
+        t.moved((30, 40));
+        assert_eq!(taken(&log), ["beside 0 0 0 0", "at 30 40 0 0"]);
+    }
+
+    #[test]
+    fn control_command_and_losing_the_window_let_the_mouse_go() {
+        for immersive in [false, true] {
+            let log = Log::default();
+            let mut t = Translator::new(Both(&log));
+            t.set_immersive(immersive);
+            assert!(take(&mut t));
+            t.key(KeyCode::ControlLeft, None, true);
+            assert_eq!(t.key(KeyCode::SuperLeft, None, true), Some(Action::ReleaseMouse));
+            assert!(!t.grabbed(), "immersive: {immersive}");
+            assert!(!(0..100).any(|n| t.hover(8.0, Instant::now() + Duration::from_millis(20 * n))));
+        }
+        let log = Log::default();
+        let mut t = Translator::new(Both(&log));
+        assert!(take(&mut t));
+        t.button(2, true);
+        taken(&log);
+        t.release_all();
+        assert!(!t.grabbed());
+        assert_eq!(taken(&log), ["beside 0 0 0 0"]);
+    }
+
+    #[test]
+    fn without_a_mouse_beside_the_tablet_nothing_is_held() {
+        let log = Log::default();
+        let mut t = Translator::new(Tablet(&log));
+        assert!(!take(&mut t));
+    }
+
+    #[test]
+    fn nothing_is_held_while_a_button_is_down() {
+        let log = Log::default();
+        let mut t = Translator::new(Both(&log));
+        let start = Instant::now();
+        t.guest_pointer(Pointer::Shown, start);
+        t.button(1, true);
+        t.guest_pointer(Pointer::Hidden, start);
+        assert!(!(0..100).any(|n| t.hover(8.0, start + Duration::from_millis(20 * n))));
     }
 
     #[test]

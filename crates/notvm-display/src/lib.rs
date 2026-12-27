@@ -6,6 +6,7 @@
 
 pub mod desktop;
 pub mod fan_noise;
+mod grab;
 mod immersive;
 mod input;
 mod layer;
@@ -26,6 +27,7 @@ pub use shortcuts::{Chord, Shortcuts};
 pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 
 use desktop::Desktop;
+use grab::Pointer;
 use immersive::{Fit, Immersive};
 use input::{guest_position, on_picture, Action, Translator};
 use notvm_core::fb::Framebuffer;
@@ -39,7 +41,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use view::Zoom;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::Key;
@@ -104,6 +106,10 @@ struct App<I> {
     blurred: bool,
     /// The keyboard has gone from one window to another with keys held, which may come up unseen.
     handed: bool,
+    /// The window whose pointer is held for a tablet's guest ([`grab`]).
+    locked: Option<usize>,
+    /// Where in which window the Mac's pointer was last, to tell how far it moves.
+    hovered: Option<(usize, (f64, f64))>,
     /// Wakes the loop, for the fingers on the trackpad.
     wake: winit::event_loop::EventLoopProxy<()>,
     /// Where the windows' places are kept, and what was read from there.
@@ -113,16 +119,32 @@ struct App<I> {
 
 impl<I: Input> App<I> {
     /// Hold or free the host pointer to match the input state, and say how to change it in the titles.
-    fn update_capture(&self) {
+    fn update_capture(&mut self) {
         let absolute = self.input.absolute();
         let captured = !absolute && self.input.captured();
+        // A tablet's guest has the pointer held only while it looks around by the mouse.
+        let grabbed = (absolute && self.input.grabbed()).then_some(self.current);
+        if grabbed != self.locked {
+            for (number, mode) in [(self.locked, CursorGrabMode::None), (grabbed, CursorGrabMode::Locked)] {
+                let Some((window, _)) = number.and_then(|n| self.screens[n].window.as_ref()) else { continue };
+                if let Err(e) = window.set_cursor_grab(mode) {
+                    eprintln!("notvm: cannot capture the mouse: {e}");
+                }
+            }
+            self.locked = grabbed;
+        }
         for (number, screen) in self.screens.iter().enumerate() {
             let Some((window, _)) = &screen.window else { continue };
             let title = screen::title(&self.title, number);
             if absolute {
                 // The guest draws its own pointer where the Mac's is, but for on a monitor it shows nothing on.
-                window.set_cursor_visible(!screen.in_use());
-                window.set_title(&title);
+                let held = grabbed == Some(number);
+                window.set_cursor_visible(!held && !screen.in_use());
+                if held {
+                    window.set_title(&format!("{title} - Control+Command releases the mouse"));
+                } else {
+                    window.set_title(&title);
+                }
                 continue;
             }
             let held = captured && number == self.current;
@@ -147,7 +169,7 @@ impl<I: Input> App<I> {
     /// The first time the mouse is captured, say over the picture how to have it back.
     fn explain_capture(&mut self) {
         // Immersive mode holds the mouse until it is left, and says so itself.
-        if self.kept.told || self.immersive.is_some() || !self.input.captured() {
+        if self.kept.told || self.immersive.is_some() || !(self.input.captured() || self.input.grabbed()) {
             return;
         }
         self.kept.told = true;
@@ -237,6 +259,11 @@ impl<I: Input> App<I> {
             Action::Immersive => self.enter(),
             Action::Pause => {
                 let paused = (self.on_pause)();
+                // A guest that stands still has no use for a pointer held for it.
+                if paused && self.input.grabbed() {
+                    self.input.release_all();
+                    self.update_capture();
+                }
                 self.hint_until = None;
                 let resume = format!("Paused. {} carries on.", self.shortcuts.pause.symbols());
                 for screen in &self.screens {
@@ -356,8 +383,8 @@ impl<I: Input> App<I> {
             self.input.release_all();
             if self.immersive.is_some() {
                 self.input.set_immersive(self.current == 0);
-                self.update_capture();
             }
+            self.update_capture();
         }
         self.ticked = now;
         // On a monitor the guest shows nothing on, it draws no pointer either.
@@ -483,6 +510,74 @@ impl<I: Input> App<I> {
             }
         }
         Some((number, position))
+    }
+
+    /// The Mac's pointer is at `position` in the window of `number`: enough of that with the guest's pointer hidden,
+    /// and it is held ([`grab`]).
+    fn hovering(&mut self, number: usize, position: (f64, f64)) {
+        self.watch_pointer();
+        let last = self.hovered.replace((number, position));
+        let Some((window, _)) = &self.screens[number].window else { return };
+        let size = window.inner_size();
+        let within =
+            (0.0..f64::from(size.width)).contains(&position.0) && (0.0..f64::from(size.height)).contains(&position.1);
+        let Some((_, from)) = last.filter(|&(at, _)| at == number && within && window.has_focus()) else { return };
+        let distance = (position.0 - from.0).hypot(position.1 - from.1);
+        if self.input.hover(distance, Instant::now()) {
+            self.current = number;
+            self.update_capture();
+            self.explain_capture();
+        }
+    }
+
+    /// Note what the guest shows of a pointer, which may give the Mac's back.
+    fn watch_pointer(&mut self) {
+        if !self.input.absolute() {
+            return;
+        }
+        let pointer = if self.asleep() {
+            Pointer::NoScreen
+        } else if self.screens.iter().any(|screen| screen.fb.shows_cursor()) {
+            Pointer::Shown
+        } else {
+            Pointer::Hidden
+        };
+        if self.input.guest_pointer(pointer, Instant::now()) {
+            self.update_capture();
+            self.follow_guest();
+        }
+    }
+
+    /// Put the Mac's pointer where the guest's is, having held it, so that neither jumps when it moves next.
+    fn follow_guest(&mut self) {
+        self.hovered = None;
+        let Some((number, cursor)) = self
+            .screens
+            .iter()
+            .enumerate()
+            .find_map(|(n, screen)| Some((n, screen.fb.cursor().filter(|_| screen.fb.shows_cursor())?)))
+        else {
+            return;
+        };
+        let screen = &self.screens[number];
+        let Some((window, _)) = &screen.window else { return };
+        // Someone who has gone to another program keeps the pointer where it is.
+        if !self.screens.iter().any(|s| s.window.as_ref().is_some_and(|(w, _)| w.has_focus())) {
+            return;
+        }
+        let (width, height) = screen.fb.picture_size();
+        // The cursor's place is its picture's corner, which may be off the screen's left or top.
+        let at = |corner: u32, hot: u32, size: u32| corner.wrapping_add(hot).min(size.saturating_sub(1));
+        let (x, y) = (at(cursor.x, cursor.hot_x, width), at(cursor.y, cursor.hot_y, height));
+        let area = screen.picture_area(window.inner_size(), self.fit_of(number), self.immersed(number));
+        let on = |at: u32, size: u32, from: f64, shown: f64| from + (f64::from(at) + 0.5) * shown / f64::from(size);
+        let position = PhysicalPosition::new(on(x, width, area.x, area.width), on(y, height, area.y, area.height));
+        if let Err(e) = window.set_cursor_position(position) {
+            eprintln!("notvm: cannot move the pointer: {e}");
+        }
+        if let Some(place) = Desktop::read(&self.screens[0].fb).pixel(number, (x, y)) {
+            self.input.moved(place);
+        }
     }
 
     /// The window of `number` got the keyboard, or lost it.
@@ -678,6 +773,7 @@ impl<I: Input> ApplicationHandler for App<I> {
                 if down && self.input.absolute() && !self.screens[number].in_use() && !self.asleep() {
                     return;
                 }
+                self.watch_pointer();
                 // The capture goes to the window clicked.
                 if down && !self.input.captured() {
                     self.current = number;
@@ -697,7 +793,10 @@ impl<I: Input> ApplicationHandler for App<I> {
                 self.input.scroll(-x, y);
             }
             WindowEvent::PinchGesture { delta, phase, .. } => self.input.pinch(delta, phase),
-            WindowEvent::CursorMoved { position, .. } => self.pointed(number, (position.x, position.y)),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.hovering(number, (position.x, position.y));
+                self.pointed(number, (position.x, position.y));
+            }
             // In immersive mode the display says what size the guest should be, not the window.
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 && !self.immersed(number) => {
                 self.screens[number].resized = Some((size, Instant::now()));
@@ -721,6 +820,7 @@ impl<I: Input> ApplicationHandler for App<I> {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.left();
         self.check_modifiers();
+        self.watch_pointer();
         if !self.dropped.is_empty() {
             let what = (self.on_drop)(std::mem::take(&mut self.dropped));
             self.hint(self.current, what);
@@ -872,6 +972,8 @@ pub fn run(
         ticked: now,
         blurred: false,
         handed: false,
+        locked: None,
+        hovered: None,
         title: looks.title,
         fullscreen: looks.fullscreen && !looks.immersive,
         on_close: Box::new(on_close),
