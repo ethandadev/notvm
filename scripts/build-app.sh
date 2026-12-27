@@ -52,8 +52,8 @@ cp app/Info.plist "$APP/Contents/Info.plist"
 plutil -replace NotvmCommit -string "$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" "$APP/Contents/Info.plist"
 # The layered icon, which macOS renders as glass.
 mkdir -p "$APP/Contents/Resources"
-xcrun actool app/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon --platform macosx \
-    --minimum-deployment-target 26.0 --output-partial-info-plist build/icon-info.plist --errors --warnings >/dev/null
+xcrun actool "$ROOT/app/AppIcon.icon" --compile "$ROOT/$APP/Contents/Resources" --app-icon AppIcon --platform macosx \
+    --minimum-deployment-target 26.0 --output-partial-info-plist "$ROOT/build/icon-info.plist" --errors --warnings >/dev/null
 # The film the welcome's first step offers.
 cp app/Resources/Film.mp4 "$APP/Contents/Resources/Film.mp4"
 # The app's strings, in every language the catalog has.
