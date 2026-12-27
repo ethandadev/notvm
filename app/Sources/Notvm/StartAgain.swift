@@ -36,7 +36,8 @@ extension Library {
         // One left running that is off, with the Mac up all along, was turned off, or failed, by itself.
         if noted.left, booted < noted.quit { return }
         for machine in machines where noted.machines.contains(machine.id) && !running.contains(machine.id) {
-            if machine.template != true { start(machine, unattended: true) }
+            // One that starts with notvm has been tried already, and has said why if it could not be.
+            if machine.template != true, machine.startWithApp != true { start(machine, unattended: true) }
         }
     }
 

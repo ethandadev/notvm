@@ -43,6 +43,19 @@ import Testing
         }
     }
 
+    @Test func oneThatStartsWithNotvmIsNotTriedTwice() async throws {
+        try await on {
+            let engine = try Engine("again-both")
+            let machine = try engine.add("Both") { $0.startWithApp = true }
+            await engine.library.looked()
+            // The one start as notvm opened, which has ended.
+            try await engine.ran()
+            engine.library.noteRunningAtQuit([machine.id])
+            engine.library.startWhatWasRunning()
+            #expect(engine.library.processes.isEmpty && engine.runs.count == 1)
+        }
+    }
+
     @Test func offItNotesAndStartsNothing() async throws {
         let engine = try Engine("again-off")
         let machine = try engine.add("One")
