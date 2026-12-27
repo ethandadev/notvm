@@ -604,6 +604,16 @@ impl Image {
         matches!(self, Image::Raw(_))
     }
 
+    /// Make the file of a raw disk as long as the disk of `size` bytes that the guest sees, if it is shorter, so that no
+    /// write is ever past its end (see [`reach`]). It takes no room. Only on APFS: elsewhere a file has no holes, and
+    /// all of the disk would be set aside. Nothing else may write to the disk meanwhile.
+    pub(crate) fn lengthen(&self, size: u64) -> io::Result<()> {
+        match self {
+            Image::Raw(file) if file.metadata()?.len() < size && tells_holes(file) => file.set_len(size),
+            _ => Ok(()),
+        }
+    }
+
     /// Where the next byte at or after `off` is that may not be zero, if there is one: what lets a mostly empty disk
     /// be copied without reading all of it.
     pub fn next_data(&self, off: u64) -> io::Result<Option<u64>> {
