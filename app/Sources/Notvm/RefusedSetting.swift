@@ -19,6 +19,10 @@ struct RefusedSetting: Equatable {
             option = String(why.dropLast(ending.count))
         } else if why == "--monitors needs a number from 1 to 4." {
             option = "--monitors"
+        } else if why.hasPrefix("--cpus takes ") {
+            option = "--cpus"
+        } else if why.hasPrefix("--mem is in MiB") {
+            option = "--mem"
         } else {
             return nil
         }

@@ -15,6 +15,10 @@ import Testing
     #expect(of("--cpus")?.tab == .hardware)
     #expect(of("--net-up")?.tab == .network)
     #expect(of("--pointer")?.tab == .input)
+    // These two are refused with words of their own, once the options have been read.
+    func said(_ words: String) -> RefusedSetting? { RefusedSetting.of(Library.reason(in: "notvm: " + words), in: machine) }
+    #expect(said("--cpus takes 1 to 64 on this Mac, not 999")?.message.hasPrefix("Processor cores: ") == true)
+    #expect(said("--mem is in MiB, and takes 128 or more")?.message.hasPrefix("Memory: ") == true)
     for unknown in ["--brand-new", "--firmware"] { #expect(of(unknown) == nil) }
     #expect(RefusedSetting.of("The disk could not be written to.", in: machine) == nil)
     machine.advanced.options = "--screen 1x1"
