@@ -98,6 +98,12 @@ struct ReportMachineButton: View {
         Button("Eject USB Sticks") { Task { await library.ejectSticks(eject) } }
         Button("Cancel", role: .cancel) {}
     }
+    if let setting = library.problemSetting, let machine {
+        Button(setting.button) {
+            // Once the message has gone, which clears what it was about.
+            Task { @MainActor in library.showSetting(setting, of: machine) }
+        }
+    }
     if let id = library.problemSafeStart, let safe = library.machines.first(where: { $0.id == id }) {
         Button("Safe Start") {
             library.discardKept(kept)

@@ -248,9 +248,15 @@ extension Library {
             words.message + " " + ($0.snapshot ? String(localized: "No snapshot was taken and it was not started again.")
                 : String(localized: "It was not started again."))
         }
-        alert(words.title, said ?? words.message)
+        let refused = thrownAway ? nil : machine.flatMap { RefusedSetting.of(why, in: asRun ?? $0) }
+        if let refused {
+            alert(String(localized: "Cannot start “\(name)”"), refused.message)
+        } else {
+            alert(words.title, said ?? words.message)
+        }
         (crashReport, problemMachine, problemKept) = (report, id, kept)
         if resume { problemResume = id }
+        problemSetting = refused
         // Not where it was one already, or has a saved state that it would lose.
         if soon, !locked, !thrownAway, let machine, asRun?.safeStart != true, machine.template != true,
            !FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) {

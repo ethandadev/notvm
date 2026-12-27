@@ -128,6 +128,14 @@ installer and the shared folder. What the setup screen (F2) kept for the disk st
 A suspended machine is not offered it, as its saved state fits only what it was suspended with. A safe start that is
 suspended resumes as a safe start; it cannot be forked. Tried only in tests, with a script in the engine's place.
 
+## A setting that keeps a machine from starting
+
+When the engine refuses one of the options the app gave it, the message names the setting as the machine's page does
+(“Resolution: 3456 × 2234 is not a size this machine can start with.”) and has a button that opens that part of the
+page. Covered: resolution, monitors, processor cores, memory, cores to use, network card, pointer, game controller,
+speed limits, port forwarding, MAC address, USB device, and anything typed under **More options**. Any other complaint is
+shown as the engine said it. Tried only in tests, with a script in the engine's place.
+
 ## Restart, and changes that wait
 
 - **Restart** (Machine menu, Power menu, command palette, menu bar, Dock menu) asks the system to shut down, then starts

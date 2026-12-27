@@ -46,7 +46,7 @@ final class Library {
             // way to the report, which clears up after itself.
             if problem != nil { discardKept(problemKept) }
             (problemMachine, problemKept, problemResume, problemEject) = (nil, nil, nil, nil)
-            problemSafeStart = nil
+            (problemSafeStart, problemSetting) = (nil, nil)
             guard let problem else { return }
             problemsRaised += 1
             // Read with: log show --predicate 'subsystem == "dev.ethanda.notvm"' --info --last 1d
@@ -75,6 +75,9 @@ final class Library {
     /// The machine of `problem` when it stopped soon after its start, so that a safe start can be offered. Set it after
     /// `problem`, which clears it.
     var problemSafeStart: UUID?
+    /// The setting that kept the machine of `problem` from starting, where that is known. Set it after `problem`, which
+    /// clears it.
+    var problemSetting: RefusedSetting?
     /// The machines being shut down to be started again.
     var restarts: [UUID: Restart] = [:]
     /// The restart being asked about.
