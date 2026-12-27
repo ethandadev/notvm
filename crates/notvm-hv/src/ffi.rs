@@ -73,6 +73,11 @@ pub const HV_SYS_REG_TTBR0_EL1: u16 = 0xc100;
 pub const HV_SYS_REG_TTBR1_EL1: u16 = 0xc101;
 pub const HV_SYS_REG_TCR_EL1: u16 = 0xc102;
 pub const HV_SYS_REG_MDSCR_EL1: u16 = 0x8012;
+/// The first breakpoint and watchpoint registers; those of pair `n` are `8 * n` on.
+pub const HV_SYS_REG_DBGBVR0_EL1: u16 = 0x8004;
+pub const HV_SYS_REG_DBGBCR0_EL1: u16 = 0x8005;
+pub const HV_SYS_REG_DBGWVR0_EL1: u16 = 0x8006;
+pub const HV_SYS_REG_DBGWCR0_EL1: u16 = 0x8007;
 pub const HV_SYS_REG_SP_EL0: u16 = 0xc208;
 pub const HV_SYS_REG_VBAR_EL1: u16 = 0xc600;
 pub const HV_SYS_REG_MAIR_EL1: u16 = 0xc510;

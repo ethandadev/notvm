@@ -11,7 +11,9 @@ pub const VECTORS: usize = 32;
 
 /// The system registers a running system can have changed: translation, exception handling, the pointer
 /// authentication keys, thread pointers, debug control and the virtual timer. The identification registers are set up
-/// when a processor is created and are not among them. CNTV_CVAL comes before CNTV_CTL, which arms it.
+/// when a processor is created and are not among them. CNTV_CVAL comes before CNTV_CTL, which arms it. The guest's
+/// breakpoint and watchpoint registers follow in the saved list, those that hold anything: how many there are is the
+/// processor's to say.
 const SYSTEM: [u16; 35] = [
     0x8010, 0x8012, // MDCCINT, MDSCR
     0xc080, 0xc082, // SCTLR, CPACR
@@ -43,6 +45,35 @@ extern "C" {
     fn hv_gic_state_get_data(state: *mut c_void, data: *mut u8) -> hv_return_t;
     fn hv_gic_set_state(data: *const u8, size: usize) -> hv_return_t;
     fn os_release(object: *mut c_void);
+}
+
+/// How many pairs of breakpoint registers and of watchpoint registers ID_AA64DFR0_EL1 says there are.
+pub fn debug_counts(dfr0: u64) -> (usize, usize) {
+    let field = |at: u64| ((dfr0 >> at) & 0xf) as usize + 1;
+    (field(12), field(20))
+}
+
+/// The value and control register of every breakpoint and watchpoint the processor has.
+fn debug_pairs(vcpu: &Vcpu) -> Result<impl Iterator<Item = (u16, u16)>, HvError> {
+    let (breakpoints, watchpoints) = debug_counts(vcpu.get_sys_reg(HV_SYS_REG_ID_AA64DFR0_EL1)?);
+    let of = |value: u16, control: u16, count: usize| (0..count as u16).map(move |n| (value + 8 * n, control + 8 * n));
+    Ok(of(HV_SYS_REG_DBGBVR0_EL1, HV_SYS_REG_DBGBCR0_EL1, breakpoints).chain(of(
+        HV_SYS_REG_DBGWVR0_EL1,
+        HV_SYS_REG_DBGWCR0_EL1,
+        watchpoints,
+    )))
+}
+
+/// Make the debug state that of a processor just switched on: nothing set, and the guest's accesses to the debug
+/// registers its own again. It must be the calling thread's, and not running.
+pub fn reset_debug(vcpu: &Vcpu) -> Result<(), HvError> {
+    vcpu.set_trap_debug_reg_accesses(false)?;
+    vcpu.set_sys_reg(HV_SYS_REG_MDSCR_EL1, 0)?;
+    for (value, control) in debug_pairs(vcpu)? {
+        vcpu.set_sys_reg(control, 0)?;
+        vcpu.set_sys_reg(value, 0)?;
+    }
+    Ok(())
 }
 
 /// A vector register, V0 to V31.
@@ -98,6 +129,13 @@ impl CpuState {
             *value = vector(vcpu, i as u32)?;
         }
         let system = SYSTEM.iter().chain(&TIMER).map(|&r| Ok((r, vcpu.get_sys_reg(r)?)));
+        let mut debug = Vec::new();
+        for (value, control) in debug_pairs(vcpu)? {
+            let held = [(value, vcpu.get_sys_reg(value)?), (control, vcpu.get_sys_reg(control)?)];
+            if held.iter().any(|&(_, v)| v != 0) {
+                debug.extend(held);
+            }
+        }
         let interrupt = INTERRUPT.iter().map(|&r| {
             let mut value = 0;
             // SAFETY: the calling thread's processor.
@@ -110,7 +148,7 @@ impl CpuState {
         Ok(CpuState {
             registers,
             vectors,
-            system: system.collect::<Result<_, HvError>>()?,
+            system: system.chain(debug.into_iter().map(Ok)).collect::<Result<_, HvError>>()?,
             interrupt: interrupt.collect::<Result<_, HvError>>()?,
             timer_masked,
         })
@@ -197,6 +235,8 @@ mod tests {
                 _ => {}
             }
         }
+        // A watchpoint of the guest's own, not enabled.
+        marked.system.extend([(HV_SYS_REG_DBGWVR0_EL1, 0x1000), (HV_SYS_REG_DBGWCR0_EL1, 0xff << 5)]);
         marked.timer_masked = true;
         marked.write(&vcpu).unwrap();
         assert_eq!(CpuState::read(&vcpu).unwrap(), marked);

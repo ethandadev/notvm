@@ -1302,12 +1302,16 @@ NOTVM_ARGS="--gdb 1234" ./scripts/run-uefi.sh
 gdb vmlinux -ex 'target remote :1234'        # or: lldb, then  gdb-remote 1234
 ```
 
-Boot Linux with `nokaslr` on its command line, or its addresses will not be those in `vmlinux`.
+Boot Linux with `nokaslr` on its command line, or its addresses will not be those in `vmlinux`. Without
+`vmlinux` or `nokaslr`, the guest's `/proc/kallsyms` (read as root) has the addresses of this boot, and LLDB takes them
+as they are: `breakpoint set -H -a <address>`, `watchpoint set expression -w write -s 4 -- <address>`.
 
 Connecting stops every processor, and each is a thread (`info threads`, `thread 2`). The debugger sees x0 to x30, sp,
 pc, cpsr, the vector registers, fpsr and fpcr, and EL1's stack pointers, ELR, SPSR, ESR, FAR, VBAR, SCTLR, TCR, TTBR0,
 TTBR1, MAIR and TPIDR. Memory is read and written at virtual addresses through the current thread's page tables, or at
-physical ones after `monitor phys on` (`monitor phys off` goes back). Breakpoints are BRK instructions put into guest
+physical ones after `monitor phys on` (`monitor phys off` goes back). LLDB may
+read memory without saying which thread it means, after it has looked at another: with a program's addresses (not the
+kernel's) it can then answer that it cannot read them. `process plugin packet send Hg2` says it: thread 2, the number in hexadecimal. Breakpoints are BRK instructions put into guest
 memory; `hbreak`, `watch`, `rwatch` and `awatch` use the processor's own breakpoint and watchpoint registers, of which
 there are only a few, and take virtual addresses only. A step moves only the thread stepped, with its interrupts masked for
 that one instruction, while the others stay stopped. Ctrl-C stops the machine, `detach` (or quitting the debugger) takes
@@ -1317,5 +1321,5 @@ as it does while paused.
 While a debugger is attached, the guest's own debug exceptions come to notvm and are handed back to it: a BRK in the
 guest (a kernel `BUG()` or a program's breakpoint) still reaches the guest. The guest's own hardware breakpoints and
 single steps (a debugger inside the guest) are not dependable meanwhile, and have no effect while `hbreak` or a
-watchpoint of yours is set. A machine with a debugger attached cannot be
+watchpoint of yours is set; what the guest sets then is kept, and applies once yours are gone. A machine with a debugger attached cannot be
 suspended, and one that is also paused from the app or `notvm ctl` runs on only when both let it go.
