@@ -272,7 +272,8 @@ hard. **Start in the menu bar**, under Open at Login in Settings, opens no windo
 ## Quick Look for exported machines
 
 Space on a `.notvm` file in the Finder shows its last screen, name, system, processors and memory. A file exported by an
-earlier version, or of an encrypted machine, has no picture. It has not been tried in the Finder yet.
+version before 1.1, or of an encrypted machine, has no picture. It has been seen with `qlmanage -p` and a test copy of the
+extension, not yet in the Finder with the installed app.
 
 ## Settings
 

@@ -9,7 +9,7 @@ final class PreviewProvider: QLPreviewProvider, QLPreviewingController {
         guard let preview = MachinePreview.read(request.fileURL) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        return QLPreviewReply(dataOfContentType: .html, contentSize: CGSize(width: 560, height: 460)) { reply in
+        return QLPreviewReply(dataOfContentType: .html, contentSize: preview.size) { reply in
             if let picture = preview.picture {
                 reply.attachments["screen"] = QLPreviewReplyAttachment(data: picture, contentType: .png)
             }
