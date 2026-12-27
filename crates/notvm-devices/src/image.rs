@@ -664,6 +664,8 @@ pub fn grow(file: &File, size: u64) -> io::Result<()> {
     let mut moved = false;
     for entry in table.iter_mut().filter(|e| (old_start..new_start).contains(*e)) {
         read_zero_filled(file, &mut cluster, *entry)?;
+        // The new table may be far longer than the file.
+        reach(file, end, CLUSTER)?;
         file.write_all_at(&cluster, end)?;
         *entry = end;
         end += CLUSTER;
@@ -1505,6 +1507,29 @@ mod tests {
 
     fn open(path: &Path) -> io::Result<Image> {
         Image::open(File::options().read(true).write(true).open(path)?, path)
+    }
+
+    #[test]
+    fn a_table_that_grows_past_the_end_of_the_file_does_not_fill_the_gap() {
+        let dir = directory("grow-gap");
+        let path = dir.join("a.ndisk");
+        create(&path, 1 << 20, None).unwrap();
+        open(&path).unwrap().write(&[3; CLUSTER as usize], 0).unwrap();
+        // Open all along: the room that APFS set aside behind the end goes once nobody has the file.
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        file.set_len(TRUNCATED).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        file.write_all_at(&[4; CLUSTER as usize], TRUNCATED).unwrap();
+        file.sync_all().unwrap();
+        let used = || file.metadata().unwrap().blocks() * 512;
+        let before = used();
+        // A table of 47 MiB, and **no more** (see `fills_no_gap`): the one cluster moves behind it.
+        grow(&file, (47 << 20) / 8 * CLUSTER).unwrap();
+        let grown = used().saturating_sub(before);
+        // The table's part inside the old file is written over with zeros.
+        assert!(grown < 2 * TRUNCATED, "growing took {grown} bytes: the gap was filled");
+        assert_eq!(bytes(&open(&path).unwrap(), 0, 16), [3; 16]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
