@@ -152,6 +152,10 @@ final class Library {
     @ObservationIgnored var forced: Set<UUID> = []
     /// Whether each machine this run of the app started was given the helper's server.
     @ObservationIgnored var startedWithHelper: [UUID: Bool] = [:]
+    /// The machines whose own window was asked to stay above the other windows.
+    var onTop: Set<UUID> = []
+    /// What has been said of each running machine's 3D.
+    @ObservationIgnored var graphicsTrouble: [UUID: GraphicsTrouble] = [:]
     /// Raised when something on disk that the views show has changed.
     var stateRevision = 0
     var inputs: [UUID: Pipe] = [:]
@@ -1711,6 +1715,8 @@ final class Library {
         for (id, answer) in answers where answer.muted == nil && answer.pid == statuses[id]?.pid {
             answers[id]?.muted = statuses[id]?.muted
         }
+        // A machine that is reset runs on in another process, with another window.
+        for (id, answer) in answers where answer.pid != statuses[id]?.pid { noteWindow(of: id, pid: answer.pid) }
         if statuses != answers { statuses = answers }
         // A machine that answers has opened its disk.
         for id in toKeep.keys where answers[id] != nil { opened(id) }
@@ -1727,6 +1733,8 @@ final class Library {
                 sticksMayBeIn.remove(id)
                 dismissStickNotices(of: id)
                 saved[id] = nil
+                forgetWindow(of: id)
+                graphicsTrouble[id] = nil
                 // What this run had open says nothing of the next, which may be started outside the app.
                 forwarded[id] = nil
                 since[id] = nil
@@ -1754,7 +1762,7 @@ final class Library {
         }
         refreshDockPicture()
         watchQuiet()
-        keepAwake(!running.isEmpty && UserDefaults.app.bool(forKey: Settings.keepAwake))
+        keepAwake(KeepAwake.isWanted(for: running))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.
         // The pages that show them are in the main window; the small window being seen says nothing of it.
@@ -1800,6 +1808,7 @@ final class Library {
             of: "\u{1B}\\[[0-9;?=]*[A-Za-z]", with: "", options: .regularExpression
         ).replacingOccurrences(of: "\r", with: "")
         if consoles[id] != plain { consoles[id] = plain }
+        if running.contains(id) { lookForGraphicsTrouble(in: plain, of: id) }
     }
 }
 

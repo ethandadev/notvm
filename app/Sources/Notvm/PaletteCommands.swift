@@ -79,6 +79,7 @@ struct PaletteCommand: Identifiable {
                 }
             }
             add("stop", String(localized: "Force Stop \(name)…"), "xmark.octagon") { library.stopping = id }
+            commands += keepOnTop(machine, in: library)
             if machine.hasControls {
                 // What goes into the machine needs it to be going on.
                 if !paused, !suspending {
@@ -92,6 +93,7 @@ struct PaletteCommand: Identifiable {
                     add("cad", String(localized: "Send Control-Alt-Delete to \(name)"), "keyboard", queryOnly: true) {
                         library.sendControlAltDelete(id)
                     }
+                    commands += sendKeys(to: machine, in: library)
                     for preset in ScreenPreset.presets(host: ScreenSize.ofThisMac) {
                         add("size \(preset.id)", String(localized: "Screen Size of \(name): \(preset.title)"),
                             "display", queryOnly: true) { library.resize(id, to: preset.size) }
@@ -100,6 +102,8 @@ struct PaletteCommand: Identifiable {
                 add("screenshot", String(localized: "Copy Screenshot of \(name)"), "doc.on.doc", shortcut: "⇧⌘C") {
                     library.copyScreenshot(of: id)
                 }
+                commands += timedScreenshot(of: machine, in: library)
+                commands += screenText(of: machine, in: library)
                 add("save-screenshot", String(localized: "Save Screenshot of \(name)…"), "photo.badge.arrow.down", shortcut: "⇧⌘S") {
                     library.saveScreenshot(of: id)
                 }
@@ -199,6 +203,7 @@ struct PaletteCommand: Identifiable {
         }
         if library.running.count > 1 {
             add("suspend-all", String(localized: "Suspend All"), "moon.stars") { Task { await library.suspendAll() } }
+            commands += pauseAll(in: library)
             add("shutdown-all", String(localized: "Shut Down All"), "poweroff") { library.shutDownAll() }
         }
         add("new", String(localized: "New Machine…"), "plus", "⌘N") { library.creating = true }

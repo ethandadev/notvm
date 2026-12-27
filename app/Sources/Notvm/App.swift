@@ -360,6 +360,7 @@ struct MachineCommands: Commands {
         Button("Suspend All") { Task { await library.suspendAll() } }
             .help("Save every running machine as it is, one after another, and stop it")
             .disabled(library.running.count < 2 || library.suspendingAllAt != nil)
+        PauseAllButton(library: library)
         Button("Shut Down All") { library.shutDownAll() }
             .help("Ask every running machine to turn itself off")
             .disabled(library.running.count < 2)
@@ -367,6 +368,7 @@ struct MachineCommands: Commands {
         Button("Show Window") { if let selected { library.showWindow(of: selected.id) } }
             .keyboardShortcut("w", modifiers: [.command, .shift])
             .disabled(!running)
+        KeepOnTopButton(library: library, machine: selected)
         Button("Enter Immersive Mode") { if let selected { library.enterImmersive(selected.id) } }
             .keyboardShortcut(selected?.immersiveChoices().shortcut(.immersive).menuEquivalent)
             .disabled(!running || !controls || paused)
@@ -388,9 +390,12 @@ struct MachineCommands: Commands {
             .disabled(!(selected.map { library.canEjectSticks($0.id) } ?? false))
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
             .disabled(!running || !controls || paused)
+        SendKeysMenu(library: library, machine: selected)
         Button("Copy Screenshot") { if let selected { library.copyScreenshot(of: selected.id) } }
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(!running || !controls)
+        TimedScreenshotButton(library: library, machine: selected)
+        CopyTextButton(library: library, machine: selected)
         Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
             .keyboardShortcut("s", modifiers: [.command, .shift])
             .disabled(!running || !controls)
