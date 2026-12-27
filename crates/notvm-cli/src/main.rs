@@ -207,10 +207,22 @@ fn replug_after_route_change(cable: notvm_devices::e1000::Cable) {
     }
 }
 
+/// Why a running machine cannot be forked (`notvm ctl … fork`), if it cannot.
+fn unforkable(second_disk: bool, nvram: bool, nested: bool) -> Option<&'static str> {
+    if second_disk {
+        Some("the second disk would be shared by both machines")
+    } else if nvram {
+        Some("the UEFI variables are not beside the disk (--nvram)")
+    } else if nested {
+        Some("it was started with --nested")
+    } else {
+        None
+    }
+}
+
 /// Whether `--nested` can be done: the Mac has to offer the hypervisor's level (`supported`); the debugger reads only
-/// the registers of the guest's own level, so it cannot go with it; and nor can the UEFI firmware, which at EL2 never
-/// gets its timer's interrupt from the hypervisor and stops at its boot menu.
-fn check_nested(supported: bool, gdb: bool, firmware: bool) -> Result<(), String> {
+/// the registers of the guest's own level, so it cannot go with it.
+fn check_nested(supported: bool, gdb: bool) -> Result<(), String> {
     if !supported {
         return Err(
             "--nested: this Mac cannot give a machine nested virtualization, which needs an Apple M3 or newer \
@@ -220,11 +232,6 @@ fn check_nested(supported: bool, gdb: bool, firmware: bool) -> Result<(), String
     }
     if gdb {
         return Err("--nested and --gdb cannot go together: the debugger does not know the hypervisor's level".into());
-    }
-    if firmware {
-        return Err("--nested needs --kernel (and --initrd): the UEFI firmware does not start at EL2 under this \
-                    hypervisor"
-            .into());
     }
     Ok(())
 }
@@ -841,10 +848,17 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_machine_is_not_forked() {
+        assert_eq!(unforkable(false, false, false), None);
+        assert!(unforkable(false, false, true).unwrap().contains("--nested"));
+        assert!(unforkable(false, true, false).unwrap().contains("--nvram"));
+        assert!(unforkable(true, false, false).unwrap().contains("second disk"));
+    }
+
+    #[test]
     fn nested_virtualization_is_refused_where_it_cannot_be_had() {
-        assert!(check_nested(true, false, false).is_ok());
-        assert!(check_nested(false, false, false).unwrap_err().contains("M3 or newer"));
-        assert!(check_nested(true, true, false).unwrap_err().contains("--gdb"));
-        assert!(check_nested(true, false, true).unwrap_err().contains("--kernel"));
+        assert!(check_nested(true, false).is_ok());
+        assert!(check_nested(false, false).unwrap_err().contains("M3 or newer"));
+        assert!(check_nested(true, true).unwrap_err().contains("--gdb"));
     }
 }
