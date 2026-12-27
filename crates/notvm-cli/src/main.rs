@@ -606,6 +606,16 @@ impl notvm_display::Input for UsbInput {
         }
     }
 
+    fn has_beside(&self) -> bool {
+        self.0.as_ref().is_some_and(|usb| usb.has_beside())
+    }
+
+    fn beside(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
+        if let Some(usb) = &self.0 {
+            usb.beside(dx, dy, buttons, wheel);
+        }
+    }
+
     fn touchpad(&self) -> bool {
         self.0.as_ref().is_some_and(|usb| usb.has_touchpad())
     }
