@@ -4,13 +4,30 @@ import Testing
 
 @testable import Notvm
 
+/// The calls that tell the Mac's settings service of a settings file. `nil` names nothing new: it is what
+/// `MemoryDefaults` itself starts from.
+private func settingsTheMacKeeps() throws -> Regex<AnyRegexOutput> {
+    try Regex(#"suiteName\s*:(?!\s*nil\b)|\b(set|remove)PersistentDomain\b|\bpersistentDomain\s*\(|"#
+              + #"\baddSuite\s*\(|\bCFPreferences[A-Z]"#)
+}
+
+/// Put together from halves, so that this file is not itself what the sources are searched for.
+@Test func theSourcesAreSearchedForEveryCallThatMakesASettingsFile() throws {
+    let forbidden = try settingsTheMacKeeps()
+    for (call, rest) in [("UserDefaults(suite", "Name: name)"), ("store.setPersistent", "Domain([:], forName: name)"),
+                         ("store.removePersistent", "Domain(forName: name)"), ("store.persistent", "Domain(forName: name)"),
+                         ("store.add", "Suite(named: name)"), ("CFPreferences", "SetAppValue(key, value, name)")] {
+        #expect((call + rest).contains(forbidden), "\(call + rest) was let through")
+    }
+    #expect(!("super.init(suite" + "Name: nil)").contains(forbidden))
+}
+
 /// The Mac's settings service keeps a folder open for every settings file it is ever told of, until it has none left to
 /// open and no program on the Mac can save a setting. A suite with a new name is a new file, so a test that wants
 /// settings of its own takes a `MemoryDefaults`.
 @Test func noSettingsSuiteIsMadeByName() throws {
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
-    // `nil` names nothing new: it is what `MemoryDefaults` itself starts from.
-    let forbidden = try Regex(#"suiteName\s*:(?!\s*nil\b)|\b(add|remove)PersistentDomain\b|\bCFPreferences[A-Z]"#)
+    let forbidden = try settingsTheMacKeeps()
     var read = 0
     var found: [String] = []
     for folder in ["Sources", "Tests", "QuickLook"] {
