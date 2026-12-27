@@ -90,7 +90,7 @@ struct App<I> {
     display: Option<String>,
     fill_notch: bool,
     remote: Arc<AtomicU8>,
-    /// The window stays above all other windows, but for immersive mode, which has a level of its own.
+    /// The windows stay above all other windows, but for immersive mode, which has a level of its own.
     on_top: bool,
     /// The size of the guest's screen before immersive mode.
     windowed: Option<(u32, u32)>,
@@ -327,10 +327,14 @@ impl<I: Input> App<I> {
         self.update_capture();
     }
 
-    /// Have the window stay above the others, or not. Immersive mode's own level is left alone.
+    /// Have the machine's windows stay above the others, or not. Immersive mode's own level is left alone, which only
+    /// the first can have.
     fn set_level(&self) {
-        if let (Some((window, _)), None) = (&self.window, &self.immersive) {
-            window.set_window_level(if self.on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+        let level = if self.on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
+        for (number, screen) in self.screens.iter().enumerate() {
+            if let Some((window, _)) = screen.window.as_ref().filter(|_| !self.immersed(number)) {
+                window.set_window_level(level);
+            }
         }
     }
 
@@ -356,7 +360,8 @@ impl<I: Input> App<I> {
             }
         }
         self.ticked = now;
-        let hide = self.input.absolute() || self.input.captured();
+        // On a monitor the guest shows nothing on, it draws no pointer either.
+        let hide = if self.input.absolute() { self.screens[0].in_use() } else { self.input.captured() };
         if let Some(immersive) = &mut self.immersive {
             immersive.hide_pointer(hide);
         }

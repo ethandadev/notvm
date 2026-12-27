@@ -313,22 +313,19 @@ impl Immersive {
         }
     }
 
-    /// Hide the Mac's pointer where the guest draws its own: `wanted`, while the window has the keyboard and the pointer
-    /// is on it. To be asked for again and again, as the pointer moves to another display and back.
+    /// Hide the Mac's pointer where the guest draws its own: `wanted`, while one of the machine's windows has the keyboard
+    /// and the pointer is on this one. To be asked for again and again, as the pointer moves to another display and back.
     ///
     /// Outside immersive mode the window library does this with an empty pointer for the area of the window. macOS was
     /// seen to show the arrow all the same over a window that has taken over the display.
     pub fn hide_pointer(&mut self, wanted: bool) {
-        // SAFETY: AppKit's pointer and a live window, on the main thread.
-        // Whether the window has the keyboard is asked rather than remembered: macOS may refuse to give it.
-        let (at, frame, key): (Point, Rect, bool) = unsafe {
-            (
-                msg_send![class!(NSEvent), mouseLocation],
-                msg_send![&*self.window, frame],
-                msg_send![&*self.window, isKeyWindow],
-            )
+        // SAFETY: AppKit's pointer, the shared application and a live window, on the main thread.
+        // Whether a window has the keyboard is asked rather than remembered: macOS may refuse to give it. Another
+        // monitor's window may have it, as the pointer goes from one to the other without a click.
+        let (at, frame, key): (Point, Rect, *mut AnyObject) = unsafe {
+            (msg_send![class!(NSEvent), mouseLocation], msg_send![&*self.window, frame], msg_send![&*app(), keyWindow])
         };
-        self.pointer.set(wanted && key && within(at, frame));
+        self.pointer.set(wanted && !key.is_null() && within(at, frame));
     }
 
     /// Try again for the keyboard, which may have been allowed since.
