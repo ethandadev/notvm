@@ -48,6 +48,11 @@ impl Pacer {
         (since + period / 8).div_euclid(period)
     }
 
+    /// The refresh a picture shown at `at` goes out in and how long one is, once the screen's refreshes are known.
+    pub fn refresh_of(&self, at: Instant) -> Option<(i128, Duration)> {
+        self.refresh.map(|refresh| (self.turn(refresh, at), self.period))
+    }
+
     /// The time until which a picture has to wait, if it has to.
     ///
     /// Without the screen's refreshes to go by, a guest drawing at the screen's own rate is not
@@ -68,6 +73,84 @@ impl Pacer {
     pub fn shown(&mut self, now: Instant) {
         self.last = Some(now);
         self.next = Some(self.next.map_or(now, |next| next.max(now)) + self.period);
+    }
+}
+
+/// How long one report of [`Meter`]'s is about.
+const REPORT: Duration = Duration::from_secs(5);
+
+/// A screen that stood still this long was not late with its next picture.
+const PAUSE: Duration = Duration::from_millis(250);
+
+/// How pictures fell among the screen's refreshes, said every few seconds where `NOTVM_FRAME_TIMES` is set. It counts
+/// what was handed to the window server, which puts it on the glass at a later refresh.
+#[derive(Default)]
+pub struct Meter {
+    began: Option<Instant>,
+    /// When the last picture was shown.
+    last: Option<Instant>,
+    /// Pictures one, two, and three or more refreshes after the one before, and in the same one. Gaps of [`PAUSE`] and
+    /// more are not counted.
+    after: [u32; 4],
+    shown: u32,
+    /// The guest's changes that no picture of their own was shown for.
+    passed: u64,
+    seen: Option<u64>,
+    /// How long each picture waited after the change was first noticed, in microseconds.
+    waited: Vec<u32>,
+}
+
+impl Meter {
+    /// A picture was handed over at `now`, having been due since `due`, with the guest's count of `changes`. The
+    /// report, when it is time for one.
+    pub fn shown(&mut self, pacer: &Pacer, now: Instant, due: Instant, changes: Option<u64>) -> Option<String> {
+        let began = *self.began.get_or_insert(now);
+        self.shown += 1;
+        if let (Some(before), Some(changes)) = (self.seen, changes) {
+            self.passed += changes.saturating_sub(before + 1);
+        }
+        self.seen = changes;
+        self.waited.push(now.saturating_duration_since(due).as_micros().min(u128::from(u32::MAX)) as u32);
+        // Counted on the screen's own refreshes, so that jitter within one does not matter.
+        let turn = pacer.refresh_of(now);
+        if let Some(((turn, _), at)) = turn.zip(self.last) {
+            if now.saturating_duration_since(at) < PAUSE {
+                let before = pacer.refresh_of(at).map_or(turn, |(before, _)| before);
+                self.after[match turn - before {
+                    1 => 0,
+                    2 => 1,
+                    0 => 3,
+                    _ => 2,
+                }] += 1;
+            }
+        }
+        self.last = Some(now);
+        let period = turn.map(|(_, period)| period);
+        let over = now.saturating_duration_since(began);
+        (over >= REPORT).then(|| self.report(over, period))
+    }
+
+    fn report(&mut self, over: Duration, period: Option<Duration>) -> String {
+        self.waited.sort_unstable();
+        let at = |share: usize| self.waited.get((self.waited.len().saturating_sub(1)) * share / 100).copied();
+        let ms = |us: Option<u32>| f64::from(us.unwrap_or(0)) / 1000.0;
+        let [one, two, more, same] = self.after;
+        let report = format!(
+            "frames: {} in {:.1} s ({:.1}/s), refresh {:.2} ms; after the one before by 1 refresh {one}, 2 {two}, \
+             3+ {more}, same {same}; guest changes passed over {}; waited ms p50 {:.2} p95 {:.2} max {:.2}",
+            self.shown,
+            over.as_secs_f64(),
+            // The clock starts with the first picture, so the time holds one gap fewer than there are pictures.
+            f64::from(self.shown.saturating_sub(1)) / over.as_secs_f64(),
+            period.map_or(0.0, |p| p.as_secs_f64() * 1000.0),
+            self.passed,
+            ms(at(50)),
+            ms(at(95)),
+            ms(at(100)),
+        );
+        let (seen, last) = (self.seen, self.last);
+        *self = Meter { seen, last, ..Meter::default() };
+        report
     }
 }
 
@@ -266,6 +349,45 @@ mod tests {
             let now = start + PERIOD * frame + millisecond * (7 + frame % 3);
             assert_eq!(pacer.wait(now), None, "frame {frame}");
             pacer.shown(now);
+        }
+    }
+
+    #[test]
+    fn the_meter_counts_refreshes_between_pictures_and_the_changes_passed_over() {
+        let start = Instant::now();
+        let millisecond = Duration::from_millis(1);
+        let mut pacer = Pacer::new(PERIOD);
+        pacer.tick(start, PERIOD);
+        let mut meter = Meter::default();
+        // At 1 and 17 ms (one refresh apart), 49 (two), 97 (three) and 98 (the same one).
+        for (at, changes) in [(1, 1), (17, 2), (49, 3), (97, 6), (98, 7)] {
+            let now = start + millisecond * at;
+            assert_eq!(meter.shown(&pacer, now, now - millisecond * 2, Some(changes)), None);
+        }
+        let now = start + REPORT + millisecond * 2;
+        let report = meter.shown(&pacer, now, now, Some(8)).expect("time for a report");
+        assert!(report.starts_with("frames: 6 in 5.0 s (1.0/s), refresh 16.00 ms"), "{report}");
+        assert!(report.contains("by 1 refresh 1, 2 1, 3+ 1, same 1; guest changes passed over 2"), "{report}");
+        assert!(report.ends_with("p50 2.00 p95 2.00 max 2.00"), "{report}");
+    }
+
+    #[test]
+    fn the_meter_says_the_rate_of_the_pictures_it_was_given() {
+        let start = Instant::now();
+        let period = Duration::from_nanos(8_333_333);
+        let mut pacer = Pacer::new(period);
+        pacer.tick(start, period);
+        let mut meter = Meter::default();
+        // Two reports, one after the other: the second starts its own clock and count.
+        let reports: Vec<String> = (0..1300u32)
+            .filter_map(|picture| {
+                let now = start + period * picture;
+                meter.shown(&pacer, now, now, None)
+            })
+            .collect();
+        assert_eq!(reports.len(), 2);
+        for report in &reports {
+            assert!(report.contains("(120.0/s)"), "{report}");
         }
     }
 

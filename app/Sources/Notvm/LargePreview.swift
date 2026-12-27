@@ -22,8 +22,20 @@ struct Preview: Equatable {
 struct LiveFrame {
     let machine: UUID
     let picture: NSImage
+    /// The monitors beside the first, in order.
+    var others: [NSImage] = []
 
     func picture(of id: UUID) -> NSImage? { machine == id ? picture : nil }
+
+    func others(of id: UUID) -> [NSImage] { machine == id ? others : [] }
+}
+
+extension LiveFrame {
+    /// The pictures in the files of a machine's monitors, the first first; `nil` if the first is none.
+    init?(machine: UUID, files: [Data]) {
+        guard let picture = files.first.flatMap(NSImage.init(data:)) else { return nil }
+        self.init(machine: machine, picture: picture, others: files.dropFirst().compactMap(NSImage.init(data:)))
+    }
 }
 
 extension Library {
@@ -67,12 +79,30 @@ extension Library {
         DispatchQueue.main.async { responder?.window?.makeFirstResponder(responder) }
     }
 
-    /// Take the screen of a running machine at its full size, by way of `file`, and give the file's bytes, which are
-    /// read away from the main thread. Nothing is taken for a main window that cannot be seen, where the preview is: the
-    /// app as a whole may still be, by the small window.
-    func look(at machine: Machine, into file: URL) async -> Data? {
-        guard mainWindowShown(), await control(machine.disk, "screenshot 0 \(file.path)", 2000) == "ok" else { return nil }
-        return await Task.detached { try? Data(contentsOf: file) }.value
+    /// Take the screen of each of a running machine's monitors at full size, by way of `file`, and give the files'
+    /// bytes. Nothing is taken for a main window that cannot be seen, where the preview is: the app as a whole may
+    /// still be, by the small window.
+    func look(at machine: Machine, into file: URL) async -> [Data]? {
+        guard mainWindowShown() else { return nil }
+        return await screens(of: machine, width: 0, into: file, within: 2000)
+    }
+
+    /// A picture of each of a running machine's monitors, the first first, no wider than `width` or at full size if it
+    /// is 0. The first's is written to `file`, and the others' beside it, only until they are read, away from the main
+    /// thread. `nil` without the first; a machine started with fewer monitors than it is now set to have gives those
+    /// it has.
+    func screens(of machine: Machine, width: Int, into file: URL, within: Int32) async -> [Data]? {
+        var taken: [Data] = []
+        for number in 0..<machine.monitorCount {
+            let to = number == 0 ? file : file.deletingPathExtension().appendingPathExtension("\(number).png")
+            let which = number == 0 ? "" : "monitor=\(number) "
+            guard await control(machine.disk, "screenshot \(which)\(width) \(to.path)", within) == "ok" else { break }
+            let data = await Task.detached { try? Data(contentsOf: to) }.value
+            if number > 0 { try? FileManager.default.removeItem(at: to) }
+            guard let data else { break }
+            taken.append(data)
+        }
+        return taken.isEmpty ? nil : taken
     }
 
     /// When the last picture of a machine's screen was taken.
@@ -107,6 +137,7 @@ struct LargePreview: View {
         // Of one that is off, the picture that is kept, which is the one the date is of.
         let fresh = running ? live?.picture(of: machine.id) : nil
         let picture = posed.map(\.picture) ?? fresh ?? library.pictures[machine.id]
+        let others = running ? live?.others(of: machine.id) ?? [] : []
         let seen = posed.map(\.seen) ?? library.pictureDate(of: machine.id)
         let state = library.stateWords(of: machine)
         let when = running ? state : seen.map {
@@ -134,7 +165,10 @@ struct LargePreview: View {
                 button("Close", "xmark") { library.closePreview() }
                     .keyboardShortcut(.cancelAction)
             }
-            screen(picture, of: machine, when: when)
+            HStack(spacing: 8) {
+                screen(picture, of: machine, when: when)
+                ForEach(others.indices, id: \.self) { screen(others[$0], of: machine, monitor: $0 + 1, when: when) }
+            }
             if !running {
                 Text(when ?? String(localized: "No picture yet. One is taken while the machine runs."))
                     .font(.callout)
@@ -176,7 +210,7 @@ struct LargePreview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func screen(_ picture: NSImage?, of machine: Machine, when: String?) -> some View {
+    private func screen(_ picture: NSImage?, of machine: Machine, monitor: Int = 0, when: String?) -> some View {
         ZStack {
             Color.black
             if let picture {
@@ -187,10 +221,13 @@ struct LargePreview: View {
                     .foregroundStyle(.white.opacity(0.35))
             }
         }
-        .aspectRatio(CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
+        // A monitor the guest has given another shape keeps it.
+        .aspectRatio(picture.flatMap { $0.size.height > 0 ? $0.size.width / $0.size.height : nil }
+            ?? CGFloat(machine.width) / CGFloat(machine.height), contentMode: .fit)
         .clipShape(.rect(cornerRadius: Corner.panel))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(picture == nil ? "No picture of \(machine.name)" : "Screen of \(machine.name)")
+        .accessibilityLabel(picture == nil ? Text("No picture of \(machine.name)")
+            : monitor == 0 ? Text("Screen of \(machine.name)") : Text("Screen \(monitor + 1) of \(machine.name)"))
         .accessibilityValue(when ?? "")
         .accessibilityAddTraits(.isImage)
     }
@@ -222,12 +259,12 @@ struct LargePreview: View {
             .appendingPathComponent("notvm-look-\(machine.id.uuidString).png")
         defer { try? FileManager.default.removeItem(at: file) }
         // A screen on which nothing moved is not decoded and drawn again.
-        var last: Data?
+        var last: [Data]?
         while !Task.isCancelled {
             if let taken = await library.look(at: machine, into: file), !Task.isCancelled {
-                if taken != last, let picture = NSImage(data: taken) {
+                if taken != last, let frame = LiveFrame(machine: machine.id, files: taken) {
                     last = taken
-                    live = LiveFrame(machine: machine.id, picture: picture)
+                    live = frame
                 }
                 if paused, last != nil { return }
             }

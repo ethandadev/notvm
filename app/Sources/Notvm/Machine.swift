@@ -61,6 +61,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var vulkan: Bool?
     /// How often in a row the 3D renderer crashed. The app keeps it, not the person: see `noteRenderer`.
     var rendererCrashes: Int?
+    /// How many monitors the graphics card has, one window for each; one if not set.
+    var monitors: Int?
     // Optional, so that a list saved by an earlier version still reads.
     /// An installer image, attached as a USB DVD drive.
     var installer: String?
@@ -332,6 +334,16 @@ struct Machine: Identifiable, Codable, Equatable {
     /// on as well: that is asked for on purpose, needs the adapter, and cannot disguise it.
     var showsGraphicsAdapter: Bool { graphics && (!hidden || acceleration) }
 
+    /// The most monitors `notvm` gives a machine.
+    static let mostMonitors = 4
+
+    /// The monitors the machine is started with: more than one only with the graphics adapter, which Linux has a driver
+    /// for and Windows none.
+    var monitorCount: Int {
+        guard system == .linux || system == .custom, showsGraphicsAdapter else { return 1 }
+        return min(max(monitors ?? 1, 1), Machine.mostMonitors)
+    }
+
     /// The machine an archive describes, as far as an archive is to be believed: its name, system and sizes. What lets a
     /// machine out to the Mac (a folder, a drive, the microphone, the camera, a helper, options handed to the program)
     /// is for the person who owns the Mac to give, so everything else starts as it does for a new machine. The disk is
@@ -353,6 +365,7 @@ struct Machine: Identifiable, Codable, Equatable {
         clean.sound = sound
         clean.acceleration = acceleration
         clean.vulkan = vulkan
+        clean.monitors = monitors.map { min(max($0, 1), Machine.mostMonitors) }
         // Which laptop it passes for, and whether it hides, give it nothing of the Mac's, and the system inside saw
         // them. Names typed by hand are not carried.
         if let model = identity?.model, Model.named(model) != nil { clean.identity = Identity(model: model) }
@@ -404,8 +417,10 @@ struct Machine: Identifiable, Codable, Equatable {
             if hidden { args.append("--no-usb-display") }
         case .linux:
             if showsGraphicsAdapter { args.append("--gpu") }
+            if monitorCount > 1 { args += ["--monitors", String(monitorCount)] }
         case .custom:
             if showsGraphicsAdapter { args.append("--gpu") }
+            if monitorCount > 1 { args += ["--monitors", String(monitorCount)] }
             switch hardware.network {
             // Said aloud for an Arm laptop's machine, whose network the engine would otherwise put on USB.
             case .intel: if Model.named(self.identity?.model)?.preset != nil { args += ["--nic", "intel"] }

@@ -71,17 +71,19 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 ## Graphics and display
 
 - [ ] 3D acceleration: guest OpenGL and Vulkan drawn by the Mac's GPU (partly: Linux only, OpenGL 4.1 and Vulkan 1.4)
-- [ ] Metal renderer for the VM window
+- [x] Metal renderer for the VM window: measured and not needed ([benchmarks](docs/benchmarks.md#the-layer-against-a-metal-layer-in-full-screen))
 - [ ] Dynamic resolution: the guest screen resizes with the window (partly: Linux with `--gpu`)
 - [ ] Retina support: sharp text with proper scaling (partly: Linux; the guest is told the display's density)
 - [x] Fullscreen
 - [ ] Multiple monitors (partly: `--gpu --monitors <1-4>` gives the adapter up to four, tried with two in a Debian guest in 2D;
   the window still shows the first only; [what it needs](docs/monitors-plan.md))
-- [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; not yet
-  watched in a window)
+- [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; of 120
+  pictures a second the window showed every one in one 5 s report and 113.6 a second in another, 32 of 570 a refresh
+  late, on a busy Mac; the guest's flush is not timed to the display, and Windows is not tried)
 - [ ] Screen recording (partly: `notvm ctl <disk> record` writes an MP4, with the guest's sound if `--sound`, headless
-  too; tried with a running guest, picture and sound, which stay together; what was filmed survives the machine being
-  killed; also from a machine's header in the app, which has not been tried by hand)
+  too; with a 3D guest over ten minutes, picture and sound stayed within 20 ms of each other nine times in ten; what
+  was filmed survives the machine being killed; also from a machine's header in the app, which has not been tried by
+  hand)
 
 ## Input
 

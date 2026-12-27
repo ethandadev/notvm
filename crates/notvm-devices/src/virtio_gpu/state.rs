@@ -109,6 +109,7 @@ impl Engine {
             let id = r.u32()?;
             let view = Rect { x: r.u32()?, y: r.u32()?, w: r.u32()?, h: r.u32()? };
             self.monitors[m].screen.set_picture_size(view.w, view.h);
+            self.monitors[m].screen.set_source(id, view.x, view.y);
             self.monitors[m].scanout = Some((id, view));
             // Put the picture back: what the Mac showed is not part of the guest's memory. One on the GPU is put
             // back once it has been made again.

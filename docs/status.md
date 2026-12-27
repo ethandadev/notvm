@@ -63,15 +63,16 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Native window with keyboard and captured-mouse input (a Core Animation layer showing an IOSurface)
 - [x] Guest resolution that follows the window (Linux with `--gpu`)
 - [x] The window's pictures are paced by a display link: at most one from each of the screen's refreshes to the next,
-  and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Tried without a window; not yet
-  watched or measured on screen
+  and one held back is shown as the next begins (`NOTVM_VSYNC=0` paces without it). Timed on a 120 Hz screen on a busy
+  Mac, a guest flipping 120 times a second: in one 5 s report every refresh had a picture, in another there were 113.6 a
+  second, 32 of 570 a refresh late; not measured on an idle Mac ([benchmarks](benchmarks.md#frames-in-the-window-27-december-2026))
 - [x] The adapter claims the refresh rate of the screen the window is on, with or without 3D (120 Hz on ProMotion), and
-  a new one when the window moves; `--refresh` sets it instead. Not yet watched in a window
-- [ ] The guest timed to the display's vblank: it is told the rate, not when the refreshes fall
-- Metal presentation: looked at and not done. The layer already hands the picture's IOSurface to the window server as
-  it is. A `CAMetalLayer` shows only drawables of its own, each an IOSurface that the window server takes the same way,
-  so filling one would add a GPU copy to remove none. This is reasoning from how Core Animation works, not a
-  measurement; worth another look if a measurement shows the layer path slower, such as in full screen
+  a new one when the window moves; `--refresh` sets it instead. Seen in a guest at 120 Hz
+- [ ] The guest timed to the display's vblank: it is told the rate, not when the refreshes fall. Linux 6.12 does not
+  wait for the adapter on a flip, so the Mac has nothing to hold it by
+- [x] Metal presentation: measured in full screen and not done. A `CAMetalLayer` put a picture on the screen no refresh
+  earlier than the layer does, and takes a copy by the GPU more
+  ([benchmarks](benchmarks.md#the-layer-against-a-metal-layer-in-full-screen))
 - [x] Two-way clipboard (with an optional script in the guest)
 - [x] Vulkan frames reach the compositor without a copy by the guest or by the Mac's processor; the Mac's GPU copies each once
   ([vulkan-plan.md](vulkan-plan.md#frames-without-a-copy-in-the-guest))

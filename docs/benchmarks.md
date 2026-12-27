@@ -154,6 +154,53 @@ Blender, which also draw into Vulkan swapchains; a window shown on the Mac (`--w
 into the layer's IOSurface runs as well; the `IOSurfaceAddress` property is not documented by Apple, so a later macOS
 may refuse it, in which case the library quietly uploads as before.
 
+## Frames in the window (27 December 2026)
+
+Apple M3 Max, its own 120 Hz display, Debian 13 guest (kernel 6.12) with 3D, the window 1920×1200. Other test
+machines and builds ran meanwhile (load average 16 to 40). `NOTVM_FRAME_TIMES=1` makes the window say every five
+seconds how its pictures fell among the screen's refreshes; `scripts/bench/flips.py` flips pages in the guest at a
+known rate. What is counted is what was handed to the window server. The meter of these runs counted one picture too
+many in each report's rate; the single rates below are worked out again from the gaps (0.2 a second less), not measured
+again, and the ranges, given in whole pictures, stand.
+
+| The guest flips | Pictures a second | Refreshes from one picture to the next | Without the display link (`NOTVM_VSYNC=0`) |
+|---|---|---|---|
+| 60 a second | 60.0 | 2, all 301 of a report | 60.0 a second |
+| 120 a second | 120.0 and 113.6 | 1 for 602 of 602, then 1 for 538 and 2 for 32 | 77 to 81 a second |
+| as fast as it can (277 a second) | 105 to 107 | 1 for 519 and 516, the rest longer (the Mac busy) | 85 to 109 a second |
+| `glxgears` drawing over 1,000 times a second | 120.0 | 1, all 602 of a report | not measured |
+
+**The guest's flush is not tied to the display**, and on this kernel cannot be from the Mac: it asks for no fence with
+the flush of what a screen shows (none of thousands, from Xorg on virgl, from page flips of dumb buffers, or of
+guest-memory blobs), so its page flip is done before the adapter has answered. Flips as fast as it can ran at 250 to
+310 a second with dumb buffers and 700 with blobs on a mode of 120 Hz. A guest keeps to the screen only by the rate
+the adapter claims, on a clock of its own.
+
+### The layer against a Metal layer, in full screen
+
+`scripts/bench/present.swift`, four runs of four seconds each, one picture a refresh, times from handing over to being
+on the screen as ScreenCaptureKit and Metal tell them (p50):
+
+| Picture | Core Animation layer (as the window does) | `CAMetalLayer`, captured | `CAMetalLayer`, Metal's own time, captured or not |
+|---|---|---|---|
+| 1920×1200, scaled to the screen | 8.8 ms | 6.3 and 8.8 ms | 14.1 to 16.6 ms |
+| 3456×2234, the screen's own | 8.8 ms | 6.4 and 8.8 ms | 14.2 to 22.7 ms |
+
+Handing over costs about 0.05 ms either way, and the Metal layer adds a copy by the GPU of 0.1 to 0.4 ms. A Metal
+layer is not a refresh earlier: both are within one, so the window keeps the layer. Not tried: a Metal layer with two
+drawables or without display sync, and whether macOS puts either straight on the display (capturing may prevent it, and
+Metal's times were no shorter without).
+
+## A recording's sound against its picture (27 December 2026)
+
+A Debian 13 guest with 3D, `glxgears` drawing over a thousand times a second, a click a second through ALSA and a white
+square painted when the card says it plays it (`scripts/bench/sync-guest.py`), recorded for ten minutes with
+`record … --sound` and read with `scripts/bench/sync-film.py`. Load average 11 to 19.
+
+600 clicks, 598 squares. Picture minus sound: median −2 ms, mean −0.3 ms, 90% between −20 and +20 ms, the furthest
+−22 and +78 ms. Each minute's mean was between −5 and +6 ms, with no drift. The recording takes the screen 30 times a
+second at most (26 here), so ±17 ms is its own step. Nothing was corrected.
+
 ## Against Apple's Virtualization.framework
 
 The same disk, kernel, cores and memory, with `scripts/bench/vzrun.swift` (a 1280×720 virtio-gpu, which Apple offers
