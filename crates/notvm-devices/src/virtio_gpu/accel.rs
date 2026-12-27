@@ -53,7 +53,11 @@ const LEAST_MOST: u128 = 3 << 30;
 
 /// How much of the Mac's memory the resources may take together. A guest's driver learns too late that one was refused:
 /// the program that wanted it can never draw again. So this is far above what a desktop holds (KDE and a browser on a
-/// screen of 4112x2658 came to 2 GiB) and bounds a guest that takes all it can get.
+/// screen of 4112x2658 came to 2 GiB) and holds back a guest that asks for all it can get.
+///
+/// A picture takes its memory when it is first drawn into, and the Mac's pressure is looked at only when one is made.
+/// So that check stops new ones, and does not bound what those there are take later: several machines, each within its
+/// own total, can together take more than the Mac has.
 pub(super) struct Room {
     /// The Mac's memory in bytes.
     mac: u64,
