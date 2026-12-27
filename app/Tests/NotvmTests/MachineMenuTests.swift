@@ -63,7 +63,7 @@ struct MachineMenuTests {
         menu.update()
         let event = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: 0,
-            context: nil, characters: "C", charactersIgnoringModifiers: "C", isARepeat: false, keyCode: 8))
+            context: nil, characters: "c", charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
         #expect(menu.performKeyEquivalent(with: event))
         for _ in 0..<500 where !asked.contains(where: { $0.hasPrefix("screenshot 0") }) {
             try await Task.sleep(for: .milliseconds(5))
