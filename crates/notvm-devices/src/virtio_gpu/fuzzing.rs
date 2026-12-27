@@ -23,13 +23,27 @@ pub(super) struct StandIn {
     fences: Vec<(u32, u32, u64)>,
     /// Submitted streams' words, so that what is replayed can be looked at.
     submitted: usize,
+    /// Contents were written that the GPU may not have, and a context was made meanwhile, which may not see them.
+    unfinished: bool,
+    pub(super) unseen: bool,
 }
 
 impl StandIn {
     fn new(seed: u64) -> StandIn {
         let rng = Rng::new(seed ^ 0x5eed);
         let (attached, vulkan, fences) = (HashSet::new(), HashSet::new(), Vec::new());
-        StandIn { rng, willing: false, attached, vulkan, issued: 0, passed: 0, fences, submitted: 0 }
+        StandIn {
+            rng,
+            willing: false,
+            attached,
+            vulkan,
+            issued: 0,
+            passed: 0,
+            fences,
+            submitted: 0,
+            unfinished: false,
+            unseen: false,
+        }
     }
 
     pub(super) fn willing() -> StandIn {
@@ -59,6 +73,7 @@ impl Renderer for StandIn {
     }
 
     fn context_create(&mut self, _: u32, _: &[u8]) -> bool {
+        self.unseen |= self.unfinished;
         self.mostly()
     }
 
@@ -132,6 +147,7 @@ impl Renderer for StandIn {
     }
 
     fn write_layer(&mut self, _: u32, _: u32, _: u32, _: (u32, u32, u32), _: &[u8]) -> bool {
+        self.unfinished = true;
         self.mostly()
     }
 
@@ -171,6 +187,7 @@ impl Renderer for StandIn {
     }
 
     fn finish(&mut self) {
+        self.unfinished = false;
         self.passed = self.issued;
     }
 
@@ -426,6 +443,7 @@ fn state_seed(seed: u64) {
         let mut engine = after.gpu.engine.lock().unwrap();
         // The stand-in refuses now and then, which ends a resume as it would with the renderer.
         let _ = engine.restore_3d(&mut after.gl, &mut Reader::new(&bytes));
+        assert!(!after.gl.unseen, "seed {seed}: a context was made before its pictures were");
     }
 }
 
