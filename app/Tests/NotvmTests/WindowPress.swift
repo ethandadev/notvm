@@ -118,14 +118,16 @@ extension NSWindow {
             control.performClick(nil)
             return
         }
+        // Both in one go: with an await between them the other tests get the main thread, for seconds on a busy Mac, and
+        // the button is held down meanwhile. One that repeats, as a stepper's does, then counts on and on.
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             sendEvent(event)
-            // Not a wait for anything: a press and its release are two events, a moment apart.
-            try await Task.sleep(for: .milliseconds(60))
         }
+        // What the click changed is drawn once the main thread is let go.
+        try await Task.sleep(for: .milliseconds(60))
     }
 
     /// Click the middle of what `find` finds, once it is there, and wait for `done`. A click into a window that is

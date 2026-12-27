@@ -477,6 +477,10 @@ on top of another disk without changing it.
 ./target/release/notvm img create work.ndisk --backing base.img
 ```
 
+A raw file that is shorter than the drive the machine sees (`disk_bytes` of its profile, 500 GB by itself) is made as
+long as the drive when the machine first writes to it. That takes no room: the new part is a hole. It is done only on
+APFS. Another file system may set aside all of it at a write near the end, so keep large disks on an APFS drive.
+
 `work.ndisk` starts as `base.img` and keeps its own changes, so several machines can share one installation.
 `img convert` turns a disk from one format into the other, and `img info` describes it. The disk underneath must not
 be written to afterwards (running it counts); notvm refuses to open an image whose base has changed.

@@ -27,8 +27,13 @@ fn confined(root: &Path) {
     profile.tree(&at("share-ro"), false);
     profile.socket(&at("network"));
     // A socket is bound before, as the machine's are.
-    let _held = fs::File::open(at("open-before")).unwrap();
+    let held = fs::File::options().write(true).open(at("open-before")).unwrap();
     profile.apply().unwrap();
+
+    // A machine's disk is open before and not given: it can still be made longer, which the first write to it needs.
+    refused(fs::write(at("open-before"), "changed"));
+    held.set_len(1 << 20).unwrap();
+    assert_eq!(held.metadata().unwrap().len(), 1 << 20);
 
     refused(fs::read(at("secret")));
     refused(fs::write(at("secret"), "changed"));
