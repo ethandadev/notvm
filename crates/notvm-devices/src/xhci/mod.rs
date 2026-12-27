@@ -1123,14 +1123,27 @@ impl XhciInput {
     /// Move the plain mouse that sits beside a tablet, which is how the guest hears of the pointer being pushed
     /// against an edge of its screen. Nothing happens without a tablet, or in a state suspended before there was one.
     pub fn push(&self, dx: i8, dy: i8) {
+        self.beside(dx, dy, 0, 0);
+    }
+
+    /// [`XhciInput::mouse`] of that mouse beside a tablet, buttons and wheel and all: it stands in for the tablet
+    /// while the host's pointer is held.
+    pub fn beside(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
         let mut s = self.0.lock().unwrap();
         let beside = matches!(&s.devs[1], Some(Attached::Hid(d)) if d.kind == Kind::Tablet);
         let Some(port) = s.companion else { return };
         match s.devs[port].as_mut() {
-            Some(Attached::Hid(d)) if beside && d.kind == Kind::Mouse => d.mouse(dx, dy, 0, 0),
+            Some(Attached::Hid(d)) if beside && d.kind == Kind::Mouse => d.mouse(dx, dy, buttons, wheel),
             _ => return,
         }
         s.poll_port(port);
+    }
+
+    /// Whether there is a mouse beside a tablet: not in a state suspended before there was one.
+    pub fn has_beside(&self) -> bool {
+        let s = self.0.lock().unwrap();
+        let tablet = matches!(&s.devs[1], Some(Attached::Hid(d)) if d.kind == Kind::Tablet);
+        tablet && s.companion.is_some_and(|p| matches!(&s.devs[p], Some(Attached::Hid(d)) if d.kind == Kind::Mouse))
     }
 
     /// Say where the fingers on the touchpad are, and whether its button is down. False if the machine has no
@@ -1702,9 +1715,10 @@ mod tests {
         let (mut x, input) = Xhci::with_irq(ram, Box::new(|_| {}));
         // With a mouse of its own, there is nothing beside it.
         input.push(5, 0);
-        assert!(x.inner.lock().unwrap().companion.is_none());
+        assert!(x.inner.lock().unwrap().companion.is_none() && !input.has_beside());
         x.use_tablet();
-        input.push(-5, 3);
+        assert!(input.has_beside());
+        input.beside(-5, 3, 1, 0);
         let s = x.inner.lock().unwrap();
         let Some(Attached::Hid(tablet)) = &s.devs[1] else { panic!("no tablet") };
         assert!(!tablet.has_report(), "the tablet is told where, not how far");

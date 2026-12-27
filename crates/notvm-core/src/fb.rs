@@ -279,6 +279,12 @@ impl Framebuffer {
         self.scanout.lock().unwrap().cursor.clone()
     }
 
+    /// Whether a cursor is shown that can be seen: a guest may hide its pointer by showing an empty picture as well.
+    pub fn shows_cursor(&self) -> bool {
+        let scanout = self.scanout.lock().unwrap();
+        scanout.cursor.as_ref().is_some_and(|c| c.pixels.iter().any(|p| p >> 24 != 0))
+    }
+
     pub fn cursor_at(&self) -> Option<(u32, u32, u32, u32)> {
         self.scanout.lock().unwrap().cursor.as_ref().map(|c| (c.x, c.y, c.hot_x, c.hot_y))
     }
