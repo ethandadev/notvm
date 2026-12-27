@@ -1,7 +1,7 @@
 //! What can be asked of a running machine, by `notvm ctl` and the app.
 
 use crate::{answer, control, in_turn, point, press_power_button, push_steps, restore_terminal};
-use crate::{shot, snapshot, stick, suspend, touch, type_strokes, write_whole};
+use crate::{shot, snapshot, stick, supervisor, suspend, touch, type_strokes, write_whole};
 use notvm_core::fb::Framebuffer;
 use notvm_core::machine::Machine;
 use notvm_core::mem;
@@ -157,7 +157,10 @@ pub(crate) fn actions(
             Request::Immersive(on) => window()?.ask(Ask::Immersive(on)),
             Request::OnTop(on) => window()?.ask(Ask::OnTop(on)),
             Request::LiveScreen(on) => window()?.ask(Ask::Live(on)),
-            Request::CommandKey(way) => window()?.ask(Ask::CommandKey(way)),
+            Request::CommandKey(way) => {
+                window()?.ask(Ask::CommandKey(way));
+                supervisor::keep_command_key(way);
+            }
             Request::Shutdown => {
                 // A held system cannot hear the button.
                 machine.resume();

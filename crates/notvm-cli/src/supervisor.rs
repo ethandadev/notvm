@@ -14,11 +14,14 @@ use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE, RESET_MUTED};
 use notvm_devices::crypto::Secret;
 use notvm_devices::encrypted::{self, DataKey, UNLOCKED};
 use notvm_devices::sealed;
+use notvm_display::CommandKey;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Set for the child to the supervisor's process id.
@@ -31,6 +34,10 @@ const DEBUG_ENV: &str = "NOTVM_DEBUG_CARRIED";
 /// Set for each child to the descriptor of a file without a name that holds the machine's volume, so that a reset
 /// keeps it.
 const VOLUME_ENV: &str = "NOTVM_VOLUME_FD";
+
+/// The same for what Command was last made in the guest, which was not how notvm was started.
+const COMMAND_KEY_ENV: &str = "NOTVM_COMMAND_KEY_FD";
+static COMMAND_KEY: OnceLock<File> = OnceLock::new();
 
 /// Set for a child that follows a reset of a muted machine.
 const MUTED_ENV: &str = "NOTVM_MUTED_CARRIED";
@@ -163,6 +170,31 @@ fn nameless_file(what: &str) -> io::Result<File> {
     inheritable(file)
 }
 
+/// Have what Command is in the guest outlive a reset.
+pub fn keep_command_key(way: CommandKey) {
+    if let Some(file) = COMMAND_KEY.get() {
+        leave_command_key(file, way);
+    }
+}
+
+/// What it was changed to before the reset that this process follows, if it was.
+pub fn kept_command_key() -> Option<CommandKey> {
+    left_command_key(COMMAND_KEY.get()?)
+}
+
+/// One byte: which of [`CommandKey::ALL`].
+fn leave_command_key(file: &File, way: CommandKey) {
+    let at = CommandKey::ALL.iter().position(|&w| w == way).unwrap_or(0);
+    // Without it the machine starts again with the one notvm was started with.
+    let _ = file.write_all_at(&[at as u8], 0);
+}
+
+fn left_command_key(file: &File) -> Option<CommandKey> {
+    let mut left = [0];
+    let read = file.read_at(&mut left, 0).ok()?;
+    CommandKey::ALL.get(usize::from(left[0])).copied().filter(|_| read == 1)
+}
+
 /// Let the children have the file too. A lock on it stays for as long as any of us has it open.
 fn inheritable(file: File) -> io::Result<File> {
     // SAFETY: an open descriptor of ours.
@@ -198,6 +230,10 @@ pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sa
             // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
             notvm_core::sound::keep_volume_in(unsafe { File::from_raw_fd(fd) });
         }
+        if let Some(fd) = std::env::var(COMMAND_KEY_ENV).ok().and_then(|v| v.parse().ok()) {
+            // SAFETY: as above.
+            let _ = COMMAND_KEY.set(unsafe { File::from_raw_fd(fd) });
+        }
         return;
     }
     let held = disk.map(|disk| {
@@ -226,6 +262,7 @@ pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sa
     });
     // Without it a reset starts at full volume, which is no reason not to run.
     let volume = nameless_file("volume").ok();
+    let command_key = nameless_file("command-key").ok();
     let code = supervise(|carried| {
         let debug = carried.map(|c| c.debug);
         // The supervisor's own lines follow the switch too.
@@ -245,10 +282,12 @@ pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sa
                 Some(Carried { muted: true, .. }) => child.env(MUTED_ENV, "1"),
                 _ => child.env_remove(MUTED_ENV),
             };
-            match &volume {
-                Some(volume) => child.env(VOLUME_ENV, volume.as_raw_fd().to_string()),
-                None => child.env_remove(VOLUME_ENV),
-            };
+            for (name, file) in [(VOLUME_ENV, &volume), (COMMAND_KEY_ENV, &command_key)] {
+                match file {
+                    Some(file) => child.env(name, file.as_raw_fd().to_string()),
+                    None => child.env_remove(name),
+                };
+            }
             if let Some(disk) = &held {
                 child.env(DISK_ENV, disk.as_raw_fd().to_string());
             }
@@ -345,6 +384,17 @@ mod tests {
         });
         assert_eq!(code, 0);
         assert_eq!(told, [None, Some((false, true)), Some((true, true)), Some((false, false))]);
+    }
+
+    #[test]
+    fn the_command_key_is_left_for_the_process_after_a_reset() {
+        let file = nameless_file("command-key-test").unwrap();
+        // Not changed while the machine ran: it is as notvm was started.
+        assert_eq!(left_command_key(&file), None);
+        for way in CommandKey::ALL {
+            leave_command_key(&file, way);
+            assert_eq!(left_command_key(&file.try_clone().unwrap()), Some(way));
+        }
     }
 
     #[test]
