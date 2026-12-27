@@ -1,5 +1,6 @@
 //! The command set when virglrenderer is available: resources live on the host GPU, and the guest's OpenGL command
 //! streams are replayed there. The 2D commands (console, cursor) go through the same resources.
+use super::accel_state::MOST_SAVED;
 use super::blob::{CMD_CREATE_BLOB, CMD_MAP_BLOB, CMD_SET_SCANOUT_BLOB, CMD_UNMAP_BLOB, RESP_MAP_INFO};
 use super::journal::{self, Context};
 use super::renderer::Renderer;
@@ -72,6 +73,11 @@ impl Room {
     /// was seen to take twice a picture's bytes when its contents came from the guest.
     pub(super) fn most(&self) -> u128 {
         u128::from(self.mac / 4).max(LEAST_MOST)
+    }
+
+    /// The most bytes a suspend writes of them: a quarter of the Mac's memory, and no more than a resume reads.
+    pub(super) fn most_saved(&self) -> usize {
+        usize::try_from(self.mac / 4).map_or(MOST_SAVED, |quarter| quarter.min(MOST_SAVED))
     }
 
     fn holds(&self, bytes: u128) -> bool {
@@ -822,6 +828,22 @@ mod tests {
             assert_eq!(send(&mut engine, &mut gl, CMD_CREATE_3D, &wide(id)), RESP_OK, "picture {id}");
         }
         assert!(!engine.gpu_room.told);
+    }
+
+    #[test]
+    fn a_small_mac_is_not_suspended_with_more_than_it_can_hold() {
+        assert_eq!([4, 8, 16, 128].map(|gb| room(gb).most_saved() >> 30), [1, 2, 4, 4]);
+        let (gpu, mut gl) = (adapter(), super::super::fuzzing::StandIn::willing());
+        let mut engine = gpu.engine.lock().unwrap();
+        for id in 1..=8 {
+            assert_eq!(send(&mut engine, &mut gl, CMD_CREATE_3D, &wide(id)), RESP_OK);
+        }
+        let mut save = |mac| {
+            engine.gpu_room = Room { mac, short: || false, told: false };
+            engine.save_3d(&mut gl, &mut notvm_core::state::Writer::default())
+        };
+        assert!(save(8 << 30).is_ok());
+        assert!(save(0).is_err_and(|e| e.contains("too many pictures")));
     }
 
     #[test]
