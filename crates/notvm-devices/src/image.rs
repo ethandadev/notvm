@@ -115,7 +115,7 @@ pub(crate) fn barrier(file: &File) -> io::Result<()> {
 
 fn barrier_begun(file: &File, begun: Instant) -> io::Result<()> {
     let id = identity(file)?;
-    if punched().get(&id) == Some(&None) {
+    if punched().get(&id) == Some(&Holes::default()) {
         return plain_barrier(file);
     }
     {
@@ -128,9 +128,10 @@ fn barrier_begun(file: &File, begun: Instant) -> io::Result<()> {
         }
     }
     let mut punched = punched();
+    let holes = punched.entry(id).or_default();
     // A hole punched since then, or shortly before, may have met something that ends only now.
-    if punched.get(&id).copied().flatten().is_none_or(|last| last + SETTLED <= begun) {
-        punched.insert(id, None);
+    if holes.under_way == 0 && holes.last.is_some_and(|last| last + SETTLED <= begun) {
+        holes.last = None;
     }
     Ok(())
 }
@@ -164,12 +165,42 @@ const SETTLED: Duration = Duration::from_secs(1);
 /// A file's device and number.
 type Identity = (u64, u64);
 
-/// For each file, when a hole was last punched in it, or `None` if a barrier has since put all of it on the drive. A
-/// file that is not in here may have been left by a program that punched some.
-static PUNCHED: Mutex<BTreeMap<Identity, Option<Instant>>> = Mutex::new(BTreeMap::new());
+/// The holes that are punched in a file. Without any, a barrier has put all of it on the drive.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Holes {
+    /// How many are being punched now, which for a large one can take longer than [`SETTLED`].
+    under_way: usize,
+    /// When the last one was done or begun, or `None` if a barrier has since put all of the file on the drive.
+    last: Option<Instant>,
+}
 
-fn punched() -> std::sync::MutexGuard<'static, BTreeMap<Identity, Option<Instant>>> {
+/// The holes of each file. One that is not in here may have been left by a program that punched some.
+static PUNCHED: Mutex<BTreeMap<Identity, Holes>> = Mutex::new(BTreeMap::new());
+
+fn punched() -> std::sync::MutexGuard<'static, BTreeMap<Identity, Holes>> {
     PUNCHED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A hole that is being punched, from before it is until after (see [`Mapped`]).
+struct Punching(Identity);
+
+impl Punching {
+    fn new(id: Identity) -> Punching {
+        let mut punched = punched();
+        let holes = punched.entry(id).or_default();
+        holes.under_way += 1;
+        holes.last = Some(Instant::now());
+        Punching(id)
+    }
+}
+
+impl Drop for Punching {
+    fn drop(&mut self) {
+        let mut punched = punched();
+        let holes = punched.entry(self.0).or_default();
+        holes.under_way = holes.under_way.saturating_sub(1);
+        holes.last = Some(Instant::now());
+    }
 }
 
 /// For each file, what is held while it is [`Mapped`], for then it says that it has no holes, and alone by who asks for
@@ -252,12 +283,9 @@ pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
         fp_offset: start as libc::off_t,
         fp_length: (end - start) as libc::off_t,
     };
-    // Before and after: a barrier may begin while this is under way (see `Mapped`).
-    punched().insert(id, Some(Instant::now()));
+    let _punching = Punching::new(id);
     // SAFETY: the structure is the one this request takes, and the descriptor is open.
-    let done = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 };
-    punched().insert(id, Some(Instant::now()));
-    done
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
 }
 
 /// Whether the file system of `file` says truly where the file has holes. Only of APFS is that taken for granted: a
@@ -1420,18 +1448,27 @@ mod tests {
         let state = |file: &File| punched().get(&identity(file).unwrap()).copied();
         assert_eq!(state(&file), None, "another program may have punched holes in it");
         barrier(&file).unwrap();
-        assert_eq!(state(&file), Some(None));
+        let settled = Some(Holes::default());
+        let last = || state(&file).and_then(|holes| holes.last).expect("a hole was punched");
+        assert_eq!(state(&file), settled);
         assert!(punch(&file, 0, CLUSTER));
         assert_eq!(state(&other), None);
         barrier(&other).unwrap();
-        let last = state(&file).flatten().expect("a hole was punched");
-        barrier_begun(&file, last + SETTLED - Duration::from_millis(1)).unwrap();
-        assert_eq!(state(&file), Some(Some(last)), "what was under way beside the hole may end only now");
-        assert_eq!(state(&other), Some(None));
-        barrier_begun(&file, last + SETTLED).unwrap();
-        assert_eq!(state(&file), Some(None));
+        let first = last();
+        barrier_begun(&file, first + SETTLED - Duration::from_millis(1)).unwrap();
+        assert_eq!(last(), first, "what was under way beside the hole may end only now");
+        assert_eq!(state(&other), settled);
+        barrier_begun(&file, first + SETTLED).unwrap();
+        assert_eq!(state(&file), settled);
         assert!(punch(&file, 0, CLUSTER));
-        assert!(matches!(state(&file), Some(Some(_))));
+        // One that takes long, and another beside it that does not.
+        let long = Punching::new(identity(&file).unwrap());
+        assert!(punch(&file, 0, CLUSTER));
+        barrier_begun(&file, last() + 2 * SETTLED).unwrap();
+        assert_ne!(state(&file), settled, "a hole was still being punched");
+        drop(long);
+        barrier_begun(&file, last() + SETTLED).unwrap();
+        assert_eq!(state(&file), settled);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
