@@ -20,6 +20,9 @@ pub const MOST_SAVED: usize = 4 << 30;
 
 /// What `save_3d` cannot keep.
 pub(super) const VULKAN_IN_USE: &str = "quit the programs that use Vulkan before suspending";
+/// The desktop may keep the picture of such a program after its window is gone.
+const VULKAN_LEFT: &str = "the desktop still holds a picture of a Vulkan program that has ended; \
+    open and close another 3D program, or restart the desktop, and suspend again";
 const TOO_MUCH: &str = "the programs in the guest hold too many pictures to be kept; close some and try again";
 
 const TEXTURE_3D: u32 = 3;
@@ -39,8 +42,11 @@ fn args_words(a: &ResourceArgs) -> [u32; 11] {
 
 impl Engine {
     pub(super) fn save_3d(&mut self, gl: &mut dyn Renderer, w: &mut Writer) -> Result<(), String> {
-        if !self.blobs.is_empty() || gl.vulkan_in_use() {
+        if gl.vulkan_in_use() {
             return Err(VULKAN_IN_USE.into());
+        }
+        if !self.blobs.is_empty() {
+            return Err(VULKAN_LEFT.into());
         }
         let mut ids: Vec<u32> = self.hosted.keys().copied().collect();
         ids.sort_unstable();

@@ -894,6 +894,8 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
   Eject a real drive in the guest before suspending.
 - Quit programs that use Vulkan first. Suspend says so if one is running, and the machine goes on. With none
   running, a machine with Vulkan on suspends and resumes, and Vulkan programs started afterwards work.
+  Under X the desktop can keep the last picture of a Vulkan program that has ended. Suspend then says that instead;
+  after two other programs had drawn (`glxgears` and `xrefresh`) it worked again.
 - The pictures the guest's programs have on the Mac's GPU are saved too, a quarter of the Mac's memory and 4 GiB at the most. Past that suspend says
   so, and the machine goes on.
 - A machine on an [encrypted disk](#encrypted-disks) is saved encrypted. One with an encrypted second disk and a

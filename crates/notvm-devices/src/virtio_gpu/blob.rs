@@ -456,6 +456,18 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_left_by_a_vulkan_program_is_not_called_a_running_one() {
+        let (gpu, _ram, _screen) = adapter();
+        let mut gl = super::super::fuzzing::StandIn::willing();
+        let mut e = gpu.engine.lock().unwrap();
+        e.blobs.insert(1, blob(4096, true));
+        let mut refused = |gl: &mut dyn Renderer| e.save_3d(gl, &mut notvm_core::state::Writer::default()).unwrap_err();
+        assert!(refused(&mut gl).contains("has ended"));
+        assert!(gl.vulkan_context_create(1, b"vkcube"));
+        assert!(refused(&mut gl).starts_with("quit the programs that use Vulkan"));
+    }
+
+    #[test]
     fn a_blob_is_shown_with_its_stride_and_offset() {
         let (gpu, ram, screen) = adapter();
         padded(&ram);
