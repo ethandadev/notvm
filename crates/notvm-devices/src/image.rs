@@ -110,7 +110,10 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
 /// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
 /// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
 pub(crate) fn barrier(file: &File) -> io::Result<()> {
-    let begun = Instant::now();
+    barrier_begun(file, Instant::now())
+}
+
+fn barrier_begun(file: &File, begun: Instant) -> io::Result<()> {
     let id = identity(file)?;
     if punched().get(&id) == Some(&None) {
         return plain_barrier(file);
@@ -1409,11 +1412,11 @@ mod tests {
         assert!(punch(&file, 0, CLUSTER));
         assert_eq!(state(&other), None);
         barrier(&other).unwrap();
-        barrier(&file).unwrap();
-        assert!(matches!(state(&file), Some(Some(_))), "what was under way beside the hole may end only now");
+        let last = state(&file).flatten().expect("a hole was punched");
+        barrier_begun(&file, last + SETTLED - Duration::from_millis(1)).unwrap();
+        assert_eq!(state(&file), Some(Some(last)), "what was under way beside the hole may end only now");
         assert_eq!(state(&other), Some(None));
-        std::thread::sleep(SETTLED);
-        barrier(&file).unwrap();
+        barrier_begun(&file, last + SETTLED).unwrap();
         assert_eq!(state(&file), Some(None));
         assert!(punch(&file, 0, CLUSTER));
         assert!(matches!(state(&file), Some(Some(_))));
