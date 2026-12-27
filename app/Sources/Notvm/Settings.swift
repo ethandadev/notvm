@@ -66,7 +66,7 @@ enum Settings {
     static var resettable: [String] {
         [menuBar, startInMenuBar, startAgain, keepAwake, keepAwakePluggedIn, notify, allowLinks, easeOff, cpus, memory, disk, model,
          debugLog, autoSnapshots, autoSnapshotsKept, scheduledSnapshots, snapshotLayout, Immersion.commandAsControl,
-         Immersion.display, Immersion.fillNotch, showShortcut]
+         CommandKey.setting, Immersion.display, Immersion.fillNotch, showShortcut]
     }
 
     /// Forget what was chosen under `resettable`, so each reads as it did before anything was.
@@ -95,6 +95,7 @@ struct SettingsView: View {
     @AppStorage(Settings.menuBar) private var menuBar = true
     @AppStorage(Settings.startInMenuBar) private var startInMenuBar = false
     @AppStorage(Immersion.commandAsControl) private var commandAsControl = false
+    @AppStorage(CommandKey.setting) private var commandKey = ""
     @AppStorage(Settings.keepAwake) private var keepAwake = false
     @AppStorage(Settings.keepAwakePluggedIn) private var keepAwakePluggedIn = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -236,13 +237,21 @@ struct SettingsView: View {
     @ViewBuilder private var keyboard: some View {
         ShowShortcutSettings()
         Section {
-            Toggle("Command key acts as Control", isOn: $commandAsControl)
+            Picker("Command key", selection: chosenCommandKey) {
+                ForEach(CommandKey.allCases) { Text($0.title).tag($0) }
+            }
+            .onChange(of: chosenCommandKey.wrappedValue) { _, way in library.tellCommandKey(way) }
         } footer: {
-            Text(
-                "Command-C, Command-V and other shortcuts then work in Linux and Windows as they do on the Mac, and "
-                    + "the Control key becomes the Windows or Super key. Applies the next time a machine starts. "
-                    + "Immersive mode is set up for each machine, on its Display page.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(chosenCommandKey.wrappedValue.explanation)
+                Text("Command-V types the Mac’s clipboard, except in immersive mode. Running machines change at once. Immersive mode is set up for each machine, on its Display page.")
+            }
         }
+    }
+
+    private var chosenCommandKey: Binding<CommandKey> {
+        Binding { CommandKey.chosen(commandKey, switchedToControl: commandAsControl) }
+            set: { commandKey = $0.rawValue }
     }
 
     /// What the switches for running machines do. The second sentence is true only with both of the first two on.
