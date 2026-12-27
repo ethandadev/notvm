@@ -4,7 +4,8 @@ A shader's text may declare 65536 registers in a line, over and over, and each w
 same name before it. A shader of a few hundred bytes took most of a minute under a sanitizer, one of 256 KiB more memory
 than there is. A register declared twice does not by itself refuse a shader (the error is only counted when the check
 prints), and vrend_shader.c takes such declarations, so keep the register once and go on. Count every declaration, the
-repeated ones too, and refuse the shader that declares more than any has.
+repeated ones too, and refuse the shader that declares more than any has. A register is looked for only among those of
+its key: the search of the table that was used goes through all of it for one that is not there.
 
 --- a/src/gallium/auxiliary/tgsi/tgsi_sanity.c
 +++ b/src/gallium/auxiliary/tgsi/tgsi_sanity.c
@@ -16,7 +17,53 @@ repeated ones too, and refuse the shader that declares more than any has.
  
     bool print;
  };
-@@ -374,16 +375,32 @@ iter_instruction(
+@@ -198,15 +199,29 @@ check_file_name(
+    return true;
+ }
+ 
++/* Looks only at those under the same key, which are kept together.
++ * cso_hash_find_data_from_template goes on through the whole table when there
++ * is none, and each of many declarations would be compared with all before. */
+ static bool
++find_register(struct cso_hash *hash, const scan_register *reg)
++{
++   unsigned key = scan_register_key(reg);
++   struct cso_hash_iter iter = cso_hash_find(hash, key);
++
++   while (!cso_hash_iter_is_null(iter) && cso_hash_iter_key(iter) == key) {
++      if (!memcmp(cso_hash_iter_data(iter), reg, sizeof(scan_register)))
++         return true;
++      iter = cso_hash_iter_next(iter);
++   }
++   return false;
++}
++
++static bool
+ is_register_declared(
+    struct sanity_check_ctx *ctx,
+    const scan_register *reg)
+ {
+-   void *data = cso_hash_find_data_from_template(
+-      ctx->regs_decl, scan_register_key(reg),
+-      (void*)reg, sizeof(scan_register));
+-   return  data ? true : false;
++   return find_register(ctx->regs_decl, reg);
+ }
+ 
+ static bool
+@@ -232,10 +247,7 @@ is_register_used(
+    struct sanity_check_ctx *ctx,
+    scan_register *reg)
+ {
+-   void *data = cso_hash_find_data_from_template(
+-      ctx->regs_used, scan_register_key(reg),
+-      reg, sizeof(scan_register));
+-   return  data ? true : false;
++   return find_register(ctx->regs_used, reg);
+ }
+ 
+ 
+@@ -374,16 +386,32 @@ iter_instruction(
     return true;
  }
  
@@ -51,7 +98,7 @@ repeated ones too, and refuse the shader that declares more than any has.
  }
  
  
-@@ -416,7 +433,8 @@ iter_declaration(
+@@ -416,7 +444,8 @@ iter_declaration(
           for (vert = 0; vert < ctx->implied_array_size; ++vert) {
              scan_register *reg = MALLOC(sizeof(scan_register));
              fill_scan_register2d(reg, file, i, vert);
@@ -61,7 +108,7 @@ repeated ones too, and refuse the shader that declares more than any has.
           }
        } else {
           scan_register *reg = MALLOC(sizeof(scan_register));
-@@ -425,7 +443,8 @@ iter_declaration(
+@@ -425,7 +454,8 @@ iter_declaration(
           } else {
              fill_scan_register1d(reg, file, i);
           }
@@ -71,7 +118,7 @@ repeated ones too, and refuse the shader that declares more than any has.
        }
     }
  
-@@ -554,6 +573,7 @@ tgsi_sanity_check(
+@@ -554,6 +584,7 @@ tgsi_sanity_check(
     ctx.errors = 0;
     ctx.warnings = 0;
     ctx.implied_array_size = 0;
