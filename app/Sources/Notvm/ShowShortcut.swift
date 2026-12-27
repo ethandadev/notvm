@@ -49,9 +49,10 @@ final class ShowShortcut {
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated { self?.note(front: pid) }
         }
-        reload()
-        if let problem {
-            Notices.shared.post(problem, symbol: "keyboard", lasting: Notices.withAction)
+        // Once the app is up, and has somewhere to say that the shortcut was not to be had.
+        Task {
+            reload()
+            if let problem { Notices.shared.post(problem, symbol: "keyboard", lasting: Notices.withAction) }
         }
     }
 
