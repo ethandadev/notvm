@@ -738,8 +738,13 @@ pub struct VirtioGpu {
 type Rung = Arc<[AtomicBool; QUEUES]>;
 
 impl VirtioGpu {
-    pub fn new(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, intid: u32) -> VirtioGpu {
+    /// `hardware` is the revision the machine is shown ([`notvm_core::hardware`]).
+    pub fn new(ram: Arc<GuestRam>, screen: Arc<Framebuffer>, intid: u32, hardware: u32) -> VirtioGpu {
         let want_3d = std::env::var("NOTVM_3D").is_ok_and(|v| v == "1");
+        // For the renderer process, which `with_irq` starts. No other thread of ours reads the environment this early.
+        if let Some(limit) = blob::heap_limit(hardware) {
+            std::env::set_var("VKR_HEAP_LIMIT", limit.to_string());
+        }
         Self::with_irq(ram, screen, Box::new(move |level| Gic::set_spi(intid, level)), want_3d)
     }
 
@@ -773,7 +778,6 @@ impl VirtioGpu {
                     std::env::set_var(name, path);
                 }
             }
-            std::env::set_var("VKR_HEAP_LIMIT", blob::HEAP_SIZE.to_string());
             cfg.add_bar64(blob::WINDOW_BAR, blob::WINDOW_SIZE);
             cfg.add_vendor_capability(&blob::window_capability());
         }

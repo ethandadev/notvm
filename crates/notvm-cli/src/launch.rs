@@ -508,7 +508,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let (Some(name), Some(id)) = (args.profile.gpu_renderer(), args.profile.gpu_pci_id()) {
             notvm_devices::virgl::set_renderer_name(name, id);
         }
-        let gpu = VirtioGpu::new(ram.clone(), fb.clone(), 32 + boot::PCIE_GPU_SPI);
+        let gpu = VirtioGpu::new(ram.clone(), fb.clone(), 32 + boot::PCIE_GPU_SPI, args.profile.hardware);
         if let Some(hz) = args.refresh {
             gpu.pin_refresh(hz);
         }
