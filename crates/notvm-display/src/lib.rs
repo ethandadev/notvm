@@ -23,7 +23,7 @@ mod touches;
 mod view;
 mod vsync;
 
-pub use input::{Finger, Input, MOST_FINGERS, POINTER_MAX, TOUCH_HEIGHT, TOUCH_WIDTH};
+pub use input::{CommandKey, Finger, Input, MOST_FINGERS, POINTER_MAX, TOUCH_HEIGHT, TOUCH_WIDTH};
 pub use shortcuts::{Chord, Shortcuts};
 pub use text::{chord, key_events, keystrokes, Layout, Stroke, Typing};
 
@@ -70,6 +70,9 @@ pub const ON_TOP: u8 = 3;
 pub const NOT_ON_TOP: u8 = 4;
 pub const LIVE_ON: u8 = 5;
 pub const LIVE_OFF: u8 = 6;
+/// What Command is to the guest, from now on.
+pub const COMMAND_KEYS: [(u8, CommandKey); 4] =
+    [(7, CommandKey::Super), (8, CommandKey::Control), (9, CommandKey::Alt), (10, CommandKey::Auto)];
 
 struct App<I> {
     input: Translator<I>,
@@ -419,7 +422,11 @@ impl<I: Input> App<I> {
             }
             LIVE_ON if self.frozen.is_none() => self.freeze(false),
             LIVE_OFF => self.thaw(),
-            _ => {}
+            asked => {
+                if let Some(&(_, way)) = COMMAND_KEYS.iter().find(|&&(what, _)| what == asked) {
+                    self.input.set_command_key(way);
+                }
+            }
         }
         if self.enter_at.is_some_and(|at| now >= at) {
             self.enter_at = None;
@@ -944,12 +951,12 @@ pub struct Looks {
     /// In immersive mode, give the guest the strips beside a notch too, rather than leave them black.
     pub fill_notch: bool,
     pub shortcuts: Shortcuts,
-    /// Send Command as Control and Control as Command.
-    pub swap_command: bool,
+    /// What Command is to the guest.
+    pub command_key: CommandKey,
     /// Send what keys type on the Mac as the keys that type it on the guest's layout.
     pub by_character: bool,
-    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`], [`NOT_ON_TOP`], [`LIVE_ON`] or [`LIVE_OFF`] by whoever
-    /// wants that.
+    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`], [`NOT_ON_TOP`], [`LIVE_ON`], [`LIVE_OFF`] or one of
+    /// [`COMMAND_KEYS`] by whoever wants that.
     pub remote: Arc<AtomicU8>,
 }
 
@@ -976,7 +983,7 @@ pub fn run(
     }
     let mut translator = Translator::new(input);
     translator.set_shortcuts(looks.shortcuts);
-    translator.set_swap_command(looks.swap_command);
+    translator.set_command_key(looks.command_key);
     translator.set_by_character(looks.by_character);
     let now = Instant::now();
     let keeper = place::keeper();
@@ -1015,4 +1022,21 @@ pub fn run(
         wake: wake.clone(),
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two that shared one would do each other's work: the window sees nothing but the number.
+    #[test]
+    fn everything_asked_of_the_window_has_a_number_of_its_own() {
+        let mut numbers = vec![IMMERSIVE_ON, IMMERSIVE_OFF, ON_TOP, NOT_ON_TOP, LIVE_ON, LIVE_OFF];
+        numbers.extend(COMMAND_KEYS.map(|(number, _)| number));
+        let all = numbers.len();
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!(numbers.len(), all);
+        assert!(!numbers.contains(&0), "0 is that nothing is asked");
+    }
 }

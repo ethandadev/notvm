@@ -158,13 +158,12 @@ extension Machine {
 enum Immersion {
     static let display = "immersiveDisplay"
     static let fillNotch = "immersiveFillsNotch"
-    /// Command is sent as Control, and Control as Command.
+    /// The switch that `CommandKey` took the place of: on reads as Control.
     static let commandAsControl = "commandAsControl"
 
     /// The options of `notvm` for this machine's window.
     static func options(for machine: Machine) -> [String] {
-        machine.immersiveChoices().options
-            + (UserDefaults.app.bool(forKey: commandAsControl) ? ["--command-as-control"] : [])
+        machine.immersiveChoices().options + CommandKey.saved().options
     }
 }
 

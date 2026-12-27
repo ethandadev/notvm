@@ -80,11 +80,25 @@ enum Cheatsheet {
         ]
     }
 
-    static func groups(for choices: ImmersiveChoices = ImmersiveChoices(), commandAsControl: Bool) -> [Group] {
-        var window = inTheWindow
-        if commandAsControl {
-            window.append(Row(keys: ["Command", "C"], what: String(localized: "Copy inside the machine (Command acts as Control)")))
+    /// What Command and the keys that trade with it are in the machine.
+    static func keys(for way: CommandKey) -> [Row] {
+        let copy = Row(keys: ["Command", "C"], what: String(localized: "Copy inside the machine (Command acts as Control)"))
+        let windows = String(localized: "The Windows or Super key")
+        return switch way {
+        case .meta: [Row(keys: ["Command"], what: windows)]
+        case .control: [copy, Row(keys: ["Control"], what: windows)]
+        case .alt: [Row(keys: ["Command"], what: String(localized: "Alt, and the right one AltGr")),
+                    Row(keys: ["Option"], what: windows)]
+        case .auto: [
+                copy,
+                Row(keys: ["Command"], what: String(localized: "Pressed and let go: the Windows or Super key")),
+                Row(keys: ["Control"], what: windows),
+            ]
         }
+    }
+
+    static func groups(for choices: ImmersiveChoices = ImmersiveChoices(), commandKey: CommandKey) -> [Group] {
+        let window = inTheWindow + keys(for: commandKey)
         return [
             Group(title: String(localized: "In a machine’s window"), rows: window),
             Group(title: String(localized: "In immersive mode"), rows: immersive(choices)),
@@ -150,11 +164,13 @@ struct ScreenSizeMenu: View {
 struct ShortcutSheet: View {
     let library: Library
     @AppStorage(Immersion.commandAsControl) private var commandAsControl = false
+    @AppStorage(CommandKey.setting) private var commandKey = ""
 
     var body: some View {
         let choices = library.selected?.immersiveChoices() ?? ImmersiveChoices()
+        let way = CommandKey.chosen(commandKey, switchedToControl: commandAsControl)
         Form {
-            ForEach(Cheatsheet.groups(for: choices, commandAsControl: commandAsControl)) { group in
+            ForEach(Cheatsheet.groups(for: choices, commandKey: way)) { group in
                 Section(group.title) {
                     ForEach(group.rows) { row in
                         LabeledContent {

@@ -9,8 +9,8 @@
 //!
 //! Pinching the trackpad is Control and the wheel, which zooms in browsers, editors and viewers on any system.
 //!
-//! Command is the guest's Super key, but its press is held back until another key or button needs it, so that
-//! Command+V never reaches the guest (a lone Super press opens menus on many desktops).
+//! Command's press is held back until another key, button or the wheel needs it, so that Command+V never reaches the
+//! guest (a lone Super press opens menus on many desktops). What Command is in the guest is a [`CommandKey`].
 
 //!
 //! In immersive mode the whole keyboard is the guest's: none of the above, only the [`Shortcuts`].
@@ -140,6 +140,51 @@ fn edge_push((x, y): (u16, u16), (dx, dy): (f64, f64)) -> (f64, f64) {
     (push(x, dx), push(y, dy))
 }
 
+/// What the Command keys are to the guest. Whichever it is, the Mac's own shortcuts keep their Mac keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandKey {
+    /// The Windows or Super key.
+    #[default]
+    Super,
+    /// Control, and Control is Super: Command+C copies as on the Mac.
+    Control,
+    /// Alt, and Option is Super, as the keys beside a PC's space bar are. The right Command key is AltGr.
+    Alt,
+    /// Control with another key, a button or the wheel, and Super pressed and let go by itself. Control is Super.
+    Auto,
+}
+
+impl CommandKey {
+    /// `super`, `control`, `alt` or `auto`.
+    pub fn parse(text: &str) -> Option<CommandKey> {
+        match text {
+            "super" => Some(CommandKey::Super),
+            "control" => Some(CommandKey::Control),
+            "alt" => Some(CommandKey::Alt),
+            "auto" => Some(CommandKey::Auto),
+            _ => None,
+        }
+    }
+
+    /// The key the guest is told of for this one of the Mac's.
+    fn guest(self, usage: u8) -> u8 {
+        let other = match self {
+            CommandKey::Super => return usage,
+            CommandKey::Control | CommandKey::Auto => CONTROL,
+            CommandKey::Alt => ALTS,
+        };
+        for (command, other) in COMMAND.into_iter().zip(other) {
+            if usage == command {
+                return other;
+            }
+            if usage == other {
+                return command;
+            }
+        }
+        usage
+    }
+}
+
 /// What the window has to do after a key press.
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -188,8 +233,9 @@ pub struct Translator<I> {
     grab: Grab,
     shortcuts: Shortcuts,
     immersive: bool,
-    /// Command and Control trade places in the guest, so that Command+C copies there as on the Mac.
-    swap_command: bool,
+    command_key: CommandKey,
+    /// The key that was pressed with nothing else down, while nothing else has happened: letting it go is a tap.
+    lone: Option<u8>,
     /// A key that types a character on the Mac types that character in the guest, whatever the two layouts.
     by_character: bool,
     /// Shift and Alt keys down on the host that the guest is not told of, as their effect is in the characters.
@@ -213,7 +259,8 @@ impl<I: Input> Translator<I> {
             grab: Grab::default(),
             shortcuts: Shortcuts::default(),
             immersive: false,
-            swap_command: false,
+            command_key: CommandKey::Super,
+            lone: None,
             by_character: false,
             withheld: BTreeSet::new(),
         }
@@ -231,25 +278,45 @@ impl<I: Input> Translator<I> {
         self.shortcuts = shortcuts;
     }
 
-    /// Send Command as Control and Control as Command (the guest's Super key), or stop doing so.
-    pub fn set_swap_command(&mut self, on: bool) {
-        self.release_all();
-        self.swap_command = on;
+    /// Change what Command is to the guest. No key stays pressed across; the mouse stays as it is.
+    pub fn set_command_key(&mut self, way: CommandKey) {
+        self.let_go();
+        self.held.clear();
+        self.withheld.clear();
+        self.command_key = way;
     }
 
-    /// Tell the guest about a key, as the guest is to see it.
+    /// Tell the guest about a key of the Mac's, as the guest is to see it.
     fn tell(&mut self, usage: u8, down: bool) {
-        let usage = match (self.swap_command, usage) {
-            (true, 0xe3) => 0xe0,
-            (true, 0xe0) => 0xe3,
-            (true, 0xe7) => 0xe4,
-            (true, 0xe4) => 0xe7,
-            _ => usage,
-        };
+        self.put(self.command_key.guest(usage), down);
+    }
+
+    /// Tell the guest about a key of its own.
+    fn put(&self, usage: u8, down: bool) {
         if self.by_character {
             self.sink.key_in_order(usage, down);
         } else {
             self.sink.key(usage, down);
+        }
+    }
+
+    /// Whether the guest has been told that one of these keys of its own is down.
+    fn guest_holds(&self, keys: [u8; 2]) -> bool {
+        self.sent.iter().any(|&u| keys.contains(&self.command_key.guest(u)))
+    }
+
+    /// Let the guest have every key up. Super is not left to be let go of by itself, which would open a menu.
+    fn lift(&mut self) {
+        // A tap of a Control that is not down is enough to stop that.
+        if self.guest_holds(COMMAND) {
+            let down: Vec<u8> = self.sent.iter().map(|&u| self.command_key.guest(u)).collect();
+            if let Some(spare) = CONTROL.into_iter().find(|key| !down.contains(key)) {
+                self.put(spare, true);
+                self.put(spare, false);
+            }
+        }
+        for usage in std::mem::take(&mut self.sent) {
+            self.tell(usage, false);
         }
     }
 
@@ -335,6 +402,7 @@ impl<I: Input> Translator<I> {
             return None; // the Mac's Caps Lock is in the text it types already
         }
         if usage == CAPS_LOCK {
+            self.lone = None;
             // macOS reports the lock state (down = on, up = off), so each report is one press of the key.
             self.tell(usage, true);
             self.tell(usage, false);
@@ -348,6 +416,9 @@ impl<I: Input> Translator<I> {
         // A key that is typed, not held down in the guest, is not repeated by the guest either.
         if !(fresh || repeat && self.by_character && text.is_some()) {
             return None; // auto-repeat, which the guest does itself
+        }
+        if fresh {
+            self.lone = (self.held.len() == 1 && self.buttons == 0).then_some(usage);
         }
         // A key is not to be read as Control and that key because fingers rest on the trackpad.
         self.end_pinch();
@@ -387,12 +458,7 @@ impl<I: Input> Translator<I> {
             return Some(Action::ReleaseMouse);
         }
         if self.immersive {
-            if COMMAND.contains(&usage) {
-                self.pending_command = Some(usage);
-            } else {
-                self.flush_command();
-                self.send(usage, true);
-            }
+            self.press(usage);
             return None;
         }
         if self.captured && control && command {
@@ -424,16 +490,29 @@ impl<I: Input> Translator<I> {
             }
         }
         if letter == KEY_V && command {
-            self.pending_command = None;
+            // Command is still held: it is the guest's again if another key needs it before it comes up.
+            self.let_go();
+            self.pending_command = COMMAND.into_iter().find(|u| self.held.contains(u));
             return Some(Action::Paste);
         }
-        if COMMAND.contains(&usage) {
-            self.pending_command = Some(usage);
-        } else {
+        self.press(usage);
+        None
+    }
+
+    /// A key the guest is to have went down.
+    fn press(&mut self, usage: u8) {
+        if !COMMAND.contains(&usage) {
             self.flush_command();
             self.send(usage, true);
+            return;
         }
-        None
+        if let Some(other) = self.pending_command.replace(usage) {
+            self.send(other, true);
+        }
+        // Not pressed by itself, so it cannot be the tap that is Super: it is Control at once, as a drag may need.
+        if self.command_key == CommandKey::Auto && self.lone != Some(usage) {
+            self.flush_command();
+        }
     }
 
     /// A key came up.
@@ -441,10 +520,25 @@ impl<I: Input> Translator<I> {
         if !self.held.remove(&usage) {
             return;
         }
+        let tapped = self.lone.take() == Some(usage);
         if self.pending_command == Some(usage) {
-            self.flush_command(); // Command was tapped on its own
+            self.pending_command = None;
+            // Command was tapped on its own. Otherwise the guest never needed it, and is not told.
+            if tapped && self.command_key == CommandKey::Auto {
+                // Super, which is this key of the guest's own, not what the key is with others.
+                self.put(usage, true);
+                self.put(usage, false);
+            } else if tapped {
+                self.send(usage, true);
+            }
         }
-        if !self.withheld.remove(&usage) && self.sent.contains(&usage) {
+        if self.withheld.remove(&usage) {
+            // Option is Super then, and its tap types nothing on the Mac.
+            if tapped && self.command_key == CommandKey::Alt && ALTS.contains(&usage) {
+                self.tell(usage, true);
+                self.tell(usage, false);
+            }
+        } else if self.sent.contains(&usage) {
             self.send(usage, false);
         }
     }
@@ -454,6 +548,7 @@ impl<I: Input> Translator<I> {
     pub fn release_modifiers(&mut self, flags: usize) -> bool {
         let gone: Vec<u8> =
             self.held.iter().copied().filter(|&u| mac_flag(u).is_some_and(|flag| flags & flag == 0)).collect();
+        self.lone = None; // let go of out of sight: not a tap
         for usage in gone {
             self.up(usage);
         }
@@ -494,10 +589,9 @@ impl<I: Input> Translator<I> {
     /// Tell the guest that no key is down.
     fn let_go(&mut self) {
         self.pending_command = None;
+        self.lone = None;
         self.end_pinch();
-        for usage in std::mem::take(&mut self.sent) {
-            self.tell(usage, false);
-        }
+        self.lift();
     }
 
     fn send(&mut self, usage: u8, down: bool) {
@@ -520,6 +614,9 @@ impl<I: Input> Translator<I> {
 
     /// A mouse button (mask bit) went down or up. Returns true if this captured the mouse.
     pub fn button(&mut self, bit: u8, down: bool) -> bool {
+        if down {
+            self.lone = None; // also for the click that only captures the mouse
+        }
         if self.sink.absolute() {
             if down {
                 self.grab.click(Instant::now());
@@ -630,6 +727,10 @@ impl<I: Input> Translator<I> {
             whole as i16
         };
         let (pan, wheel) = (take(&mut self.scroll.0), take(&mut self.scroll.1));
+        if (pan, wheel) != (0, 0) {
+            self.lone = None;
+            self.flush_command(); // e.g. Command+wheel
+        }
         if absolute && (pan, wheel) != (0, 0) {
             self.point(self.position, wheel, pan);
         } else if wheel != 0 {
@@ -643,12 +744,13 @@ impl<I: Input> Translator<I> {
         if self.sink.touchpad() || (!self.captured && !self.sink.absolute()) {
             return;
         }
+        self.lone = None;
         let mut pinch = self.pinch.take().unwrap_or_default();
         if magnification.is_finite() {
             pinch.left = (pinch.left + magnification * PINCH_NOTCHES).clamp(-MOST_SCROLL, MOST_SCROLL);
         }
         // Control goes down before the first notch is due, to be there when it arrives, and not for a mere twitch.
-        let user_holds_it = CONTROL.iter().any(|u| self.sent.contains(u));
+        let user_holds_it = self.guest_holds(CONTROL);
         if !pinch.control && !user_holds_it && pinch.left.abs() >= 0.5 {
             self.sink.key(CONTROL[0], true); // made here, so never swapped
             pinch.control = true;
@@ -670,7 +772,7 @@ impl<I: Input> Translator<I> {
     }
 
     fn end_pinch(&mut self) {
-        if self.pinch.take().is_some_and(|p| p.control) && !self.sent.contains(&CONTROL[0]) {
+        if self.pinch.take().is_some_and(|p| p.control) && !self.guest_holds(CONTROL) {
             self.sink.key(CONTROL[0], false);
         }
     }
@@ -720,6 +822,11 @@ impl<I: Input> Translator<I> {
                 now.push((touch.key, Finger { id, x, y }));
             }
         }
+        if now.len() > 1 && now != self.fingers {
+            // A gesture, such as Command and a scroll: not a tap of Command.
+            self.lone = None;
+            self.flush_command();
+        }
         if now != self.fingers {
             self.fingers = now;
             self.sink.touch(&self.told(), self.buttons != 0);
@@ -734,9 +841,8 @@ impl<I: Input> Translator<I> {
 
     pub fn release_all(&mut self) {
         self.end_pinch();
-        for usage in std::mem::take(&mut self.sent) {
-            self.tell(usage, false);
-        }
+        self.lift();
+        self.lone = None;
         self.held.clear();
         self.pending_command = None;
         self.withheld.clear();
@@ -1040,7 +1146,7 @@ mod tests {
     fn command_and_control_can_trade_places() {
         let log = Log::default();
         let mut t = Translator::new(&log);
-        t.set_swap_command(true);
+        t.set_command_key(CommandKey::Control);
         t.key(KeyCode::SuperLeft, None, true);
         t.key(KeyCode::KeyC, None, true);
         t.key(KeyCode::KeyC, None, false);
@@ -1049,6 +1155,271 @@ mod tests {
         t.key(KeyCode::ControlLeft, None, true);
         t.key(KeyCode::ControlLeft, None, false);
         assert_eq!(taken(&log), ["key 227 true", "key 227 false"]);
+    }
+
+    use KeyCode::{AltLeft, AltRight, ControlLeft, KeyA, KeyC, KeyF, KeyT, KeyV, ShiftLeft, SuperLeft, SuperRight};
+
+    fn way<I: Input>(input: I, way: CommandKey) -> Translator<I> {
+        let mut t = Translator::new(input);
+        t.set_command_key(way);
+        t
+    }
+
+    /// Press and let go, in the order written: `+` is down, `-` is up.
+    fn play<I: Input>(t: &mut Translator<I>, keys: &[(char, KeyCode)]) {
+        for &(sign, code) in keys {
+            t.key(code, None, sign == '+');
+        }
+    }
+
+    /// What the guest is told, as `+227 -227`.
+    fn told_of(log: &Log) -> String {
+        let short = |line: &String| match line.split(' ').collect::<Vec<_>>()[..] {
+            ["key", usage, down] => format!("{}{usage}", if down == "true" { '+' } else { '-' }),
+            _ => line.clone(),
+        };
+        taken(log).iter().map(short).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn each_way_names_its_keys_left_and_right() {
+        // What Command, Control and Option of each side are when held for another key.
+        for (way_of, expect) in [
+            (CommandKey::Super, [227, 231, 224, 228, 226, 230]),
+            (CommandKey::Control, [224, 228, 227, 231, 226, 230]),
+            (CommandKey::Alt, [226, 230, 224, 228, 227, 231]),
+            (CommandKey::Auto, [224, 228, 227, 231, 226, 230]),
+        ] {
+            let keys = [SuperLeft, SuperRight, ControlLeft, KeyCode::ControlRight, AltLeft, AltRight];
+            for (key, guest) in keys.into_iter().zip(expect) {
+                let log = Log::default();
+                let mut t = way(&log, way_of);
+                play(&mut t, &[('+', key), ('+', KeyA), ('-', KeyA), ('-', key)]);
+                assert_eq!(told_of(&log), format!("+{guest} +4 -4 -{guest}"), "{way_of:?} {key:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tap_of_command_is_what_the_way_says() {
+        for (way_of, expect) in [
+            (CommandKey::Super, "+227 -227"),
+            (CommandKey::Control, "+224 -224"),
+            (CommandKey::Alt, "+226 -226"),
+            (CommandKey::Auto, "+227 -227"),
+        ] {
+            let log = Log::default();
+            let mut t = way(&log, way_of);
+            play(&mut t, &[('+', SuperLeft), ('-', SuperLeft)]);
+            assert_eq!(told_of(&log), expect, "{way_of:?}");
+        }
+        let log = Log::default();
+        let mut t = way(&log, CommandKey::Auto);
+        play(&mut t, &[('+', SuperRight), ('-', SuperRight)]);
+        assert_eq!(told_of(&log), "+231 -231");
+    }
+
+    #[test]
+    fn automatic_is_control_with_other_keys() {
+        let log = Log::default();
+        let mut t = way(&log, CommandKey::Auto);
+        play(&mut t, &[('+', SuperLeft), ('+', KeyC), ('-', KeyC), ('+', KeyT), ('-', KeyT), ('-', SuperLeft)]);
+        assert_eq!(told_of(&log), "+224 +6 -6 +23 -23 -224");
+        play(&mut t, &[('+', SuperLeft), ('+', ShiftLeft), ('+', KeyT), ('-', KeyT)]);
+        play(&mut t, &[('-', ShiftLeft), ('-', SuperLeft)]);
+        assert_eq!(told_of(&log), "+224 +225 +23 -23 -225 -224");
+        // Quick typing: Command is up before the letter is.
+        play(&mut t, &[('+', SuperLeft), ('+', KeyC), ('-', SuperLeft), ('-', KeyC)]);
+        assert_eq!(told_of(&log), "+224 +6 -224 -6");
+        // The Control key is Super, by itself and with others.
+        play(&mut t, &[('+', ControlLeft), ('+', KeyA), ('-', KeyA), ('-', ControlLeft)]);
+        assert_eq!(told_of(&log), "+227 +4 -4 -227");
+    }
+
+    #[test]
+    fn automatic_opens_no_menu_for_command_tapped_among_other_things() {
+        let log = Log::default();
+        let mut t = way(&log, CommandKey::Auto);
+        // A letter still down when Command is pressed, and let go of before or after it.
+        play(&mut t, &[('+', KeyA), ('+', SuperLeft), ('-', SuperLeft), ('-', KeyA)]);
+        assert_eq!(told_of(&log), "+4 +224 -224 -4");
+        play(&mut t, &[('+', KeyA), ('+', SuperLeft), ('-', KeyA), ('-', SuperLeft)]);
+        assert_eq!(told_of(&log), "+4 +224 -4 -224");
+        // Both Command keys.
+        play(&mut t, &[('+', SuperLeft), ('+', SuperRight), ('-', SuperRight), ('-', SuperLeft)]);
+        assert_eq!(told_of(&log), "+224 +228 -228 -224");
+    }
+
+    #[test]
+    fn command_with_a_click_or_the_wheel_is_not_a_tap() {
+        for (way_of, guest) in
+            [(CommandKey::Super, 227), (CommandKey::Control, 224), (CommandKey::Alt, 226), (CommandKey::Auto, 224)]
+        {
+            let log = Log::default();
+            let mut t = way(Tablet(&log), way_of);
+            play(&mut t, &[('+', SuperLeft)]);
+            t.button(1, true);
+            t.button(1, false);
+            play(&mut t, &[('-', SuperLeft)]);
+            let click = format!("+{guest} at 0 0 1 0 0 at 0 0 0 0 0 -{guest}");
+            assert_eq!(told_of(&log), click, "{way_of:?}");
+            play(&mut t, &[('+', SuperLeft)]);
+            t.scroll(0.0, 1.0);
+            play(&mut t, &[('-', SuperLeft)]);
+            assert_eq!(told_of(&log), format!("+{guest} at 0 0 0 120 0 -{guest}"), "{way_of:?}");
+        }
+        // Command pressed during a drag is Control at once, and the click that captures a mouse spoils a tap.
+        let log = Log::default();
+        let mut t = way(Tablet(&log), CommandKey::Auto);
+        t.button(1, true);
+        play(&mut t, &[('+', SuperLeft), ('-', SuperLeft)]);
+        t.button(1, false);
+        assert_eq!(told_of(&log), "at 0 0 1 0 0 +224 -224 at 0 0 0 0 0");
+        let log = Log::default();
+        let mut t = way(&log, CommandKey::Auto);
+        play(&mut t, &[('+', SuperLeft)]);
+        assert!(t.button(1, true));
+        play(&mut t, &[('-', SuperLeft)]);
+        assert_eq!(told_of(&log), "");
+    }
+
+    #[test]
+    fn a_pinch_leaves_commands_control_alone() {
+        let log = Log::default();
+        let mut t = way(Tablet(&log), CommandKey::Control);
+        play(&mut t, &[('+', SuperLeft), ('+', KeyA), ('-', KeyA)]);
+        t.pinch(0.125, TouchPhase::Moved);
+        t.pinch(0.0, TouchPhase::Ended);
+        play(&mut t, &[('-', SuperLeft)]);
+        assert_eq!(told_of(&log), "+224 +4 -4 at 0 0 0 120 0 -224");
+    }
+
+    #[test]
+    fn command_v_pastes_in_every_way_and_command_stays_usable() {
+        for (way_of, guest) in
+            [(CommandKey::Super, 227), (CommandKey::Control, 224), (CommandKey::Alt, 226), (CommandKey::Auto, 224)]
+        {
+            let log = Log::default();
+            let mut t = way(&log, way_of);
+            t.key(SuperLeft, None, true);
+            assert_eq!(t.key(KeyV, None, true), Some(Action::Paste), "{way_of:?}");
+            t.paste("x");
+            play(&mut t, &[('-', KeyV), ('-', SuperLeft)]);
+            assert_eq!(told_of(&log), "type 1", "{way_of:?}");
+            // Copy, paste and copy with Command held all along.
+            play(&mut t, &[('+', SuperLeft), ('+', KeyC), ('-', KeyC), ('+', KeyV)]);
+            t.paste("x");
+            play(&mut t, &[('-', KeyV), ('+', KeyC), ('-', KeyC), ('-', SuperLeft)]);
+            let mask = if way_of == CommandKey::Super { "+224 -224 " } else { "" };
+            let expect = format!("+{guest} +6 -6 {mask}-{guest} type 1 +{guest} +6 -6 -{guest}");
+            assert_eq!(told_of(&log), expect, "{way_of:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_tap_is_forgotten_when_the_window_loses_the_keyboard() {
+        for way_of in [CommandKey::Super, CommandKey::Control, CommandKey::Alt, CommandKey::Auto] {
+            let log = Log::default();
+            let mut t = way(&log, way_of);
+            t.key(SuperLeft, None, true);
+            t.release_all();
+            t.key(SuperLeft, None, false);
+            assert_eq!(told_of(&log), "", "{way_of:?}");
+            // Nor is one let go of out of sight, in another of the machine's windows.
+            t.key(SuperLeft, None, true);
+            t.release_modifiers(0);
+            assert_eq!(told_of(&log), "", "{way_of:?}");
+        }
+    }
+
+    #[test]
+    fn super_is_never_left_to_be_let_go_of_by_itself() {
+        // The Control key is Super in these two: a shortcut of the Mac's must not open the guest's menu.
+        for way_of in [CommandKey::Control, CommandKey::Auto] {
+            let log = Log::default();
+            let mut t = way(&log, way_of);
+            play(&mut t, &[('+', ControlLeft), ('+', SuperLeft)]);
+            assert_eq!(t.key(KeyF, None, true), Some(Action::FullScreen));
+            let expect = match way_of {
+                CommandKey::Auto => "+227 +224 +228 -228 -227 -224",
+                _ => "+227 +224 -224 -227",
+            };
+            assert_eq!(told_of(&log), expect, "{way_of:?}");
+            // The same when the window loses the keyboard.
+            t.release_all();
+            play(&mut t, &[('+', ControlLeft)]);
+            t.release_all();
+            assert_eq!(told_of(&log), "+227 +224 -224 -227", "{way_of:?}");
+        }
+    }
+
+    #[test]
+    fn every_way_keeps_the_macs_shortcuts_and_lets_go_of_a_games_mouse() {
+        for way_of in [CommandKey::Super, CommandKey::Control, CommandKey::Alt, CommandKey::Auto] {
+            for first in [[ControlLeft, SuperLeft], [SuperLeft, ControlLeft]] {
+                let log = Log::default();
+                let mut t = way(Both(&log), way_of);
+                t.set_immersive(true);
+                assert!(take(&mut t));
+                t.key(first[0], None, true);
+                assert_eq!(t.key(first[1], None, true), Some(Action::ReleaseMouse), "{way_of:?} {first:?}");
+                play(&mut t, &[('-', first[0]), ('-', first[1])]);
+                assert!(t.sent.is_empty() && t.held.is_empty() && t.pending_command.is_none());
+                // Immersive mode's own chord.
+                t.key(ControlLeft, None, true);
+                t.key(AltLeft, None, true);
+                assert_eq!(t.key(KeyCode::Enter, None, true), Some(Action::Immersive), "{way_of:?}");
+                assert!(t.sent.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn immersive_automatic_pastes_inside_the_guest() {
+        let log = Log::default();
+        let mut t = way(&log, CommandKey::Auto);
+        t.set_immersive(true);
+        play(
+            &mut t,
+            &[('+', SuperLeft), ('+', KeyV), ('-', KeyV), ('-', SuperLeft), ('+', SuperLeft), ('-', SuperLeft)],
+        );
+        assert_eq!(told_of(&log), "+224 +25 -25 -224 +227 -227");
+    }
+
+    #[test]
+    fn typing_by_character_works_in_every_way() {
+        for way_of in [CommandKey::Super, CommandKey::Control, CommandKey::Alt, CommandKey::Auto] {
+            let pad = typist(Layout::De, false);
+            let mut t = way(&pad, way_of);
+            t.set_by_character(true);
+            // Option still types the Mac's characters.
+            t.key_typing(AltRight, None, None, false, true);
+            press(&mut t, KeyCode::KeyL, Some("@"));
+            t.key_typing(AltRight, None, None, false, false);
+            assert_eq!(events(&pad), ["type *20"], "{way_of:?}");
+        }
+        let tap = |way_of, key| {
+            let pad = typist(Layout::Us, false);
+            let mut t = way(&pad, way_of);
+            t.set_by_character(true);
+            play(&mut t, &[('+', key), ('-', key)]);
+            events(&pad)
+        };
+        assert_eq!(tap(CommandKey::Auto, SuperLeft), ["ordered 227 true", "ordered 227 false"]);
+        assert_eq!(tap(CommandKey::Alt, AltLeft), ["ordered 227 true", "ordered 227 false"]);
+        assert_eq!(tap(CommandKey::Super, AltLeft), [""; 0]);
+    }
+
+    #[test]
+    fn a_change_of_way_leaves_no_key_down() {
+        let log = Log::default();
+        let mut t = way(&log, CommandKey::Auto);
+        play(&mut t, &[('+', SuperLeft), ('+', KeyA)]);
+        t.set_command_key(CommandKey::Alt);
+        play(&mut t, &[('-', KeyA), ('-', SuperLeft)]);
+        assert_eq!(told_of(&log), "+224 +4 -4 -224");
+        assert_eq!(CommandKey::parse("auto"), Some(CommandKey::Auto));
+        assert_eq!(CommandKey::parse("ctrl"), None);
     }
 
     #[test]

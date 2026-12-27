@@ -64,7 +64,7 @@ private let saved: [String] = [
 /// density from Mac to Mac, so both are taken out.
 @MainActor @Test func theArgumentsOfAListOfMachinesAreAsTheyWere() throws {
     try #require(!UserDefaults.app.bool(forKey: Settings.debugLog))
-    try #require(!UserDefaults.app.bool(forKey: Immersion.commandAsControl))
+    try #require(CommandKey.saved() == .meta)
     let keep = try Keep("arguments")
     let lines = fixtures().map { machine in
         keep.library.commandLine(machine)

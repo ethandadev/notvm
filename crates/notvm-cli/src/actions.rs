@@ -164,6 +164,10 @@ pub(crate) fn actions(
                 let what = if on { notvm_display::LIVE_ON } else { notvm_display::LIVE_OFF };
                 window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
             }
+            Request::CommandKey(way) => {
+                let what = notvm_display::COMMAND_KEYS.iter().find(|&&(_, w)| w == way).map_or(0, |&(what, _)| what);
+                window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
+            }
             Request::Shutdown => {
                 // A held system cannot hear the button.
                 machine.resume();

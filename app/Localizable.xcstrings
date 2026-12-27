@@ -642,6 +642,12 @@
     "Also on it: %@." : {
 
     },
+    "Alt" : {
+
+    },
+    "Alt, and the right one AltGr" : {
+
+    },
     "Alt-F4" : {
 
     },
@@ -736,6 +742,9 @@
 
     },
     "Attach a Drive…" : {
+
+    },
+    "Automatic" : {
 
     },
     "BIOS" : {
@@ -996,7 +1005,16 @@
     "Command copied" : {
 
     },
-    "Command key acts as Control" : {
+    "Command is the Windows key in Windows and the Super key in Linux." : {
+
+    },
+    "Command key" : {
+
+    },
+    "Command-C and other shortcuts work as on the Mac, and the Control key is the Windows or Super key. In a terminal, Command-C interrupts the running program." : {
+
+    },
+    "Command-V types the Mac’s clipboard, except in immersive mode. Running machines change at once. Immersive mode is set up for each machine, on its Display page." : {
 
     },
     "Confine the machine’s process (macOS sandbox)" : {
@@ -3160,6 +3178,9 @@
     "Press keys…" : {
 
     },
+    "Pressed and let go: the Windows or Super key" : {
+
+    },
     "Previous machine" : {
 
     },
@@ -4446,6 +4467,9 @@
     "The Mac’s battery was low." : {
 
     },
+    "The Windows or Super key" : {
+
+    },
     "The clipboard and files are shared over the network, which this machine has none of." : {
 
     },
@@ -4560,6 +4584,9 @@
 
     },
     "The installer could not be looked up. Try again above." : {
+
+    },
+    "The key next to the space bar is Alt, as on a PC’s keyboard, and Option is the Windows or Super key. The right Command key is AltGr." : {
 
     },
     "The laptop that new Linux and Windows machines say they are." : {
@@ -5240,6 +5267,9 @@
     "Windows may ask to be activated again after its hardware changes names." : {
 
     },
+    "Windows or Super key" : {
+
+    },
     "Windows reads the processor’s ID, and this has not been tried with Windows: it may change what Windows installs for the processor. Off, the machine keeps an Apple core’s ID." : {
 
     },
@@ -5250,6 +5280,9 @@
 
     },
     "Windows: in File Explorer, “Map network drive”. Linux: “dav://” in place of “http://” in the file manager. macOS: Finder, “Connect to Server”." : {
+
+    },
+    "With another key, a click or the wheel, Command is Control. Pressed and let go by itself, it is the Windows or Super key, and so is the Control key. In a terminal, Command-C interrupts the running program." : {
 
     },
     "Without port forwards, printers or a network shared folder" : {

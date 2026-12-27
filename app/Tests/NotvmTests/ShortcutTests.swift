@@ -22,14 +22,13 @@ private func documentedKeys() throws -> [[String]] {
 }
 
 @Test func everyChordOnTheSheetIsOnceAndHasWords() {
-    for commandAsControl in [false, true] {
-        for group in Cheatsheet.groups(commandAsControl: commandAsControl) {
+    for way in CommandKey.allCases {
+        for group in Cheatsheet.groups(commandKey: way) {
             #expect(!group.rows.isEmpty)
             #expect(Set(group.rows.map(\.id)).count == group.rows.count, "\(group.title)")
             for row in group.rows { #expect(!row.what.isEmpty && !row.glyphs.isEmpty) }
         }
     }
-    #expect(Cheatsheet.groups(commandAsControl: true)[0].rows.count == Cheatsheet.groups(commandAsControl: false)[0].rows.count + 1)
     #expect(Cheatsheet.inTheWindow[1].glyphs == "⌃⌘F")
     // Immersive mode's chords are those the machine has, not only the standard ones.
     var choices = ImmersiveChoices()
