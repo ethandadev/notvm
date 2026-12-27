@@ -1,7 +1,7 @@
 // A buffer that two contexts read as a texture goes, and new ones are made (patches 0036 and 0037). Without either one
 // Apple's OpenGL ends the process with a segmentation fault in glBufferData; without 0038 it keeps the memory of the
 // buffers. It also looks whether each context draws what is in the buffer of the round, and what a draw with 80 textures
-// shows (0037). It runs on the Mac, against the library
+// shows (0037 and 0039). It runs on the Mac, against the library
 // that `scripts/build-virgl.sh` makes:
 //
 //   V=build/virgl; cc -O1 -I$V/include/virgl -I$V-work/virglrenderer-1.3.0/src $(pkg-config --cflags epoxy) \
@@ -321,6 +321,17 @@ static void many_textures(uint32_t context)
       .bind = VIRGL_BIND_SAMPLER_VIEW, .width = 1, .height = 1, .depth = 1, .array_size = 1 };
    check(virgl_renderer_resource_create(&a, NULL, 0), "a texture");
    draw_patch(context, "after one more was made (patch 0037)");
+   // a buffer texture on unit 64, then new memory for a buffer in the same context
+   evaluation_shader(EVALUATION + 100, true);
+   new_buffer(201);
+   virgl_renderer_ctx_attach_resource(context, 201);
+   COMMAND(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 201, 201, VIRGL_FORMAT_R32G32B32A32_FLOAT, 0,
+      BUFFER_SIZE / 16 - 1, 0 | 1 << 3 | 2 << 6 | 3 << 9);
+   COMMAND(VIRGL_CCMD_SET_SAMPLER_VIEWS, 0, 4, 0, 201);
+   submit(context);
+   draw_patch(context, "one of them a buffer on unit 64 (patch 0039)");
+   for (uint32_t i = 0; i < 100; i++) new_buffer_for(202 + i, VIRGL_BIND_VERTEX_BUFFER, 4096);
+   draw_patch(context, "after new buffers (patch 0039)");
 }
 
 int main(void)
