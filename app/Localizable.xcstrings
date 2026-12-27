@@ -230,6 +230,16 @@
     "%lld cores" : {
 
     },
+    "%lld h %lld min" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld h %2$lld min"
+          }
+        }
+      }
+    },
     "%lld lines" : {
 
     },
@@ -1833,6 +1843,9 @@
     "Home" : {
 
     },
+    "How long this machine has been on. Time paused, suspended or with the Mac asleep is not counted." : {
+
+    },
     "How to Get It…" : {
 
     },
@@ -2728,6 +2741,9 @@
 
     },
     "On" : {
+
+    },
+    "On for %@" : {
 
     },
     "On its battery the Mac then sleeps as usual." : {
@@ -4835,6 +4851,9 @@
     "Used by “%@”" : {
 
     },
+    "Used in all" : {
+
+    },
     "User name" : {
 
     },
@@ -5061,6 +5080,9 @@
 
     },
     "development build" : {
+
+    },
+    "less than 1 min" : {
 
     },
     "less than a minute left" : {

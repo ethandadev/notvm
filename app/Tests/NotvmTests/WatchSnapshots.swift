@@ -21,4 +21,13 @@ func watchPictures() async throws {
     try await pictures.draw("volume", 600, 90) {
         Form { VolumeSection(machine: machine.id) }.formStyle(.grouped).environment(library)
     }
+
+    var used = try keep.add(Machine(name: "Arch", system: .linux, disk: try keep.file("b.img").path))
+    used.use = MachineUse(total: 51_840, run: 0)
+    library.update(used)
+    try await pictures.draw("used", 600, 90) {
+        Form { UsedTimeSection(machine: used) }.formStyle(.grouped).environment(library)
+    }
+    library.pose(machine.id, .init(running: true, pid: 99_999, since: .now.addingTimeInterval(-8040)))
+    try await pictures.draw("header", 700, 232) { MachineHeader(machine: machine).environment(library) }
 }

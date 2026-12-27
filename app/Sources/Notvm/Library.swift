@@ -26,6 +26,8 @@ final class Library {
     var since: [UUID: Date] = [:]
     /// The volumes being set.
     let volumes = Volumes()
+    /// How long the running machines have been on.
+    let use = UseTimes()
     /// The last picture of each machine's screen.
     private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
@@ -610,6 +612,7 @@ final class Library {
         defer { activity[machine.id] = nil }
         var twin = machine
         twin.id = UUID()
+        twin.use = nil
         // A machine made from a template is a machine of its own, numbered after the template.
         if machine.template == true {
             twin.template = nil
@@ -1317,6 +1320,7 @@ final class Library {
         kept.macSuspend = now.macSuspend
         kept.lastStarted = now.lastStarted
         kept.volume = now.volume
+        kept.use = now.use
         kept.pinned = now.pinned
         kept.tags = now.tags
         kept.accent = now.accent
@@ -1786,6 +1790,7 @@ final class Library {
         refreshDockPicture()
         watchQuiet()
         tickVolumes()
+        tickUse()
         keepAwake(KeepAwake.isWanted(for: running))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.

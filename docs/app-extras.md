@@ -345,3 +345,13 @@ full; the volume set inside the machine and the Mac's own stay as they are, the 
 sound keeps the full level. The figure is kept for that machine and given to it again at each start. A machine that an
 earlier notvm still runs offers no slider. In a terminal it is `notvm ctl <disk> volume <0-100>`
 ([command line](command-line.md#muting)). Tried in tests only, not by ear.
+
+## How long a machine has been used
+
+While a machine runs, the line under its name says how long it has been on since it was started ("On for 2 h 14 min"),
+and the General part of its page says how long it has been **Used in all**. Time while it is paused or suspended, or
+while the Mac sleeps, is not counted. The count is the app's: it is written into the list of machines about every five
+minutes, at a pause, at a stop and as notvm quits, so a crash loses five minutes at the most. A machine left running
+while notvm is closed is counted on when notvm finds it again (a pause made from a terminal meanwhile is not seen); one
+that also stops before then, or that runs only while notvm is closed, is not counted. Copies, forks, machines made from
+a template and imported machines begin at nothing. A template shows no figure.

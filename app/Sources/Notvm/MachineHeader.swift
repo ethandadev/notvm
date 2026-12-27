@@ -134,9 +134,9 @@ struct MachineHeader: View {
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
                 Text(paused ? "Paused" : "Running")
-                if let since = library.since[machine.id] {
+                if let minutes = library.minutesOn(machine.id) {
                     Text("·").accessibilityHidden(true)
-                    Text(since, style: .timer).monospacedDigit()
+                    Text("On for \(UsedTime.words(minutes: minutes))").monospacedDigit()
                 }
                 if let recording {
                     Text("·").accessibilityHidden(true)
