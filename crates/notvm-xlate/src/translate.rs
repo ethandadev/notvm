@@ -47,8 +47,8 @@ pub struct Options {
     /// instructions off [`Context::left`](crate::Context) and looks at the signals at its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
     /// be made to go straight on. x30 is then its own to use. It goes out by a jump to
     /// [`Context::leave`](crate::Context), so it too is entered through [`glue`](crate::glue()), and
-    /// [`Context::jumps`](crate::Context), [`rows`](crate::Context), [`signals`](crate::Context) and
-    /// [`leave`](crate::Context) must be set.
+    /// [`Context::jumps`](crate::Context), [`rows`](crate::Context), [`signals`](crate::Context),
+    /// [`leave`](crate::Context) and [`settle`](crate::Context) must be set.
     pub linked: bool,
     /// The guest may use SSE as it is now: CR0 has neither EM nor TS, CR4 has OSFXSR. Without it no
     /// instruction on an XMM register is translated.
@@ -77,21 +77,25 @@ pub struct Link {
 
 /// Translated code.
 ///
-/// A linked block writes `rip` only when it leaves, and leaves [`Context::flags`](crate::Context) right
-/// wherever it goes. It goes straight only to addresses in the page of its own start: whoever links must
-/// undo the links into a block when its page is written or no longer there.
+/// A linked block writes `rip` only when it leaves. It goes straight only to addresses in the page of its own
+/// start: whoever links must undo the links into a block when its page is written or no longer there.
 ///
 /// A near CALL, JMP or RET whose target turns out not to be canonical is not done: see
 /// [`Context::refused`](crate::Context::refused). One with such a target in the instruction itself
 /// ends the block before it.
 ///
-/// It is entered with a `BLR`, x28 pointing at a [`Context`](crate::Context), the guest's registers
-/// in x0 to x15 and v0 to v15, and returns with them there, the new RIP and RFLAGS in the context. It uses x16,
-/// x17, x19 to x27 and v16 to v31, keeps x30 and the stack pointer, and never touches x18.
+/// It is entered through [`Glue::enter`](crate::Glue) and no other way: besides x28 pointing at a
+/// [`Context`](crate::Context) and the guest's registers in x0 to x15 and v0 to v15, it needs the flags and
+/// the budget packed in x19 and the rows' address in x29. When `enter` returns, the registers and the new RIP
+/// are in the context, and [`Context::rflags`](crate::Context::rflags) gives RFLAGS: the field
+/// [`flags`](crate::Context) alone does not have the status flags. After a miss they come from
+/// [`FlagState::rebuild`](crate::FlagState::rebuild) with the [`Site`]'s places. The code uses x16, x17, x19
+/// to x27 and v16 to v31, keeps the stack pointer, and never touches x18.
 ///
-/// With [`Through::Rows`] it uses x29 and x30 too and leaves with a jump to [`Context::leave`](crate::Context),
-/// which must be [`Glue::leave`](crate::Glue) of the glue that entered it; [`Context::miss`](crate::Context)
-/// and [`Context::rows`](crate::Context) must be set.
+/// Unless it is linked or [`Through::Rows`], it keeps x30 and ends with a `RET` to the glue. Else x30 is its
+/// own and it leaves with a jump to [`Context::leave`](crate::Context), which must be
+/// [`Glue::leave`](crate::Glue) of the glue that entered it. With [`Through::Rows`],
+/// [`Context::miss`](crate::Context) and [`Context::rows`](crate::Context) must be set.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     /// Runs anywhere: nothing in it depends on its own address.
