@@ -110,6 +110,8 @@ pub enum Request {
     RecordStop,
     /// Have the window take over its display, or give it back.
     Immersive(bool),
+    /// Keep the window above all other windows, or no longer.
+    OnTop(bool),
     /// Change the size of the screen.
     Resize(u32, u32),
     /// Type this text on the keyboard.
@@ -179,7 +181,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 34] = [
+pub const VERBS: [&str; 35] = [
     "status",
     "address",
     "ports",
@@ -198,6 +200,7 @@ pub const VERBS: [&str; 34] = [
     "replug",
     "pressure",
     "immersive",
+    "on-top",
     "log",
     "resize",
     "type",
@@ -231,6 +234,7 @@ pub fn parse(line: &str) -> Option<Request> {
         "suspend" if rest.is_empty() => Request::Suspend,
         "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
+        "on-top" if rest == "on" || rest == "off" => Request::OnTop(rest == "on"),
         "log" if rest == "debug" || rest == "normal" => Request::Log(rest == "debug"),
         "pressure" if rest == "on" || rest == "off" => Request::Pressure(rest == "on"),
         "resize" => {
@@ -630,6 +634,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> record <file.mp4> [<seconds>] [--sound] | record stop
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
+       notvm ctl <disk> on-top on|off                        (keep the window above all other windows)
        notvm ctl <disk> log debug|normal
        notvm ctl <disk> pressure on|off                      (keep to the efficiency cores)";
 
@@ -789,6 +794,20 @@ mod tests {
         assert_eq!(words(&["unplugged", "on"]).as_deref(), Some("unplugged on"));
         assert_eq!(words(&["unplugged"]), None);
         assert_eq!((unplugged("unplugged off"), unplugged("unplugged maybe")), (Some(false), None));
+    }
+
+    #[test]
+    fn the_window_is_kept_on_top_and_let_go() {
+        let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse("on-top on"), Some(Request::OnTop(true)));
+        assert_eq!(parse("on-top off"), Some(Request::OnTop(false)));
+        assert_eq!(words(&["on-top", "on"]).as_deref(), Some("on-top on"));
+        assert_eq!(words(&["on-top", "off"]).as_deref(), Some("on-top off"));
+        for bad in ["on-top", "on-top ", "on-top yes", "on-top on off", "on-top ON"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+        assert_eq!(words(&["on-top"]), None);
+        assert_eq!(words(&["on-top", "maybe"]), None);
     }
 
     #[test]
