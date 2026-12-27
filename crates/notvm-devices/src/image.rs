@@ -73,6 +73,8 @@ pub struct Cow {
 pub struct Flush {
     pages: Vec<(usize, Vec<u8>)>,
     freed: Vec<u64>,
+    /// Why the pages are not to be written: the file is shorter than its table and could not be made longer.
+    short: Option<ErrorKind>,
 }
 
 impl Flush {
@@ -81,6 +83,9 @@ impl Flush {
         barrier(file)?;
         if self.pages.is_empty() {
             return Ok(());
+        }
+        if let Some(why) = self.short {
+            return Err(why.into());
         }
         for (page, bytes) in &self.pages {
             file.write_all_at(bytes, TABLE + (page * PAGE_ENTRIES) as u64 * 8)?;
@@ -1266,8 +1271,15 @@ impl Cow {
             let last = self.table.len().min(first + PAGE_ENTRIES);
             (page, self.table[first..last].iter().flat_map(|e| e.to_le_bytes()).collect())
         };
+        // The pages are written without the image being had, when the file can no longer be made longer. It is as long
+        // as its table if `create` made it, but one that was cut short would have them written past its end.
+        let short = if self.dirty.is_empty() {
+            None
+        } else {
+            lengthen(&self.file, data_start(self.size)).err().map(|e| e.kind())
+        };
         let pages = std::mem::take(&mut self.dirty).into_iter().map(page).collect();
-        Flush { pages, freed: std::mem::take(&mut self.freed) }
+        Flush { pages, freed: std::mem::take(&mut self.freed), short }
     }
 
     fn end_flush(&mut self, mut flush: Flush, written: bool) {
@@ -2125,6 +2137,27 @@ mod tests {
         std::fs::copy(&path, dir.join("later.ndisk")).unwrap();
         assert_eq!(after(&dir.join("later.ndisk")), [0, 0, 3]);
         assert_eq!(bytes(&open(&dir.join("later.ndisk")).unwrap(), 3 * CLUSTER, 1), [4]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_flush_of_a_file_shorter_than_its_table_lengthens_it_first() {
+        let dir = directory("short-table");
+        File::create(dir.join("base.img")).unwrap().set_len(CLUSTER).unwrap();
+        let path = dir.join("d.ndisk");
+        // A table of 4 MiB.
+        let size = 32 << 30;
+        create(&path, size, Some(Path::new("base.img"))).unwrap();
+        File::options().write(true).open(&path).unwrap().set_len(HOST_PAGE).unwrap();
+        let mut disk = open(&path).unwrap();
+        // Only the last page of the table changes, and no cluster is placed.
+        disk.discard(size - CLUSTER, CLUSTER);
+        let flush = disk.begin_flush().unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), data_start(size));
+        flush.write_out(disk.table_file().unwrap()).unwrap();
+        disk.end_flush(flush, true);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), data_start(size));
+        drop(disk);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
