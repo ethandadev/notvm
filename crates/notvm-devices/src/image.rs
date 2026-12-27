@@ -135,6 +135,15 @@ pub(crate) fn reach(file: &File, off: u64, len: u64) -> io::Result<()> {
     file.set_len(off.saturating_add(len))
 }
 
+/// Make `file` `length` bytes long if it is shorter, so that no write up to there is past its end (see [`reach`]). It
+/// takes no room. Only on APFS: elsewhere a file has no holes, and all of it would be set aside.
+pub(crate) fn lengthen(file: &File, length: u64) -> io::Result<()> {
+    if file.metadata()?.len() < length && tells_holes(file) {
+        file.set_len(length)?;
+    }
+    Ok(())
+}
+
 /// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
 /// Whether there was such a block and the file system did.
 pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
@@ -604,13 +613,13 @@ impl Image {
         matches!(self, Image::Raw(_))
     }
 
-    /// Make the file of a raw disk as long as the disk of `size` bytes that the guest sees, if it is shorter, so that no
-    /// write is ever past its end (see [`reach`]). It takes no room. Only on APFS: elsewhere a file has no holes, and
-    /// all of the disk would be set aside. Nothing else may write to the disk meanwhile.
+    /// Make the file of a raw or encrypted disk as long as the disk of `size` bytes that the guest sees takes at most, so
+    /// that no write is ever past its end (see [`lengthen`]). Nothing else may write to the disk meanwhile.
     pub(crate) fn lengthen(&self, size: u64) -> io::Result<()> {
         match self {
-            Image::Raw(file) if file.metadata()?.len() < size && tells_holes(file) => file.set_len(size),
-            _ => Ok(()),
+            Image::Raw(file) => lengthen(file, size),
+            Image::Cow(_) => Ok(()),
+            Image::Encrypted(disk) => cipher(disk).lengthen(),
         }
     }
 
