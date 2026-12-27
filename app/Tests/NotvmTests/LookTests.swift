@@ -212,9 +212,7 @@ private func contrast(in rect: CGRect, of window: NSWindow) throws -> Double {
     machine.developer = Machine.Developer(forward: "2222:22")
     try keep.add(machine)
     keep.library.stillLife = true
-    let suite = "notvm.tests.targets.\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suite))
-    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    let store = MemoryDefaults()
     var small: [String] = []
     var met: Set<String> = []
     let names = ["Copy the disk’s path", "Show the disk in Finder", "Remove the tag work",
