@@ -11,6 +11,7 @@ impl Emit {
         use Op::*;
         self.adsize = insn.adsize;
         self.modifies = crate::x86::modifies_memory(insn);
+        self.make_way(insn)?;
         match insn.op {
             Nop | Pause | Hint => Ok(()),
             Simd => self.simd(insn),

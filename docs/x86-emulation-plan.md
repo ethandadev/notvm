@@ -2,7 +2,7 @@
 
 How notvm will run operating systems made for ordinary PCs, with a translator of our own. Written 25 December 2026.
 Built so far: X0, the interpreter; X1, a small Linux to its login ([what it measured](#x1-as-measured)); and of X2 the
-first half, translated code in a process of the Mac ([what it measured](#x2-first-half-as-measured)). The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
+first half, translated code in a process of the Mac ([what it measured](#x2-first-half-as-measured), [and once faster](#x2-first-half-made-faster)). The numbers marked *measured* came from small throwaway programs on an M3 Max with macOS
 26.6.2, with other work running on the Mac: best of several runs, good to about 10%, less for the largest memory tests.
 Those marked *estimate* are judgement.
 
@@ -349,7 +349,7 @@ memory through a software TLB. It stays a test bench. Its speed is column (a) of
   accesses over two pages and writes to code all go this one way; translated code never raises an exception.
 - **Rows are the interpreter's TLB in another form.** They answer only while it would, so stale translations are the same too.
 - **Time.** A block takes its instructions off the budget at its start, or leaves to the interpreter if there are too few.
-  Signals are looked at there as well: with one processor only the interpreter raises them.
+  Signals are looked at there as well, unless a link leads forward to it: whatever goes round has a link that does not.
 - **Blocks lead straight to each other inside a page**; to another page, or an address known only when it runs, through a table
   that is checked against the rows. A write to a page drops its blocks and undoes what led to them.
 - Repeated strings stay with the interpreter, which does them a page at a time.
@@ -434,6 +434,54 @@ lookup costs 8 instructions, 7 for a byte, where 7 was the aim, and its call is 
 **Left to the interpreter:** floating-point SSE, blends, MMX, x87, AES and CRC32, `POPF`, ENTER with nesting, a 64-bit division of a dividend
 that needs 128 bits, repeated strings, and all code that is not 64-bit. A backtrace taken inside translated code ends there, since the rows'
 address is in x29. The numbers come from one processor, one Mac and one kernel.
+
+### X2, first half, made faster
+
+Also on 27 December 2026, on the same Mac, load 4 to 10. **The kernels go from 25% of native to 39%, and a second time in the
+same machine from 28% to 46%. The aim of 45% is missed by the first number, which is the one it was set for.** The gate is
+still open: nothing runs in a VM.
+
+| | sieve | heap | crc | sha | lz | fib | qsort | mean | speed |
+|---|---|---|---|---|---|---|---|---|---|
+| **`Native`** | 2.8 | 3.2 | 1.5 | 2.6 | 3.8 | 3.5 | 1.6 | **2.6** | **39%** |
+| `Native`, again | 2.6 | 2.9 | 1.3 | 2.2 | 2.6 | 3.1 | 1.5 | 2.2 | 46% |
+
+Best of 10, taken as before. Two more such runs gave 39% and 40%, again 47% and 47%. The arm64 programs' own times vary by a tenth
+and more from run to run (fib 0.11 to 0.19 ms). Against the quickest time each of them ever had, which is stricter than the
+table above and than the 25%, it is 36% and 42%. The two ways are not to be mixed; the next table is by the stricter one.
+
+Each change was measured in turns with the state before it, at different loads, so only the two numbers of one row compare:
+
+| Change | Native | Again |
+|---|---|---|
+| A turn by a known number whose flags nobody reads is one word, not eight | 25.6% to 26.0% | not noted |
+| Flags are remembered as the operation and its values, across links too, and made only when read; the budget and the rows' address stay in registers | 24.9% to 34.2% | 27.7% to 40.7% |
+| A block goes on past a conditional jump that is not taken | 33.6% to 36.8% | 40.3% to 43.5% |
+| Signals are looked at only where a link does not lead forward | 37.3% to 38.1% | 44.2% to 44.7% |
+| *Not kept:* a block goes on through a jump that leads forward | 37.2% to 35.6% | 43.8% to 42.1% |
+
+The last was no faster in 18 rounds. The row has 12 of them; the 6 before gave 36.7% to 36.5%, and again 43.0% to 43.9%. Round by
+round the means are equal to about 1%.
+
+**Sha** was slow in good part for its turns, which took eight words each: that change alone took it from 3.68 to 3.18 times native.
+It is at 2.6 now, against the sketch's 1.90, and the rest is not explained.
+
+**The budget is still taken off by every block**, not at backward jumps only: a slice may not run over. Going on through a
+call was not tried. Every access still looks in the rows, eight instructions each time.
+
+**One wrong translation was found, and corrected.** The remembered flags gave a value away that a `SETcc` or `CMOVcc` still
+needed for its own condition. The usual 40,000 random blocks, 30,000 random programs and three whole Linux starts had all
+passed with it in; the 840,526th block found it. It is a test of its own now. After it, all of this shows no difference:
+
+| Compared | How much |
+|---|---|
+| `Native` against `Stepper` and against `Blocks`, the whole Linux start | 1,385 times each, all of RAM 16 times |
+| `Native` against `Blocks` in slices of 997 ns | 1,343,900 times |
+| `Native` against `Stepper`, random programs | 30,000 programs, 372 million instructions, half of them translated |
+| Blocks at their own addresses, and with rows, linked and not, against the interpreter | three million seeds of each in each memory order |
+
+**The login** takes 1.5 to 1.6 s, before 1.8 to 1.9 s: 760 to 830 million instructions a second. One x86 instruction becomes 8.8 arm64 words
+with TSO at its own addresses, 14.1 with rows and 16.1 with rows and linked, over random blocks.
 
 ## Risks, and when to change course
 

@@ -22,6 +22,7 @@ pub struct Area {
     pub leave: u64,
     /// Zero while the glue offers no call for a miss.
     pub miss: u64,
+    pub settle: u64,
 }
 
 // SAFETY: the area belongs to this value alone. A thread may write it only between the two calls that
@@ -35,10 +36,10 @@ impl fmt::Debug for Area {
 }
 
 impl Area {
-    /// Room for `bytes` of glue and code; `None` if macOS does not give it.
+    /// The glue and room for `bytes` of code; `None` if macOS does not give it.
     pub fn new(bytes: usize) -> Option<Area> {
         let glue = glue();
-        let words = (bytes / 4).max(glue.words.len());
+        let words = bytes / 4 + glue.words.len();
         let protection = libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC;
         let flags = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_JIT;
         // SAFETY: a new anonymous mapping, wherever there is room.
@@ -56,6 +57,7 @@ impl Area {
             enter: glue.enter,
             leave: address(glue.leave),
             miss: glue.miss.map_or(0, address),
+            settle: address(glue.settle),
         };
         area.push(&glue.words)?;
         area.blocks = area.used;

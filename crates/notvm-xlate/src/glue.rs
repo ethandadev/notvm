@@ -5,7 +5,10 @@ use alloc::vec::Vec;
 use core::mem::offset_of;
 
 use crate::arm64::asm::*;
+use crate::arm64::emit;
+use crate::arm64::regs::{FIRST, FLAGS_AT, SAVED, SECOND, SPENT, TABLE, TAG};
 use crate::ir::Context;
+use notvm_x86::flags::STATUS;
 
 /// Words that run anywhere, and where in them the three places are, in bytes from the first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,7 +17,7 @@ pub struct Glue {
     /// `extern "C" fn(context: *mut Context, code: *const u32)`: loads the guest's registers and calls the
     /// code. It comes back when the code returns or goes to `leave`.
     pub enter: usize,
-    /// Stores the guest's registers and returns to whoever called `enter`. Code that does not return by
+    /// Stores the guest's registers, RFLAGS and what is left, and returns to whoever called `enter`. Code that does not return by
     /// itself comes here, with the stack pointer and x28 as it found them.
     pub leave: usize,
     /// Where a lookup without an answer calls, with the linear address in x16. It keeps every register but
@@ -22,6 +25,9 @@ pub struct Glue {
     /// stores what [`Context::site`](crate::Context) documents and the guest's registers, and leaves. A call
     /// 4 bytes further on leaves without asking: for an access that no row can make.
     pub miss: Option<usize>,
+    /// Works out the flags that [`Context::status`](crate::Context) only remembers. It keeps the guest's
+    /// registers, x20 and x21.
+    pub settle: usize,
 }
 
 /// What a call keeps for its caller, in pairs from the stack pointer up.
@@ -55,11 +61,8 @@ fn miss(a: &mut Asm, leave: Label) -> Result<usize> {
     // 4 bytes on: x30 is the site, and the guest's registers, NZCV and the flags' are as they were.
     a.bind(give_up)?;
     a.str(Width::X, X30, field(offset_of!(Context, site)))?;
-    a.str(Width::X, X19, field(offset_of!(Context, saved)))?;
     a.mrs(X17, SysReg::NZCV)?;
     a.str(Width::X, X17, field(offset_of!(Context, nzcv)))?;
-    a.str(Width::X, X20, field(offset_of!(Context, result)))?;
-    a.str(Width::X, X21, field(offset_of!(Context, operands)))?;
     a.b(leave)?;
 
     a.bind(ask)?;
@@ -99,6 +102,7 @@ fn miss(a: &mut Asm, leave: Label) -> Result<usize> {
 }
 
 fn write(a: &mut Asm) -> Result<(usize, usize, usize)> {
+    let field = |offset: usize| Addr::off(X28, offset as i64);
     let gpr = |n: usize| PairAddr::off(X28, 16 * n as i64);
     // Pairs of Q registers reach 1008 bytes, so all of the context.
     let xmm = |n: usize| PairAddr::off(X28, (offset_of!(Context, xmm) + 32 * n) as i64);
@@ -119,11 +123,25 @@ fn write(a: &mut Asm) -> Result<(usize, usize, usize)> {
     for (n, (x, y)) in GPR.into_iter().enumerate() {
         a.ldp(Size::X, x, y, gpr(n))?;
     }
+    a.ldr(Width::X, SAVED, field(offset_of!(Context, flags)))?;
+    a.mov_imm(Size::X, TAG, STATUS)?;
+    a.logic(Logic::Bic, Size::X, TABLE, SAVED, TAG, Shift::Lsl, 0)?;
+    a.str(Width::X, TABLE, field(offset_of!(Context, flags)))?;
+    a.logic(Logic::And, Size::X, SAVED, SAVED, TAG, Shift::Lsl, 0)?;
+    a.ldr(Width::X, TAG, field(offset_of!(Context, left)))?;
+    a.logic(Logic::Orr, Size::X, SAVED, TAG, SAVED, Shift::Lsl, FLAGS_AT)?;
+    a.ldr(Width::X, TABLE, field(offset_of!(Context, rows)))?;
     a.blr(X17);
 
     let leave = a.here();
     let out = a.label();
     a.bind(out)?;
+    a.field(Field::Ubfx, Size::X, TAG, SAVED, 0, SPENT)?;
+    a.str(Width::X, TAG, field(offset_of!(Context, left)))?;
+    a.shift_imm(ShiftImm::Lsr, Size::X, TAG, SAVED, FLAGS_AT)?;
+    a.str(Width::X, TAG, field(offset_of!(Context, status)))?;
+    a.str(Width::X, FIRST, field(offset_of!(Context, first)))?;
+    a.str(Width::X, SECOND, field(offset_of!(Context, second)))?;
     for (n, (x, y)) in GPR.into_iter().enumerate() {
         a.stp(Size::X, x, y, gpr(n))?;
     }
@@ -146,5 +164,8 @@ pub fn glue() -> Glue {
     let mut a = Asm::new();
     let written = write(&mut a).and_then(|places| Ok((places, a.finish()?)));
     let ((enter, leave, miss), words) = written.expect("every form in the glue can be encoded");
-    Glue { words, enter, leave, miss: Some(miss) }
+    let mut words = words;
+    let settle = 4 * words.len();
+    words.extend(emit::settle().expect("every form of it can be encoded"));
+    Glue { words, enter, leave, miss: Some(miss), settle }
 }
