@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>notvm changelog: release notes for every version | notvm</title>
-<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.">
+<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.3.0, with the release notes for each.">
 <link rel="canonical" href="https://notvm.ethandadev.com/changelog/">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
@@ -21,7 +21,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://notvm.ethandadev.com/changelog/">
 <meta property="og:title" content="notvm changelog: release notes for every version | notvm">
-<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.">
+<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.3.0, with the release notes for each.">
 <meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -29,13 +29,13 @@
 <meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="notvm changelog: release notes for every version | notvm">
-<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.">
+<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.3.0, with the release notes for each.">
 <meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <link rel="stylesheet" href="/style.css?v=af602223">
 <link rel="stylesheet" href="/pages.css?v=50e93484">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://notvm.ethandadev.com/"},{"@type":"ListItem","position":2,"name":"Changelog","item":"https://notvm.ethandadev.com/changelog/"}]}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-27","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.3.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-27","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
 </head>
 <body class="inner">
 <a class="skip" href="#main">Skip to the page</a>
@@ -44,8 +44,71 @@
 <div class="crumbs" role="navigation" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Changelog</li></ol></div>
 <article>
 <h1>notvm changelog</h1>
-<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.2.1.</p>
-<p class="fine">Newest first. These are the release notes, from 1.2.1 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.3.0.</p>
+<p class="fine">Newest first. These are the release notes, from 1.3.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<section class="release" id="v1.3.0"><h2>notvm 1.3.0</h2><p class="fine"><time datetime="2026-12-27">27 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.3.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
+<h3>What matters most</h3>
+<ul>
+<li><strong>A window for each monitor.</strong> A Linux machine can have up to four, chosen on its Display page. Each has a window of its own, which can fill a display of your Mac&#x27;s, and the pointer goes from one into the next. <strong>It has not been tried on real displays yet</strong>: three monitors were driven from the command line, without windows.</li>
+<li><strong>More of Vulkan in Linux.</strong> notvm now carries its own build of the Vulkan driver, with geometry shaders, wireframe drawing and custom border colours, which programs asked for in vain before. It is about as fast as the old one. Machines you already have get it too.</li>
+<li><strong>More disks from other programs</strong>, on the command line: <code>notvm img import</code> now reads VirtualBox&#x27;s VDI, and VHD and VHDX, which Hyper-V uses. The app still takes only qcow2 and VMDK. <a href="https://github.com/ethandadev/notvm/blob/main/docs/command-line.md#disks-from-other-programs" rel="noopener">What is read</a></li>
+<li><strong>The Machine menu is shorter.</strong> What is seldom used is in four submenus: All Machines, Window and Screen Size, Pictures and Recordings, and Disk and SSH. The shortcuts are the same.</li>
+</ul>
+<h3>Before you update</h3>
+<ul>
+<li>Shut down your machines first. Debian machines that 1.2.1 had suspended did resume, also with two monitors and with 3D, but nothing else was tried.</li>
+<li>Machines you already have keep the hardware they have. A new one differs only with Vulkan on: it is told of the graphics memory it can really use, 3.75 GB, and not of your Mac&#x27;s.</li>
+<li>If you go back to an earlier version, shut down the machines you made with 1.3 first, as it cannot resume them.</li>
+<li><strong>Nothing here was tried in Windows.</strong></li>
+</ul>
+<h3>Also new</h3>
+<ul>
+<li><strong>Copy Text from the Screen</strong> reads the text on a machine&#x27;s screen and copies it. Your Mac does the reading, and nothing leaves it. It offers the link of a QR code too.</li>
+<li><strong>Send Keys</strong> gives a machine the keys that the Mac keeps for itself, such as Print Screen, Alt-Tab, Alt-F4 and the Windows key.</li>
+<li><strong>Keep on Top</strong> holds a machine&#x27;s windows above all others.</li>
+<li><strong>Copy Screenshot in 5 Seconds</strong> leaves you time to open a menu first.</li>
+<li><strong>Pause All</strong> and <strong>Resume All</strong>, beside Suspend All and Shut Down All.</li>
+<li>The Mac can be kept awake for a running machine only while it is plugged in.</li>
+<li>Search finds the words in a machine&#x27;s notes, and a click on a running machine&#x27;s processor or memory figure copies it.</li>
+<li>When a machine&#x27;s 3D memory is full, or a program in it loses its 3D, notvm says so and what to do. If the 3D crashes twice in a row, notvm turns it off for that machine and tells you.</li>
+<li>The message about a machine that stopped with an error has <strong>Open Log</strong>.</li>
+<li>The downloads of Alpine and FreeBSD are now checked against their makers&#x27; signatures, as the other Linux and BSD systems were.</li>
+</ul>
+<h3>Only on the command line</h3>
+<ul>
+<li><code>notvm img import</code> also reads qcow2 disks with subclusters or with their data in a second file, and snapshots from ESXi.</li>
+<li><code>notvm ctl</code> can resize, click, move and record on any monitor, and <code>on-top on</code> keeps a window above others.</li>
+<li>The script that sets a Linux machine&#x27;s clock after a sleep now installs on NixOS too. It was tried against a stand-in for NixOS, not on it.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>A machine did not start with a screen taller than 2160 or wider than 4096 pixels</strong>, though the app offers your Mac&#x27;s own, such as the 3456 × 2234 of a 16-inch MacBook Pro. It stopped with &quot;--screen is not an option&quot;. A Debian machine now starts, suspends and resumes with that size and with the largest, 6144 × 3456.</li>
+<li>Seven faults in our 3D library that a program in the machine could use to crash it or to fill the Mac&#x27;s memory. We found them by throwing random commands at it.</li>
+<li>A program that asked for all the Vulkan memory it was told of got an error. This is fixed for new machines only.</li>
+<li>If notvm quit while it copied or saved a picture of a machine&#x27;s screen, the picture could stay on your Mac, even one of an encrypted machine. The next start removes such pictures.</li>
+<li>A disk made on top of a smaller <code>.ndisk</code> gave the machine read and write errors past the smaller one&#x27;s end. A stress test showed it, and earlier versions have it too.</li>
+<li>Calling off the check of an installer that was already downloaded deleted the installer.</li>
+<li>The debugger (<code>--gdb</code>) could mix up a watchpoint for reading with one for writing, and lost the breakpoints that the system in the machine had set for itself.</li>
+</ul>
+<h3>Known limits</h3>
+<ul>
+<li>What <a href="https://github.com/ethandadev/notvm/blob/main/docs/releases/1.2.1.md" rel="noopener">1.2.1</a> and <a href="https://github.com/ethandadev/notvm/blob/main/docs/releases/1.2.0.md" rel="noopener">1.2.0</a> listed still holds, unless these notes say otherwise.</li>
+<li><strong>The fault of 1.2.1 with a Mac that loses power is still there.</strong> If the Mac itself loses power or crashes, a machine that was writing much and freeing space on its disk at that moment can lose what it had just saved. We now know that a copy or snapshot made of a running machine can lack such data too, without any crash. It is rare, and we saw it with raw disks only (<code>.img</code>), not with <code>.ndisk</code> or encrypted ones. The correction is written, but it did not pass all of our tests in time.</li>
+<li>Immersive is for the first monitor only. Copying, saving or recording the screen in the app takes only the first one too.</li>
+<li>With several monitors under Wayland, notvm takes them to stand side by side. If you arrange them another way in the system, the pointer lands in the wrong place.</li>
+<li>A machine with Vulkan on can refuse to suspend after its last Vulkan program has ended, because the desktop keeps that program&#x27;s last picture. Open and close another 3D program, and suspend again. 1.2.1 has this too, but now the message says so.</li>
+<li>A VHDX disk that was not closed cleanly, or one with sectors of 4096 bytes, is refused.</li>
+<li><code>--nested</code> can start an installed Linux only with <a href="https://github.com/ethandadev/notvm/blob/main/docs/firmware.md#nested-virtualization" rel="noopener">firmware you build yourself</a>. notvm still comes with the firmware of 1.2.1: a new one could make Windows ask for its BitLocker recovery key, and we have not tried that yet. A machine started with <code>--nested</code> cannot be suspended or forked.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>By hand in the built app with a real machine: the windows for several monitors, Keep on Top, Send Keys, Copy Text, Pause All and the new menus. They were checked by tests, and most were looked at in pictures of the app. The keys of Send Keys did reach a Debian machine from the command line.</li>
+<li>Several monitors together with Immersive or Keep on Top, and in a Wayland desktop.</li>
+<li>A game, or Windows programs through DXVK, on the new Vulkan driver. Small test programs ran.</li>
+<li>A VHDX disk that Hyper-V or another program made: only ones we made ourselves were read. The VDI and VHD disks came from VirtualBox&#x27;s own tool.</li>
+<li>Keeping the Mac awake only while plugged in, on an unplugged Mac.</li>
+<li>Downloading Alpine or FreeBSD from the running app with the new checks. They were tried with the makers&#x27; own files.</li>
+</ul></section>
 <section class="release" id="v1.2.1"><h2>notvm 1.2.1</h2><p class="fine"><time datetime="2026-12-27">27 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.2.1" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
 <p>A small update with corrections only. Machines you already have keep the hardware they have.</p>
 <h3>Fixed</h3>
