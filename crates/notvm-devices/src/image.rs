@@ -116,6 +116,7 @@ pub(crate) fn barrier(file: &File) -> io::Result<()> {
         return plain_barrier(file);
     }
     {
+        let _untold = UNTOLD.read().unwrap_or_else(|e| e.into_inner());
         let mapped = Mapped::new(file);
         plain_barrier(file)?;
         if mapped.is_none() {
@@ -151,6 +152,9 @@ struct Mapped(*mut libc::c_void);
 
 /// No longer than any page of the Mac's.
 const MAPPED: usize = 4096;
+
+/// Held while a file is [`Mapped`], for then it says that it has no holes, and alone by who asks for them.
+static UNTOLD: RwLock<()> = RwLock::new(());
 
 /// How long after a hole was punched the barriers still map the file, which takes time when much of it is in memory:
 /// longer than any read or write takes that was under way beside it.
@@ -260,6 +264,7 @@ fn all_zeros(buf: &[u8]) -> bool {
 /// Whether all of `[off, off+len)` is inside the file and in a hole of it.
 fn is_hole(file: &File, off: u64, len: u64) -> bool {
     let Some(end) = off.checked_add(len) else { return false };
+    let _told = UNTOLD.write().unwrap_or_else(|e| e.into_inner());
     // Data is the usual answer, so that is asked first.
     next_in_file(file, off).is_ok_and(|data| data.is_none_or(|data| data >= end))
         && tells_holes(file)
@@ -325,6 +330,7 @@ fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
     while at < end {
         let mut to = end;
         if holes {
+            let _told = UNTOLD.write().unwrap_or_else(|e| e.into_inner());
             let Some(data) = next_in_file(file, at)?.filter(|&data| data < end) else { break };
             at = data;
             // SAFETY: an open descriptor. As in `next_in_file`, moving its offset is harmless.
@@ -1376,6 +1382,33 @@ mod tests {
         assert_eq!(state(&file), Some(None));
         assert!(punch(&file, 0, CLUSTER));
         assert!(matches!(state(&file), Some(Some(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A barrier that maps the file must not make a hole look like data to a write beside it.
+    #[test]
+    fn a_hole_is_told_while_barriers_run() {
+        const LEN: u64 = 64 << 20;
+        let dir = directory("told");
+        let file = raw(&dir, LEN);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    file.write_all_at(&[1; 4096], 0).unwrap();
+                    punch(&file, 0, 4096);
+                    barrier(&file).unwrap();
+                }
+            });
+            let wrong = (0..3000).filter(|_| !is_hole(&file, 32 << 20, HOST_PAGE)).count();
+            for _ in 0..300 {
+                zero_range(&file, 16 << 20, 1 << 20, false).unwrap();
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(wrong, 0, "times that a hole was taken for data");
+        });
+        file.sync_all().unwrap();
+        assert!(allocated(&file) < 1 << 20, "zeros over a hole took {} bytes", allocated(&file));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
