@@ -2758,6 +2758,26 @@
     "One machine could not be read. The rest are here, and the old list is at %@." : {
 
     },
+    "Only %@ is free on “%@”." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only %1$@ is free on “%2$@”."
+          }
+        }
+      }
+    },
+    "Only %@ is free on “%@”. The machine will be paused below %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Only %1$@ is free on “%2$@”. The machine will be paused below %3$@."
+          }
+        }
+      }
+    },
     "Only a running Linux or Windows machine can be forked." : {
 
     },
@@ -2923,6 +2943,26 @@
     },
     "Paused" : {
 
+    },
+    "Paused: only %@ is free on “%@”. A full disk can damage the files inside the machine. Make room, or resume it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Paused: only %1$@ is free on “%2$@”. A full disk can damage the files inside the machine. Make room, or resume it."
+          }
+        }
+      }
+    },
+    "Paused: only %@ is free on “%@”. Make room, or resume it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Paused: only %1$@ is free on “%2$@”. Make room, or resume it."
+          }
+        }
+      }
     },
     "Performance" : {
 

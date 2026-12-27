@@ -30,4 +30,15 @@ func watchPictures() async throws {
     }
     library.pose(machine.id, .init(running: true, pid: 99_999, since: .now.addingTimeInterval(-8040)))
     try await pictures.draw("header", 700, 232) { MachineHeader(machine: machine).environment(library) }
+
+    // Made-up room: paused for want of it, then warned of it.
+    for (name, free, paused) in [("room-paused", Int64(2_100_000_000), true), ("room-low", 9_400_000_000, false)] {
+        library.pose(machine.id, .init(running: true, paused: paused, pid: 99_999))
+        var watch = RoomWatch()
+        _ = watch.look(free: free, limits: RoomLimits(total: 994_000_000_000), paused: false, canPause: true)
+        _ = watch.look(free: free, limits: RoomLimits(total: 994_000_000_000), paused: paused, canPause: true)
+        library.room.watches[machine.id] = watch
+        library.room.readings[machine.id] = .init(free: free, total: 994_000_000_000, volume: "Macintosh HD")
+        try await pictures.draw(name, 700, 80) { RoomBanner(machine: machine).environment(library) }
+    }
 }

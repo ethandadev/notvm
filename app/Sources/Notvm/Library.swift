@@ -28,6 +28,10 @@ final class Library {
     let volumes = Volumes()
     /// How long the running machines have been on.
     let use = UseTimes()
+    /// The room left for the running machines' disks.
+    let room = RoomWatcher()
+    /// Brings up the Storage window, for a notification's button.
+    @ObservationIgnored var showStorage: (() -> Void)?
     /// The last picture of each machine's screen.
     private(set) var pictures: [UUID: NSImage] = [:]
     /// The snapshots of each machine's disk, and the machines whose disk is being copied.
@@ -1791,6 +1795,7 @@ final class Library {
         watchQuiet()
         tickVolumes()
         tickUse()
+        tickRoom()
         keepAwake(KeepAwake.isWanted(for: running))
         ticks += 1
         // No pictures of screens nobody can see: the app's windows may all be covered, by a machine's own for one.

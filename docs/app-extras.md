@@ -355,3 +355,30 @@ minutes, at a pause, at a stop and as notvm quits, so a crash loses five minutes
 while notvm is closed is counted on when notvm finds it again (a pause made from a terminal meanwhile is not seen); one
 that also stops before then, or that runs only while notvm is closed, is not counted. Copies, forks, machines made from
 a template and imported machines begin at nothing. A template shows no figure.
+
+## Paused before the Mac's disk is full
+
+A write that finds no room fails inside the machine with a disk error, which can damage its files. While notvm is open
+it therefore watches the volume of each running machine's disk and second disk. Below the warning limit it says so
+once, in a notification and on the machine's page; below the lower limit it pauses the machine and says that, with the
+buttons **Resume** and **Storage**.
+
+| The volume holds | Warns below | Pauses below |
+| --- | --- | --- |
+| 8 GB | 1.6 GB | 0.8 GB |
+| 64 GB | 5 GB | 1 GB |
+| 250 GB | 12.5 GB | 2.5 GB |
+| 500 GB and more | 15 GB | 3 GB |
+
+The limit to pause at is a hundredth of the volume, between 1 and 3 GB (a tenth of a volume under 10 GB): a few seconds
+of fast writing and what macOS needs for itself. The warning is a twentieth, between 5 and 15 GB (a fifth of a volume
+under 25 GB). Room that macOS can free by itself counts as free. The looks are 30 seconds apart while there is much to
+spare and 2 seconds near a limit.
+
+**Resume** always works. If the room has not grown by then, the machine is not paused again at once: only when half of
+what was free at that moment is gone, and not at all under 250 MB. Once there is half as much again as the limit free,
+the usual limit counts again. The warning is said again once the room has been well above it and falls under it anew.
+
+Nothing is watched while notvm is closed. A Mac machine is warned of but not paused, as the app cannot pause it.
+Something that fills the volume by many gigabytes within seconds can still come first. Tried with made-up figures only:
+no volume was filled.
