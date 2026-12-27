@@ -40,6 +40,8 @@ const WITHOUT_SECOND: u32 = 3;
 const OLDER: u32 = 2;
 /// The most a part other than memory can be: a damaged length must not make us allocate without end.
 const LARGEST_PART: u64 = 1 << 30;
+/// The same for the devices' part, which has the guest's pictures from the Mac's GPU in it.
+const LARGEST_DEVICES: u64 = LARGEST_PART + notvm_devices::virtio_gpu::MOST_SAVED as u64;
 
 /// What a machine is made of. It can only carry on as the same one.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,10 +102,18 @@ fn part(out: &mut (impl Write + ?Sized), data: &[u8]) -> io::Result<()> {
 }
 
 fn read_part(input: &mut impl Read) -> io::Result<Vec<u8>> {
+    read_up_to(input, LARGEST_PART)
+}
+
+fn read_devices(input: &mut impl Read) -> io::Result<Vec<u8>> {
+    read_up_to(input, LARGEST_DEVICES)
+}
+
+fn read_up_to(input: &mut impl Read, most: u64) -> io::Result<Vec<u8>> {
     let mut length = [0; 8];
     input.read_exact(&mut length)?;
     let length = u64::from_le_bytes(length);
-    if length > LARGEST_PART {
+    if length > most {
         return Err(io::ErrorKind::InvalidData.into());
     }
     // Not allocated before it is there: a length that the file does not back is an end of file, not a gigabyte.
@@ -178,6 +188,9 @@ fn write_with(
     // The devices first: saving them writes out what they still hold for the disk.
     let mut devices = Writer::default();
     bus.save(&mut devices)?;
+    if devices.0.len() as u64 > LARGEST_DEVICES {
+        return Err("the machine's devices hold more than can be kept; close programs in it and try again".into());
+    }
     prepare()?;
     let mut header = Writer::default();
     header.u32(shape.cpus);
@@ -308,8 +321,10 @@ fn open_with(key: Option<&Sealer>, disk: &Path, shape: &Shape) -> Result<Option<
         (Some(_), false) => return Err(refuse("it is not encrypted, and so not one of this encrypted disk's")),
         (None, true) => return Err(refuse("it is encrypted, and this disk is not")),
     };
-    let mut next = || read_part(&mut rest).map_err(|_| refuse("it is damaged"));
-    let (header, cpus, devices) = (next()?, next()?, next()?);
+    let damaged = |_| refuse("it is damaged");
+    let header = read_part(&mut rest).map_err(damaged)?;
+    let cpus = read_part(&mut rest).map_err(damaged)?;
+    let devices = read_devices(&mut rest).map_err(damaged)?;
 
     let mut r = Reader::new(&header);
     let saved = (|| {
@@ -415,6 +430,9 @@ mod tests {
         let mut short = LARGEST_PART.to_le_bytes().to_vec();
         short.extend_from_slice(&[7; 10]);
         assert_eq!(read_part(&mut &short[..]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        // The devices' part has the guest's pictures in it, which come to more.
+        let pictures = (3u64 << 30).to_le_bytes();
+        assert_eq!(read_devices(&mut &pictures[..]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
         // More than the most is refused outright.
         let huge = (LARGEST_PART + 1).to_le_bytes();
         assert_eq!(read_part(&mut &huge[..]).unwrap_err().kind(), io::ErrorKind::InvalidData);

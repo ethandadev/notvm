@@ -1,6 +1,7 @@
 //! Random and damaged input for what a hostile guest reaches of 3D: the commands of the adapter, with a stand-in for
 //! virglrenderer and the GPU; the OpenGL command streams the suspend journal reads; and the saved state they end up
 //! in. For a longer run: `NOTVM_FUZZ_SECONDS=600 cargo test --release -p notvm-devices fuzzing`.
+use super::accel::held_bytes;
 use super::journal::{Context, MOST_WORDS};
 use super::renderer::Renderer;
 use super::*;
@@ -11,8 +12,10 @@ use std::collections::HashSet;
 const BASE: u64 = 0x4000_0000;
 
 /// A renderer that draws nothing, and says yes or no as it pleases: the adapter must cope with either.
-struct StandIn {
+pub(super) struct StandIn {
     rng: Rng,
+    /// It always says yes, for tests of the adapter alone.
+    willing: bool,
     attached: HashSet<u32>,
     vulkan: HashSet<u32>,
     issued: u64,
@@ -20,17 +23,35 @@ struct StandIn {
     fences: Vec<(u32, u32, u64)>,
     /// Submitted streams' words, so that what is replayed can be looked at.
     submitted: usize,
+    /// Contents were written that the GPU may not have, and a context was made meanwhile, which may not see them.
+    unfinished: bool,
+    pub(super) unseen: bool,
 }
 
 impl StandIn {
     fn new(seed: u64) -> StandIn {
         let rng = Rng::new(seed ^ 0x5eed);
         let (attached, vulkan, fences) = (HashSet::new(), HashSet::new(), Vec::new());
-        StandIn { rng, attached, vulkan, issued: 0, passed: 0, fences, submitted: 0 }
+        StandIn {
+            rng,
+            willing: false,
+            attached,
+            vulkan,
+            issued: 0,
+            passed: 0,
+            fences,
+            submitted: 0,
+            unfinished: false,
+            unseen: false,
+        }
+    }
+
+    pub(super) fn willing() -> StandIn {
+        StandIn { willing: true, ..StandIn::new(0) }
     }
 
     fn mostly(&mut self) -> bool {
-        self.rng.below(8) != 0
+        self.willing || self.rng.below(8) != 0
     }
 }
 
@@ -52,6 +73,7 @@ impl Renderer for StandIn {
     }
 
     fn context_create(&mut self, _: u32, _: &[u8]) -> bool {
+        self.unseen |= self.unfinished;
         self.mostly()
     }
 
@@ -125,6 +147,7 @@ impl Renderer for StandIn {
     }
 
     fn write_layer(&mut self, _: u32, _: u32, _: u32, _: (u32, u32, u32), _: &[u8]) -> bool {
+        self.unfinished = true;
         self.mostly()
     }
 
@@ -164,6 +187,7 @@ impl Renderer for StandIn {
     }
 
     fn finish(&mut self) {
+        self.unfinished = false;
         self.passed = self.issued;
     }
 
@@ -311,6 +335,7 @@ fn rig(seed: u64) -> Rig {
         // No window, so that no memory is ever mapped into a machine there is not.
         engine.window.store(0, Ordering::Release);
         engine.failures = u32::MAX;
+        engine.gpu_room.told = true;
     }
     Rig { gpu, gl: StandIn::new(seed) }
 }
@@ -388,6 +413,7 @@ fn drive(rig: &mut Rig, rng: &mut Rng, commands: u64) {
     }
     let kept: usize = engine.contexts.values().map(|c| c.held()).sum();
     assert!(kept <= MOST_WORDS);
+    assert!(held_bytes(&engine.hosted) <= engine.gpu_room.most());
 }
 
 fn adapter_seed(seed: u64) {
@@ -417,6 +443,7 @@ fn state_seed(seed: u64) {
         let mut engine = after.gpu.engine.lock().unwrap();
         // The stand-in refuses now and then, which ends a resume as it would with the renderer.
         let _ = engine.restore_3d(&mut after.gl, &mut Reader::new(&bytes));
+        assert!(!after.gl.unseen, "seed {seed}: a context was made before its pictures were");
     }
 }
 
