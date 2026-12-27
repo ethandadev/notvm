@@ -251,6 +251,9 @@ pub(crate) fn actions(
             Request::Key(chord) => {
                 let usb = usb()?.clone();
                 let keys = typing.chord(&chord).ok_or("no such key")?;
+                if keys.iter().any(|&key| notvm_core::media::is_media(key)) && !usb.has_media_keys() {
+                    return Err("this machine's keyboard has no media keys (hardware from notvm 1.5)".into());
+                }
                 answer(in_turn(move || {
                     keys.iter().for_each(|&key| usb.key(key, true));
                     keys.iter().rev().for_each(|&key| usb.key(key, false));

@@ -70,7 +70,7 @@ second. No entitlement or other permission is added.
 | --- | --- |
 | Rotate, three-finger swipes, force click | The machine has a keyboard and a pointer, no touchpad. Scrolling, sideways too, does reach it, and a pinch arrives as Control and the wheel. |
 | Shared clipboard with nothing set up | Needs the [helper](sharing.md): `--helper` (in the app, "Share the clipboard and files") and one line run once in the machine. With it the clipboard is shared as in a window. |
-| Media and brightness keys in the machine | The virtual keyboard has no such keys. They work on the Mac, where the machine's sound plays. |
+| Play, pause and skip keys in the machine | The virtual keyboard has volume, brightness and microphone mute keys only (from hardware revision 6). Play, pause and skip stay with the Mac. |
 | Following the Mac's keyboard layout | Keys are sent by their place on the keyboard; choose the layout inside (see [keyboard layouts](command-line.md#keyboard-layouts)). |
 
 Shared folders (`--share`) and sound, which follows the Mac's output device, work as in a window.

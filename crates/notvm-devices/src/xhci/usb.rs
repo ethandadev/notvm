@@ -1,5 +1,6 @@
 //! Virtual USB HID devices (keyboard, mouse, tablet, gamepad) as seen over control and interrupt endpoints.
 use crate::gamepad::{xinput_report, XINPUT_CONFIG_DESC, XINPUT_DEVICE_DESC, XINPUT_REPORT};
+use notvm_core::media;
 use notvm_core::state::{Reader, Writer};
 use std::collections::VecDeque;
 
@@ -10,6 +11,18 @@ pub const KBD_REPORT_DESC: &[u8] = &[
     0x91, 0x02, 0x95, 0x01, 0x75, 0x03, 0x91, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x26, 0x91, 0x00, 0x05, 0x07,
     0x19, 0x00, 0x29, 0x91, 0x81, 0x00, 0xc0,
 ];
+
+/// The keyboard's second interface (hardware 1.5): a consumer control with one bit for each of [`notvm_core::media`],
+/// in their order. The microphone's is the telephone's "Phone Mute", which Linux takes as its microphone mute key.
+pub const MEDIA_REPORT_DESC: &[u8] = &[
+    0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, // consumer control, bits
+    0x95, 0x05, 0x09, 0xe9, 0x09, 0xea, 0x09, 0xe2, 0x09, 0x6f, 0x09, 0x70, 0x81, 0x02, // volume, brightness
+    0x05, 0x0b, 0x95, 0x01, 0x09, 0x2f, 0x81, 0x02, // microphone
+    0x95, 0x02, 0x81, 0x01, 0xc0, // padding
+];
+
+/// The endpoint of the second interface as the controller counts them: endpoint 2, in.
+pub const MEDIA_DCI: usize = 5;
 
 pub const MOUSE_REPORT_DESC: &[u8] = &[
     0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25,
@@ -153,6 +166,7 @@ pub const GAMEPAD_REPORT_DESC: &[u8] = &[
 const PAD_REPORT: usize = 13;
 /// The most reports kept while the guest reads none.
 const PAD_QUEUE: usize = 64;
+const MEDIA_QUEUE: usize = 64;
 
 /// What is held on a gamepad.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -261,6 +275,10 @@ pub struct HidDevice {
     // keyboard state
     modifiers: u8,
     keys: Vec<u8>,
+    /// Whether the keyboard has the second interface, which of its keys are down, and the reports not yet read.
+    media: bool,
+    consumer: u8,
+    consumed: VecDeque<u8>,
     // mouse and tablet state
     buttons: u8,
     position: (u16, u16),
@@ -292,6 +310,13 @@ fn steps(left: &mut i16, turned: i16, fine: bool) -> i16 {
     all / step
 }
 
+/// The HID descriptor of an interface whose report descriptor is `report`.
+fn hid_desc(report: &[u8]) -> Vec<u8> {
+    let mut d = vec![9, 0x21, 0x11, 0x01, 0, 1, 0x22];
+    d.extend_from_slice(&(report.len() as u16).to_le_bytes());
+    d
+}
+
 fn string_desc(s: &str) -> Vec<u8> {
     let mut d = vec![0, 3];
     for u in s.encode_utf16() {
@@ -308,6 +333,9 @@ impl HidDevice {
             queue: VecDeque::new(),
             modifiers: 0,
             keys: Vec::new(),
+            media: false,
+            consumer: 0,
+            consumed: VecDeque::new(),
             buttons: 0,
             position: (0, 0),
             multipliers: 0,
@@ -321,6 +349,15 @@ impl HidDevice {
             epoch: std::time::Instant::now(),
             sent_at: std::time::Instant::now(),
         }
+    }
+
+    /// Give a keyboard the interface with the media keys, before the guest looks at it.
+    pub fn add_media_keys(&mut self) {
+        self.media = self.kind == Kind::Keyboard;
+    }
+
+    pub fn has_media_keys(&self) -> bool {
+        self.media
     }
 
     /// The bus was reset, or the device configured anew: what the system had set is forgotten.
@@ -392,13 +429,6 @@ impl HidDevice {
         d
     }
 
-    fn hid_desc(&self) -> Vec<u8> {
-        let len = self.report_desc().len() as u16;
-        let mut d = vec![9, 0x21, 0x11, 0x01, 0, 1, 0x22];
-        d.extend_from_slice(&len.to_le_bytes());
-        d
-    }
-
     fn config_desc(&self) -> Vec<u8> {
         if self.kind == Kind::XInput {
             return XINPUT_CONFIG_DESC.to_vec();
@@ -411,12 +441,18 @@ impl HidDevice {
             Kind::Touchpad => (0, 64, 4),
             Kind::XInput => unreachable!("returned above"),
         };
-        let hid = self.hid_desc();
-        let total = 9 + 9 + hid.len() + 7;
-        let mut d = vec![9, 2, total as u8, 0, 1, 1, 0, 0xa0, 50];
+        let hid = hid_desc(self.report_desc());
+        let interfaces = 1 + u8::from(self.media);
+        let total = 9 + usize::from(interfaces) * (9 + hid.len() + 7);
+        let mut d = vec![9, 2, total as u8, 0, interfaces, 1, 0, 0xa0, 50];
         d.extend_from_slice(&[9, 4, 0, 0, 1, 3, u8::from(proto != 0), proto, 0]);
         d.extend_from_slice(&hid);
         d.extend_from_slice(&[7, 5, 0x81, 0x03, mps, 0, interval]);
+        if self.media {
+            d.extend_from_slice(&[9, 4, 1, 0, 1, 3, 0, 0, 0]);
+            d.extend_from_slice(&hid_desc(MEDIA_REPORT_DESC));
+            d.extend_from_slice(&[7, 5, 0x82, 0x03, 8, 0, 10]);
+        }
         d
     }
 
@@ -443,7 +479,12 @@ impl HidDevice {
         if (rt, req) == (0x00, 0x09) {
             self.reset();
         }
+        // What is asked of the second interface (wIndex 1), where its answer differs from the first's.
+        let second = self.media && u16::from_le_bytes([setup[4], setup[5]]) == 1;
         let mut out = match (rt, req) {
+            (0x81, 0x06) if second && value >> 8 == 0x22 => MEDIA_REPORT_DESC.to_vec(),
+            (0x81, 0x06) if second && value >> 8 == 0x21 => hid_desc(MEDIA_REPORT_DESC),
+            (0xa1, 0x01) if second => vec![self.consumer],
             // An XInput pad is not a HID and takes none of its requests.
             (0xa1 | 0x21 | 0x81, _) if self.kind == Kind::XInput => return Err(()),
             (0x80, 0x06) => match value >> 8 {
@@ -469,7 +510,7 @@ impl HidDevice {
             },
             (0x81, 0x06) => match value >> 8 {
                 0x22 => self.report_desc().to_vec(),
-                0x21 => self.hid_desc(),
+                0x21 => hid_desc(self.report_desc()),
                 _ => return Err(()),
             },
             (0x80, 0x08) => vec![1],
@@ -537,6 +578,11 @@ impl HidDevice {
         if self.kind == Kind::Touchpad {
             self.touchpad(&[], false);
         }
+        // Which media keys were down is not kept: the guest is told that none is.
+        if self.media {
+            self.consumer = 0;
+            self.consumed = VecDeque::from([0]);
+        }
         for usage in self.keys.clone() {
             self.key(usage, false);
         }
@@ -560,6 +606,29 @@ impl HidDevice {
 
     pub fn has_report(&self) -> bool {
         !self.queue.is_empty()
+    }
+
+    /// The next report of the media keys' interface.
+    pub fn poll_media(&mut self) -> Option<Vec<u8>> {
+        self.consumed.pop_front().map(|held| vec![held])
+    }
+
+    pub fn has_media_report(&self) -> bool {
+        !self.consumed.is_empty()
+    }
+
+    /// A media key pressed or released. A keyboard without the interface has no such key.
+    fn media_key(&mut self, usage: u8, down: bool) {
+        let bit = 1 << (usage - media::VOLUME_UP);
+        let held = if down { self.consumer | bit } else { self.consumer & !bit };
+        if !self.media || held == self.consumer {
+            return;
+        }
+        self.consumer = held;
+        if self.consumed.len() >= MEDIA_QUEUE {
+            self.consumed.pop_front();
+        }
+        self.consumed.push_back(held);
     }
 
     /// Tablet: where the pointer is (0 to [`POINTER_MAX`] across and down), the buttons held, and how far the wheel
@@ -717,8 +786,11 @@ impl HidDevice {
         }
     }
 
-    /// Keyboard: USB HID usage ID pressed/released.
+    /// Keyboard: USB HID usage ID pressed/released. The media keys ([`notvm_core::media`]) go to their interface.
     pub fn key(&mut self, usage: u8, down: bool) {
+        if media::is_media(usage) {
+            return self.media_key(usage, down);
+        }
         if (0xe0..=0xe7).contains(&usage) {
             let bit = 1 << (usage - 0xe0);
             if down {
@@ -762,6 +834,71 @@ impl HidDevice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GET_DESCRIPTOR of `kind` (2 the configuration, 0x22 the report) for `interface`.
+    fn descriptor(device: &mut HidDevice, kind: u8, interface: u8) -> Vec<u8> {
+        let to = if kind == 2 { 0x80 } else { 0x81 };
+        device.control(&[to, 6, 0, kind, interface, 0, 0xff, 0], &[]).unwrap()
+    }
+
+    #[test]
+    fn a_keyboard_with_media_keys_has_a_second_interface_and_one_without_is_as_it_was() {
+        let mut old = HidDevice::new(Kind::Keyboard);
+        let one = descriptor(&mut old, 2, 0);
+        assert_eq!((one.len(), one[2], one[4]), (34, 34, 1));
+        assert_eq!(descriptor(&mut old, 0x22, 1), KBD_REPORT_DESC, "no interface 1 to answer for");
+        old.key(media::VOLUME_UP, true);
+        assert!(!old.has_report() && !old.has_media_report(), "and no such key");
+
+        let mut new = HidDevice::new(Kind::Keyboard);
+        new.add_media_keys();
+        let two = descriptor(&mut new, 2, 0);
+        assert_eq!((two.len(), usize::from(two[2]), two[4]), (59, 59, 2));
+        assert_eq!(two[9..34], one[9..], "the keyboard's own interface has not changed");
+        assert_eq!(two[50], MEDIA_REPORT_DESC.len() as u8);
+        assert_eq!(descriptor(&mut new, 0x22, 0), KBD_REPORT_DESC);
+        assert_eq!(descriptor(&mut new, 0x22, 1), MEDIA_REPORT_DESC);
+        // Only a keyboard gets them.
+        let mut mouse = HidDevice::new(Kind::Mouse);
+        mouse.add_media_keys();
+        assert!(!mouse.has_media_keys());
+    }
+
+    #[test]
+    fn media_keys_are_reported_as_bits_on_their_own_interface() {
+        let mut keyboard = HidDevice::new(Kind::Keyboard);
+        keyboard.add_media_keys();
+        for (usage, down) in [
+            (media::VOLUME_UP, true),
+            (media::VOLUME_UP, true),
+            (media::MIC_MUTE, true),
+            (media::VOLUME_UP, false),
+            (media::MIC_MUTE, false),
+        ] {
+            keyboard.key(usage, down);
+        }
+        let reports: Vec<_> = std::iter::from_fn(|| keyboard.poll_media()).collect();
+        assert_eq!(reports, [[1], [0x21], [0x20], [0]], "a key already down is not reported again");
+        assert!(!keyboard.has_report(), "nothing on the keyboard's own interface");
+        for (usage, bit) in [(media::VOLUME_DOWN, 2), (media::MUTE, 4), (media::BRIGHTNESS_DOWN, 16)] {
+            keyboard.key(usage, true);
+            keyboard.key(usage, false);
+            assert_eq!((keyboard.poll_media(), keyboard.poll_media()), (Some(vec![bit]), Some(vec![0])));
+        }
+    }
+
+    #[test]
+    fn a_media_key_held_at_suspend_is_let_go_after_resume() {
+        let mut keyboard = HidDevice::new(Kind::Keyboard);
+        keyboard.add_media_keys();
+        keyboard.key(media::VOLUME_UP, true);
+        let mut w = Writer::default();
+        keyboard.save(&mut w);
+        let mut back = HidDevice::new(Kind::Keyboard);
+        back.add_media_keys();
+        back.restore(&mut Reader::new(&w.0)).unwrap();
+        assert_eq!((back.poll_media(), back.poll_media()), (Some(vec![0]), None));
+    }
 
     #[test]
     fn a_key_held_at_suspend_is_let_go_after_resume() {
@@ -953,7 +1090,7 @@ mod tests {
         let c = k.config_desc();
         assert_eq!(c[2] as usize, c.len());
         assert_eq!(k.device_desc().len(), 18);
-        let hid = k.hid_desc();
+        let hid = hid_desc(k.report_desc());
         assert_eq!(u16::from_le_bytes([hid[7], hid[8]]) as usize, KBD_REPORT_DESC.len());
     }
 

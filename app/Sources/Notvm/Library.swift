@@ -1769,6 +1769,9 @@ final class Library {
             noteWindow(of: id, pid: answer.pid)
             if !stillLife { noteLiveScreen(of: id) }
         }
+        for (id, answer) in answers where answer.unplugged == nil && answer.pid == statuses[id]?.pid {
+            answers[id]?.unplugged = statuses[id]?.unplugged
+        }
         if statuses != answers { statuses = answers }
         // A machine that answers has opened its disk.
         for id in toKeep.keys where answers[id] != nil { opened(id) }
