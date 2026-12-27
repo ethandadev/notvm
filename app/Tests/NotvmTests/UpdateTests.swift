@@ -729,7 +729,7 @@ private struct Bad: Error {}
     #expect(which(new) == "new")
 }
 
-@Test func theNewCopyOpensOnceTheOldOneHasGone() async throws {
+@Test(.timeLimit(.minutes(1))) func theNewCopyOpensOnceTheOldOneHasGone() async throws {
     let folder = try scratch("relaunch")
     defer { try? FileManager.default.removeItem(at: folder) }
     // Words the shell would act on if it read them as its own.
@@ -744,8 +744,8 @@ private struct Bad: Error {}
     try await Task.sleep(for: .milliseconds(300))
     #expect(!exists(marker))
     app.terminate()
-    app.waitUntilExit()
-    shell.waitUntilExit()
+    // Asked again and again, not waited for: a wait would hold one of the few threads that all tests share.
+    while app.isRunning || shell.isRunning { try await Task.sleep(for: .milliseconds(20)) }
     #expect(shell.terminationStatus == 0)
     #expect(exists(marker))
     #expect(!exists(folder.appendingPathComponent("nothing")))
