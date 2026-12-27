@@ -104,6 +104,7 @@ struct PaletteCommand: Identifiable {
                 }
                 commands += timedScreenshot(of: machine, in: library)
                 commands += screenText(of: machine, in: library)
+                commands += liveScreen(of: machine, in: library)
                 add("save-screenshot", String(localized: "Save Screenshot of \(name)…"), "photo.badge.arrow.down", shortcut: "⇧⌘S") {
                     library.saveScreenshot(of: id)
                 }

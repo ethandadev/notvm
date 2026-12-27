@@ -71,6 +71,7 @@ struct MachineToolsItems: View {
         }
         KeepOnTopButton(library: library, machine: machine)
         Divider()
+        LiveScreenButton(library: library, machine: machine)
         Button("Save Screenshot…", systemImage: "square.and.arrow.down") { library.saveScreenshot(of: machine.id) }
         if Recordings.shared.active[machine.id] != nil {
             Button("Stop Recording the Screen", systemImage: "stop.circle") { library.stopRecording(of: machine.id) }

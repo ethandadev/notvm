@@ -35,6 +35,7 @@ enum Cheatsheet {
             Row(keys: ["Control", "Command", "F"], what: String(localized: "Enter or leave full screen")),
             Row(keys: ["Control", "Command", "0, 1, 2"], what: String(localized: "Fit the picture to the window, or show it at 100% or 200%")),
             Row(keys: ["Control", "Command", "C"], what: String(localized: "Copy a picture of the screen")),
+            Row(keys: ["Control", "Option", "L"], what: String(localized: "Freeze the picture, to select text and click links in it")),
             Row(keys: ["Control", "Command", "Delete"], what: String(localized: "Send Control-Alt-Delete")),
         ]
     }
