@@ -62,6 +62,8 @@ pub struct Cow {
     free: Vec<u64>,
     /// Freed, but the table on disk may still point at them until the next flush.
     freed: Vec<u64>,
+    /// Whether the file can be made longer without that taking room ([`tells_holes`]).
+    holes: bool,
     under: Option<Box<Image>>,
 }
 
@@ -763,6 +765,7 @@ impl Image {
         // Whatever nothing points at is free, including what a crash left behind.
         let free = (start..end).step_by(CLUSTER as usize).filter(|at| !used.contains(at)).collect();
         Ok(Image::Cow(Box::new(Cow {
+            holes: tells_holes(&file),
             file,
             size: header.size,
             table,
@@ -1155,7 +1158,13 @@ impl Cow {
             }
             whole[within as usize..within as usize + n].copy_from_slice(data);
             let at = self.place();
-            self.file.write_all_at(&whole, at)?;
+            // Nothing else writes meanwhile: `self` is had alone.
+            let written = reach(&self.file, at, CLUSTER).and_then(|()| self.file.write_all_at(&whole, at));
+            if let Err(e) = written {
+                // The next one goes there: else each failure would leave the end further past the file's.
+                self.free.push(at);
+                return Err(e);
+            }
             self.set(cluster, at);
         }
         Ok(())
@@ -1171,10 +1180,16 @@ impl Cow {
 
     fn set_aside(&mut self, off: u64, len: usize) -> Option<Room> {
         let whole = off.is_multiple_of(CLUSTER) && (len as u64).is_multiple_of(CLUSTER);
-        if !whole || self.check(off, len).is_err() {
+        if !self.holes || !whole || self.check(off, len).is_err() {
             return None;
         }
-        let places = (0..len as u64 / CLUSTER).map(|_| self.place()).collect();
+        let places: Vec<u64> = (0..len as u64 / CLUSTER).map(|_| self.place()).collect();
+        // Several rooms are written at once, in any order, so the file reaches to the end of all of them first: none is
+        // written past it (see `reach`). Nothing else makes the file longer meanwhile: `self` is had alone.
+        if lengthen(&self.file, self.end).is_err() {
+            self.free.extend(places);
+            return None;
+        }
         Some(Room { first: (off / CLUSTER) as usize, places })
     }
 
@@ -1490,6 +1505,24 @@ mod tests {
 
     fn open(path: &Path) -> io::Result<Image> {
         Image::open(File::options().read(true).write(true).open(path)?, path)
+    }
+
+    #[test]
+    fn writes_that_fail_do_not_move_the_end_of_an_image_past_its_files() {
+        let dir = directory("failing");
+        let path = dir.join("a.ndisk");
+        create(&path, 64 << 20, None).unwrap();
+        // Nothing can be written to this one.
+        let mut disk = Image::open(File::open(&path).unwrap(), &path).unwrap();
+        for i in 0..100 {
+            assert!(disk.write(&[3; CLUSTER as usize], i * CLUSTER).is_err());
+            assert!(disk.set_aside(i * CLUSTER, 4 * CLUSTER as usize).is_none());
+        }
+        let Image::Cow(cow) = &disk else { unreachable!() };
+        let length = std::fs::metadata(&path).unwrap().len();
+        assert!(cow.end <= length + 4 * CLUSTER, "{} in a file of {length}", cow.end);
+        drop(disk);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn bytes(image: &Image, off: u64, len: usize) -> Vec<u8> {

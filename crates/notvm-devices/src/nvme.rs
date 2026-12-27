@@ -217,7 +217,7 @@ struct Shared {
     raw: Option<File>,
     /// The file of an `.ndisk`, for the part of a flush that the disk is not held for.
     table: Option<File>,
-    /// Whether the file is as long as the drive, which is seen to once, before the first write (`Shared::write_disk`).
+    /// Whether the file is as long as the drive, which is seen to once, before the first write (`Shared::lengthen`).
     lengthened: OnceLock<Result<(), std::io::ErrorKind>>,
     blocks: u64,
     /// Whether the drive takes Write Zeroes, which the revision of its hardware says (`Nvme::set_hardware`).
@@ -362,8 +362,19 @@ impl Shared {
         }
     }
 
+    /// Before anything is written, by whatever way: the file is as long as the drive. Every write waits for this one, as
+    /// making the file longer must not meet a write that does so too. And only once the guest writes: a suspended
+    /// machine knows its disk by its file's length and time, and has to be able to try again if it could not be resumed.
+    fn lengthen(&self) -> std::io::Result<()> {
+        let lengthen = || self.disk.read().unwrap().lengthen(self.blocks * LBA).map_err(|e| e.kind());
+        Ok((*self.lengthened.get_or_init(lengthen))?)
+    }
+
     /// Write straight from guest memory, as `read_places`.
     fn write_places(&self, places: &image::Places, off: u64) -> Option<std::io::Result<()>> {
+        if let Err(e) = self.lengthen() {
+            return Some(Err(e));
+        }
         // SAFETY: as above.
         unsafe {
             match &self.raw {
@@ -401,11 +412,7 @@ impl Shared {
     }
 
     fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
-        // Every write waits for this one, as making the file longer must not meet a write that does so too. And only
-        // once the guest writes: a suspended machine knows its disk by its file's length and time, and has to be able
-        // to try again if it could not be resumed.
-        let lengthen = || self.disk.read().unwrap().lengthen(self.blocks * LBA).map_err(|e| e.kind());
-        (*self.lengthened.get_or_init(lengthen))?;
+        self.lengthen()?;
         match &self.raw {
             Some(file) => image::write_at(file, buf, off),
             None => {
@@ -1345,6 +1352,96 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    const GAP_RAM: u64 = 0x4000_0000;
+
+    /// The guest's command to write 64 KiB of threes at `off`, and what it takes in guest memory.
+    fn threes(ram: &GuestRam, off: u64) -> [u8; 64] {
+        let data = GAP_RAM + 0x1_0000;
+        ram.write(data, &[3; 64 << 10]);
+        for page in 1..16 {
+            ram.write(GAP_RAM + (page - 1) * 8, &(data + page * PAGE).to_le_bytes());
+        }
+        let mut cmd = [0u8; 64];
+        cmd[0] = 0x01;
+        cmd[4] = 1;
+        cmd[24..32].copy_from_slice(&data.to_le_bytes());
+        cmd[32..40].copy_from_slice(&GAP_RAM.to_le_bytes());
+        cmd[40..48].copy_from_slice(&(off / LBA).to_le_bytes());
+        cmd[48..52].copy_from_slice(&((64u64 << 10) / LBA - 1).to_le_bytes()[..4]);
+        cmd
+    }
+
+    /// Commands of the guest, whose data goes to the file straight from its memory where the kind of disk lets it. The
+    /// file is [`image::TRUNCATED`] long; the disk's byte 0 is at `start` in it.
+    fn commands_fill_no_gap(path: &std::path::Path, disk: Image, start: u64) {
+        let ram = Arc::new(GuestRam::new(GAP_RAM, 1 << 20));
+        let n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 128 << 20).unwrap();
+        let at = image::TRUNCATED - start;
+        image::fills_no_gap(path, |off| assert_eq!(n.io(&threes(&ram, at + off)), (0, SC_OK, 0)));
+        for (off, byte) in [(0, 3), (22 << 20, 0), (48 << 20, 3), (52 << 20, 0)] {
+            let mut back = [0xee; 16];
+            n.shared.read_disk(&mut back, at + off).unwrap();
+            assert_eq!(back, [byte; 16], "at {off}");
+        }
+    }
+
+    #[test]
+    fn a_command_far_past_the_end_of_a_raw_disks_file_does_not_fill_the_gap() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-gap-command-{}", std::process::id()));
+        let file = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        file.set_len(image::TRUNCATED).unwrap();
+        commands_fill_no_gap(&path, file.into(), 0);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_command_far_past_the_end_of_an_encrypted_disks_file_does_not_fill_the_gap() {
+        use crate::encrypted;
+        let path = std::env::temp_dir().join(format!("notvm-nvme-gap-command-{}.nenc", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        encrypted::create(&path, 128 << 20, b"password", encrypted::tests::ROUNDS).unwrap();
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        // As notvm 1.1 left a new one: its data begins there.
+        file.set_len(image::TRUNCATED).unwrap();
+        let key = encrypted::unlock(&file, b"password").unwrap();
+        let disk = Image::open_with(file, &path, Some(&key)).unwrap();
+        commands_fill_no_gap(&path, disk, image::TRUNCATED);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The writes of new clusters that are under way together, the last of them done first: what lies between is room
+    /// that was set aside for others.
+    #[test]
+    fn new_clusters_written_before_those_in_front_of_them_do_not_fill_the_gap() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-gap-command-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 128 << 20, None).unwrap();
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        let used = file.metadata().unwrap().len();
+        file.set_len(image::TRUNCATED).unwrap();
+        let ram = Arc::new(GuestRam::new(GAP_RAM, 1 << 20));
+        let disk = Image::open(file, &path).unwrap();
+        let n = Nvme::new(ram.clone(), disk, 40, |_, _| (), "model", "serial", 128 << 20).unwrap();
+        // All that is free in the file at first, and then all but the last 64 KiB in front of the second write.
+        let mut others = vec![image::TRUNCATED - used, (48 << 20) - (64 << 10)].into_iter();
+        let mut rooms = Vec::new();
+        image::fills_no_gap(&path, |off| {
+            let room = n.shared.disk.write().unwrap().set_aside(64 << 20, others.next().unwrap() as usize);
+            rooms.push(room.unwrap());
+            assert_eq!(n.io(&threes(&ram, off)), (0, SC_OK, 0));
+        });
+        for (off, byte) in [(0, 3), (22 << 20, 0), (48 << 20, 3), (52 << 20, 0), (64 << 20, 0)] {
+            let mut back = [0xee; 16];
+            n.shared.read_disk(&mut back, off).unwrap();
+            assert_eq!(back, [byte; 16], "at {off}");
+        }
+        for room in rooms {
+            n.shared.disk.write().unwrap().settle(room, false);
+        }
+        drop(n);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn first_writes_sent_at_once_all_arrive_and_the_file_is_never_cut() {
         for round in 0..20 {
@@ -1358,8 +1455,14 @@ mod tests {
                 for t in 1..=8u8 {
                     let (n, start) = (&n, &start);
                     threads.spawn(move || {
+                        let (mut data, off) = ([t; 4096], u64::from(t) << 20);
+                        let place = [libc::iovec { iov_base: data.as_mut_ptr().cast(), iov_len: data.len() }];
                         start.wait();
-                        n.shared.write_disk(&[t; 4096], u64::from(t) << 20).unwrap();
+                        if t % 2 == 0 {
+                            n.shared.write_disk(&data, off).unwrap();
+                        } else {
+                            n.shared.write_places(&place, off).unwrap().unwrap();
+                        }
                     });
                 }
             });
