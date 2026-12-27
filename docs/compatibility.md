@@ -303,7 +303,7 @@ So Zink is the way for programs that need OpenGL 4.3, but for everything that ru
   OpenGL. It loses count of buffers that shaders read as textures when several contexts share them, or when one is bound
   past the 64th unit, where virglrenderer binds what it prepares. A small program in the guest that does the same now
   runs; Minecraft itself has not been tried again. Such buffers also stayed in the Mac's memory for ever (`0038`). A draw
-  that reads more than 64 textures, with buffers among the last, can still bring the fault about.
+  that reads more than 64 textures, with buffers among the last, reads zeros from those instead of crashing (`0039`).
 - **One program could stop the 3D of all** (`0024`): on Vulkan, by asking for the sync file of a semaphore nobody
   signals, or after its own device was lost. Now only that program loses its device.
 
