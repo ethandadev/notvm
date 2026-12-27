@@ -159,28 +159,36 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
     #expect(keep.library.diskVolume.free == 100 << 30)
 }
 
+/// Runs `checks` on the main thread, from inside `lengthenDisk`: the disk is still being made while they run.
+///
+/// The making must not be held up until the test says so. It is on one of the few threads that all of Swift's tasks
+/// share, and a test that has waited for anything needs one of those to go on: with none left, it never says so.
+private func whileBeingMade(_ checks: @MainActor () throws -> Void) rethrows {
+    try DispatchQueue.main.sync { try MainActor.assumeIsolated(checks) }
+}
+
 @MainActor @Test func aTrialStartsOnceItsDiskIsThereAndIsNotSweptBefore() async throws {
     let keep = try Keep("room-trial")
     onStick(keep)
-    let (entered, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
-    keep.library.lengthenDisk = { url, bytes, _ in
-        entered.signal()
-        release.wait()
-        try DiskVolume.lengthen(url, to: bytes, sparse: true)
-    }
     var started: [Machine] = []
     keep.library.launch = {
         started.append($1)
         return true
     }
+    // Looked at while the disk is being made, and judged below, where a failure counts for this test.
+    var meanwhile: (throwaway: Bool?, started: Int)?
+    keep.library.lengthenDisk = { url, bytes, _ in
+        whileBeingMade {
+            for _ in 0..<20 { keep.library.sweepThrowaways(alive: []) }
+            meanwhile = (keep.library.machines.first?.isThrowaway, started.count)
+        }
+        try DiskVolume.lengthen(url, to: bytes, sparse: true)
+    }
     let image = try keep.file("x.iso")
-    let trial = Task { await keep.library.tryOut(image) }
-    await Task.detached { entered.wait() }.value
-    for _ in 0..<20 { keep.library.sweepThrowaways(alive: []) }
-    #expect(keep.library.machines.first?.isThrowaway == true)
-    #expect(started.isEmpty)
-    release.signal()
-    let id = try #require(await trial.value)
+    let id = try #require(await keep.library.tryOut(image))
+    let seen = try #require(meanwhile)
+    #expect(seen.throwaway == true)
+    #expect(seen.started == 0)
     #expect(started.map(\.id) == [id])
     #expect(keep.library.machines.first?.trialDiskMade != nil)
 }
@@ -189,35 +197,37 @@ private func size(_ path: String) -> Int64? { DiskSpace(path)?.size }
 @MainActor @Test func aTrialWhoseDiskWasNeverFinishedIsThrownAway() async throws {
     let keep = try Keep("room-quit")
     onStick(keep)
-    let (entered, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+    keep.library.launch = { _, _ in true }
+    var meanwhile: (untouched: Bool, onceWritten: Bool, gone: Bool)?
     keep.library.lengthenDisk = { url, bytes, _ in
         // Room is taken, as it is where the whole of a file is set aside.
         try DiskVolume.lengthen(url, to: bytes, sparse: false)
-        entered.signal()
-        release.wait()
-    }
-    keep.library.launch = { _, _ in true }
-    let image = try keep.file("x.iso")
-    let trial = Task { await keep.library.tryOut(image) }
-    await Task.detached { entered.wait() }.value
-    let machine = try #require(keep.library.machines.first)
+        try whileBeingMade {
+            let machine = try #require(keep.library.machines.first)
 
-    // The next launch of the app.
-    setenv("NOTVM_LIBRARY", keep.library.folder.path, 1)
-    let next = Library()
-    let listed = try #require(next.machines.first)
-    #expect(next.isUntouchedTrial(listed))
-    // Not once something is on the disk, as after a run that left no record: it may be a system.
-    let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
-    try file.seek(toOffset: 512)
-    try file.write(contentsOf: Data("EFI PART".utf8))
-    try file.close()
-    #expect(!next.isUntouchedTrial(listed))
-    try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk)).write(contentsOf: Data(count: 1024))
-    for _ in 0..<12 { next.sweepThrowaways(alive: []) }
-    #expect(next.machines.isEmpty && !FileManager.default.fileExists(atPath: machine.disk))
-    release.signal()
-    _ = await trial.value
+            // The next launch of the app.
+            setenv("NOTVM_LIBRARY", keep.library.folder.path, 1)
+            let next = Library()
+            let listed = try #require(next.machines.first)
+            let untouched = next.isUntouchedTrial(listed)
+            // Not once something is on the disk, as after a run that left no record: it may be a system.
+            let file = try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk))
+            try file.seek(toOffset: 512)
+            try file.write(contentsOf: Data("EFI PART".utf8))
+            try file.close()
+            let onceWritten = next.isUntouchedTrial(listed)
+            try FileHandle(forWritingTo: URL(fileURLWithPath: machine.disk)).write(contentsOf: Data(count: 1024))
+            for _ in 0..<12 { next.sweepThrowaways(alive: []) }
+            meanwhile = (untouched, onceWritten,
+                         next.machines.isEmpty && !FileManager.default.fileExists(atPath: machine.disk))
+        }
+    }
+    let image = try keep.file("x.iso")
+    _ = await keep.library.tryOut(image)
+    let seen = try #require(meanwhile)
+    #expect(seen.untouched)
+    #expect(!seen.onceWritten)
+    #expect(seen.gone)
 }
 
 @Test func aDiskOnADriveWithoutSparseFilesEndsInAWrittenByte() throws {
