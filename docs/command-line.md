@@ -996,11 +996,9 @@ tried.
 ## Light sensor and fan noise
 
 `--light-sensor` gives the machine a USB ambient light sensor that reports the Mac's (Linux: `monitor-sensor`, from
-iio-sensor-proxy). Only a machine of hardware revision 6 gets it, one first started by notvm 1.5 or later; an older one
-is told so and gets none. The exception is a resume: notvm 1.1 and 1.2 gave the sensor to any machine, so
-a suspended one keeps it, on the same port, until it is next started afresh. On a Mac whose sensor cannot be read notvm says so and the guest gets none. It is off unless
-asked for, and `--stealth` refuses it. In the app it is "Light sensor" on a machine's Display page, hidden on a Mac
-without a sensor. Tried with a Debian 13 guest: `monitor-sensor` found it, before and after a suspend.
+iio-sensor-proxy). On a Mac whose sensor cannot be read notvm says so and the guest gets none. It is off unless asked
+for, and `--stealth` refuses it. In the app it is "Light sensor" on a machine's Display page, hidden on a Mac without a
+sensor. Tried with a Debian 13 guest: `monitor-sensor` found it, before and after a suspend.
 
 `--fan-noise` plays, on the Mac's sound output, the noise of the fan speed the guest is told, which follows how hard the
 guest works. At rest it is silent, and `notvm ctl <disk> mute on` silences it too. It is off unless asked for ("Fan

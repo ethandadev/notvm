@@ -2902,9 +2902,6 @@
     "Only a running Linux or Windows machine can be forked." : {
 
     },
-    "Only machines made with notvm 1.4 or later can have it." : {
-
-    },
     "Only other machines (private)" : {
 
     },

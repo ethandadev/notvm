@@ -23,37 +23,16 @@ private func linux(_ disk: String = "/tmp/a.img") -> Machine { Machine(name: "a"
     #expect(one.senseOptions.isEmpty)
 }
 
-@Test func onlyAMachineOfHardwareFiveCanHaveTheSensor() throws {
+/// 1.1 to 1.4 gave the sensor to a machine of any hardware, so the app says nothing against it for an older one.
+@Test func aMachineMadeBeforeCanHaveTheSensor() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("senses-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let disk = folder.appendingPathComponent("a.img").path
-    let machine = linux(disk)
-    #expect(!machine.hasHardwareForLightSensor, "no disk")
-    // Nothing has run on it or been written to it: it gets the newest hardware when it first starts.
-    #expect(FileManager.default.createFile(atPath: disk, contents: nil))
-    let file = try FileHandle(forWritingTo: URL(fileURLWithPath: disk))
-    defer { try? file.close() }
-    try file.truncate(atOffset: 1 << 20)
-    #expect(machine.hasHardwareForLightSensor)
-    // An imported system, or a disk of a kind `notvm` never takes for new.
-    let imported = folder.appendingPathComponent("b.img").path
-    try Data("system".utf8).write(to: URL(fileURLWithPath: imported))
-    #expect(!linux(imported).hasHardwareForLightSensor)
-    for kind in ["ndisk", "nenc"] {
-        let other = folder.appendingPathComponent("c.\(kind)").path
-        #expect(FileManager.default.createFile(atPath: other, contents: nil))
-        #expect(!linux(other).hasHardwareForLightSensor, "\(kind)")
-    }
-    try "".write(toFile: disk + ".nvram", atomically: true, encoding: .utf8)
-    #expect(!machine.hasHardwareForLightSensor)
-    for (identity, fits) in [
-        ("00ff\ndefault\nhardware 5\n", true), ("00ff\ndefault\nhardware 6\n", true),
-        ("00ff\ndefault\nhardware 4\n", false), ("00ff\ndefault\n", false), ("00ff\nhardware 5\n", false),
-    ] {
-        try identity.write(toFile: disk + ".identity", atomically: true, encoding: .utf8)
-        #expect(machine.hasHardwareForLightSensor == fits, "\(identity)")
-    }
+    var machine = linux(folder.appendingPathComponent("a.img").path)
+    try "00ff\ndefault\nhardware 4\n".write(toFile: machine.disk + ".identity", atomically: true, encoding: .utf8)
+    machine.lightSensor = true
+    #expect(machine.canHaveLightSensor)
+    #expect(machine.senseOptions == ["--light-sensor"])
 }
 
 @Test func theFanIsNoPartOfASavedStateAndTheSensorIs() {

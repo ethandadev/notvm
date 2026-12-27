@@ -7,13 +7,11 @@ extension MachineView {
             Text("Light sensor")
             if machine.hidden {
                 Text("A machine that hides that it is virtual has no light sensor.")
-            } else if !machine.hasHardwareForLightSensor {
-                Text("Only machines made with notvm 1.4 or later can have it.")
             } else {
                 Text("The machine sees how bright it is around this Mac, for its automatic brightness.")
             }
         }
-        .disabled(!machine.canHaveLightSensor || !machine.hasHardwareForLightSensor)
+        .disabled(!machine.canHaveLightSensor)
     }
 
     @ViewBuilder var displayTab: some View {

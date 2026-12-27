@@ -606,12 +606,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.gamepad && !(if args.xinput { xhci.add_xinput_gamepad() } else { xhci.add_gamepad() }) {
             eprintln!("notvm: no USB port is free for the gamepad");
         }
-        if args.light_sensor && !may_have_light_sensor(args.profile.hardware, saved.is_some()) {
-            eprintln!(
-                "notvm: the light sensor comes with hardware revision 6 (machines made with notvm 1.5 or later), which \
-                 this one does not have, so the guest gets none"
-            );
-        } else if args.light_sensor {
+        // For a machine of any hardware, as 1.1 to 1.4 had it: whoever runs one with the sensor goes on having it.
+        if args.light_sensor {
             match notvm_devices::light::LightSensor::of_host() {
                 Some(sensor) => {
                     if !xhci.attach(Arc::new(sensor)) {
@@ -1036,21 +1032,4 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     restore_terminal();
     drop(vm);
     Ok(())
-}
-
-/// Whether `--light-sensor` is obeyed for a machine of `hardware`. 1.1 and 1.2 obeyed it whatever the revision, so a
-/// state being resumed may hold the sensor: it has to find it on the same port, or the drives after it move.
-fn may_have_light_sensor(hardware: u32, resuming: bool) -> bool {
-    resuming || hardware >= notvm_core::hardware::V1_5
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn an_older_machine_gets_the_light_sensor_only_when_resumed() {
-        use notvm_core::hardware::{V1_2, V1_5};
-        assert!(!super::may_have_light_sensor(V1_2, false));
-        assert!(super::may_have_light_sensor(V1_2, true));
-        assert!(super::may_have_light_sensor(V1_5, false));
-    }
 }

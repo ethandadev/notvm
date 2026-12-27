@@ -38,7 +38,7 @@ const SEALED: u32 = 8;
 /// release without that hardware knows the sum, so none runs such a guest on with other hardware.
 const HARDWARE_1_4: u32 = 0x100;
 /// Set in place of [`HARDWARE_1_4`] for a machine shown [`V1_5`] or later: 1.3.0 and 1.4.0 know that one, and would run
-/// the guest on without its media keys and its light sensor.
+/// the guest on without its media keys.
 const HARDWARE_1_5: u32 = 0x200;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
