@@ -391,6 +391,7 @@ struct MachineCommands: Commands {
         Button("Send Control-Alt-Delete") { if let selected { library.sendControlAltDelete(selected.id) } }
             .disabled(!running || !controls || paused)
         SendKeysMenu(library: library, machine: selected)
+        Divider()
         Button("Copy Screenshot") { if let selected { library.copyScreenshot(of: selected.id) } }
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(!running || !controls)
