@@ -1812,7 +1812,8 @@ final class Library {
         guard fstat(log, &now) == 0, now.st_mode & S_IFMT == S_IFREG else { return }
         let look = ConsoleLook(file: now.st_ino, size: now.st_size, seconds: now.st_mtimespec.tv_sec,
                                nanoseconds: now.st_mtimespec.tv_nsec)
-        if consoles[id] != nil, consoleLooks[id] == look { return }
+        // A log read before its machine was known to run is read once more, for the look for trouble with its 3D.
+        if consoles[id] != nil, consoleLooks[id] == look, !running.contains(id) || graphicsTrouble[id] != nil { return }
         consoleLooks[id] = look
         consoleReads += 1
         let size = (try? file.seekToEnd()) ?? 0

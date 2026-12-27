@@ -127,3 +127,23 @@ private func lost(_ name: String) -> String {
     #expect(watched.said[3] == "“Trouble once” has used up its 3D memory, and these lost their 3D graphics: a. Close "
         + "programs in it that you do not need, then start them again.")
 }
+
+@MainActor @Test func theFirstTroubleIsSaidWhenTheConsoleWasReadBeforeTheMachineWasFoundRunning() throws {
+    let watched = try Watched("early", startedHere: false)
+    let library = watched.keep.library
+    library.machineLogs = watched.keep.folder
+    let log = watched.keep.folder.appendingPathComponent("\(watched.machine.id.uuidString).log")
+    try Data("login:\n".utf8).write(to: log)
+    // The Console tab is the first to look.
+    library.loadConsole(watched.machine.id)
+    library.apply([watched.machine.id: try #require(Control.Status("running 4242 \(watched.machine.disk)"))])
+    library.readConsoles()
+    #expect(watched.said.isEmpty)
+
+    let end = try FileHandle(forWritingTo: log)
+    try end.seekToEnd()
+    try end.write(contentsOf: Data((lost("plasmashell") + "\n").utf8))
+    try end.close()
+    library.readConsoles()
+    #expect(watched.said.count == 1)
+}
