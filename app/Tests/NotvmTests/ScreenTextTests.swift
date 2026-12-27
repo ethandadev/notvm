@@ -180,6 +180,39 @@ final class Shown {
         #expect(shown.leftNothing)
     }
 
+    @Test func askingAgainWhileTheScreenIsReadDoesNothing() async throws {
+        let shown = try Shown("twice", screen(["Once"]))
+        let before = Set(Notices.shared.items.map(\.id))
+        let asked = (0..<5).map { _ in Task { await shown.keep.library.putScreenText(of: shown.machine.id,
+                                                                                   on: shown.clipboard) } }
+        for one in asked { await one.value }
+        #expect(shown.written.count == 1)
+        // Of its own kind only: tests elsewhere post theirs meanwhile.
+        #expect(Notices.shared.items.filter { !before.contains($0.id) && $0.symbol == "text.viewfinder" }.count == 1)
+        // Once it is done, it can be asked for again.
+        await shown.read()
+        #expect(shown.written.count == 2)
+    }
+
+    /// More readings at once than Swift has threads for its tasks. Vision holds the thread it is called on while it
+    /// waits for others: read on those threads, none of the readings ends, nor anything else that needs one.
+    @Test func manyScreensCanBeReadAtOnce() async throws {
+        let many = try (0..<ProcessInfo.processInfo.activeProcessorCount + 2).map {
+            try Shown("many-\($0)", screen(["Hello"]))
+        }
+        // A thread of its own: with all of the others held, no time limit of a test would be seen to.
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            if done.wait(timeout: .now() + 120) == .timedOut { fatalError("the readings hold every thread for tasks") }
+        }
+        defer { done.signal() }
+        let asked = many.map { shown in
+            Task { await shown.keep.library.putScreenText(of: shown.machine.id, on: shown.clipboard) }
+        }
+        for one in asked { await one.value }
+        #expect(many.allSatisfy { $0.copied == "Hello" })
+    }
+
     @Test func theMenuItemNeedsARunningMachineWithAScreen() throws {
         #expect(try Shown("text-on", Data()).enabled)
         #expect(try !Shown("text-off", Data(), running: false).enabled)

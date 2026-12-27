@@ -86,6 +86,9 @@ extension Library {
     /// unasked. Tests say what `opening` does.
     func putScreenText(of id: UUID, on clipboard: NSPasteboard = .general,
                        opening: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) async {
+        // Asked for again while it is being read, as by a shortcut held down, the one reading is enough.
+        guard readingScreens.insert(id).inserted else { return }
+        defer { readingScreens.remove(id) }
         // One of its own for each asking, and gone however this ends: it shows what was on the screen.
         let temporary = folder.appendingPathComponent("\(id.uuidString).\(UUID().uuidString).text.png")
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -93,7 +96,8 @@ extension Library {
         // Gone before the reading, which takes a while, in which the app may be quit.
         let picture = try? Data(contentsOf: temporary)
         try? FileManager.default.removeItem(at: temporary)
-        let read = await Task.detached { picture.flatMap { try? ScreenText.read($0) } }.value
+        // Vision holds its thread while it waits for more work to be done, which may need one of Swift's.
+        let read = try? await offTheCooperativePool { try picture.map(ScreenText.read) }
         guard let read else {
             problem = String(localized: "Could not read the screen.")
             return
