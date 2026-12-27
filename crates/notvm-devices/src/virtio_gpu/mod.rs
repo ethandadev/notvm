@@ -165,6 +165,8 @@ struct Engine {
     resources: HashMap<u32, Resource>,
     /// Resources on the host GPU (3D mode).
     hosted: HashMap<u32, accel::HostResource>,
+    /// How much of the Mac's memory they may take.
+    gpu_room: accel::Room,
     /// What the OpenGL contexts hold, for suspending.
     contexts: BTreeMap<u32, journal::Context>,
     /// Failed 3D commands reported so far.
@@ -776,6 +778,7 @@ impl VirtioGpu {
             queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
             resources: HashMap::new(),
             hosted: HashMap::new(),
+            gpu_room: accel::Room::on_this_mac(),
             contexts: BTreeMap::new(),
             failures: 0,
             pinned: false,

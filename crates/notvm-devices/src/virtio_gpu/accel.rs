@@ -38,13 +38,61 @@ pub(super) struct HostResource {
     pub(super) backing: Vec<(u64, u32)>,
 }
 
-/// The most resources on the Mac's GPU at once, the most one may come to, and the most all may, in bytes as
-/// [`estimated_bytes`] has them. The guest chooses the sizes, and the GPU's memory is the Mac's. The count is high
-/// because games keep thousands of small textures: SuperTux holds over 5,000 tiles of 32x32 pixels, and with 4096 its
-/// window stayed black. The byte total is what bounds the Mac's memory.
+/// The most resources on the Mac's GPU at once, and the most one may come to, in bytes as [`estimated_bytes`] has
+/// them. The guest chooses the sizes, and the GPU's memory is the Mac's. The count is high because games keep thousands
+/// of small textures: SuperTux holds over 5,000 tiles of 32x32 pixels, and with 4096 its window stayed black. The
+/// total in bytes, which [`Room`] has, is what bounds the Mac's memory.
 const MAX_HOSTED: usize = 65536;
 const MAX_HOSTED_ONE: u128 = 512 << 20;
-const MAX_HOSTED_ALL: u128 = 2 << 30;
+
+/// What all resources together may come to however short of memory the Mac is, and what they may on a Mac of any size
+/// that is not short of it.
+const ALWAYS_HOSTED: u128 = 2 << 30;
+const LEAST_MOST: u128 = 3 << 30;
+
+/// How much of the Mac's memory the resources may take together. A guest's driver learns too late that one was refused:
+/// the program that wanted it can never draw again. So this is far above what a desktop holds (KDE and a browser on a
+/// screen of 4112x2658 came to 2 GiB) and bounds a guest that takes all it can get.
+pub(super) struct Room {
+    /// The Mac's memory in bytes.
+    mac: u64,
+    /// Whether the Mac is about out of memory. Several machines, each within its own total, can bring it there.
+    short: fn() -> bool,
+    /// The user has been told that there is no more.
+    pub(super) told: bool,
+}
+
+impl Room {
+    pub(super) fn on_this_mac() -> Room {
+        // The smallest Mac there is, should it not say.
+        Room { mac: sysctl(c"hw.memsize").unwrap_or(8 << 30), short: short_of_memory, told: false }
+    }
+
+    /// The most bytes of all resources together: a quarter of the Mac's memory, and not more, as the GPU's driver
+    /// was seen to take twice a picture's bytes when its contents came from the guest.
+    pub(super) fn most(&self) -> u128 {
+        u128::from(self.mac / 4).max(LEAST_MOST)
+    }
+
+    fn holds(&self, bytes: u128) -> bool {
+        bytes <= ALWAYS_HOSTED || (bytes <= self.most() && !(self.short)())
+    }
+}
+
+/// Whether macOS calls its want of memory critical (1 is normal, 2 a warning, 4 critical).
+fn short_of_memory() -> bool {
+    sysctl(c"kern.memorystatus_vm_pressure_level").is_some_and(|level| level >= 4)
+}
+
+/// A number the kernel tells, of four bytes or eight.
+fn sysctl(name: &std::ffi::CStr) -> Option<u64> {
+    let (mut value, mut length) = (0u64, size_of::<u64>());
+    // SAFETY: at most `length` bytes are written to `value`, whose low half comes first.
+    let failed = unsafe {
+        libc::sysctlbyname(name.as_ptr(), (&raw mut value).cast(), &mut length, std::ptr::null_mut(), 0) != 0
+    };
+    (!failed).then_some(value)
+}
 
 /// The most layers and levels of detail below the first that a resource may have. Each is read by itself when the
 /// machine is suspended, and a resume takes no more than this.
@@ -70,8 +118,13 @@ fn estimated_bytes(a: &ResourceArgs) -> u128 {
     }
 }
 
+/// What the resources come to together.
+pub(super) fn held_bytes(hosted: &HashMap<u32, HostResource>) -> u128 {
+    hosted.values().map(|r| estimated_bytes(&r.args)).sum()
+}
+
 /// Whether the guest may have one more resource like `a` on the GPU, given those it has.
-fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs) -> Result<(), u32> {
+fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs, room: &Room) -> Result<(), u32> {
     if a.last_level > MAX_LAST_LEVEL || a.array_size.max(a.depth) > MAX_LAYERS {
         return Err(ERR_PARAMETER);
     }
@@ -79,8 +132,7 @@ fn may_host(hosted: &HashMap<u32, HostResource>, a: &ResourceArgs) -> Result<(),
     if hosted.len() >= MAX_HOSTED || one > MAX_HOSTED_ONE {
         return Err(ERR_NO_MEMORY);
     }
-    let held: u128 = hosted.values().map(|r| estimated_bytes(&r.args)).sum();
-    if held + one > MAX_HOSTED_ALL {
+    if !room.holds(held_bytes(hosted) + one) {
         return Err(ERR_NO_MEMORY);
     }
     Ok(())
@@ -390,13 +442,35 @@ impl Engine {
         if args.handle == 0 || self.hosted.contains_key(&args.handle) || self.blobs.contains_key(&args.handle) {
             return Err(ERR_RESOURCE);
         }
-        may_host(&self.hosted, &args)?;
+        if let Err(e) = may_host(&self.hosted, &args, &self.gpu_room) {
+            // One too large by itself says nothing about the others.
+            if e == ERR_NO_MEMORY && estimated_bytes(&args) <= MAX_HOSTED_ONE {
+                self.say_full();
+            }
+            return Err(e);
+        }
         if !gl.resource_create(args) {
             return Err(ERR_PARAMETER);
         }
         let r = HostResource { args, backing: Vec::new() };
         self.hosted.insert(args.handle, r);
         Ok(())
+    }
+
+    /// Say, once, that the guest gets no more of the GPU's memory, and what that does.
+    fn say_full(&mut self) {
+        if std::mem::replace(&mut self.gpu_room.told, true) {
+            return;
+        }
+        let gb = |bytes: u128| bytes as f64 / f64::from(1 << 30);
+        eprintln!(
+            "[notvm] the guest's programs hold {} pictures and buffers on the Mac's GPU, {:.1} GB together, and get no \
+             more now (the most is {MAX_HOSTED}, or {:.1} GB, and less while the Mac is short of memory). A program \
+             that stops drawing has to be started again; closing others first makes room",
+            self.hosted.len(),
+            gb(held_bytes(&self.hosted)),
+            gb(self.gpu_room.most()),
+        );
     }
 
     /// Show the resource of monitor `m` as a whole frame, which stays on the GPU all the way to the window. False
@@ -547,7 +621,7 @@ mod tests {
         assert_eq!((screen.w, screen.h), (MAX_SIDE, 1080));
         // A buffer of 512 MB is within what a guest may have. Its "picture" would take 2 GB here.
         let buffer = ResourceArgs { target: 0, ..texture(512 << 20, 1, 1) };
-        assert_eq!(may_host(&HashMap::new(), &buffer), Ok(()));
+        assert_eq!(may_host(&HashMap::new(), &buffer, &room(8)), Ok(()));
         assert!(matches!(shown(all, &buffer), Err(ERR_PARAMETER)));
         assert!(shown(Rect { x: 9, y: 0, w: 64, h: 1 }, &buffer).is_ok());
         for nothing in [Rect { x: 0, y: 0, w: 0, h: 1 }, Rect { x: MAX_SIDE, y: 0, w: 1, h: 1 }] {
@@ -558,46 +632,64 @@ mod tests {
     #[test]
     fn a_resource_of_any_size_the_guest_names_is_refused() {
         let none = HashMap::new();
-        assert_eq!(may_host(&none, &texture(1920, 1080, 1)), Ok(()));
-        assert_eq!(may_host(&none, &texture(8192, 8192, 1)), Ok(()));
+        assert_eq!(may_host(&none, &texture(1920, 1080, 1), &room(8)), Ok(()));
+        assert_eq!(may_host(&none, &texture(8192, 8192, 1), &room(8)), Ok(()));
         for wild in [texture(u32::MAX, u32::MAX, u32::MAX), texture(16384, 16384, 16), texture(8192, 8192, 8)] {
-            assert!(may_host(&none, &wild).is_err(), "{}x{}x{}", wild.width, wild.height, wild.depth);
+            assert!(may_host(&none, &wild, &room(8)).is_err(), "{}x{}x{}", wild.width, wild.height, wild.depth);
         }
         // Layers, faces, samples and levels count.
         let mut layered = texture(4096, 4096, 1);
         layered.array_size = 64;
-        assert_eq!(may_host(&none, &layered), Err(ERR_NO_MEMORY));
+        assert_eq!(may_host(&none, &layered, &room(8)), Err(ERR_NO_MEMORY));
         let mut cube = texture(4096, 4096, 1);
         cube.target = 4;
         assert!(estimated_bytes(&cube) > estimated_bytes(&texture(4096, 4096, 1)) * 5);
         // Every number as large as it can be, whose product does not fit in 128 bits.
         let mut most = texture(u32::MAX, u32::MAX, u32::MAX);
         (most.target, most.array_size, most.nr_samples, most.last_level) = (4, u32::MAX, u32::MAX, 1);
-        assert!(estimated_bytes(&most) > MAX_HOSTED_ALL);
-        assert_eq!(may_host(&none, &most), Err(ERR_PARAMETER));
+        assert!(estimated_bytes(&most) > room(1024).most());
+        assert_eq!(may_host(&none, &most, &room(8)), Err(ERR_PARAMETER));
         let mut levels = texture(1, 1, 1);
         levels.last_level = MAX_LAST_LEVEL + 1;
-        assert_eq!(may_host(&none, &levels), Err(ERR_PARAMETER));
+        assert_eq!(may_host(&none, &levels, &room(8)), Err(ERR_PARAMETER));
         let mut samples = texture(4096, 4096, 1);
         samples.nr_samples = u32::MAX;
-        assert_eq!(may_host(&none, &samples), Err(ERR_NO_MEMORY));
+        assert_eq!(may_host(&none, &samples, &room(8)), Err(ERR_NO_MEMORY));
         // A buffer is as long as its width.
         let mut buffer = texture(1 << 20, 1, 1);
         buffer.target = 0;
         assert_eq!(estimated_bytes(&buffer), 1 << 20);
     }
 
+    /// What a guest may have on a Mac of so many GB that is not short of memory.
+    fn room(gb: u64) -> Room {
+        Room { mac: gb << 30, short: || false, told: false }
+    }
+
+    #[test]
+    fn the_total_follows_the_macs_memory_and_a_mac_short_of_it_gives_no_more() {
+        let gib = |n: u128| n << 30;
+        assert_eq!([8, 16, 36, 128].map(|gb| room(gb).most()), [3, 4, 9, 32].map(gib));
+        assert!(room(36).holds(gib(9)) && !room(36).holds(gib(9) + 1));
+        let short = Room { short: || true, ..room(36) };
+        assert!(short.holds(gib(2)) && !short.holds(gib(2) + 1));
+        let mac = Room::on_this_mac().mac;
+        assert!(mac >= 4 << 30 && mac.is_multiple_of(1 << 20), "{mac}");
+        assert!(sysctl(c"kern.memorystatus_vm_pressure_level").is_some_and(|level| (1..=4).contains(&level)));
+        assert_eq!(sysctl(c"kern.no_such_thing"), None);
+    }
+
     #[test]
     fn the_resources_together_are_held_to_a_total_and_a_count() {
         let big = texture(8192, 4096, 1); // 128 MiB
-        let held = holding(&[big; 15]);
-        assert_eq!(may_host(&held, &big), Ok(()));
-        let held = holding(&[big; 16]);
-        assert_eq!(may_host(&held, &big), Err(ERR_NO_MEMORY));
+        let held = holding(&[big; 23]);
+        assert_eq!(may_host(&held, &big, &room(8)), Ok(()));
+        let held = holding(&[big; 24]);
+        assert_eq!(may_host(&held, &big, &room(8)), Err(ERR_NO_MEMORY));
         let small = texture(1, 1, 1);
         let many: Vec<_> = vec![small; MAX_HOSTED];
-        assert_eq!(may_host(&holding(&many), &small), Err(ERR_NO_MEMORY));
-        assert_eq!(may_host(&holding(&many[1..]), &small), Ok(()));
+        assert_eq!(may_host(&holding(&many), &small, &room(8)), Err(ERR_NO_MEMORY));
+        assert_eq!(may_host(&holding(&many[1..]), &small, &room(8)), Ok(()));
     }
 
     #[test]
@@ -605,6 +697,59 @@ mod tests {
         // SuperTux's tiles: 32x32 each, over 5,000 at once.
         let tile = texture(32, 32, 1);
         let tiles = holding(&vec![tile; 10_000]);
-        assert_eq!(may_host(&tiles, &tile), Ok(()));
+        assert_eq!(may_host(&tiles, &tile, &room(8)), Ok(()));
+    }
+
+    fn adapter() -> VirtioGpu {
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 16));
+        VirtioGpu::with_irq(ram, Arc::new(Framebuffer::new(64, 32)), Box::new(|_| {}), false)
+    }
+
+    fn send(engine: &mut Engine, gl: &mut dyn Renderer, kind: u32, words: &[u32]) -> u32 {
+        let mut req = vec![0; 24];
+        req[..4].copy_from_slice(&kind.to_le_bytes());
+        words.iter().for_each(|w| req.extend_from_slice(&w.to_le_bytes()));
+        le32(&engine.execute_3d(gl, &req), 0)
+    }
+
+    /// The words of a picture as large as KDE's on a screen of 4112x2658, which was refused.
+    fn wide(id: u32) -> [u32; 12] {
+        [id, 2, 1, 10, 4725, 2658, 1, 1, 0, 0, 0, 0]
+    }
+
+    #[test]
+    fn a_desktop_on_a_sharp_screen_has_room() {
+        let (gpu, mut gl) = (adapter(), super::super::fuzzing::StandIn::willing());
+        let mut engine = gpu.engine.lock().unwrap();
+        // The smallest Mac: a larger one has more.
+        engine.gpu_room = room(8);
+        for id in 1..=60 {
+            assert_eq!(send(&mut engine, &mut gl, CMD_CREATE_3D, &wide(id)), RESP_OK, "picture {id}");
+        }
+        assert!(!engine.gpu_room.told);
+    }
+
+    #[test]
+    fn what_the_guest_gives_back_makes_room_again() {
+        let (gpu, mut gl) = (adapter(), super::super::fuzzing::StandIn::willing());
+        let mut engine = gpu.engine.lock().unwrap();
+        engine.gpu_room = room(8);
+        let mut fill = |engine: &mut Engine| {
+            (1..100).take_while(|&id| send(engine, &mut gl, CMD_CREATE_3D, &wide(id)) == RESP_OK).count() as u32
+        };
+        let most = fill(&mut engine);
+        assert!(engine.gpu_room.told && (60..99).contains(&most), "{most}");
+        // With memory of the guest's or without, attached to a context or not, on the screen or not.
+        let mut gl = super::super::fuzzing::StandIn::willing();
+        assert_eq!(send(&mut engine, &mut gl, CMD_ATTACH_BACKING, &[1, 1, 0x4000_0000, 0, 4096, 0]), RESP_OK);
+        assert_eq!(send(&mut engine, &mut gl, CMD_SET_SCANOUT, &[0, 0, 64, 32, 0, 2]), RESP_OK);
+        for (kind, id) in [(CMD_CTX_CREATE, 0), (CMD_CTX_ATTACH, 3), (CMD_CTX_DESTROY, 0)] {
+            assert_eq!(send(&mut engine, &mut gl, kind, &[id, 0]), RESP_OK);
+        }
+        for id in 1..=most {
+            assert_eq!(send(&mut engine, &mut gl, CMD_UNREF, &[id, 0]), RESP_OK);
+        }
+        assert_eq!((engine.hosted.len(), held_bytes(&engine.hosted)), (0, 0));
+        assert_eq!(send(&mut engine, &mut gl, CMD_CREATE_3D, &wide(1)), RESP_OK);
     }
 }
