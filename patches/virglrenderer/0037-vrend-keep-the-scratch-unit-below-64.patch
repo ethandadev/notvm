@@ -6,12 +6,24 @@ texture on unit 79 is noted for unit 15. The next glBufferData of the context lo
 texture without one, and the process ends with a segmentation fault (gleUpdateCtxDirtyStateForBufStampChange). No buffer
 has to be deleted for it. When Minecraft brought a whole machine down as it made a world, the driver was at unit 15 too.
 
-The unit is now 63 at most. What a draw reads itself can still reach unit 64 and more, if its shaders have more than 64
-textures together: 16 in each of four stages and one more in the fifth.
+The unit is now 63 at most. A draw whose shaders have 64 textures or more together reads one there as well, and what is
+prepared between two draws takes its place. So such a draw binds that one each time, not only when it is another.
+
+What a draw reads itself can still reach unit 64 and more: 16 textures in each of four stages and one more in the fifth.
 
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
-@@ -7824,6 +7824,12 @@
+@@ -5396,7 +5396,8 @@
+          vrend_resource_read_pages(tview->texture);
+       }
+ 
+-      if ((dirty & (1 << i)) && tview) {
++      /* the scratch unit has whatever was prepared since the last draw */
++      if (((dirty & (1 << i)) || next_sampler_id == vrend_state.max_texture_units - 1) && tview) {
+          glActiveTexture(GL_TEXTURE0 + next_sampler_id);
+          glUniform1i(sprog->sampler_locs[shader_type][sampler_index], next_sampler_id);
+ 
+@@ -7827,6 +7828,12 @@
  
     glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
                   (GLint*)&vrend_state.max_texture_units);

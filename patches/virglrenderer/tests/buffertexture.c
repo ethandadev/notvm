@@ -1,7 +1,8 @@
 // A buffer that two contexts read as a texture goes, and new ones are made (patches 0036 and 0037). Without either one
 // Apple's OpenGL ends the process with a segmentation fault in glBufferData; without 0038 it keeps the memory of the
-// buffers. It runs on the Mac, against the library that `scripts/build-virgl.sh` makes, and also looks whether each
-// context draws what is in the buffer of the round:
+// buffers. It also looks whether each context draws what is in the buffer of the round, and what a draw with 80 textures
+// shows (0037). It runs on the Mac, against the library
+// that `scripts/build-virgl.sh` makes:
 //
 //   V=build/virgl; cc -O1 -I$V/include/virgl -I$V-work/virglrenderer-1.3.0/src $(pkg-config --cflags epoxy) \
 //       patches/virglrenderer/tests/buffertexture.c $V/lib/libvirglrenderer.dylib $(pkg-config --libs epoxy) \
@@ -24,7 +25,7 @@
 #define ROUNDS 400
 #define SIDE 16
 #define BUFFER_SIZE (1 << 20)
-enum { VERTEX = 1, FRAGMENT, SURFACE, BLEND, DEPTH, RASTERIZER, ELEMENTS, VIEW }; // the objects of a context
+enum { VERTEX = 1, FRAGMENT, GEOMETRY, CONTROL, EVALUATION, SURFACE, BLEND, DEPTH, RASTERIZER, ELEMENTS, VIEW }; // the objects of a context
 
 static CGLPixelFormatObj format;
 static CGLContextObj root;
@@ -63,7 +64,7 @@ static void shader_source(GLuint shader, GLsizei n, const GLchar *const *s, cons
    free(text);
 }
 
-static uint32_t stream[4096], words;
+static uint32_t stream[16384], words;
 static void command(uint32_t what, uint32_t object, uint32_t n, const uint32_t *v)
 {
    stream[words++] = VIRGL_CMD0(what, object, n);
@@ -87,7 +88,7 @@ static void submit(uint32_t context)
 
 static void shader(uint32_t handle, uint32_t type, const char *text)
 {
-   uint32_t v[512] = { handle, type, strlen(text) + 1, 300, 0 };
+   uint32_t v[2048] = { handle, type, strlen(text) + 1, 2000, 0 };
    strcpy((char *)(v + 5), text);
    command(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SHADER, 5 + (strlen(text) + 4) / 4, v);
    COMMAND(VIRGL_CCMD_BIND_SHADER, 0, handle, type);
@@ -105,14 +106,6 @@ static void prepare(uint32_t context)
    check(virgl_renderer_context_create(context, 4, "test"), "a context");
    check(virgl_renderer_resource_create(&a, NULL, 0), "a picture");
    virgl_renderer_ctx_attach_resource(context, picture(context));
-   // a triangle over the whole picture, in the colour that the buffer begins with
-   shader(VERTEX, 0, "VERT\nDCL SV[0], VERTEXID\nDCL OUT[0], POSITION\nDCL TEMP[0..1]\n"
-      "IMM[0] FLT32 {4.0, -1.0, 0.0, 1.0}\nIMM[1] INT32 {1, 2, 0, 0}\n"
-      "0: USEQ TEMP[0].xy, SV[0].xxxx, IMM[1].xyyy\n1: AND TEMP[0].xy, TEMP[0].xyyy, IMM[0].wwww\n"
-      "2: MAD TEMP[1].xy, TEMP[0].xyyy, IMM[0].xxxx, IMM[0].yyyy\n3: MOV TEMP[1].zw, IMM[0].zzzw\n"
-      "4: MOV OUT[0], TEMP[1]\n5: END\n");
-   shader(FRAGMENT, 1, "FRAG\nDCL OUT[0], COLOR\nDCL SAMP[0]\nDCL SVIEW[0], BUFFER, FLOAT\nDCL TEMP[0]\n"
-      "IMM[0] INT32 {0, 0, 0, 0}\n0: TXF TEMP[0], IMM[0].xxxx, SAMP[0], BUFFER\n1: MOV OUT[0], TEMP[0]\n2: END\n");
    COMMAND(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SURFACE, SURFACE, picture(context), VIRGL_FORMAT_R8G8B8A8_UNORM, 0, 0);
    COMMAND(VIRGL_CCMD_SET_FRAMEBUFFER_STATE, 0, 1, 0, SURFACE);
    COMMAND(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_BLEND, BLEND, 0, 0, 0xfu << 27, 0xfu << 27, 0xfu << 27, 0xfu << 27,
@@ -129,11 +122,30 @@ static void prepare(uint32_t context)
    submit(context);
 }
 
-static void new_buffer(uint32_t id)
+static void prepare_buffer_reader(uint32_t context)
+{
+   prepare(context);
+   // a triangle over the whole picture, in the colour that the buffer begins with
+   shader(VERTEX, 0, "VERT\nDCL SV[0], VERTEXID\nDCL OUT[0], POSITION\nDCL TEMP[0..1]\n"
+      "IMM[0] FLT32 {4.0, -1.0, 0.0, 1.0}\nIMM[1] INT32 {1, 2, 0, 0}\n"
+      "0: USEQ TEMP[0].xy, SV[0].xxxx, IMM[1].xyyy\n1: AND TEMP[0].xy, TEMP[0].xyyy, IMM[0].wwww\n"
+      "2: MAD TEMP[1].xy, TEMP[0].xyyy, IMM[0].xxxx, IMM[0].yyyy\n3: MOV TEMP[1].zw, IMM[0].zzzw\n"
+      "4: MOV OUT[0], TEMP[1]\n5: END\n");
+   shader(FRAGMENT, 1, "FRAG\nDCL OUT[0], COLOR\nDCL SAMP[0]\nDCL SVIEW[0], BUFFER, FLOAT\nDCL TEMP[0]\n"
+      "IMM[0] INT32 {0, 0, 0, 0}\n0: TXF TEMP[0], IMM[0].xxxx, SAMP[0], BUFFER\n1: MOV OUT[0], TEMP[0]\n2: END\n");
+   submit(context);
+}
+
+static void new_buffer_for(uint32_t id, uint32_t bind, uint32_t size)
 {
    struct virgl_renderer_resource_create_args a = { .handle = id, .format = VIRGL_FORMAT_R8_UNORM,
-      .bind = VIRGL_BIND_SAMPLER_VIEW, .width = BUFFER_SIZE, .height = 1, .depth = 1, .array_size = 1 };
+      .bind = bind, .width = size, .height = 1, .depth = 1, .array_size = 1 };
    check(virgl_renderer_resource_create(&a, NULL, 0), "a buffer");
+}
+
+static void new_buffer(uint32_t id)
+{
+   new_buffer_for(id, VIRGL_BIND_SAMPLER_VIEW, BUFFER_SIZE);
    for (uint32_t context = 1; context <= 2; context++) virgl_renderer_ctx_attach_resource(context, id);
 }
 
@@ -182,8 +194,8 @@ static void look(uint32_t context, int round, uint32_t wanted)
 static void play(void)
 {
    uint32_t next = 10;
-   prepare(1);
-   prepare(2);
+   prepare_buffer_reader(1);
+   prepare_buffer_reader(2);
    int before = 0;
    for (int round = 0; round < ROUNDS; round++) {
       if (round == ROUNDS / 4) before = memory();
@@ -220,6 +232,97 @@ static void play(void)
    if (more > 30) wrong++;
 }
 
+// 80 textures in one draw, 16 for each kind of shader. OpenGL's units go by vertex, fragment, geometry, control and
+// evaluation shader: unit 63, the scratch unit, is the last of the control shader, 64 the first of the evaluation shader
+#define TEXTURE(unit) (100 + (unit))
+static void sampling_shader(uint32_t handle, uint32_t type, bool buffer, const char *head, const char *body)
+{
+   static char text[8000];
+   int n = snprintf(text, sizeof text, "%sDCL TEMP[0..2]\n", head), line = 0;
+   for (int i = 0; i < 16; i++)
+      n += snprintf(text + n, sizeof text - n, "DCL SAMP[%d]\nDCL SVIEW[%d], %s, FLOAT\n", i, i, buffer && !i ? "BUFFER" : "2D");
+   n += snprintf(text + n, sizeof text - n, "IMM[0] FLT32 {4.0, -1.0, 0.0, 1.0}\nIMM[1] INT32 {1, 2, 0, 0}\n"
+      "%d: MOV TEMP[0], IMM[0].zzzz\n", line++);
+   for (int i = 0; i < 16; i++, line += 2)
+      n += snprintf(text + n, sizeof text - n, "%d: TXF TEMP[1], IMM[1].zzzz, SAMP[%d], %s\n%d: ADD TEMP[0], TEMP[0], TEMP[1]\n",
+         line, i, buffer && !i ? "BUFFER" : "2D", line + 1);
+   for (char at[200]; *body; body += strlen(at) + 1) {
+      snprintf(at, sizeof at, "%.*s", (int)strcspn(body, "\n"), body);
+      n += snprintf(text + n, sizeof text - n, "%d: %s\n", line++, at);
+   }
+   snprintf(text + n, sizeof text - n, "%d: END\n", line);
+   shader(handle, type, text);
+}
+
+static void evaluation_shader(uint32_t handle, bool buffer)
+{
+   sampling_shader(handle, 4, buffer, "TESS_EVAL\nPROPERTY TES_PRIM_MODE 4\nPROPERTY TES_SPACING 2\n"
+      "PROPERTY TES_VERTEX_ORDER_CW 0\nPROPERTY TES_POINT_MODE 0\nDCL IN[][0], POSITION\nDCL IN[][1], GENERIC[0]\n"
+      "DCL SV[0], TESSCOORD\nDCL OUT[0], POSITION\nDCL OUT[1], GENERIC[0]\n",
+      "MUL TEMP[2], SV[0].xxxx, IN[0][0]\nMAD TEMP[2], SV[0].yyyy, IN[1][0], TEMP[2]\n"
+      "MAD TEMP[2], SV[0].zzzz, IN[2][0], TEMP[2]\nMOV OUT[0], TEMP[2]\nADD OUT[1], TEMP[0], IN[0][1]\n");
+}
+
+static void draw_patch(uint32_t context, const char *what)
+{
+   COMMAND(VIRGL_CCMD_CLEAR, 0, 4, 0, 0, 0, 0, 0, 0, 0);
+   COMMAND(VIRGL_CCMD_DRAW_VBO, 0, 0, 3, 14, 0, 1, 0, 0, 0, 0, 0, 2, 0, 3, 0);
+   submit(context);
+   int before = wrong;
+   look(context, 0, 0xff0000ff);
+   printf("80 textures, %s: %s\n", what, wrong == before ? "right" : "WRONG");
+}
+
+static void many_textures(uint32_t context)
+{
+   prepare(context);
+   sampling_shader(VERTEX, 0, false, "VERT\nDCL SV[0], VERTEXID\nDCL OUT[0], POSITION\nDCL OUT[1], GENERIC[0]\n",
+      "MOV OUT[1], TEMP[0]\nUSEQ TEMP[0].xy, SV[0].xxxx, IMM[1].xyyy\nAND TEMP[0].xy, TEMP[0].xyyy, IMM[0].wwww\n"
+      "MAD TEMP[1].xy, TEMP[0].xyyy, IMM[0].xxxx, IMM[0].yyyy\nMOV TEMP[1].zw, IMM[0].zzzw\nMOV OUT[0], TEMP[1]\n");
+   sampling_shader(FRAGMENT, 1, false, "FRAG\nDCL IN[0], GENERIC[0], PERSPECTIVE\nDCL OUT[0], COLOR\n",
+      "ADD OUT[0], TEMP[0], IN[0]\n");
+   submit(context);
+   sampling_shader(GEOMETRY, 2, false, "GEOM\nPROPERTY GS_INPUT_PRIMITIVE TRIANGLES\n"
+      "PROPERTY GS_OUTPUT_PRIMITIVE TRIANGLE_STRIP\nPROPERTY GS_MAX_OUTPUT_VERTICES 3\nPROPERTY GS_INVOCATIONS 1\n"
+      "DCL IN[][0], POSITION\nDCL IN[][1], GENERIC[0]\nDCL OUT[0], POSITION\nDCL OUT[1], GENERIC[0]\n",
+      "MOV OUT[0], IN[0][0]\nADD OUT[1], TEMP[0], IN[0][1]\nEMIT IMM[1].zzzz\n"
+      "MOV OUT[0], IN[1][0]\nADD OUT[1], TEMP[0], IN[1][1]\nEMIT IMM[1].zzzz\n"
+      "MOV OUT[0], IN[2][0]\nADD OUT[1], TEMP[0], IN[2][1]\nEMIT IMM[1].zzzz\n");
+   sampling_shader(CONTROL, 3, false, "TESS_CTRL\nPROPERTY TCS_VERTICES_OUT 3\nDCL IN[][0], POSITION\n"
+      "DCL IN[][1], GENERIC[0]\nDCL SV[0], INVOCATIONID\nDCL OUT[][0], POSITION\nDCL OUT[][1], GENERIC[0]\n"
+      "DCL OUT[2], TESSOUTER\nDCL OUT[3], TESSINNER\nDCL ADDR[0]\n",
+      "UARL ADDR[0].x, SV[0].xxxx\nMOV OUT[ADDR[0].x][0], IN[ADDR[0].x][0]\n"
+      "ADD OUT[ADDR[0].x][1], TEMP[0], IN[ADDR[0].x][1]\n"
+      "MOV OUT[2].x, IMM[0].wwww\nMOV OUT[2].y, IMM[0].wwww\nMOV OUT[2].z, IMM[0].wwww\n"
+      "MOV OUT[3].x, IMM[0].wwww\n");
+   evaluation_shader(EVALUATION, false);
+   submit(context);
+   // all are black and clear but the one on unit 63, which is red
+   for (uint32_t unit = 0; unit < 80; unit++) {
+      struct virgl_renderer_resource_create_args a = { .handle = TEXTURE(unit), .target = 2,
+         .format = VIRGL_FORMAT_R8G8B8A8_UNORM, .bind = VIRGL_BIND_SAMPLER_VIEW, .width = 1, .height = 1, .depth = 1,
+         .array_size = 1 };
+      check(virgl_renderer_resource_create(&a, NULL, 0), "a texture");
+      virgl_renderer_ctx_attach_resource(context, TEXTURE(unit));
+      COMMAND(VIRGL_CCMD_RESOURCE_INLINE_WRITE, 0, TEXTURE(unit), 0, 0, 0, 0, 0, 0, 0, 1, 1, 1,
+         unit == 63 ? 0xff0000ff : 0);
+      COMMAND(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, TEXTURE(unit), TEXTURE(unit),
+         VIRGL_FORMAT_R8G8B8A8_UNORM | 2 << 24, 0, 0, 0 | 1 << 3 | 2 << 6 | 3 << 9);
+      COMMAND(VIRGL_CCMD_SET_SAMPLER_VIEWS, 0, unit / 16, unit % 16, TEXTURE(unit));
+   }
+   submit(context);
+   // what this program draws before the first flush does not show, with and without the patches: not looked into
+   COMMAND(VIRGL_CCMD_DRAW_VBO, 0, 0, 3, 14, 0, 1, 0, 0, 0, 0, 0, 2, 0, 3, 0);
+   submit(context);
+   glFinish();
+   draw_patch(context, "to begin with");
+   // a new texture is made on the scratch unit
+   struct virgl_renderer_resource_create_args a = { .handle = 200, .target = 2, .format = VIRGL_FORMAT_R8G8B8A8_UNORM,
+      .bind = VIRGL_BIND_SAMPLER_VIEW, .width = 1, .height = 1, .depth = 1, .array_size = 1 };
+   check(virgl_renderer_resource_create(&a, NULL, 0), "a texture");
+   draw_patch(context, "after one more was made (patch 0037)");
+}
+
 int main(void)
 {
    static const CGLPixelFormatAttribute attributes[] = { kCGLPFAOpenGLProfile,
@@ -238,6 +341,7 @@ int main(void)
    // a guest that starts again: its contexts and resources go, then what the library kept
    virgl_renderer_reset();
    play();
+   many_textures(3);
    printf("%d rounds, %d wrong\n", 2 * ROUNDS, wrong);
    return wrong != 0;
 }
