@@ -50,6 +50,15 @@ struct Set {
     sensitivity: u16,
 }
 
+impl Set {
+    /// Whether the guest is to be sent reports. The report descriptor counts the selectors from 0, but Linux 6.12 was
+    /// seen to set each one higher: 2 and 2 for all events at full power, and 1 and 6 for none and off. No pair means
+    /// both, and the descriptor stays as machines have it.
+    fn wants_events(&self) -> bool {
+        [(ALL_EVENTS, FULL_POWER), (ALL_EVENTS + 1, FULL_POWER + 1)].contains(&(self.reporting, self.power))
+    }
+}
+
 struct State {
     set: Set,
     /// The last reading, for when the Mac gives none.
@@ -90,7 +99,7 @@ impl LightSensor {
     fn nap(&self, now: Instant) -> Duration {
         let state = self.state.lock().unwrap();
         let set = state.set;
-        if set.reporting != ALL_EVENTS || set.power != FULL_POWER {
+        if !set.wants_events() {
             return LONGEST_NAP;
         }
         let interval = Duration::from_millis(set.interval_ms.max(FASTEST).into());
@@ -103,7 +112,7 @@ impl LightSensor {
     fn due(&self, now: Instant) -> Option<[u8; 7]> {
         let mut state = self.state.lock().unwrap();
         let set = state.set;
-        if set.reporting != ALL_EVENTS || set.power != FULL_POWER {
+        if !set.wants_events() {
             return None;
         }
         let interval = Duration::from_millis(set.interval_ms.max(FASTEST).into());
@@ -360,6 +369,17 @@ mod tests {
         }
         // Ten seconds at one reading every 200 ms.
         assert_eq!(reads.load(Ordering::Relaxed), 50);
+    }
+
+    #[test]
+    fn a_guest_that_counts_the_selectors_from_one_is_sent_reports_too() {
+        let s = sensor(Arc::new(AtomicU32::new(7)));
+        let now = Instant::now();
+        // What Linux sets, in its order: off, full power, all events, and off again.
+        for (reporting, power, sent) in [(1, 6, false), (1, 2, false), (2, 2, true), (2, 6, false), (1, 6, false)] {
+            set(&s, reporting, power, 0);
+            assert_eq!(s.due(now).is_some(), sent, "{reporting} {power}");
+        }
     }
 
     #[test]
