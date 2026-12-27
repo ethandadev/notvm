@@ -122,7 +122,8 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
   of the power cable. Tried in Debian, not in Windows. Older machines keep theirs
 - [x] Hardware revision 4 for new machines: an Arm laptop's drive, host bridge and USB controller, its network on USB, and a
   sound controller Linux drives under `--stealth` without `--gpu`. Tried in Debian, not in Windows
-- [x] Several monitors for Linux (`--gpu --monitors`), two tried in Debian in 2D, headless. The window shows the first only
+- [x] Several monitors for Linux (`--gpu --monitors`), two tried in Debian in 2D, headless. With `--window`
+  each has a window of its own, not yet tried on real monitors, nor together with immersive mode or Keep on Top
 - [x] A virtio network card (`--nic virtio`), tried in Debian; not in OpenWrt, which it is for
 - [ ] Sending a machine to another Mac, and importing UTM and Parallels bundles: written and tested on one Mac with files
   made by hand; not between two Macs, nor with a real export
