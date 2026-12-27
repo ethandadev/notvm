@@ -37,6 +37,24 @@ private func names(_ query: String, running: Set<String> = []) -> [String] {
     #expect(names("zzz").isEmpty)
 }
 
+@Test func aWordInTheNotesFindsTheMachine() {
+    var noted = machines
+    noted[1].notes = "Thesis drafts\nÉcole server, port 8080"
+    func found(_ query: String) -> [String] {
+        LibraryFilter.filter(noted, query: query) { _ in .off }.map(\.name)
+    }
+    #expect(found("thesis") == ["Arch Linux"])
+    #expect(found("ECOLE 8080") == ["Arch Linux"])
+    // One word from the name, one from the notes.
+    #expect(found("arch thesis") == ["Arch Linux"])
+    #expect(found("debian thesis").isEmpty)
+    #expect(found("thesis zzz").isEmpty)
+    // A machine without notes is found as before.
+    #expect(found("cafe") == ["Café Debian"])
+    #expect(!LibraryFilter.matches("thesis", name: "Arch Linux", system: "Linux", state: .off))
+    #expect(LibraryFilter.matches("arch", name: "Arch Linux", system: "Linux", state: .off, notes: nil))
+}
+
 @Test func theStateIsToldFromHowTheMachineIs() {
     #expect(MachineState(running: true, paused: true, suspended: false, template: false) == .paused)
     #expect(MachineState(running: true, paused: false, suspended: true, template: true) == .running)
