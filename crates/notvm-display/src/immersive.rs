@@ -128,8 +128,6 @@ pub struct Immersive {
     /// Holds off display sleep.
     awake: Option<u32>,
     tap: Option<Tap>,
-    /// The window has the keyboard.
-    focused: bool,
     pointer: Pointer,
 }
 
@@ -240,7 +238,6 @@ impl Immersive {
                 fitted: None,
                 awake: keep_awake(),
                 tap: None,
-                focused: false,
                 pointer: Pointer::default(),
             }
         };
@@ -299,7 +296,6 @@ impl Immersive {
     /// Take the screen and keyboard when the window has them, and leave macOS alone when it does not (a permission
     /// prompt, Force Quit).
     pub fn focus(&mut self, focused: bool) {
-        self.focused = focused;
         // SAFETY: a live window and the shared application, on the main thread.
         unsafe {
             if focused {
@@ -324,9 +320,15 @@ impl Immersive {
     /// seen to show the arrow all the same over a window that has taken over the display.
     pub fn hide_pointer(&mut self, wanted: bool) {
         // SAFETY: AppKit's pointer and a live window, on the main thread.
-        let (at, frame): (Point, Rect) =
-            unsafe { (msg_send![class!(NSEvent), mouseLocation], msg_send![&*self.window, frame]) };
-        self.pointer.set(wanted && self.focused && within(at, frame));
+        // Whether the window has the keyboard is asked rather than remembered: macOS may refuse to give it.
+        let (at, frame, key): (Point, Rect, bool) = unsafe {
+            (
+                msg_send![class!(NSEvent), mouseLocation],
+                msg_send![&*self.window, frame],
+                msg_send![&*self.window, isKeyWindow],
+            )
+        };
+        self.pointer.set(wanted && key && within(at, frame));
     }
 
     /// Try again for the keyboard, which may have been allowed since.
