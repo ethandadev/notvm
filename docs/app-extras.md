@@ -146,6 +146,14 @@ a force quit of notvm, nothing is started. A machine's own **Start when notvm op
 machine every time; a machine with both is started once. An encrypted machine whose password is not in the Keychain is
 treated as **Start when notvm opens** treats it. Tried only in tests; quitting itself was not.
 
+## Start Pinned
+
+**Start Pinned** starts every pinned machine that is off and resumes every suspended one. It is in Machine › All Machines,
+in the command palette, under Pinned in the menu bar's menu and in the Dock menu. It is off when nothing is pinned or all
+of the pinned ones run; a template is left out. A machine that cannot be started does not stop the others, and each that
+could not is said. As with Start, the app makes no check of its own that the Mac has memory for them all. Tried only in
+tests.
+
 ## Restart, and changes that wait
 
 - **Restart** (Machine menu, Power menu, command palette, menu bar, Dock menu) asks the system to shut down, then starts

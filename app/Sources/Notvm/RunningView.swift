@@ -505,7 +505,10 @@ struct MenuBarMenu: View {
         if library.pinnedMachines.isEmpty {
             ForEach(ordered, content: row)
         } else {
-            Section("Pinned") { ForEach(library.pinnedMachines, content: row) }
+            Section("Pinned") {
+                ForEach(library.pinnedMachines, content: row)
+                StartPinnedButton(library: library)
+            }
             Section("Machines") { ForEach(library.unpinnedMachines, content: row) }
         }
         if count > 1 {

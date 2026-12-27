@@ -439,6 +439,7 @@ struct MachineCommands: Commands {
 
     /// What is done to every running machine at once.
     @ViewBuilder private var allMachinesItems: some View {
+        StartPinnedButton(library: library)
         Button("Suspend All") { Task { await library.suspendAll() } }
             .help("Save every running machine as it is, one after another, and stop it")
             .disabled(library.running.count < 2 || library.suspendingAllAt != nil)

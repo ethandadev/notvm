@@ -106,6 +106,10 @@ enum DockMenu {
             }
             add(String(localized: "Shut Down All"), #selector(DockMenuTarget.shutDownAll))
         }
+        if target.library?.canStartPinned == true {
+            menu.addItem(.separator())
+            add(String(localized: "Start Pinned"), #selector(DockMenuTarget.startPinned))
+        }
         if !entries.isEmpty { menu.addItem(.separator()) }
         add(String(localized: "New Machine…"), #selector(DockMenuTarget.newMachine))
         return menu
@@ -139,6 +143,8 @@ final class DockMenuTarget: NSObject {
             NSApp?.activate()
         }
     }
+
+    @objc func startPinned() { library?.startPinned() }
 
     @objc func suspendAll() { Task { await library?.suspendAll() } }
 
