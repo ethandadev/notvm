@@ -200,7 +200,9 @@ pub fn effect(insn: &Insn, options: &Options) -> Option<Effect> {
             // A target from a register or memory may not be canonical.
             let far = !matches!(insn.operands[0], Operand::Rel(_));
             let faults = memory || far || matches!(insn.op, Call | Ret);
-            return Some(Effect { reads, writes: none, faults, ends: true });
+            // A linked block goes on where a conditional jump is not taken.
+            let ends = insn.op != Jcc || !options.linked;
+            return Some(Effect { reads, writes: none, faults, ends });
         }
         _ => return None,
     };

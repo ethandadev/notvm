@@ -43,8 +43,8 @@ pub enum Through {
 pub struct Options {
     pub order: Order,
     pub through: Through,
-    /// The block counts its instructions off [`Context::left`](crate::Context) and looks at the signals at
-    /// its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
+    /// The block does not end at a conditional jump, which is a way out of its middle. It counts its
+    /// instructions off [`Context::left`](crate::Context) and looks at the signals at its start, is entered and left with a jump and not a call, and names in [`Code::links`] where it can
     /// be made to go straight on. x30 is then its own to use. It goes out by a jump to
     /// [`Context::leave`](crate::Context), so it too is entered through [`glue`](crate::glue()), and
     /// [`Context::jumps`](crate::Context), [`rows`](crate::Context), [`signals`](crate::Context) and

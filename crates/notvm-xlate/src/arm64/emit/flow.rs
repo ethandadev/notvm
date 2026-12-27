@@ -6,10 +6,10 @@ use core::mem::offset_of;
 use notvm_x86::rows::{Row, ROWS};
 use notvm_x86::{Insn, Operand};
 
-use super::{context, Emit, Refusal};
+use super::{context, Branch, Emit, Refusal};
 use crate::arm64::asm::*;
 use crate::arm64::regs::*;
-use crate::ir::{Context, Flags, Jump, JUMPS};
+use crate::ir::{Context, Jump, JUMPS};
 use crate::Link;
 
 /// Where the last instruction of a linked block goes.
@@ -19,11 +19,6 @@ pub(super) enum Exit {
     #[default]
     Computed,
     To(u64),
-    /// To `to` if `cond`, else to the next instruction.
-    Either {
-        cond: Cond,
-        to: u64,
-    },
 }
 
 impl Emit {
@@ -63,22 +58,15 @@ impl Emit {
     pub(super) fn refuse_unless_zero(&mut self, value: Reg) -> Result {
         let out = self.asm.label();
         self.asm.cbnz(Size::X, value, out)?;
-        self.refusals.push(Refusal {
-            out,
-            flags: self.places,
-            cached: self.cached,
-            open: self.open,
-            insn: self.index,
-            rip: self.rip,
-        });
+        self.refusals.push(Refusal { out, flags: self.flags_now(), insn: self.index, rip: self.rip });
         Ok(())
     }
 
     /// Where the refusals go: the flags written out as they were.
     pub(super) fn refusal_tails(&mut self) -> Result {
-        for Refusal { out, flags, cached, open, insn, rip } in core::mem::take(&mut self.refusals) {
+        for Refusal { out, flags, insn, rip } in core::mem::take(&mut self.refusals) {
             self.asm.bind(out)?;
-            (self.places, self.cached, self.open) = (flags, cached, open);
+            self.flags_as(flags);
             self.hand_over()?;
             self.asm.mov_imm(Size::X, NEXT, rip)?;
             self.asm.mov_imm(Size::X, T1, insn as u64 + 1)?;
@@ -88,15 +76,13 @@ impl Emit {
     }
 
     pub(super) fn jcc(&mut self, insn: &Insn) -> Result {
-        let mut cond = self.condition(insn.cc)?;
+        let cond = self.condition(insn.cc)?;
         if self.linked {
-            // The block's end saves the flags with the condition still in NZCV.
-            if self.mixed() && self.saving_takes_nzcv(Flags::ALL) {
-                self.save(Flags::ALL)?;
-                cond = self.condition(insn.cc)?;
-            }
             let to = self.fixed_target(insn)?.ok_or(Error::Form)?;
-            self.exit = Exit::Either { cond, to };
+            let out = self.asm.label();
+            self.asm.b_cond(cond, out)?;
+            let undone = (self.count - self.index - 1) as u32;
+            self.branches.push(Branch { out, flags: self.flags_now(), to, undone });
             return Ok(());
         }
         self.target(insn, T1)?;
@@ -188,19 +174,25 @@ impl Emit {
     /// A linked block's end.
     pub(super) fn go_on(&mut self, ended: bool) -> Result {
         let exit = if ended { self.exit } else { Exit::To(self.next) };
-        // NZCV stays, for the condition of a Jcc.
         self.hand_over()?;
         match exit {
             Exit::Computed => self.through_jumps(),
             Exit::To(to) => self.go_to(to),
-            Exit::Either { cond, to } => {
-                let taken = self.asm.label();
-                self.asm.b_cond(cond, taken)?;
-                self.go_to(self.next)?;
-                self.asm.bind(taken)?;
-                self.go_to(to)
-            }
         }
+    }
+
+    /// Where the branches out of a linked block go: what comes after them is given back to the budget.
+    pub(super) fn branch_tails(&mut self) -> Result {
+        for Branch { out, flags, to, undone } in core::mem::take(&mut self.branches) {
+            self.asm.bind(out)?;
+            self.flags_as(flags);
+            if undone != 0 {
+                self.asm.add_imm(Size::X, SAVED, SAVED, undone)?;
+            }
+            self.hand_over()?;
+            self.go_to(to)?;
+        }
+        Ok(())
     }
 
     /// To an address known now: in the block's page by a word that can be made a branch to the block

@@ -6,7 +6,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use notvm_x86::Operand;
+use notvm_x86::{Op, Operand};
 
 use super::asm::*;
 use super::regs::*;
@@ -47,7 +47,7 @@ pub(crate) fn block(block: &Block, effects: &[Effect], options: &Options) -> cor
         at_once = (at_once - effect.writes) | crate::x86::reads_at_once(&block.insns[i], effect);
         after[i] = if keep_flags { Flags::ALL } else { live };
         live = (live - effect.writes) | effect.reads;
-        if effect.faults {
+        if effect.faults || linked && block.insns[i].op == Op::Jcc {
             live = Flags::ALL;
         }
     }
@@ -55,6 +55,7 @@ pub(crate) fn block(block: &Block, effects: &[Effect], options: &Options) -> cor
     let mut e = Emit::new(block.start, order, through);
     if linked {
         e.linked = true;
+        e.count = effects.len();
         e.open = false;
         e.places = FlagState([Place::Before; 6]);
     }
@@ -77,6 +78,7 @@ pub(crate) fn block(block: &Block, effects: &[Effect], options: &Options) -> cor
     }
     let last = effects.len() - 1;
     e.leave_block(ended).map_err(|_| last)?;
+    e.branch_tails().map_err(|_| last)?;
     e.refusal_tails().map_err(|_| last)?;
     e.miss_tails().map_err(|_| last)?;
     if linked {
@@ -168,16 +170,26 @@ pub(crate) struct Emit {
     next: u64,
     /// The ways out of instructions that will not be done, to be written after the block.
     refusals: Vec<Refusal>,
+    /// The same for the conditional jumps of a linked block.
+    branches: Vec<Branch>,
+    /// How many instructions the block has.
+    count: usize,
 }
 
 /// A branch already made, and what was so there.
 struct Refusal {
     out: Label,
-    flags: FlagState,
-    cached: [Option<bool>; 6],
-    open: bool,
+    flags: flags::Now,
     insn: usize,
     rip: u64,
+}
+
+/// A conditional jump out of a linked block, and how many instructions of the block come after it.
+struct Branch {
+    out: Label,
+    flags: flags::Now,
+    to: u64,
+    undone: u32,
 }
 
 impl Emit {
@@ -206,6 +218,8 @@ impl Emit {
             rip: start,
             next: start,
             refusals: Vec::new(),
+            branches: Vec::new(),
+            count: 0,
         }
     }
 

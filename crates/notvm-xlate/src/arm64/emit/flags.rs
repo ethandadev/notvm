@@ -46,7 +46,23 @@ impl Recipe {
     }
 }
 
+/// All that is known of where the flags are, for a way out that is written later.
+#[derive(Clone, Copy)]
+pub(super) struct Now {
+    places: FlagState,
+    cached: [Option<bool>; 6],
+    open: bool,
+}
+
 impl Emit {
+    pub(super) fn flags_now(&self) -> Now {
+        Now { places: self.places, cached: self.cached, open: self.open }
+    }
+
+    pub(super) fn flags_as(&mut self, now: Now) {
+        (self.places, self.cached, self.open) = (now.places, now.cached, now.open);
+    }
+
     /// The flags of the instruction in hand that somebody will look at.
     pub(super) fn wanted(&self) -> Flags {
         let may = self.effect.writes;
@@ -533,19 +549,6 @@ impl Emit {
         matches!(recipe.kind, Add | Added | Sub | Subtracted | Negated | And)
     }
 
-    /// Whether [`save`](Emit::save) would have to work one of these out in NZCV.
-    pub(super) fn saving_takes_nzcv(&self, flags: Flags) -> bool {
-        let takes = |e: &Emit, f| match e.place(f) {
-            Place::From(recipe) if e.cached(f).is_none() => match recipe.kind {
-                Kind::MulSigned | Kind::MulUnsigned => true,
-                Kind::Shl | Kind::Shr | Kind::Sar | Kind::Zero => f == Flags::ZF,
-                _ => e.is_arithmetic(&recipe) && NZCV_FLAGS.has(f),
-            },
-            _ => false,
-        };
-        self.those(flags, takes) != Flags::NONE
-    }
-
     /// PF, ZF and SF of a result, and AF clear.
     fn put_result(&mut self, r: Reg, bytes: u8, flags: Flags) -> Result {
         if flags.has(Flags::AF) {
@@ -710,7 +713,7 @@ impl Emit {
     }
 
     /// At a block's end: leave the flags for the next one, remembered if they are all one operation's, else
-    /// saved. NZCV stays if [`saving_takes_nzcv`](Emit::saving_takes_nzcv) says no.
+    /// saved.
     pub(super) fn hand_over(&mut self) -> Result {
         let Some((recipe, status)) = self.one_recipe() else {
             // What the block before left can stay as it is.
@@ -739,11 +742,6 @@ impl Emit {
             }
         }
         self.asm.wide(Wide::Movk, Size::X, SAVED, status.into(), FLAGS_AT)
-    }
-
-    /// Whether [`hand_over`](Emit::hand_over) will have to save flags one by one.
-    pub(super) fn mixed(&self) -> bool {
-        self.one_recipe().is_none()
     }
 
     /// The operation that all the flags are of, and how the next block is told.

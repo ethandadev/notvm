@@ -234,7 +234,7 @@ impl Native {
             let Ok(insn) = decode(&bytes[offset..], Mode::Long64) else { break };
             offset += usize::from(insn.len);
             insns.push(insn);
-            if matches!(insn.op, Op::Jmp | Op::Jcc | Op::Call | Op::Ret) {
+            if matches!(insn.op, Op::Jmp | Op::Call | Op::Ret) {
                 break;
             }
         }
