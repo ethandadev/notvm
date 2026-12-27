@@ -1,8 +1,10 @@
-tgsi: end at the first register that is declared twice
+tgsi: keep a register that is declared twice once, and end at too many
 
 A shader's text may declare 65536 registers in a line, over and over, and each was kept, and compared with all of the
 same name before it. A shader of a few hundred bytes took most of a minute under a sanitizer, one of 256 KiB more memory
-than there is. The shader is refused in any case, so refuse it there; and one that declares more than any has, too.
+than there is. A register declared twice does not by itself refuse a shader (the error is only counted when the check
+prints), and vrend_shader.c takes such declarations, so keep the register once and go on. Count every declaration, the
+repeated ones too, and refuse the shader that declares more than any has.
 
 --- a/src/gallium/auxiliary/tgsi/tgsi_sanity.c
 +++ b/src/gallium/auxiliary/tgsi/tgsi_sanity.c
@@ -14,7 +16,7 @@ than there is. The shader is refused in any case, so refuse it there; and one th
  
     bool print;
  };
-@@ -374,16 +375,24 @@ iter_instruction(
+@@ -374,16 +375,32 @@ iter_instruction(
     return true;
  }
  
@@ -28,12 +30,19 @@ than there is. The shader is refused in any case, so refuse it there; and one th
                    scan_register *reg)
  {
 -   if (is_register_declared( ctx, reg))
--      report_error( ctx, "%s[%u]: The same register declared more than once",
-+   if (is_register_declared( ctx, reg) || ++ctx->num_declared > MAX_DECLARED) {
-+      report_error( ctx, "%s[%u]: The same register declared more than once, or too many",
-                     file_names[reg->file], reg->indices[0] );
++   if (++ctx->num_declared > MAX_DECLARED) {
++      report_error( ctx, "%s[%u]: Too many registers declared",
++                    file_names[reg->file], reg->indices[0] );
 +      FREE(reg);
 +      return false;
++   }
++   /* Counted as an error only when the check prints: a driver may declare
++    * the components of a register one by one.  It is kept once. */
++   if (is_register_declared( ctx, reg)) {
+       report_error( ctx, "%s[%u]: The same register declared more than once",
+                     file_names[reg->file], reg->indices[0] );
++      FREE(reg);
++      return true;
 +   }
     cso_hash_insert(ctx->regs_decl,
                     scan_register_key(reg),
@@ -42,7 +51,7 @@ than there is. The shader is refused in any case, so refuse it there; and one th
  }
  
  
-@@ -416,7 +425,8 @@ iter_declaration(
+@@ -416,7 +433,8 @@ iter_declaration(
           for (vert = 0; vert < ctx->implied_array_size; ++vert) {
              scan_register *reg = MALLOC(sizeof(scan_register));
              fill_scan_register2d(reg, file, i, vert);
@@ -52,7 +61,7 @@ than there is. The shader is refused in any case, so refuse it there; and one th
           }
        } else {
           scan_register *reg = MALLOC(sizeof(scan_register));
-@@ -425,7 +435,8 @@ iter_declaration(
+@@ -425,7 +443,8 @@ iter_declaration(
           } else {
              fill_scan_register1d(reg, file, i);
           }
@@ -62,7 +71,7 @@ than there is. The shader is refused in any case, so refuse it there; and one th
        }
     }
  
-@@ -554,6 +565,7 @@ tgsi_sanity_check(
+@@ -554,6 +573,7 @@ tgsi_sanity_check(
     ctx.errors = 0;
     ctx.warnings = 0;
     ctx.implied_array_size = 0;
