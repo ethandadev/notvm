@@ -130,7 +130,7 @@ fn barrier_begun(file: &File, begun: Instant) -> io::Result<()> {
     let mut punched = punched();
     let holes = punched.entry(id).or_default();
     // A hole punched since then, or shortly before, may have met something that ends only now.
-    if holes.under_way == 0 && holes.last.is_some_and(|last| last + SETTLED <= begun) {
+    if holes.last.is_some_and(|last| last + SETTLED <= begun) {
         holes.last = None;
     }
     Ok(())
@@ -179,6 +179,17 @@ static PUNCHED: Mutex<BTreeMap<Identity, Holes>> = Mutex::new(BTreeMap::new());
 
 fn punched() -> std::sync::MutexGuard<'static, BTreeMap<Identity, Holes>> {
     PUNCHED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Know nothing of a file that is opened again: while it was closed another program may have punched holes in it, or its
+/// number may have gone to another file.
+fn forget_settled(file: &File) {
+    if let Ok(id) = identity(file) {
+        let mut punched = punched();
+        if punched.get(&id) == Some(&Holes::default()) {
+            punched.remove(&id);
+        }
+    }
 }
 
 /// A hole that is being punched, from before it is until after (see [`Mapped`]).
@@ -691,6 +702,7 @@ impl Image {
     pub fn open_with(file: File, path: &Path, key: Option<&encrypted::DataKey>) -> io::Result<Image> {
         match key {
             Some(key) if encrypted::is_encrypted(path) => {
+                forget_settled(&file);
                 Ok(Image::Encrypted(Box::new(Mutex::new(Encrypted::open(file, key)?))))
             }
             _ => Image::open(file, path),
@@ -701,6 +713,7 @@ impl Image {
         if encrypted::is_encrypted(path) {
             return Err(invalid("the disk is encrypted: it can be a machine's disk or second disk, with its password"));
         }
+        forget_settled(&file);
         if !is_cow(path) {
             return Ok(Image::Raw(file));
         }
@@ -1467,8 +1480,14 @@ mod tests {
         barrier_begun(&file, last() + 2 * SETTLED).unwrap();
         assert_ne!(state(&file), settled, "a hole was still being punched");
         drop(long);
+        // Opened again, which changes nothing as long as a hole is not settled.
+        let image = Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
+        assert!(state(&file).is_some_and(|holes| holes.last.is_some()));
         barrier_begun(&file, last() + SETTLED).unwrap();
         assert_eq!(state(&file), settled);
+        drop(image);
+        Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
+        assert_eq!(state(&file), None, "another program may have punched holes in it since");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
