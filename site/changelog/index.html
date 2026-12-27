@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>notvm changelog: release notes for every version | notvm</title>
-<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.">
+<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.">
 <link rel="canonical" href="https://notvm.ethandadev.com/changelog/">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
@@ -21,7 +21,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://notvm.ethandadev.com/changelog/">
 <meta property="og:title" content="notvm changelog: release notes for every version | notvm">
-<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.">
+<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.">
 <meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -29,13 +29,13 @@
 <meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="notvm changelog: release notes for every version | notvm">
-<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.">
+<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.">
 <meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <link rel="stylesheet" href="/style.css?v=af602223">
 <link rel="stylesheet" href="/pages.css?v=50e93484">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://notvm.ethandadev.com/"},{"@type":"ListItem","position":2,"name":"Changelog","item":"https://notvm.ethandadev.com/changelog/"}]}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-27","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.2.1, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-27","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
 </head>
 <body class="inner">
 <a class="skip" href="#main">Skip to the page</a>
@@ -44,8 +44,35 @@
 <div class="crumbs" role="navigation" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Changelog</li></ol></div>
 <article>
 <h1>notvm changelog</h1>
-<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.2.0.</p>
-<p class="fine">Newest first. These are the release notes, from 1.2.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.2.1.</p>
+<p class="fine">Newest first. These are the release notes, from 1.2.1 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<section class="release" id="v1.2.1"><h2>notvm 1.2.1</h2><p class="fine"><time datetime="2026-12-27">27 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.2.1" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
+<p>A small update with corrections only. Machines you already have keep the hardware they have.</p>
+<h3>Fixed</h3>
+<ul>
+<li><strong>A program that lets its shaders read plain buffers could end the whole machine</strong>, as if its plug had been pulled. Minecraft 26.4 did when it made a world (<a href="https://github.com/ethandadev/notvm/issues/2" rel="noopener">#2</a>). Our 3D library ran into a fault of Apple&#x27;s OpenGL in two ways, and both are closed.</li>
+<li>Programs that share such buffers between two windows or threads could fill the Mac&#x27;s memory within a minute. The memory is given back now, if the buffers were made to be read that way.</li>
+<li><strong>A machine could freeze early in its start after a restart</strong> that Linux does without going through the firmware (kexec), if something was being drawn at that moment: the graphics card went on with old commands and wrote into the memory of the new system.</li>
+<li><strong>In Immersive, the Mac&#x27;s own pointer stayed on the screen</strong> above the machine&#x27;s. It is hidden now, and comes back when another program is in front, on another display and when you leave.</li>
+<li><strong>A machine in Immersive could be suspended while you used it</strong>, if it was set to suspend when its window is out of sight. That setting is off unless you turned it on.</li>
+<li><strong>On a large, sharp screen, a program in the machine could lose its 3D for good</strong>: KDE&#x27;s panel and menus turned to grey patches. All pictures of a machine together were held to 2 GB of the Mac&#x27;s graphics memory. A machine may now have a quarter of the Mac&#x27;s memory, and at least 3 GB: 4 GB on a Mac with 16 GB, 9 GB on one with 36 GB. While the Mac is very short of memory it is 2 GB. Pictures with more than 4 bytes for each point, as in HDR, now count with their full size, so a program with very many of those can get there sooner than before on a Mac with little memory. If a machine gets there all the same, its log says so.</li>
+<li><strong>A suspended machine with more than 1 GB of 3D pictures could not be resumed</strong>, and its session was lost. Up to 4 GB can be resumed now, also from a state that 1.2.0 wrote. A machine with more, or with more than a quarter of the Mac&#x27;s memory, refuses to suspend and runs on.</li>
+<li>A program that was drawing in 3D during a suspend could find its older pictures empty afterwards.</li>
+<li>Making an <code>.ndisk</code> disk larger could write up to 256 MB of zeros to the Mac that were not needed.</li>
+</ul>
+<h3>Known limits</h3>
+<ul>
+<li>What <a href="https://github.com/ethandadev/notvm/blob/main/docs/releases/1.2.0.md" rel="noopener">1.2.0</a> listed still holds.</li>
+<li>If the Mac itself loses power or crashes, a machine that was writing much and freeing space on its disk at that moment can lose what it had just saved, even where it had asked for it to be on the drive. We found this in a stress test after the corrections above were done: macOS can say that data is on the drive when it is not. By reading the code, earlier versions have it too. A machine that ends by itself is not touched by it. The correction is in work.</li>
+<li>Several machines with 3D can together ask for more memory than the Mac has. A machine that wants to do harm can get around the limit of 3D memory, as it could before.</li>
+<li>A program that makes a buffer for shapes alone and then has shaders read it as a picture, in two windows or threads, can still fill the Mac&#x27;s memory. No program is known to do that.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>The larger 3D limit with a KDE desktop on a sharp screen, and on a Mac with 8 or 16 GB. It was tried in Debian with a small program that draws many large pictures, on a Mac with 36 GB.</li>
+<li>Minecraft itself: the crash was shown with a small program that ends in the same place in Apple&#x27;s OpenGL, and that ran on for more than five minutes, in a Linux machine, with the correction.</li>
+<li>The pointer with a second display.</li>
+</ul></section>
 <section class="release" id="v1.2.0"><h2>notvm 1.2.0</h2><p class="fine"><time datetime="2026-12-27">27 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.2.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
 <h3>What matters most</h3>
 <ul>
