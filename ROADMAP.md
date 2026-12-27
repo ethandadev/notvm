@@ -163,7 +163,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [x] Drag and drop (files and folders onto a running machine's page in the app, or onto its window; through the helper script, or on a USB stick without it)
 - [ ] Optional guest tools installer (partly: `--helper` and a script run in the guest, `install` and `uninstall`, off by default; written for Linux and Windows, tried only on Linux)
 - [ ] Time sync after the Mac sleeps or a resume (partly: Linux, by a time server or the helper script's `clock` mode,
-  which sets the clock within about a second of waking; not tried with a real sleep; not Windows)
+  which sets the clock within about a second of waking, on NixOS too but only tried against a stand-in for it; not tried
+  with a real sleep; not Windows)
 - [x] Guest notifications on macOS (Linux, through the helper script; not Windows)
 
 ## Performance
@@ -278,7 +279,7 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
 - [ ] Touch ID as a USB fingerprint reader for `fprintd` and Windows Hello; the guest learns only that the user is present
 - [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys as ACPI hotkey events
 - [x] Battery wear (cycle count, capacity), on machines made with 1.1, and a "pretend unplugged" switch, `notvm ctl <disk> unplugged on`, not in the app. Tried in a Debian guest, not in Windows
-- [x] The guest's power-saver profile follows the Mac's Low Power Mode (Linux, through the helper script; tried against a stand-in for the power service)
+- [x] The guest's power-saver profile follows the Mac's Low Power Mode (Linux, through the helper script; tried in a Debian guest with power-profiles-daemon, with a stand-in for the Mac's setting)
 - [ ] The Mac's ambient light sensor for the guest's auto-brightness (partly: `--light-sensor`; a Debian guest read the right value; not in the app)
 - [ ] Fan noise that follows the guest's load, optional (partly: `--fan-noise`; nobody has heard it yet; not in the app)
 - [ ] A lid animation on suspend and resume (not with Reduce Motion)

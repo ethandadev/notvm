@@ -385,6 +385,51 @@ fn the_clock_service_is_two_files_and_clock_remove_takes_both() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// NixOS's folder of services is a link into its read-only store.
+#[test]
+fn where_the_folder_of_services_is_a_link_the_clock_service_goes_beside_it() {
+    let (dir, path) = scratch("clock-nixos", LINUX, "helper.sh");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let told = dir.join("told");
+    fs::write(bin.join("systemctl"), format!("#!/bin/sh\necho \"$*\" >>'{}'\n", told.display())).unwrap();
+    fs::set_permissions(bin.join("systemctl"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (systemd, store) = (dir.join("root/etc/systemd"), dir.join("store"));
+    fs::create_dir_all(&systemd).unwrap();
+    fs::create_dir_all(&store).unwrap();
+    std::os::unix::fs::symlink(&store, systemd.join("system")).unwrap();
+    let run = |mode: &str| {
+        let out = Command::new("/bin/sh")
+            .arg(&path)
+            .arg(mode)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("NOTVM_ROOT", dir.join("root"))
+            .env("HOME", dir.join("home"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+        let asked = fs::read_to_string(&told).unwrap_or_default();
+        let _ = fs::remove_file(&told);
+        asked
+    };
+    let asked = run("clock");
+    assert_eq!(asked, "daemon-reload\nrestart notvm-clock.service\n");
+    let control = systemd.join("system.control");
+    // The link that starts it at boot leads to the service.
+    let linked = fs::read_to_string(control.join("multi-user.target.wants/notvm-clock.service")).unwrap();
+    assert!(linked.contains("clock.sh clock-run"), "{linked}");
+    assert_eq!(files(&store), Vec::<String>::new());
+    let asked = run("clock-remove");
+    assert_eq!(asked, "stop notvm-clock.service\ndaemon-reload\n");
+    assert!(!control.exists() && !dir.join("root/usr/local/lib/notvm").exists());
+    // A linked folder that could be written to, with the service an earlier install put and enabled there.
+    fs::write(store.join("notvm-clock.service"), "").unwrap();
+    let asked = run("clock-remove");
+    assert_eq!(asked, "disable --now notvm-clock.service\ndaemon-reload\n");
+    assert_eq!(files(&store), Vec::<String>::new());
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// The script's power functions, run against a `powerprofilesctl` that keeps the profile in a file.
 struct Power {
     dir: PathBuf,
