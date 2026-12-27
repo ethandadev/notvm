@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
        notvm img create --encrypt <new.nenc> [--size <GB>]
-       notvm img convert <disk> <new disk>    (raw or .ndisk, by their names; reads .qcow2 and .vmdk too)
-       notvm img import <image> <new disk>    (qcow2, VMDK or raw, whatever the file is called)
+       notvm img convert <disk> <new disk>    (raw or .ndisk, by their names; reads .qcow2, .vmdk, .vdi, .vhd and .vhdx too)
+       notvm img import <image> <new disk>    (qcow2, VMDK, VDI, VHD, VHDX or raw, whatever the file is called)
        notvm img info <disk>
        notvm img passwd <disk.nenc>           (change the password)
        (a new disk named .nenc is encrypted; --password-stdin or --password-keychain <account> say where a
@@ -245,7 +245,7 @@ fn import(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
         // A raw disk may be one of notvm's machines', with its UEFI variables and TPM beside it. Nothing beside
         // another program's image is one of those.
         Format::Raw => with_state((from, None), (to, password.as_deref()), copy)?,
-        Format::Qcow2 | Format::Vmdk => copy(to)?,
+        Format::Qcow2 | Format::Vmdk | Format::Vdi | Format::Vhd | Format::Vhdx => copy(to)?,
     }
     note_plaintext(from, to);
     Ok(())
