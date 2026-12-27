@@ -80,6 +80,9 @@ const ERR_PARAMETER: u32 = 0x1205;
 /// How long the thread that runs commands waits for the GPU before it looks at the doorbell again.
 const GPU_WAIT: Duration = Duration::from_micros(50);
 
+/// The bit of the PCI command register that lets a device reach memory.
+const BUS_MASTER: u16 = 1 << 2;
+
 /// Limits that keep a misbehaving guest from exhausting the host.
 const MAX_SIDE: u32 = 8192;
 
@@ -163,6 +166,8 @@ struct Engine {
     monitors: Vec<Monitor>,
     /// The machine is being saved: commands wait.
     frozen: bool,
+    /// The guest's memory is not the adapter's to touch: see [`VirtioGpu::config_written`].
+    halted: Arc<AtomicBool>,
     queues: [Queue; QUEUES],
     resources: HashMap<u32, Resource>,
     /// Resources on the host GPU (3D mode).
@@ -281,6 +286,7 @@ impl Engine {
             budget -= 1;
             let queue = self.queues[q];
             if self.frozen
+                || self.halted.load(Ordering::Acquire)
                 || !queue.ready
                 || queue.size == 0
                 || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2)
@@ -336,6 +342,9 @@ impl Engine {
     /// Do what the GPU has become ready for. True if the guest has to be interrupted.
     fn settle(&mut self, gl: &mut dyn Renderer) -> bool {
         let mut any = false;
+        if self.halted.load(Ordering::Acquire) {
+            return any;
+        }
         while self.held.front().is_some_and(|&(mark, _)| gl.reached(mark)) {
             match self.held.pop_front() {
                 Some((_, Held::Reply { queue, head, response, reply })) => {
@@ -724,6 +733,9 @@ pub struct VirtioGpu {
     irq: Arc<Mutex<Irq>>,
     kick: Sender<Work>,
     rung: Rung,
+    /// The Bus Master bit as last written, and whether clearing it has stopped the engine.
+    bus_master: bool,
+    halted: Arc<AtomicBool>,
 }
 
 /// Whether a queue's doorbell has been rung and the thread that runs commands has not looked at the queue since. The
@@ -770,12 +782,14 @@ impl VirtioGpu {
             cfg.add_vendor_capability(&blob::window_capability());
         }
         let window = Arc::new(AtomicU64::new(0));
+        let halted = Arc::new(AtomicBool::new(false));
         let mut screens = vec![screen.clone()];
         screens.extend(screen.other_monitors());
         screens.truncate(MAX_MONITORS);
         let engine = Arc::new(Mutex::new(Engine {
             ram,
             frozen: false,
+            halted: halted.clone(),
             monitors: screens.iter().cloned().map(Monitor::new).collect(),
             queues: [Queue { size: QUEUE_MAX, ..Queue::default() }; QUEUES],
             resources: HashMap::new(),
@@ -809,7 +823,9 @@ impl VirtioGpu {
                 // While something waits for the GPU, look at it again and again.
                 let waiting = {
                     let engine = worker.lock().unwrap();
-                    wait_for(engine.held.is_empty(), engine.context_held.is_empty(), gl.is_some())
+                    // What is held while halted waits for a doorbell or a reset, not for the GPU.
+                    let halted = engine.halted.load(Ordering::Acquire);
+                    wait_for(halted || engine.held.is_empty(), halted || engine.context_held.is_empty(), gl.is_some())
                 };
                 let work = match (waiting, gl.as_mut()) {
                     (Wait::Doorbell, _) => doorbell.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -925,7 +941,22 @@ impl VirtioGpu {
         let regs =
             Regs { device_feature_select: 0, driver_feature_select: 0, driver_features: 0, status: 0, queue_select: 0 };
         let monitors = screens.len() as u32;
-        VirtioGpu { accelerated, vulkan, cfg, regs, events, engine, irq, kick, rung, monitors, window }
+        let bus_master = false;
+        VirtioGpu {
+            accelerated,
+            vulkan,
+            cfg,
+            regs,
+            events,
+            engine,
+            irq,
+            kick,
+            rung,
+            monitors,
+            window,
+            bus_master,
+            halted,
+        }
     }
 
     /// Have the monitor take `hz` frames a second whatever the screen does. For before the guest starts.
@@ -948,6 +979,7 @@ impl VirtioGpu {
             monitor.picture = None;
             monitor.screen.end_scanout();
         }
+        self.halted.store(false, Ordering::Release);
         drop(e);
         let _ = self.kick.send(Work::Reset);
         // A doorbell from before the reset does not stand for one after it.
@@ -1037,6 +1069,21 @@ impl PciFunction for VirtioGpu {
         &mut self.cfg
     }
 
+    /// A guest that clears Bus Master takes its memory back. Linux does so on every device before it starts another
+    /// kernel without a reset of the machine (kexec), and that kernel lies where the rings were: a command still
+    /// running then would be answered into it, and its bytes be taken for more commands. The next driver sets the bit
+    /// before it resets the device, so only its reset, or a doorbell, has the engine go on.
+    ///
+    /// A driver that never sets the bit is served all the same, as it always was.
+    fn config_written(&mut self) {
+        let bus_master = self.cfg.command() & BUS_MASTER != 0;
+        if std::mem::replace(&mut self.bus_master, bus_master) && !bus_master {
+            self.halted.store(true, Ordering::Release);
+            // The command that is running, if any, ends before the guest goes on.
+            drop(self.engine.lock().unwrap());
+        }
+    }
+
     fn freeze(&mut self) {
         self.engine.lock().unwrap().frozen = true;
         // What waits for the GPU is answered now, while the guest's memory and interrupts are still to be saved.
@@ -1100,6 +1147,9 @@ impl PciFunction for VirtioGpu {
             NOTIFY..BAR_SIZE => {
                 let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
                 if q < QUEUES {
+                    if self.bus_master {
+                        self.halted.store(false, Ordering::Release);
+                    }
                     if self.vulkan {
                         self.window.store(self.cfg.bar_addr(blob::WINDOW_BAR), Ordering::Release);
                     }
@@ -1660,6 +1710,66 @@ mod tests {
         assert_eq!(engine.queues[0].next_used, 0);
         drop(engine);
         t.gpu.kick = usual;
+    }
+
+    /// A kernel that starts another without a reset of the machine (kexec) first clears Bus Master on every device.
+    /// From then on the memory of the old rings is the next kernel's: whatever it puts there is no command, and
+    /// answers written there damage it.
+    #[test]
+    fn nothing_is_read_or_answered_once_the_guest_has_cleared_bus_master() {
+        let mut t = rig();
+        let command = |t: &mut Rig, value: u64| {
+            t.gpu.config().write(4, 2, value);
+            t.gpu.config_written();
+        };
+        let used = |t: &Rig| {
+            let mut index = [0; 2];
+            t.ram.read(USED + 2, &mut index);
+            u16::from_le_bytes(index)
+        };
+        // Once the thread has answered this, it has come to everything sent before.
+        let settled = |t: &Rig| {
+            let (done, finished) = channel();
+            t.gpu.kick.send(Work::Save(done)).unwrap();
+            let _ = finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        };
+        command(&mut t, 6);
+        assert_eq!(t.command(CMD_MOVE_CURSOR, &[0; 8]), RESP_OK);
+        assert_eq!(used(&t), 1);
+
+        command(&mut t, 2);
+        t.ram.write(AVAIL + 2, &5u16.to_le_bytes());
+        t.gpu.bar_write(0, NOTIFY, 2, 0);
+        settled(&t);
+        assert_eq!(used(&t), 1, "a command was run with Bus Master cleared");
+
+        // The next driver sets it before it resets the device, and rings only after that.
+        command(&mut t, 6);
+        VirtioGpu::kick_all(&t.gpu.kick);
+        settled(&t);
+        assert_eq!(used(&t), 1, "the old rings were taken up again");
+
+        t.gpu.bar_write(0, 0x14, 1, 0);
+        t.ram.write(AVAIL, &[0; 4]);
+        t.ram.write(USED, &[0; 4]);
+        for (off, v) in [(0x18, 8), (0x20, DESC), (0x28, AVAIL), (0x30, USED), (0x1c, 1)] {
+            t.gpu.bar_write(0, off, if off < 0x20 { 2 } else { 8 }, v);
+        }
+        t.sent = 0;
+        while t.irq.try_recv().is_ok() {}
+        assert_eq!(t.command(CMD_MOVE_CURSOR, &[0; 8]), RESP_OK);
+        assert_eq!(used(&t), 1);
+    }
+
+    /// A driver that only turned Bus Master off for a while finds its rings as it left them.
+    #[test]
+    fn a_driver_that_sets_bus_master_again_and_rings_is_answered() {
+        let mut t = rig();
+        for command in [6, 2, 6] {
+            t.gpu.config().write(4, 2, command);
+            t.gpu.config_written();
+        }
+        assert_eq!(t.command(CMD_MOVE_CURSOR, &[0; 8]), RESP_OK);
     }
 
     /// A picture of no size cannot be shown, nor taken a screenshot of.
