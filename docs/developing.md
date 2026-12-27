@@ -139,3 +139,7 @@ table after each step, and keeps a picture, stack samples and logs of whatever h
 scripts/soak-3d.sh prepare    # once: downloads KDE into the lab machine (250 MB)
 scripts/soak-3d.sh run 24
 ```
+
+A run of half an hour on 27 December 2026 (Plasma on Wayland, Vulkan, a suspend and a resume every second round) did 38
+steps with no hang and no crash of the renderer; notvm took at most 1,280 MB beside the guest's memory, right after a
+resume, and the render server 22 MB. A run of 24 hours has not been made.
