@@ -20,7 +20,9 @@ func theMacIsKeptAwakeForARunningMachineWhenAsked(onlyPluggedIn: Bool, onBattery
         reads += 1
         return true
     }
-    for (running, asked, only) in [(false, true, true), (true, false, true), (true, true, false), (false, false, false)] {
+    // Running, asked, only when plugged in.
+    let settled = [(false, true, true), (true, false, true), (true, true, false), (false, false, false)]
+    for (running, asked, only) in settled {
         _ = KeepAwake.isWanted(running: running, asked: asked, onlyPluggedIn: only, onBattery: read())
     }
     #expect(reads == 0)

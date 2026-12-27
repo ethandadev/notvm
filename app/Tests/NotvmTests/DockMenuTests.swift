@@ -57,7 +57,9 @@ private let machines = [
     #expect(titles([entry("A", .paused), entry("B", .paused)])
         == ["A", "B", "Suspend All", "Resume All", "Shut Down All", "New Machine…"])
     // Nothing to pause among them, as with two macOS machines.
-    func held(_ name: String) -> DockMenu.Entry { .init(id: UUID(), title: name, state: .running, actions: [.showWindow]) }
+    func held(_ name: String) -> DockMenu.Entry {
+        .init(id: UUID(), title: name, state: .running, actions: [.showWindow])
+    }
     #expect(titles([held("A"), held("B")]) == ["A", "B", "Suspend All", "Shut Down All", "New Machine…"])
 }
 
