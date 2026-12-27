@@ -1,0 +1,77 @@
+vrend: leave no texture without its buffer
+
+A buffer that shaders read as a texture has a texture of its own, which stays bound in each context that used it.
+Deleting the buffer takes it out of that texture, which the contexts share. Apple's OpenGL notes per context which units
+have a buffer texture with a buffer in it, and clears that note in the current context only. The next glBufferData in
+another context follows the note to a buffer that is no longer there, and the process ends with a segmentation fault
+(gleUpdateCtxDirtyStateForBufStampChange).
+
+Deleting the texture before the buffer is not enough. The other contexts then keep the old texture with the old buffer,
+and OpenGL gives the name to a new buffer. When that one is deleted, the driver takes the old one of the same name out
+of the texture, and clears the note of one unit only if the texture is bound on several. Keeping such buffers for the
+next ones is no way either: the driver loses the memory of a buffer that contexts give new memory in turn.
+
+So the texture is given another buffer, one of 16 bytes that stays, before both are deleted.
+
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -383,6 +383,9 @@
+    uint32_t max_shader_patch_varyings;
+    uint32_t max_vertex_attributes;
+    uint32_t max_texture_units;
++#ifdef __APPLE__
++   GLuint stand_in_buffer;
++#endif
+ 
+    /* inferred GL caching type */
+    uint32_t inferred_gl_caching_type;
+@@ -7943,6 +7946,11 @@
+ 
+ #ifdef ENABLE_VIDEO
+    vrend_video_fini();
++#endif
++#ifdef __APPLE__
++   /* the contexts of the guest are gone */
++   glDeleteBuffers(1, &vrend_state.stand_in_buffer);
++   vrend_state.stand_in_buffer = 0;
+ #endif
+ 
+    vrend_destroy_context(vrend_state.ctx0);
+@@ -9071,14 +9079,35 @@
+    return &gr->base;
+ }
+ 
++#ifdef __APPLE__
++/* A buffer that the texture of a deleted one has instead, so that a context
++ * which still has the texture bound never has it without a buffer: Apple's
++ * OpenGL would crash in the next glBufferData there. */
++static void vrend_take_buffer_from_texture(GLuint texture)
++{
++   if (!vrend_state.stand_in_buffer) {
++      glGenBuffersARB(1, &vrend_state.stand_in_buffer);
++      glBindBufferARB(GL_TEXTURE_BUFFER, vrend_state.stand_in_buffer);
++      glBufferData(GL_TEXTURE_BUFFER, 16, NULL, GL_STATIC_DRAW);
++      glBindBufferARB(GL_TEXTURE_BUFFER, 0);
++   }
++   glBindTexture(GL_TEXTURE_BUFFER, texture);
++   glTexBuffer(GL_TEXTURE_BUFFER, GL_R8, vrend_state.stand_in_buffer);
++}
++#endif
++
+ void vrend_renderer_resource_destroy(struct vrend_resource *res)
+ {
+    if (has_bit(res->storage_bits, VREND_STORAGE_GL_TEXTURE)) {
+       glDeleteTextures(1, &res->gl_id);
+    } else if (has_bit(res->storage_bits, VREND_STORAGE_GL_BUFFER)) {
+-      glDeleteBuffers(1, &res->gl_id);
+-      if (res->tbo_tex_id)
++      if (res->tbo_tex_id) {
++#ifdef __APPLE__
++         vrend_take_buffer_from_texture(res->tbo_tex_id);
++#endif
+          glDeleteTextures(1, &res->tbo_tex_id);
++      }
++      glDeleteBuffers(1, &res->gl_id);
+    } else if (has_bit(res->storage_bits, VREND_STORAGE_HOST_SYSTEM_MEMORY)) {
+       free(res->ptr);
+    }
