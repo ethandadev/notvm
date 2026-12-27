@@ -239,10 +239,10 @@ struct SettingsView: View {
         }
     }
 
-    /// What the switches for running machines do. The second sentence belongs to the switch shown with the first.
+    /// What the switches for running machines do. The second sentence is true only with both of the first two on.
     private var whileRunningNote: String {
         [String(localized: "Keeping the Mac awake lets a long job finish."),
-         keepAwake ? String(localized: "On its battery the Mac then sleeps as usual.") : nil,
+         keepAwake && keepAwakePluggedIn ? String(localized: "On its battery the Mac then sleeps as usual.") : nil,
          String(localized: "A notification that a machine has stopped, or that a download has finished or failed, comes only while you are in another app. Easing off keeps machines to the efficiency cores while the Mac is hot or saving power, so it cools down and the battery lasts.")]
             .compactMap { $0 }.joined(separator: " ")
     }
