@@ -32,6 +32,8 @@ enum Settings {
     static let snapshotLayout = "snapshotLayout"
     /// Whether machines keep to the efficiency cores while the Mac runs hot or is in Low Power Mode. On until turned off.
     static let easeOff = "easeOffUnderPressure"
+    /// The shortcut that shows notvm from any app, as `Shortcut` writes one. None until one is recorded.
+    static let showShortcut = "showShortcut"
 
     /// What a new machine gets: what was chosen, or what suits this Mac.
     static var newCPUs: Int { chosen(cpus, or: Machine.defaultCPUs, in: 1...ProcessInfo.processInfo.processorCount) }
@@ -64,7 +66,7 @@ enum Settings {
     static var resettable: [String] {
         [menuBar, startInMenuBar, startAgain, keepAwake, keepAwakePluggedIn, notify, allowLinks, easeOff, cpus, memory, disk, model,
          debugLog, autoSnapshots, autoSnapshotsKept, scheduledSnapshots, snapshotLayout, Immersion.commandAsControl,
-         Immersion.display, Immersion.fillNotch]
+         Immersion.display, Immersion.fillNotch, showShortcut]
     }
 
     /// Forget what was chosen under `resettable`, so each reads as it did before anything was.
@@ -232,6 +234,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var keyboard: some View {
+        ShowShortcutSettings()
         Section {
             Toggle("Command key acts as Control", isOn: $commandAsControl)
         } footer: {

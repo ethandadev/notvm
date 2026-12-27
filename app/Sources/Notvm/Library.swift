@@ -275,6 +275,7 @@ final class Library {
         firstLook = Task {
             await poll()
             noteRunningAtLaunch()
+            discardCopiedPictures(keeping: running)
             for machine in machines where machine.startWithApp == true && !running.contains(machine.id) {
                 start(machine, unattended: true)
             }
@@ -1776,6 +1777,7 @@ final class Library {
                 sticksMayBeIn.remove(id)
                 dismissStickNotices(of: id)
                 saved[id] = nil
+                discardCopiedPictures(of: id)
                 forgetWindow(of: id)
                 graphicsTrouble[id] = nil
                 // What this run had open says nothing of the next, which may be started outside the app.

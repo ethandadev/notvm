@@ -88,6 +88,7 @@ struct PaletteCommand: Identifiable {
                     add("send", String(localized: "Send Files to \(name)…"), "arrow.down.doc") {
                         library.chooseFilesToSend(to: id)
                     }
+                    commands += sendCopied(to: machine, in: library)
                     add("type", String(localized: "Type Clipboard into \(name)"), "list.clipboard", shortcut: "⇧⌘V",
                         queryOnly: true) { library.typeClipboard(into: id) }
                     add("cad", String(localized: "Send Control-Alt-Delete to \(name)"), "keyboard", queryOnly: true) {
@@ -156,6 +157,7 @@ struct PaletteCommand: Identifiable {
         }
         add("pin", machine.pinned == true ? String(localized: "Unpin \(name)") : String(localized: "Pin \(name)"),
             machine.pinned == true ? "pin.slash" : "pin") { library.togglePinned(id) }
+        commands += copyingSettings(machine, in: library)
         add("rename", String(localized: "Rename \(name)"), "pencil", shortcut: "F2") {
             // The name is typed in the sidebar's row, which a search may have left out.
             library.machineQuery = ""

@@ -17,6 +17,7 @@ struct NotvmApp: App {
         // The Dock menu gets the library as soon as it exists, not when the window first appears.
         AppDelegate.launching = library
         library.startWatchingMac()
+        ShowShortcut.shared.start(library)
     }
 
     var body: some Scene {
@@ -35,6 +36,7 @@ struct NotvmApp: App {
         .commands {
             SidebarCommands()
             MachineCommands(library: library)
+            CarryCommands(library: library)
             HelpCommands(library: library)
             UpdateCommands()
         }
@@ -1133,6 +1135,7 @@ struct MachineMenu: View {
             .help("Make another machine with a copy of this one’s disk")
             .disabled(running || busy)
         }
+        SettingsCopyButtons(library: library, machine: machine)
         if machine.hasControls {
             Button("Take Snapshot") { Task { await library.takeSnapshotAnnounced(of: machine) } }
                 .help("Keep the disk as it is now, to go back to")

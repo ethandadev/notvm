@@ -594,6 +594,9 @@
     "After" : {
 
     },
+    "After %lld min" : {
+
+    },
     "After idle for" : {
 
     },
@@ -655,6 +658,9 @@
 
     },
     "An installer is still downloading. Install once that is done, or later." : {
+
+    },
+    "Another app has %@ already." : {
 
     },
     "Another disk is built on top of it" : {
@@ -720,6 +726,9 @@
     "Asks you to confirm first." : {
 
     },
+    "At %lld%% or below" : {
+
+    },
     "At or below" : {
 
     },
@@ -772,6 +781,9 @@
 
     },
     "British" : {
+
+    },
+    "Camera" : {
 
     },
     "Camera (the machine can see you)" : {
@@ -939,6 +951,9 @@
     "Clear View" : {
 
     },
+    "Clear the shortcut" : {
+
+    },
     "Click to copy" : {
 
     },
@@ -1039,6 +1054,9 @@
     "Copied 1 word from the screen. A QR code leads to %@." : {
 
     },
+    "Copied the settings of “%@”" : {
+
+    },
     "Copies and snapshots made before still open with the old password." : {
 
     },
@@ -1078,6 +1096,12 @@
     "Copy Screenshot of %@ in 5 Seconds" : {
 
     },
+    "Copy Settings" : {
+
+    },
+    "Copy Settings of %@" : {
+
+    },
     "Copy Text from the Screen" : {
 
     },
@@ -1112,6 +1136,9 @@
 
     },
     "Copy the disk’s path" : {
+
+    },
+    "Copy this machine’s settings, to paste onto another" : {
 
     },
     "Copying %@…" : {
@@ -1501,6 +1528,9 @@
     "Efficiency (slower, uses less power)" : {
 
     },
+    "Efficiency cores on battery" : {
+
+    },
     "Eject" : {
 
     },
@@ -1702,6 +1732,9 @@
     "French" : {
 
     },
+    "From any app, brings the window of the machine last used to the front, and hides it when it is there already. With no machine running, it shows notvm. A machine that has the whole keyboard in immersive mode gets the keys itself." : {
+
+    },
     "From my own image" : {
 
     },
@@ -1773,6 +1806,12 @@
 
     },
     "Give the machine a name." : {
+
+    },
+    "Give this machine the copied settings, after showing what changes" : {
+
+    },
+    "Give unused memory back to the Mac" : {
 
     },
     "Give unused memory back to the Mac (Linux)" : {
@@ -1847,6 +1886,9 @@
     "Hides what has been printed so far. The log file keeps it." : {
 
     },
+    "Hold Command, Control or Option with another key." : {
+
+    },
     "Hold every running machine where it is" : {
 
     },
@@ -1875,6 +1917,12 @@
 
     },
     "Immersive mode" : {
+
+    },
+    "Immersive mode display" : {
+
+    },
+    "Immersive mode shortcuts" : {
 
     },
     "Import" : {
@@ -2173,6 +2221,9 @@
     "Keyboard capture" : {
 
     },
+    "Keyboard layout" : {
+
+    },
     "Laptop" : {
 
     },
@@ -2231,6 +2282,9 @@
 
     },
     "Left out while changes are thrown away." : {
+
+    },
+    "Left out, as this machine cannot have them: %@." : {
 
     },
     "Left out, for a name that cannot be sent: %lld." : {
@@ -2477,6 +2531,9 @@
 
     },
     "Messages copied" : {
+
+    },
+    "Microphone" : {
 
     },
     "Microphone (the machine can hear you)" : {
@@ -2963,6 +3020,21 @@
     "Password for “%@”" : {
 
     },
+    "Paste" : {
+
+    },
+    "Paste Settings onto %@…" : {
+
+    },
+    "Paste Settings…" : {
+
+    },
+    "Paste settings onto “%@”?" : {
+
+    },
+    "Pasted settings onto “%@”" : {
+
+    },
     "Pause" : {
 
     },
@@ -3011,6 +3083,9 @@
 
     },
     "Pick up where you left off." : {
+
+    },
+    "Picture %@" : {
 
     },
     "Picture of %@. View only." : {
@@ -3233,6 +3308,9 @@
     "Receiving…" : {
 
     },
+    "Record Shortcut" : {
+
+    },
     "Record the Screen of %@ with Sound…" : {
 
     },
@@ -3441,6 +3519,9 @@
     "Right Arrow" : {
 
     },
+    "Run at low priority" : {
+
+    },
     "Run at low priority (slower, keeps the Mac responsive)" : {
 
     },
@@ -3625,10 +3706,19 @@
     "Send Keys" : {
 
     },
+    "Send What You Copied" : {
+
+    },
+    "Send What You Copied to %@" : {
+
+    },
     "Send files of this Mac into the machine" : {
 
     },
     "Send it without its saved state?" : {
+
+    },
+    "Send the picture or the files on the clipboard into the machine" : {
 
     },
     "Send the picture to another app or device" : {
@@ -3716,6 +3806,9 @@
     "Settings…" : {
 
     },
+    "Setup screen at start" : {
+
+    },
     "Setup screen at start (F2 or Delete)" : {
 
     },
@@ -3798,6 +3891,9 @@
 
     },
     "Show network names" : {
+
+    },
+    "Show notvm from anywhere" : {
 
     },
     "Show snapshots as" : {
@@ -4640,7 +4736,13 @@
     "Then: check, make the machine, start the installer" : {
 
     },
+    "There are no settings on the clipboard" : {
+
+    },
     "There is no machine called “%@” in notvm." : {
+
+    },
+    "There is no picture or file on the clipboard" : {
 
     },
     "There is no release of notvm to compare with." : {
@@ -4979,6 +5081,9 @@
     "View only. Click to show the machine’s window." : {
 
     },
+    "Virtual graphics card" : {
+
+    },
     "Virtual graphics card (needed for a desktop)" : {
 
     },
@@ -5057,10 +5162,16 @@
     "When idle" : {
 
     },
+    "When idle for %lld min" : {
+
+    },
     "When its window is out of sight" : {
 
     },
     "When notvm next opens, it starts or resumes the machines that were running when you quit it." : {
+
+    },
+    "When out of sight for %lld min" : {
 
     },
     "Where the machine was last restored from" : {
@@ -5207,6 +5318,9 @@
     "macOS does not accept the download as notarized by Apple, so it was not installed." : {
 
     },
+    "macOS does not allow %@ as a shortcut." : {
+
+    },
     "macOS doesn’t let notvm use Bluetooth, so no paired devices are listed. Turn notvm on in Privacy & Security, Bluetooth." : {
 
     },
@@ -5217,6 +5331,9 @@
 
     },
     "macOS machine" : {
+
+    },
+    "macOS uses %@ already." : {
 
     },
     "macOS version" : {
@@ -5289,6 +5406,12 @@
     "notvm opens again when it is done." : {
 
     },
+    "notvm uses %@ already." : {
+
+    },
+    "notvm uses %@ in a machine’s window." : {
+
+    },
     "notvm version" : {
 
     },
@@ -5338,6 +5461,9 @@
 
     },
     "·" : {
+
+    },
+    "“%@” already has these settings" : {
 
     },
     "“%@” can still be put back" : {

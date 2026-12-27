@@ -55,6 +55,7 @@ extension Library {
                 keyboardWasAt = responder
             }
         }
+        ClipboardState.shared.look()
         showingPalette = true
     }
 
