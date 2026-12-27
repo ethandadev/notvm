@@ -1726,7 +1726,19 @@
     "Free" : {
 
     },
+    "Freeze Live Screen" : {
+
+    },
+    "Freeze Live Screen of %@" : {
+
+    },
     "Freeze the machine where it is, or let it go on" : {
+
+    },
+    "Freeze the picture in the machine’s window to select text and click links in it. The machine keeps running. Control-Option-L does the same there." : {
+
+    },
+    "Freeze the picture, to select text and click links in it" : {
 
     },
     "French" : {
@@ -2111,6 +2123,9 @@
 
     },
     "It was on a bridged network. It now uses the usual one, as a bridge needs an administrator." : {
+
+    },
+    "It was started by an older version of notvm. Shut it down and start it again." : {
 
     },
     "It was thrown away." : {
@@ -5482,6 +5497,9 @@
 
     },
     "“%@” did not shut down" : {
+
+    },
+    "“%@” does not have Live Screen yet" : {
 
     },
     "“%@” does not start through UEFI, which notvm needs." : {

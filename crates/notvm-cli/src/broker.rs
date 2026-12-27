@@ -3,11 +3,12 @@
 //! The control socket is the supervisor's. A request reaches it from outside the sandbox, so what files it names are
 //! the user's to give: the supervisor makes a token for each, and passes the request on with them. The sandbox cannot
 //! connect to the socket itself, nor make such tokens. In the other direction the machine's process can only ask for
-//! two things: to have a printed document shown, which is checked here as anything from the guest would be, and to
-//! have a line about its window's place kept beside the disk.
+//! three things: to have a printed document shown, which is checked here as anything from the guest would be, to have
+//! a line about its window's place kept beside the disk, and to have a link opened, which the person at the Mac is
+//! asked about first ([`weblink`]).
 
 use crate::control::{self, Request};
-use crate::snapshot;
+use crate::{snapshot, weblink};
 use notvm_core::sandbox::{self, Extension};
 use notvm_display::place;
 use notvm_net::printing::{self, Saver};
@@ -92,6 +93,8 @@ pub struct Broker {
     prints: PathBuf,
     /// Where the window's place is kept.
     window: Option<PathBuf>,
+    /// What the machine is called.
+    name: String,
 }
 
 impl Broker {
@@ -112,7 +115,7 @@ impl Broker {
             }
         }
         let window = disk.map(place::file_of);
-        Ok(Broker { child, temporary, prints: Saver::folder_for(name), window })
+        Ok(Broker { child, temporary, prints: Saver::folder_for(name), window, name: name.into() })
     }
 
     /// Give `command` what a sandboxed child is started with. The first of the two returned is its end of the
@@ -140,6 +143,7 @@ impl Broker {
         *self.child.lock().unwrap() = Some(Child { channel: ours, pid });
         let prints = self.prints.clone();
         let window = self.window.clone();
+        let name = self.name.clone();
         std::thread::spawn(move || {
             let mut shown = None::<Instant>;
             let mut asked = BufReader::new(asked);
@@ -152,6 +156,13 @@ impl Broker {
                             line.clear();
                             continue;
                         }
+                    }
+                    if let Some(link) = line.strip_prefix(weblink::LINK.as_bytes()) {
+                        if let Ok(link) = std::str::from_utf8(link) {
+                            weblink::ask(link, &name);
+                        }
+                        line.clear();
+                        continue;
                     }
                     let path = PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(
                         std::mem::take(&mut line),
@@ -296,8 +307,15 @@ pub fn serve(channel: UnixStream, disk: &Path, actions: control::Actions) -> io:
     // One writer at a time, so that two lines are never mixed.
     let up = Arc::new(Mutex::new(channel.try_clone()?));
     show_through(up.clone());
+    let places = up.clone();
     place::keep_in(place::file_of(disk), move |line| {
-        let _ = up.lock().unwrap().write_all(format!("{WINDOW}{line}\n").as_bytes());
+        let _ = places.lock().unwrap().write_all(format!("{WINDOW}{line}\n").as_bytes());
+    });
+    let links = up;
+    notvm_display::live::open_links_with(move |link| {
+        if !link.contains('\n') {
+            let _ = links.lock().unwrap().write_all(format!("{}{link}\n", weblink::LINK).as_bytes());
+        }
     });
     let (disk, actions) = (Arc::new(fs::canonicalize(disk)?), Arc::new(actions));
     std::thread::spawn(move || {

@@ -142,6 +142,9 @@ require() {
 for library in libtpms/lib/libtpms.0.dylib libusb/lib/libusb-1.0.0.dylib; do
     require "/opt/homebrew/opt/$library" || true
 done
+# What makes the frozen picture of a machine's screen touchable, built with the app. Beside the engine for a checkout too.
+require "$(swift build -c release --package-path app --show-bin-path)/libNotvmLive.dylib"
+cp "$FRAMEWORKS/libNotvmLive.dylib" target/release/libNotvmLive.dylib
 # 3D graphics. With scripts/build-virgl.sh having been run, the renderer that also does Vulkan goes in, with its own
 # process, the Vulkan loader and Mesa's KosmicKrisp driver: ours, built by scripts/build-kosmickrisp.sh. Without ours a
 # build for this Mac takes Homebrew's (brew install mesa) and a release build stops. Without virglrenderer's build,

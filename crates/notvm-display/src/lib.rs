@@ -11,6 +11,7 @@ mod immersive;
 mod input;
 mod layer;
 pub mod lid;
+pub mod live;
 mod mackeys;
 mod pace;
 pub mod place;
@@ -67,6 +68,8 @@ pub const IMMERSIVE_ON: u8 = 1;
 pub const IMMERSIVE_OFF: u8 = 2;
 pub const ON_TOP: u8 = 3;
 pub const NOT_ON_TOP: u8 = 4;
+pub const LIVE_ON: u8 = 5;
+pub const LIVE_OFF: u8 = 6;
 
 struct App<I> {
     input: Translator<I>,
@@ -85,6 +88,8 @@ struct App<I> {
     dropped: Vec<PathBuf>,
     /// Immersive mode, which is the first monitor's.
     immersive: Option<Immersive>,
+    /// The picture that is held still, in one of the windows ([`live`]).
+    frozen: Option<live::Frozen>,
     /// Enter immersive mode once this time has come.
     enter_at: Option<Instant>,
     shortcuts: Shortcuts,
@@ -132,6 +137,9 @@ impl<I: Input> App<I> {
                 }
             }
             self.locked = grabbed;
+        }
+        if self.frozen.is_some() {
+            return self.show_pointer();
         }
         for (number, screen) in self.screens.iter().enumerate() {
             let Some((window, _)) = &screen.window else { continue };
@@ -207,7 +215,11 @@ impl<I: Input> App<I> {
     }
 
     fn lay_out(&self, number: usize) {
-        self.screens[number].lay_out(self.fit_of(number), self.immersed(number));
+        let (fit, immersed) = (self.fit_of(number), self.immersed(number));
+        self.screens[number].lay_out(fit, immersed);
+        if let Some(frozen) = self.frozen.as_ref().filter(|frozen| frozen.number == number) {
+            self.screens[number].exact_area(fit, immersed).into_iter().for_each(|area| frozen.place(area));
+        }
     }
 
     /// Note a picture's size, and lay it out again if that has changed.
@@ -272,6 +284,7 @@ impl<I: Input> App<I> {
                     screen.say(paused.then_some(resume.as_str()));
                 }
             }
+            Action::Live => self.freeze(true),
             Action::ShutDown => {
                 self.title = (self.on_close)();
                 self.update_capture();
@@ -296,6 +309,7 @@ impl<I: Input> App<I> {
     }
 
     fn enter(&mut self) {
+        self.thaw();
         let Some((window, _)) = &self.screens[0].window else { return };
         if self.immersive.is_some() {
             return;
@@ -339,6 +353,7 @@ impl<I: Input> App<I> {
     }
 
     fn leave(&mut self) {
+        self.thaw();
         self.enter_at = None;
         let Some(immersive) = self.immersive.take() else { return };
         immersive.exit();
@@ -389,10 +404,11 @@ impl<I: Input> App<I> {
             self.update_capture();
         }
         self.ticked = now;
+        self.tend_frozen();
         // On a monitor the guest shows nothing on, it draws no pointer either.
         let hide = if self.input.absolute() { self.screens[0].in_use() } else { self.input.captured() };
         if let Some(immersive) = &mut self.immersive {
-            immersive.hide_pointer(hide);
+            immersive.hide_pointer(hide && self.frozen.is_none());
         }
         match self.remote.swap(0, Ordering::SeqCst) {
             IMMERSIVE_ON => self.enter(),
@@ -401,6 +417,8 @@ impl<I: Input> App<I> {
                 self.on_top = what == ON_TOP;
                 self.set_level();
             }
+            LIVE_ON if self.frozen.is_none() => self.freeze(false),
+            LIVE_OFF => self.thaw(),
             _ => {}
         }
         if self.enter_at.is_some_and(|at| now >= at) {
@@ -613,6 +631,9 @@ impl<I: Input> App<I> {
             }
         }
         self.update_capture();
+        if let Some(frozen) = self.frozen.as_ref().filter(|frozen| focused && frozen.number == number) {
+            frozen.focus();
+        }
     }
 
     /// Let go of a modifier that came up unseen after [`App::focused`] handed the keyboard on: each window of winit's
@@ -734,6 +755,9 @@ impl<I: Input> ApplicationHandler for App<I> {
         if !matches!(event, WindowEvent::RedrawRequested) {
             self.stir();
         }
+        if self.frozen.is_some() && live::withheld(&event) {
+            return;
+        }
         match event {
             // Any of the windows is the machine's: closing it asks the machine to shut down.
             WindowEvent::CloseRequested => {
@@ -819,6 +843,9 @@ impl<I: Input> ApplicationHandler for App<I> {
     fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
         self.stir();
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if self.frozen.is_some() {
+                return;
+            }
             self.input.motion(dx, dy);
         }
     }
@@ -832,7 +859,7 @@ impl<I: Input> ApplicationHandler for App<I> {
             self.hint(self.current, what);
         }
         let now = Instant::now();
-        if let Some(fingers) = touches::take() {
+        if let Some(fingers) = touches::take().filter(|_| self.frozen.is_none()) {
             self.input.touches(&fingers.touches, fingers.aspect);
             self.stir();
         }
@@ -921,7 +948,8 @@ pub struct Looks {
     pub swap_command: bool,
     /// Send what keys type on the Mac as the keys that type it on the guest's layout.
     pub by_character: bool,
-    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`] or [`NOT_ON_TOP`] by whoever wants that.
+    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`], [`NOT_ON_TOP`], [`LIVE_ON`] or [`LIVE_OFF`] by whoever
+    /// wants that.
     pub remote: Arc<AtomicU8>,
 }
 
@@ -963,6 +991,7 @@ pub fn run(
         on_drop: Box::new(on_drop),
         dropped: Vec::new(),
         immersive: None,
+        frozen: None,
         // Once the window has had a moment to appear.
         enter_at: looks.immersive.then(|| now + Duration::from_millis(300)),
         shortcuts: looks.shortcuts,

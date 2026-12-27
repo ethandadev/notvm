@@ -112,6 +112,8 @@ pub enum Request {
     Immersive(bool),
     /// Keep the window above all other windows, or no longer.
     OnTop(bool),
+    /// Freeze the picture of the window in front, to take text from it, or let it go.
+    LiveScreen(bool),
     /// Change the size of the screen.
     Resize(u32, u32),
     /// Type this text on the keyboard.
@@ -186,7 +188,7 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 36] = [
+pub const VERBS: [&str; 37] = [
     "status",
     "address",
     "ports",
@@ -207,6 +209,7 @@ pub const VERBS: [&str; 36] = [
     "pressure",
     "immersive",
     "on-top",
+    "live-screen",
     "log",
     "resize",
     "type",
@@ -250,6 +253,7 @@ pub fn parse(line: &str) -> Option<Request> {
         "replug" if rest.is_empty() => Request::Replug,
         "immersive" if rest == "on" || rest == "off" => Request::Immersive(rest == "on"),
         "on-top" if rest == "on" || rest == "off" => Request::OnTop(rest == "on"),
+        "live-screen" if rest == "on" || rest == "off" => Request::LiveScreen(rest == "on"),
         "log" if rest == "debug" || rest == "normal" => Request::Log(rest == "debug"),
         "pressure" if rest == "on" || rest == "off" => Request::Pressure(rest == "on"),
         "resize" => {
@@ -484,6 +488,9 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
     if let Some(reply) = sound(line, notvm_core::sound::can_mute()) {
         return writeln!(out, "{reply}");
     }
+    if line == "live-screen" {
+        return writeln!(out, "live-screen {}", yes_or_no(notvm_display::live::has_window()));
+    }
     if line == "address" {
         return writeln!(out, "{}", address_line(notvm_net::nat::reported()));
     }
@@ -511,6 +518,14 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
             Err(why) => writeln!(out, "{why}"),
         },
         None => writeln!(out, "unknown request"),
+    }
+}
+
+fn yes_or_no(yes: bool) -> &'static str {
+    if yes {
+        "yes"
+    } else {
+        "no"
     }
 }
 
@@ -665,6 +680,7 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
        notvm ctl <disk> on-top on|off                        (keep the window above all other windows)
+       notvm ctl <disk> live-screen [on|off]                 (freeze the window's picture, to select text in it)
        notvm ctl <disk> log debug|normal
        notvm ctl <disk> pressure on|off                      (keep to the efficiency cores)";
 
@@ -734,7 +750,7 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper")
+    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper" | "live-screen")
         || sound(&line, false).is_some()
         || unplugged(&line).is_some();
     let known = known || parse(&line).is_some();
@@ -761,7 +777,7 @@ pub fn command(args: &[String]) -> ! {
         Ok(answer) => {
             println!("{answer}");
             let done = answer == "ok"
-                || ["running ", "paused ", "address ", "helper ", "muted ", "volume "]
+                || ["running ", "paused ", "address ", "helper ", "muted ", "volume ", "live-screen "]
                     .iter()
                     .any(|a| answer.starts_with(a));
             // A machine with no sound card or network, one whose guest has no address yet, or one started by an
@@ -865,6 +881,11 @@ mod tests {
         for bad in ["on-top", "on-top ", "on-top yes", "on-top on off", "on-top ON"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+        assert_eq!(parse("live-screen on"), Some(Request::LiveScreen(true)));
+        assert_eq!(words(&["live-screen", "off"]).as_deref(), Some("live-screen off"));
+        assert_eq!(parse("live-screen"), None);
+        // Asked for whether there is any, as the app does.
+        assert_eq!(words(&["live-screen"]).as_deref(), Some("live-screen"));
         assert_eq!(words(&["on-top"]), None);
         assert_eq!(words(&["on-top", "maybe"]), None);
     }

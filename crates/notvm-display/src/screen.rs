@@ -3,6 +3,7 @@
 use crate::desktop::takes_pointer;
 use crate::immersive::Fit;
 use crate::layer::Layer;
+use crate::live;
 use crate::pace::{Meter, Pacer, Quiet};
 use crate::view::{self, Area, Zoom};
 use crate::vsync::Vsync;
@@ -47,6 +48,8 @@ pub struct Screen {
     lit: bool,
     /// None of the window can be seen, so no picture is read for it.
     pub hidden: bool,
+    /// The picture is held as it is, whatever the guest draws ([`crate::live`]).
+    held: bool,
 }
 
 /// What the window of monitor `number` is called, the machine being called `title`.
@@ -79,6 +82,7 @@ impl Screen {
             moved_at: None,
             lit: false,
             hidden: false,
+            held: false,
         }
     }
 
@@ -134,6 +138,38 @@ impl Screen {
         }
     }
 
+    /// Show the picture as it is now until [`Screen::let_go`]: a copy, as the renderer goes on drawing in its own.
+    pub fn hold(&mut self) {
+        self.picture = self.fb.read_pixels(&mut self.shown);
+        if let Some((_, layer)) = &mut self.window {
+            layer.show(&self.shown, self.picture.0, self.picture.1);
+        }
+        self.showing_surface = false;
+        self.held = true;
+    }
+
+    /// Follow the guest again, starting with what it shows by now.
+    pub fn let_go(&mut self) {
+        self.held = false;
+        self.seen = None;
+        self.next_frame = Instant::now();
+    }
+
+    /// The pixels that [`Screen::hold`] holds.
+    pub fn on_show(&self) -> &[u32] {
+        &self.shown
+    }
+
+    /// Where the pixels of the picture are in the window, in points.
+    pub fn exact_area(&self, fit: Option<Fit>, immersed: bool) -> Option<Area> {
+        let (window, _) = self.window.as_ref()?;
+        let size = window.inner_size();
+        let whole = Area { x: 0.0, y: 0.0, width: f64::from(size.width), height: f64::from(size.height) };
+        // As in `lay_out`.
+        let zoom = self.zoom_in(whole, immersed);
+        Some(live::exactly(self.picture_area(size, fit, immersed), self.picture, zoom, window.scale_factor()))
+    }
+
     /// Where the inside of the window is on the Mac, in points.
     pub fn content(&self) -> Option<Area> {
         let (window, _) = self.window.as_ref()?;
@@ -181,6 +217,9 @@ impl Screen {
 
     /// Show the picture if it is due. Says when to look again, and the size of the picture on show.
     pub fn draw(&mut self, now: Instant) -> (Instant, (u32, u32)) {
+        if self.held {
+            return (now + IDLE, self.picture);
+        }
         let changes = self.fb.changes();
         // The first monitor alone can be drawn on without saying so, by firmware and early boot.
         let polled = changes.is_none() && self.first;
@@ -254,6 +293,21 @@ mod tests {
         let mut screen = Screen::new(Arc::new(Framebuffer::new(64, 64)), true, now);
         screen.hidden = true;
         assert_eq!(screen.draw(now).0, now + IDLE);
+    }
+
+    #[test]
+    fn a_picture_that_is_held_stays_while_the_guest_draws_on_and_the_newest_follows() {
+        let fb = Arc::new(Framebuffer::new(64, 64));
+        let now = Instant::now();
+        let mut screen = Screen::new(fb.clone(), true, now);
+        fb.blank_scanout();
+        fb.write_scanout(0, 0, 1, &[0x11]);
+        screen.hold();
+        fb.write_scanout(0, 0, 1, &[0x22]);
+        assert_eq!(screen.draw(now), (now + IDLE, (64, 64)));
+        assert_eq!(screen.on_show()[0], 0x11);
+        screen.let_go();
+        assert!(fb.changes() != screen.seen, "the newest picture is due");
     }
 
     #[test]

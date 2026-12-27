@@ -129,6 +129,7 @@ picture, as Linux does with `--gpu` or `--3d`; a game that looks around only whi
 | Control+Command+F | Full screen, and back |
 | Control+Command+0, 1, 2 | Picture fitted to the window, at 100%, or at 200% |
 | Control+Command+C | Copies a picture of the screen to the Mac's clipboard |
+| Control+Option+L | Freezes the picture, to select text and click links in it ([Live Screen](app-extras.md#live-screen)) |
 | Control+Command+Delete | Sends Control+Alt+Delete |
 
 On a notched display, `--fill-notch` gives the guest the space beside the notch in [immersive mode](immersive.md).
@@ -218,6 +219,7 @@ notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folder
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
 notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
 notvm ctl disk.img on-top on              # keep its window above all other windows, and off
+notvm ctl disk.img live-screen on         # freeze its window's picture, to select text in it, and off
 notvm ctl disk.img touch scroll down 40   # fingers on the touchpad (docs/touchpad.md has the rest)
 notvm ctl disk.img log debug              # more in the log while it runs, and log normal
 ```

@@ -100,6 +100,12 @@ it only if it is a regular file in the prints folder, not over 64 MiB, whose fir
 PNG. The machine asks for that at most once in 5 seconds, and the supervisor does it at most once a second whatever
 the machine asks. Without `--print-open` nothing is opened. The sandboxed process cannot start Preview.
 
+A link clicked in a frozen picture ([Live Screen](app-extras.md#live-screen)) goes the same way, and needs no opening in the
+profile. The supervisor takes only an http or https address in plain ASCII, with no user name in it and no longer than
+2048 characters. It shows an alert of its own that names the host and the address, one at a time, and opens the address
+only if Open is clicked there. A process that a guest has taken over can therefore ask you to open a web page, and
+nothing more.
+
 ## A machine with a window
 
 The window is made after the sandbox is on, by AppKit (through winit), CoreAnimation, Metal and IOSurface, with

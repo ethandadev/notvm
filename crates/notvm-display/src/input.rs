@@ -16,7 +16,7 @@
 //! In immersive mode the whole keyboard is the guest's: none of the above, only the [`Shortcuts`].
 
 use crate::grab::{Grab, Pointer};
-use crate::shortcuts::{modifier, Shortcuts};
+use crate::shortcuts::{modifier, Shortcuts, LIVE};
 use crate::text::{Stroke, Typing};
 use crate::view::Zoom;
 use std::collections::BTreeSet;
@@ -153,6 +153,8 @@ pub enum Action {
     Immersive,
     Pause,
     ShutDown,
+    /// Hold the picture still, so that things can be taken from it.
+    Live,
 }
 
 /// A pinch under way.
@@ -351,8 +353,10 @@ impl<I: Input> Translator<I> {
         self.end_pinch();
         let modifiers = self.held.iter().fold(0, |all, &u| all | modifier(u));
         let Shortcuts { immersive, pause, shut_down } = self.shortcuts;
-        let pressed = [(immersive, Action::Immersive), (pause, Action::Pause), (shut_down, Action::ShutDown)]
+        let ours = [(immersive, Action::Immersive), (pause, Action::Pause), (shut_down, Action::ShutDown)];
+        let pressed = ours
             .into_iter()
+            .chain([(LIVE, Action::Live)])
             .find(|(chord, _)| chord.key == letter && chord.modifiers == modifiers);
         if let Some((_, action)) = pressed {
             // The guest must not see the shortcut: let go of what it was told is down.
@@ -1347,6 +1351,97 @@ mod tests {
             !sent.iter().any(|s| s.contains("key 40") || s.contains("key 19 ") || s.contains("key 20 ")),
             "{sent:?}"
         );
+    }
+
+    #[test]
+    fn the_shortcut_of_live_screen_leaves_nothing_pressed_in_the_guest() {
+        for immersive in [false, true] {
+            let log = Log::default();
+            let mut t = Translator::new(&log);
+            t.set_immersive(immersive);
+            t.key(KeyCode::ControlLeft, None, true);
+            t.key(KeyCode::AltLeft, None, true);
+            assert_eq!(t.key(KeyCode::KeyL, Some('l'), true), Some(Action::Live));
+            t.release_all();
+            taken(&log);
+            // The keys come up in the picture, or after it: the guest hears of neither.
+            for code in [KeyCode::KeyL, KeyCode::AltLeft, KeyCode::ControlLeft] {
+                assert_eq!(t.key(code, None, false), None);
+            }
+            assert!(taken(&log).is_empty());
+        }
+    }
+
+    #[test]
+    fn freezing_while_a_game_has_the_mouse_frees_it_until_the_next_click() {
+        let log = Log::default();
+        let mut t = Translator::new(Both(&log));
+        assert!(take(&mut t));
+        t.key(KeyCode::KeyW, None, true);
+        t.button(1, true);
+        taken(&log);
+        // As `App::freeze` does.
+        t.release_all();
+        assert!(!t.grabbed());
+        let mut sent = taken(&log);
+        sent.sort();
+        assert_eq!(sent, ["beside 0 0 0 0", "key 26 false"]);
+        // What comes up over the picture is not the guest's.
+        t.key(KeyCode::KeyW, None, false);
+        t.button(1, false);
+        assert!(taken(&log).is_empty());
+        // Live again, with the game still hiding its pointer: moving does nothing, a click and moving does.
+        t.guest_pointer(Pointer::Hidden, Instant::now());
+        assert!(!(0..200).any(|n| t.hover(8.0, Instant::now() + Duration::from_millis(20 * n))));
+        t.button(1, true);
+        t.button(1, false);
+        assert!((0..50).any(|n| t.hover(8.0, Instant::now() + Duration::from_millis(20 * n))));
+    }
+
+    #[test]
+    fn freezing_while_the_mouse_is_captured_frees_it_until_a_click() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        assert!(t.button(1, true) && t.captured());
+        t.button(1, false);
+        t.button(2, true);
+        taken(&log);
+        t.release_all();
+        assert!(!t.captured());
+        assert_eq!(taken(&log), ["mouse 0 0 0 0"]);
+        t.motion(9.0, 9.0);
+        assert!(taken(&log).is_empty());
+        assert!(t.button(1, true) && t.captured());
+        // In immersive mode it is captured at once again, as it was.
+        t.set_immersive(true);
+        t.release_all();
+        assert!(!t.captured());
+        t.set_immersive(true);
+        assert!(t.captured());
+    }
+
+    #[test]
+    fn freezing_lifts_the_fingers_and_the_button_of_a_touchpad() {
+        let log = Log::default();
+        let mut t = Translator::new(Pad(&log));
+        t.button(1, true);
+        t.button(1, false);
+        t.button(1, true);
+        taken(&log);
+        t.release_all();
+        assert_eq!(taken(&log).last().map(String::as_str), Some("fingers [] false"));
+        assert!(!t.captured());
+        assert!(t.button(1, true) && t.captured());
+    }
+
+    #[test]
+    fn a_shortcut_set_to_the_keys_of_live_screen_goes_first() {
+        let log = Log::default();
+        let mut t = Translator::new(&log);
+        t.set_shortcuts(Shortcuts::parse("pause=ctrl+option+l").unwrap());
+        t.key(KeyCode::ControlLeft, None, true);
+        t.key(KeyCode::AltLeft, None, true);
+        assert_eq!(t.key(KeyCode::KeyL, Some('l'), true), Some(Action::Pause));
     }
 
     #[test]

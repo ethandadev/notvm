@@ -470,6 +470,7 @@ struct MachineCommands: Commands {
             .disabled(!running || !controls)
         TimedScreenshotButton(library: library, machine: selected)
         CopyTextButton(library: library, machine: selected)
+        LiveScreenButton(library: library, machine: selected)
         Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
             .keyboardShortcut("s", modifiers: [.command, .shift])
             .disabled(!running || !controls)
