@@ -300,12 +300,48 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
 /// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
 /// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
 pub(crate) fn barrier(file: &File) -> io::Result<()> {
+    let _untold = UNTOLD.read().unwrap_or_else(|e| e.into_inner());
+    let _mapped = Mapped::new(file);
     // SAFETY: an open descriptor, and a command that takes no argument.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
         return Ok(());
     }
     // Not every filesystem has barriers.
     file.sync_all()
+}
+
+/// A page of a file in this process's memory, which nobody looks at: what a barrier needs to put all of the file on
+/// the drive.
+///
+/// macOS loses count of what is still to be written of a file that several threads read and write while they punch
+/// holes in it and wait for barriers. Reads show what was written, but the barrier, and even `F_FULLFSYNC`, says that
+/// it is on the drive when it is not: a clone of the file is without it, and so is the file itself after a loss of
+/// power. Of a file that is mapped and may be written that way, it goes through all that is in memory instead. Seen on
+/// macOS 26.6 after one in 200 bursts of a hundred such calls, and not in 24,000 with the page mapped.
+struct Mapped(*mut libc::c_void);
+
+/// No longer than any page of the Mac's.
+const MAPPED: usize = 4096;
+
+/// Held while a file is [`Mapped`], for then it says that it has no holes, and alone by who has to know.
+static UNTOLD: RwLock<()> = RwLock::new(());
+
+impl Mapped {
+    /// `None` for a file that cannot be: the barrier is then as good as it is.
+    fn new(file: &File) -> Option<Mapped> {
+        // Only a shared mapping of a file open for writing counts, though it is only for reading.
+        let (read, shared) = (libc::PROT_READ, libc::MAP_SHARED);
+        // SAFETY: a new mapping of an open file, wherever there is room for it.
+        let at = unsafe { libc::mmap(std::ptr::null_mut(), MAPPED, read, shared, file.as_raw_fd(), 0) };
+        (at != libc::MAP_FAILED).then_some(Mapped(at))
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        // SAFETY: the mapping that `new` made, which nothing else knows of.
+        unsafe { libc::munmap(self.0, MAPPED) };
+    }
 }
 
 /// The furthest past a file's end that a write may begin with [`reach`] leaving the file as it is.
@@ -409,6 +445,7 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     let block = |at: u64| at / HOST_PAGE * HOST_PAGE;
     let was_hole = |part: bool, at: u64| (part && is_hole(file, at, HOST_PAGE)).then_some(at);
     let holes = || {
+        let _told = UNTOLD.write().unwrap_or_else(|e| e.into_inner());
         let first = was_hole(!off.is_multiple_of(HOST_PAGE) || end < off + HOST_PAGE, block(off));
         let last = block(end.saturating_sub(1));
         [first, was_hole(!end.is_multiple_of(HOST_PAGE) && last != block(off), last)]
@@ -2062,6 +2099,64 @@ mod tests {
         // Written to since: the two no longer belong together.
         std::fs::write(&base, vec![3; CLUSTER as usize]).unwrap();
         assert!(open(&top).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Holes, barriers, reads and writes at once: what a clone has is what is on the drive.
+    #[test]
+    fn what_was_written_beside_holes_and_barriers_is_on_the_drive() {
+        const LEN: u64 = 1 << 20;
+        const USED: u64 = 3 * CLUSTER;
+        const ROUNDS: usize = 200;
+        let dir = directory("on-the-drive");
+        let (file, path, copy) = (raw(&dir, LEN), dir.join("a.img"), dir.join("copy"));
+        let name = |p: &Path| std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // The threads stay and begin each round together: ones that are new each time hardly meet.
+        let together = std::sync::Barrier::new(5);
+        let wrong = std::thread::scope(|threads| {
+            for t in 1..5 {
+                let (file, together) = (&file, &together);
+                threads.spawn(move || {
+                    let mut rng = Rng::new(t * 7919 + u64::from(std::process::id()));
+                    let mut buf = vec![0; CLUSTER as usize];
+                    for _ in 0..ROUNDS {
+                        together.wait();
+                        for _ in 0..30 {
+                            // Whole clusters, and a few blocks anywhere.
+                            let (at, len) = match rng.below(3) {
+                                0 => (rng.below(3) * CLUSTER, CLUSTER),
+                                _ => (rng.below(USED / HOST_PAGE) * HOST_PAGE, (1 + rng.below(4)) * HOST_PAGE),
+                            };
+                            let buf = &mut buf[..len.min(USED - at) as usize];
+                            match rng.below(20) {
+                                0..4 => drop(punch(file, at, buf.len() as u64)),
+                                4..6 => barrier(file).unwrap(),
+                                6..11 => read_zero_filled(file, buf, at).unwrap(),
+                                _ => {
+                                    buf.fill(1 + rng.below(255) as u8);
+                                    file.write_all_at(buf, at).unwrap();
+                                }
+                            }
+                        }
+                        together.wait();
+                    }
+                });
+            }
+            let mut wrong = Vec::new();
+            for round in 0..ROUNDS {
+                together.wait();
+                together.wait();
+                barrier(&file).unwrap();
+                let _ = std::fs::remove_file(&copy);
+                // SAFETY: two names that end in a zero.
+                assert_eq!(unsafe { libc::clonefile(name(&path).as_ptr(), name(&copy).as_ptr(), 0) }, 0);
+                if std::fs::read(&path).unwrap() != std::fs::read(&copy).unwrap() {
+                    wrong.push(round);
+                }
+            }
+            wrong
+        });
+        assert!(wrong.is_empty(), "not all on the drive after rounds {wrong:?}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
