@@ -41,8 +41,8 @@ pub(super) struct HostResource {
 
 /// The most resources on the Mac's GPU at once, and the most one may come to, in bytes as [`estimated_bytes`] has
 /// them. The guest chooses the sizes, and the GPU's memory is the Mac's. The count is high because games keep thousands
-/// of small textures: SuperTux holds over 5,000 tiles of 32x32 pixels, and with 4096 its window stayed black. The
-/// total in bytes, which [`Room`] has, is what bounds the Mac's memory.
+/// of small textures: SuperTux holds over 5,000 tiles of 32x32 pixels, and with 4096 its window stayed black. [`Room`]
+/// has the total in bytes.
 const MAX_HOSTED: usize = 65536;
 const MAX_HOSTED_ONE: u128 = 512 << 20;
 
@@ -58,6 +58,9 @@ const LEAST_MOST: u128 = 3 << 30;
 /// A picture takes its memory when it is first drawn into, and the Mac's pressure is looked at only when one is made.
 /// So that check stops new ones, and does not bound what those there are take later: several machines, each within its
 /// own total, can together take more than the Mac has.
+///
+/// Nor is it a bound against a hostile guest: virglrenderer keeps a picture the guest has given back for as long as a
+/// view of it lives, and that one is no longer counted.
 pub(super) struct Room {
     /// The Mac's memory in bytes.
     mac: u64,
