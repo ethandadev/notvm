@@ -17,7 +17,7 @@ use std::io::{self, Error, ErrorKind};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Mutex, RwLock, TryLockError};
 
 pub const EXTENSION: &str = "ndisk";
 const MAGIC: &[u8; 8] = b"NOTVMDSK";
@@ -443,9 +443,22 @@ static PART_WRITES: RwLock<()> = RwLock::new(());
 fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     let end = off.saturating_add(buf.len() as u64);
     let block = |at: u64| at / HOST_PAGE * HOST_PAGE;
-    let was_hole = |part: bool, at: u64| (part && is_hole(file, at, HOST_PAGE)).then_some(at);
     let holes = || {
-        let _told = UNTOLD.write().unwrap_or_else(|e| e.into_inner());
+        // Not to be waited for: a barrier takes long. While one runs a block of zeros counts as a hole, which it may be
+        // made without anybody seeing a difference.
+        let told = match UNTOLD.try_write() {
+            Ok(told) => Some(told),
+            Err(TryLockError::Poisoned(told)) => Some(told.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        let hole = |at| match told {
+            Some(_) => is_hole(file, at, HOST_PAGE),
+            None => {
+                let mut block = [0; HOST_PAGE as usize];
+                read_zero_filled(file, &mut block, at).is_ok() && all_zeros(&block)
+            }
+        };
+        let was_hole = |part: bool, at: u64| (part && hole(at)).then_some(at);
         let first = was_hole(!off.is_multiple_of(HOST_PAGE) || end < off + HOST_PAGE, block(off));
         let last = block(end.saturating_sub(1));
         [first, was_hole(!end.is_multiple_of(HOST_PAGE) && last != block(off), last)]
