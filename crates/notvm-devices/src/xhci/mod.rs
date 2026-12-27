@@ -2284,6 +2284,47 @@ mod tests {
         }
     }
 
+    /// Why a resumed machine is given every device it was suspended with: they are known by their ports, so without
+    /// the sensor the drive behind it moves down, gets the sensor's saved bytes and is pulled out.
+    #[test]
+    fn a_drive_behind_a_sensor_stays_only_if_the_sensor_does() {
+        struct Named(&'static [u8]);
+        impl HostDevice for Named {
+            fn speed(&self) -> Speed {
+                Speed::High
+            }
+            fn control(&self, _: [u8; 8], _: &mut [u8]) -> host::Outcome {
+                host::Outcome::Stall
+            }
+            fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> host::Outcome {
+                host::Outcome::Stall
+            }
+            fn save(&self) -> Option<Vec<u8>> {
+                Some(self.0.to_vec())
+            }
+            fn restore(&self, state: &[u8]) -> Result<(), String> {
+                (state == self.0).then_some(()).ok_or_else(|| "another device".into())
+            }
+        }
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 16));
+        let machine = |names: &[&'static [u8]]| {
+            let mut inner = Inner::new(ram.clone(), Box::new(|_| {}));
+            for (port, &name) in names.iter().enumerate() {
+                inner.devs[port] = Some(Attached::Host(Arc::new(Named(name))));
+            }
+            inner.reset();
+            inner
+        };
+        let mut w = Writer::default();
+        machine(&[b"sensor", b"drive"]).save(&mut w).unwrap();
+
+        for (names, replugged) in [(&[b"sensor" as &[u8], b"drive"][..], &[][..]), (&[b"drive"], &[0, 1])] {
+            let mut after = machine(names);
+            after.restore(&mut Reader::new(&w.0)).unwrap();
+            assert_eq!(after.replugged, replugged);
+        }
+    }
+
     #[test]
     fn a_drive_is_plugged_in_and_pulled_out_while_the_guest_runs() {
         struct Drive(u64);

@@ -1123,7 +1123,8 @@ final class Library {
     /// takes up. Port forwarding is left out, and a choice never made counts as the same as one made and undone.
     nonisolated static func hardwareDiffers(_ started: Machine, now: Machine) -> Bool {
         let (before, after) = (plain(started), plain(now))
-        return before.keyboard != after.keyboard || keepingLaunchedHardware(before, now: after) != after
+        return before.keyboard != after.keyboard || before.fanNoise != after.fanNoise
+            || keepingLaunchedHardware(before, now: after) != after
     }
 
     /// `machine` with each setting that says nothing left unsaid.
@@ -1132,7 +1133,7 @@ final class Library {
         for key: WritableKeyPath<Machine, Bool?> in [
             \.microphone, \.camera, \.vulkan, \.shareWritable, \.helper, \.printing, \.printingOpens, \.disposable,
             \.throwaway, \.returnMemory, \.captureMouse, \.touchpad, \.stealth, \.armProcessorID, \.offline,
-            \.background, \.batterySaver, \.template,
+            \.background, \.batterySaver, \.template, \.lightSensor, \.fanNoise,
         ] where plain[keyPath: key] == false {
             plain[keyPath: key] = nil
         }
@@ -1336,6 +1337,8 @@ final class Library {
         kept.immersive = now.immersive
         kept.immersion = now.immersion
         kept.keyboard = now.keyboard
+        // Heard on the Mac, and no part of a saved state.
+        kept.fanNoise = now.fanNoise
         kept.disk = now.disk
         // The list's, always: a record can be from before an earlier version dropped it and ran the machine without.
         (kept.diskBytes, kept.diskGrown, kept.diskGrownMost) = (now.diskBytes, now.diskGrown, now.diskGrownMost)

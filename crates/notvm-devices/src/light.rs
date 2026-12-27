@@ -37,6 +37,9 @@ const FULL_POWER: u8 = 1;
 const READY: u8 = 1;
 const UPDATED: u8 = 3;
 const FASTEST: u32 = 100;
+/// The longest sleep of a waiting transfer, which is how late it can see that it is cancelled: less than the 300 ms a
+/// controller gives transfers to finish before a suspend.
+const LONGEST_NAP: Duration = Duration::from_millis(250);
 
 /// What the guest has set.
 #[derive(Clone, Copy)]
@@ -81,6 +84,18 @@ impl LightSensor {
         }
         let l = state.lux.to_le_bytes();
         [1, READY, UPDATED, l[0], l[1], l[2], l[3]]
+    }
+
+    /// How long a waiting transfer can sleep before a report could be due.
+    fn nap(&self, now: Instant) -> Duration {
+        let state = self.state.lock().unwrap();
+        let set = state.set;
+        if set.reporting != ALL_EVENTS || set.power != FULL_POWER {
+            return LONGEST_NAP;
+        }
+        let interval = Duration::from_millis(set.interval_ms.max(FASTEST).into());
+        let left = state.read.map_or(Duration::ZERO, |at| interval.saturating_sub(now.saturating_duration_since(at)));
+        left.min(LONGEST_NAP)
     }
 
     /// The report to send on the interrupt endpoint, if one is due: the guest wants events, an interval has passed and
@@ -202,7 +217,7 @@ impl HostDevice for LightSensor {
                 data[..n].copy_from_slice(&report[..n]);
                 return Outcome::Done(n);
             }
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(self.nap(Instant::now()));
         }
         Outcome::Failed
     }
@@ -345,6 +360,21 @@ mod tests {
         }
         // Ten seconds at one reading every 200 ms.
         assert_eq!(reads.load(Ordering::Relaxed), 50);
+    }
+
+    #[test]
+    fn a_waiting_transfer_sleeps_until_a_report_could_be_due() {
+        let s = sensor(Arc::new(AtomicU32::new(1)));
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        assert_eq!(s.nap(start), LONGEST_NAP, "switched off");
+        set(&s, ALL_EVENTS, FULL_POWER, 0);
+        assert_eq!(s.nap(start), Duration::ZERO, "a report at once");
+        s.due(start);
+        assert_eq!(s.nap(after(150)), Duration::from_millis(50));
+        assert_eq!(s.nap(after(900)), Duration::ZERO);
+        set(&s, ALL_EVENTS, 4, 0);
+        assert_eq!(s.nap(after(900)), LONGEST_NAP, "asleep");
     }
 
     #[test]

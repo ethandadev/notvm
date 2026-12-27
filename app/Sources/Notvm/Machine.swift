@@ -126,6 +126,10 @@ struct Machine: Identifiable, Codable, Equatable {
     var fingerprint: Bool?
     /// The gamepad is an XInput one, which rumbles. Nil is the ordinary one.
     var xinputGamepad: Bool?
+    /// A USB ambient light sensor that reports the Mac's. Nil is none.
+    var lightSensor: Bool?
+    /// Play on the Mac the noise of the fan the machine is told of. Nil is silent.
+    var fanNoise: Bool?
     /// Speed limits, in megabits a second.
     var downloadLimit: Int?
     var uploadLimit: Int?
@@ -460,6 +464,7 @@ struct Machine: Identifiable, Codable, Equatable {
         if sound, microphone == true { args.append("--microphone") }
         if camera == true, hasUSB { args.append("--camera") }
         args += inputOptions
+        args += senseOptions
         if system != .windows, !hidden, returnMemory == true { args.append("--balloon") }
         if let installer { args += ["--usb-image", installer] }
         if let secondDisk, disposable != true { args += ["--second-disk", secondDisk] }
