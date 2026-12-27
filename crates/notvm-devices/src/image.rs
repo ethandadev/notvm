@@ -174,10 +174,17 @@ fn punched() -> std::sync::MutexGuard<'static, BTreeMap<Identity, Option<Instant
 
 /// For each file, what is held while it is [`Mapped`], for then it says that it has no holes, and alone by who asks for
 /// them. One for each, so that a slow drive's barrier holds up no write to another disk.
-static UNTOLD: Mutex<BTreeMap<Identity, Arc<RwLock<()>>>> = Mutex::new(BTreeMap::new());
+static UNTOLD: Locks = Mutex::new(BTreeMap::new());
+
+/// A lock for each file.
+type Locks = Mutex<BTreeMap<Identity, Arc<RwLock<()>>>>;
+
+fn lock_of(id: Identity, locks: &Locks) -> Arc<RwLock<()>> {
+    locks.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
+}
 
 fn untold(id: Identity) -> Arc<RwLock<()>> {
-    UNTOLD.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
+    lock_of(id, &UNTOLD)
 }
 
 fn identity(file: &File) -> io::Result<Identity> {
@@ -326,8 +333,9 @@ pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
 }
 
 /// Held by writes that begin or end inside a host block. One into a hole has it alone: if it fails it punches blocks
-/// it does not fill, which no other such write must be in. The others, which punch nothing, share it.
-static PART_WRITES: RwLock<()> = RwLock::new(());
+/// it does not fill, which no other such write must be in. The others, which punch nothing, share it. One for each
+/// file, for [`is_hole`] may wait for a barrier of that file while this is held.
+static PART_WRITES: Locks = Mutex::new(BTreeMap::new());
 
 /// A write that fills only part of its first or last block. On APFS with the disk full, such a write into a hole can
 /// fail and leave bytes nobody wrote in the rest of the block: the block is made a hole again, so that it reads as the
@@ -341,13 +349,14 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
         let last = block(end.saturating_sub(1));
         [first, was_hole(!end.is_multiple_of(HOST_PAGE) && last != block(off), last)]
     };
+    let part_writes = lock_of(identity(file)?, &PART_WRITES);
     {
-        let _shared = PART_WRITES.read().unwrap_or_else(|e| e.into_inner());
+        let _shared = part_writes.read().unwrap_or_else(|e| e.into_inner());
         if holes() == [None, None] {
             return file.write_all_at(buf, off);
         }
     }
-    let _alone = PART_WRITES.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = part_writes.write().unwrap_or_else(|e| e.into_inner());
     // Looked at again: another may have filled them meanwhile, and then they are not to be punched.
     let found = holes();
     let written = file.write_all_at(buf, off);
@@ -1472,6 +1481,15 @@ mod tests {
         other.set_len(1 << 20).unwrap();
         assert_eq!(beside_a_barrier(&file, || is_hole(&other, 0, HOST_PAGE)), Some(true));
         assert!(beside_a_barrier(&file, || zero_range(&other, 0, 1 << 20, false).unwrap()).is_some());
+        // Nor when a write into part of a hole of the first one waits for it.
+        let written = std::thread::scope(|threads| {
+            beside_a_barrier(&file, || {
+                threads.spawn(|| write_at(&file, &[1; 512], 512).unwrap());
+                std::thread::sleep(Duration::from_millis(200));
+                write_at(&other, &[1; 512], 512).unwrap();
+            })
+        });
+        assert!(written.is_some(), "a write to the other disk waited");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
