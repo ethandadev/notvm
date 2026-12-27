@@ -42,9 +42,7 @@ private func installing() -> Machine {
     var machine = installing()
     machine.disk = try keep.file("a.img").path
     try keep.add(machine)
-    let suite = "notvm.tests.banner.\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suite))
-    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    let store = MemoryDefaults()
     func state() -> Int { store.integer(forKey: InstallBanner.key(machine.id)) }
 
     // An empty disk holds no system.
@@ -66,9 +64,7 @@ private func installing() -> Machine {
     var machine = installing()
     machine.disk = try keep.file("a.img").path
     try keep.add(machine)
-    let suite = "notvm.tests.banner.\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suite))
-    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    let store = MemoryDefaults()
     Checklist.record(machine.id, in: store)
     // As a run ends the machine still counts as running, and its saved state is already written.
     keep.library.stillLife = true

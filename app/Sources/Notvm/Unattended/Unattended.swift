@@ -118,7 +118,7 @@ extension Library {
         machine.installer = nil
         machines[index] = machine
         save()
-        Checklist.record(id, in: .standard)
+        Checklist.record(id)
         Notices.shared.post(String(localized: "“\(machine.name)” is installed. It is starting."))
         start(machine)
         return true

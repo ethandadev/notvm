@@ -97,9 +97,7 @@ private func length(_ path: String) throws -> UInt64 {
 }
 
 @Test @MainActor func aNewMachineGets500GBUnlessASizeWasChosen() throws {
-    let name = "notvm-size-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: name))
-    defer { defaults.removePersistentDomain(forName: name) }
+    let defaults = MemoryDefaults()
     #expect(Settings.newDisk(in: defaults) == 500)
     defaults.set(64, forKey: Settings.disk)
     #expect(Settings.newDisk(in: defaults) == 64)

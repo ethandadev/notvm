@@ -23,9 +23,7 @@ struct ReportSnapshots {
         defer { try? FileManager.default.removeItem(at: scratch) }
         setenv("NOTVM_LIBRARY", scratch.appendingPathComponent("lib").path, 1)
         let library = Library()
-        let suite = "notvm-snapshots-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: suite))
-        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let store = MemoryDefaults()
         // No icon in the Dock, and no window is ever made.
         NSApplication.shared.setActivationPolicy(.prohibited)
 
