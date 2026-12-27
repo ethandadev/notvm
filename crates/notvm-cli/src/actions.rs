@@ -6,9 +6,10 @@ use notvm_core::fb::Framebuffer;
 use notvm_core::machine::Machine;
 use notvm_core::mem;
 use notvm_devices::usb_fingerprint::Finger;
+use notvm_display::Ask;
 use notvm_net::helper::Helper;
 use notvm_net::nat::Nat;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// What is needed to write the running machine down.
@@ -123,7 +124,7 @@ pub(crate) fn actions(
     usb: Option<notvm_devices::xhci::XhciInput>,
     typing: notvm_display::Typing,
     suspender: Option<Suspender>,
-    window: Option<Arc<AtomicU8>>,
+    window: Option<Arc<notvm_display::Remote>>,
     offers: Offers,
 ) -> control::Actions {
     let Offers { helper, nat, cable, own_disks, drives, finger, clear } = offers;
@@ -135,6 +136,7 @@ pub(crate) fn actions(
     let helping = helper.clone();
     let perform = move |request| {
         let screen = || screen.as_ref().ok_or("this machine has no screen");
+        let window = || window.as_ref().ok_or("this machine has no window");
         let usb = || usb.as_ref().ok_or("this machine has no USB keyboard or pointer");
         let (monitor, request) = match request {
             Request::OnMonitor(monitor, request) => (monitor, *request),
@@ -152,22 +154,10 @@ pub(crate) fn actions(
         match request {
             // Taken off above, and never one inside another.
             Request::OnMonitor(..) => return Err("that names two monitors".into()),
-            Request::Immersive(on) => {
-                let what = if on { notvm_display::IMMERSIVE_ON } else { notvm_display::IMMERSIVE_OFF };
-                window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
-            }
-            Request::OnTop(on) => {
-                let what = if on { notvm_display::ON_TOP } else { notvm_display::NOT_ON_TOP };
-                window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
-            }
-            Request::LiveScreen(on) => {
-                let what = if on { notvm_display::LIVE_ON } else { notvm_display::LIVE_OFF };
-                window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
-            }
-            Request::CommandKey(way) => {
-                let what = notvm_display::COMMAND_KEYS.iter().find(|&&(_, w)| w == way).map_or(0, |&(what, _)| what);
-                window.as_ref().ok_or("this machine has no window")?.store(what, Ordering::SeqCst);
-            }
+            Request::Immersive(on) => window()?.ask(Ask::Immersive(on)),
+            Request::OnTop(on) => window()?.ask(Ask::OnTop(on)),
+            Request::LiveScreen(on) => window()?.ask(Ask::Live(on)),
+            Request::CommandKey(way) => window()?.ask(Ask::CommandKey(way)),
             Request::Shutdown => {
                 // A held system cannot hear the button.
                 machine.resume();

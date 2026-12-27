@@ -155,15 +155,20 @@ pub enum CommandKey {
 }
 
 impl CommandKey {
+    pub const ALL: [CommandKey; 4] = [CommandKey::Super, CommandKey::Control, CommandKey::Alt, CommandKey::Auto];
+
     /// `super`, `control`, `alt` or `auto`.
-    pub fn parse(text: &str) -> Option<CommandKey> {
-        match text {
-            "super" => Some(CommandKey::Super),
-            "control" => Some(CommandKey::Control),
-            "alt" => Some(CommandKey::Alt),
-            "auto" => Some(CommandKey::Auto),
-            _ => None,
+    pub fn word(self) -> &'static str {
+        match self {
+            CommandKey::Super => "super",
+            CommandKey::Control => "control",
+            CommandKey::Alt => "alt",
+            CommandKey::Auto => "auto",
         }
+    }
+
+    pub fn parse(text: &str) -> Option<CommandKey> {
+        CommandKey::ALL.into_iter().find(|way| way.word() == text)
     }
 
     /// The key the guest is told of for this one of the Mac's.

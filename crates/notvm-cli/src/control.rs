@@ -897,8 +897,10 @@ mod tests {
 
     #[test]
     fn the_command_key_can_be_changed() {
+        use notvm_display::CommandKey;
         let words = |w: &[&str]| line_for(&w.iter().map(|w| w.to_string()).collect::<Vec<_>>());
-        for (word, (_, way)) in ["super", "control", "alt", "auto"].into_iter().zip(notvm_display::COMMAND_KEYS) {
+        for way in CommandKey::ALL {
+            let word = way.word();
             assert_eq!(parse(&format!("command-key {word}")), Some(Request::CommandKey(way)));
             assert_eq!(words(&["command-key", word]), Some(format!("command-key {word}")));
         }

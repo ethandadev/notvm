@@ -43,7 +43,7 @@ use notvm_net::helper::{Helper, Pasteboard};
 use notvm_net::nat::{HostAccess, Nat};
 use notvm_net::printing::{Choice, Printing};
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 /// Raise the event that has the guest look at its power again (`GED1` in `power.asl`).
@@ -853,7 +853,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     // What `notvm ctl … suspend` and `fork` need.
-    let remote = Arc::new(AtomicU8::new(0));
+    let remote = Arc::<notvm_display::Remote>::default();
     let suspender = disk.filter(|_| !clear).map(|disk| Suspender {
         disk: disk.to_path_buf(),
         shape: shape.clone(),

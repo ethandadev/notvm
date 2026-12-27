@@ -37,8 +37,7 @@ use place::{Keeper, Kept, Monitor, Place};
 use screen::Screen;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use view::Zoom;
 use winit::application::ApplicationHandler;
@@ -63,16 +62,37 @@ const IDLE: Duration = Duration::from_millis(100);
 /// How long a window has to stay put before its place is kept.
 const STAY: Duration = Duration::from_secs(1);
 
-/// What can be asked of the window from another thread, through [`Looks::remote`].
-pub const IMMERSIVE_ON: u8 = 1;
-pub const IMMERSIVE_OFF: u8 = 2;
-pub const ON_TOP: u8 = 3;
-pub const NOT_ON_TOP: u8 = 4;
-pub const LIVE_ON: u8 = 5;
-pub const LIVE_OFF: u8 = 6;
-/// What Command is to the guest, from now on.
-pub const COMMAND_KEYS: [(u8, CommandKey); 4] =
-    [(7, CommandKey::Super), (8, CommandKey::Control), (9, CommandKey::Alt), (10, CommandKey::Auto)];
+/// What can be asked of the window from another thread, through a [`Remote`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    /// Enter immersive mode, or leave it.
+    Immersive(bool),
+    /// Stay above all other windows, or no longer.
+    OnTop(bool),
+    /// Freeze the picture ([`live`]), or let it go.
+    Live(bool),
+    /// What Command is to the guest, from now on.
+    CommandKey(CommandKey),
+}
+
+/// What was asked and the window has not come to yet, all of it and in order: it may not be open yet, and it looks
+/// only a few times a second when nothing else goes on.
+#[derive(Default)]
+pub struct Remote(Mutex<Vec<Ask>>);
+
+impl Remote {
+    pub fn ask(&self, ask: Ask) {
+        let mut asked = self.0.lock().unwrap();
+        // The same again changes nothing.
+        if asked.last() != Some(&ask) {
+            asked.push(ask);
+        }
+    }
+
+    fn take(&self) -> Vec<Ask> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
 
 struct App<I> {
     input: Translator<I>,
@@ -99,7 +119,7 @@ struct App<I> {
     by_character: bool,
     display: Option<String>,
     fill_notch: bool,
-    remote: Arc<AtomicU8>,
+    remote: Arc<Remote>,
     /// The windows stay above all other windows, but for immersive mode, which has a level of its own.
     on_top: bool,
     /// The size of the guest's screen before immersive mode.
@@ -413,19 +433,18 @@ impl<I: Input> App<I> {
         if let Some(immersive) = &mut self.immersive {
             immersive.hide_pointer(hide && self.frozen.is_none());
         }
-        match self.remote.swap(0, Ordering::SeqCst) {
-            IMMERSIVE_ON => self.enter(),
-            IMMERSIVE_OFF => self.leave(),
-            what @ (ON_TOP | NOT_ON_TOP) => {
-                self.on_top = what == ON_TOP;
-                self.set_level();
-            }
-            LIVE_ON if self.frozen.is_none() => self.freeze(false),
-            LIVE_OFF => self.thaw(),
-            asked => {
-                if let Some(&(_, way)) = COMMAND_KEYS.iter().find(|&&(what, _)| what == asked) {
-                    self.input.set_command_key(way);
+        for ask in self.remote.take() {
+            match ask {
+                Ask::Immersive(true) => self.enter(),
+                Ask::Immersive(false) => self.leave(),
+                Ask::OnTop(on) => {
+                    self.on_top = on;
+                    self.set_level();
                 }
+                Ask::Live(true) if self.frozen.is_some() => {}
+                Ask::Live(true) => self.freeze(false),
+                Ask::Live(false) => self.thaw(),
+                Ask::CommandKey(way) => self.input.set_command_key(way),
             }
         }
         if self.enter_at.is_some_and(|at| now >= at) {
@@ -955,9 +974,8 @@ pub struct Looks {
     pub command_key: CommandKey,
     /// Send what keys type on the Mac as the keys that type it on the guest's layout.
     pub by_character: bool,
-    /// Set to [`IMMERSIVE_ON`], [`IMMERSIVE_OFF`], [`ON_TOP`], [`NOT_ON_TOP`], [`LIVE_ON`], [`LIVE_OFF`] or one of
-    /// [`COMMAND_KEYS`] by whoever wants that.
-    pub remote: Arc<AtomicU8>,
+    /// By which another thread asks things of the window.
+    pub remote: Arc<Remote>,
 }
 
 /// Show `fb` in a window, and each monitor beside it in another, until the process exits, sending keyboard and mouse input to `input`. `on_close` is called
@@ -1028,15 +1046,16 @@ pub fn run(
 mod tests {
     use super::*;
 
-    /// Two that shared one would do each other's work: the window sees nothing but the number.
+    /// The app tells a machine the Command key and Keep on Top within a moment of each other.
     #[test]
-    fn everything_asked_of_the_window_has_a_number_of_its_own() {
-        let mut numbers = vec![IMMERSIVE_ON, IMMERSIVE_OFF, ON_TOP, NOT_ON_TOP, LIVE_ON, LIVE_OFF];
-        numbers.extend(COMMAND_KEYS.map(|(number, _)| number));
-        let all = numbers.len();
-        numbers.sort_unstable();
-        numbers.dedup();
-        assert_eq!(numbers.len(), all);
-        assert!(!numbers.contains(&0), "0 is that nothing is asked");
+    fn everything_asked_of_the_window_is_kept_in_order_until_it_looks() {
+        let remote = Remote::default();
+        let asked = [Ask::OnTop(true), Ask::CommandKey(CommandKey::Auto), Ask::Live(true), Ask::Live(false)];
+        for ask in asked {
+            remote.ask(ask);
+            remote.ask(ask);
+        }
+        assert_eq!(remote.take(), asked);
+        assert!(remote.take().is_empty());
     }
 }
