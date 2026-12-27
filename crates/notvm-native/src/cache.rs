@@ -63,6 +63,8 @@ pub struct Block {
     pub key: Key,
     /// Where its first word is.
     pub code: u64,
+    /// How many there are.
+    pub words: u32,
     /// The offset from `key.rip` of each instruction it does.
     pub starts: Vec<u16>,
     pub faults: Vec<Site>,
@@ -72,8 +74,8 @@ pub struct Block {
 }
 
 impl Block {
-    pub fn new(key: Key, code: u64, starts: Vec<u16>, faults: Vec<Site>, links: Vec<Link>) -> Block {
-        Block { key, code, starts, faults, links, incoming: Vec::new() }
+    pub fn new(key: Key, code: u64, words: u32, starts: Vec<u16>, faults: Vec<Site>, links: Vec<Link>) -> Block {
+        Block { key, code, words, starts, faults, links, incoming: Vec::new() }
     }
 
     /// How many instructions it does.
@@ -117,6 +119,11 @@ impl Cache {
         self.pages.entry(key.at >> 12).or_default().push(key);
         self.blocks.push(block);
         n
+    }
+
+    /// All of them, those of written pages too until everything goes.
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
     }
 
     pub fn block(&self, n: u32) -> &Block {
@@ -193,7 +200,7 @@ mod tests {
         let block = |cache: &mut Cache, area: &mut Area, at: u64| {
             let code = area.push(&[NOP, NOP]).unwrap();
             let key = Key { at, rip: at + 0x40_0000, sse: true };
-            (key, code, cache.keep(Block::new(key, code, vec![0, 3], Vec::new(), Vec::new())))
+            (key, code, cache.keep(Block::new(key, code, 2, vec![0, 3], Vec::new(), Vec::new())))
         };
         let (from, from_code, _) = block(&mut cache, &mut area, 0x1000);
         let (to, to_code, n) = block(&mut cache, &mut area, 0x2000);

@@ -2,22 +2,16 @@
 
 use notvm_x86::{Insn, Op, Operand};
 
+use super::flags::saved_bit;
 use super::{size, width, Emit};
 use crate::arm64::asm::*;
 use crate::arm64::regs::*;
-use crate::ir::{Flags, Place};
+use crate::ir::{Flags, Kind, Place, Recipe, Source};
 
 impl Emit {
-    /// CF and OF say that the upper half of a product matters: `product` in T3 is not the sign
-    /// extension (`signed`), or zero extension, of its low `bytes`; `high` holds the upper half of
-    /// a 64-bit one.
-    fn product_flags(&mut self, signed: bool, bytes: u8, high: Reg) -> Result {
-        let want = self.wanted();
-        if want == Flags::NONE {
-            self.set_place(self.effect.writes, Place::Saved);
-            return Ok(());
-        }
-        self.free_nzcv_for_writes()?;
+    /// Whether the upper half of a product matters, into T4: that in T3 is not the sign extension (`signed`),
+    /// or zero extension, of its low `bytes`; `high` holds the upper half of a 64-bit one. NZCV is lost.
+    pub(super) fn product_over(&mut self, signed: bool, bytes: u8, high: Reg) -> Result {
         match (bytes, signed) {
             (8, false) => self.asm.subs_imm(Size::X, ZR, high, 0)?,
             (8, true) => self.asm.add_sub(AddSub::Subs, Size::X, ZR, high, T3, Shift::Asr, 63)?,
@@ -32,17 +26,25 @@ impl Emit {
                 self.asm.add_sub(AddSub::Subs, s, ZR, T3, T4, Shift::Lsl, 0)?;
             }
         }
-        self.asm.cset(Size::W, T4, Cond::Ne)?;
-        for flag in [Flags::CF, Flags::OF] {
-            self.asm.field(Field::Bfi, Size::X, SAVED, T4, flag.bit(), 1)?;
+        self.asm.cset(Size::W, T4, Cond::Ne)
+    }
+
+    /// CF and OF of the product of `a` and `b`, before anything is written.
+    fn product_flags(&mut self, signed: bool, bytes: u8, a: Reg, b: Reg) -> Result {
+        let writes = self.effect.writes;
+        if self.wanted() == Flags::NONE {
+            self.set_place(writes, Place::Saved);
+            return Ok(());
         }
-        self.set_place(self.effect.writes, Place::Saved);
+        let kind = if signed { Kind::MulSigned } else { Kind::MulUnsigned };
+        let (x, y) = (self.source(a)?, self.source(b)?);
+        self.set_place(writes, Place::From(Recipe { kind, bytes, x, y }));
         Ok(())
     }
 
     /// Both factors extended to 64 bits, the product's low half in T3, the upper of a 64-bit one
     /// in T1.
-    fn product(&mut self, a: Reg, b: Reg, bytes: u8, signed: bool) -> Result {
+    pub(super) fn product(&mut self, a: Reg, b: Reg, bytes: u8, signed: bool) -> Result {
         if bytes == 8 {
             if signed {
                 self.asm.smulh(T1, a, b);
@@ -74,6 +76,7 @@ impl Emit {
         let (rax, rdx) = (GUEST[0], GUEST[2]);
         let b = self.value(insn.operands[0], bytes, NEXT)?;
         self.product(rax, b, bytes, signed)?;
+        self.product_flags(signed, bytes, rax, b)?;
         match bytes {
             1 => self.asm.field(Field::Bfi, Size::X, rax, T3, 0, 16)?,
             2 => {
@@ -90,7 +93,7 @@ impl Emit {
                 self.asm.mov(Size::X, rdx, T1);
             }
         }
-        self.product_flags(signed, bytes, T1)
+        Ok(())
     }
 
     /// The two and three-operand IMUL.
@@ -101,8 +104,8 @@ impl Emit {
         let a = self.value(x, bytes, NEXT)?;
         let b = self.value(y, bytes, T2)?;
         self.product(a, b, bytes, true)?;
-        self.write_register(to, bytes, T3)?;
-        self.product_flags(true, bytes, T1)
+        self.product_flags(true, bytes, a, b)?;
+        self.write_register(to, bytes, T3)
     }
 
     /// BT, BTS, BTR and BTC.
@@ -173,7 +176,8 @@ impl Emit {
             }
         }
         if self.wanted().has(Flags::CF) {
-            self.asm.field(Field::Bfi, Size::X, SAVED, NEXT, 0, 1)?;
+            self.open()?;
+            self.asm.field(Field::Bfi, Size::X, SAVED, NEXT, saved_bit(Flags::CF), 1)?;
         }
         self.set_place(Flags::CF, Place::Saved);
         Ok(())
@@ -196,7 +200,13 @@ impl Emit {
         }
         self.free_nzcv_for_writes()?;
         self.asm.subs_imm(Size::X, ZR, T1, 0)?;
-        self.set_place(Flags::ZF, Place::Nzcv);
+        if self.wanted() == Flags::NONE {
+            self.set_place(Flags::ZF, Place::Saved);
+        } else {
+            let x = self.source(v)?;
+            self.set_place(Flags::ZF, Place::From(Recipe { kind: Kind::Zero, bytes, x, y: Source::Number(0) }));
+            self.cache(Flags::ZF, false);
+        }
         let Operand::Reg { n, .. } = to else { return Err(Error::Form) };
         let d = GUEST[usize::from(n)];
         if bytes == 2 {
