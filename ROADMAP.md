@@ -125,7 +125,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   suspended memory sealed too, from the command line and in the app ([docs/encryption.md](docs/encryption.md)); tried
   with a Debian guest, not with Windows; in the app only for a disk it makes empty, and not for a second disk)
 - [x] A flush of a raw disk puts all of it on the drive, whatever was deallocated beside it: macOS 26.6 could say so when a few blocks were not. The tag v1.2.1 and what came before it have the fault; the notes of the first version with the correction should say so
-- [ ] For a second after a deallocation, a write into part of a hole, zeros over blocks that hold zeros, and Write Zeroes still wait for a raw disk's flush under way, because macOS tells no holes of a file that is mapped
+- [ ] For a second after a deallocation, a write into part of a hole, zeros over blocks that hold zeros, and Write Zeroes still wait for a raw disk's flush under way, because macOS tells no holes of a file that is mapped; other writes into parts of blocks of that disk can wait with the first of these
 - [ ] The same fault of macOS in shared folders: seen in a C program that cuts and lengthens a file while others read and write it, not corrected for a folder used from several sides at once
 
 ## Networking
