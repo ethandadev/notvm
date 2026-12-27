@@ -115,6 +115,19 @@ renamed or given a note; one the app took by itself is no longer deleted by itse
 name is the day and a calm word, the first not already taken. A running machine cannot be snapshotted: shut it down or
 suspend it first.
 
+## Safe Start
+
+**Safe Start** starts a machine that is off once with the plainest settings that still show a desktop: 1280 × 800, one
+monitor, no 3D or Vulkan, no microphone, camera, USB devices or developer options, not full screen or immersive. It is
+in the More menu of its page, in Machine › Window and Screen Size, in the command palette (type “safe”), and on the
+message about a machine that stopped with an error within a minute of its start. The saved settings are not changed, the
+page says so for as long as the run lasts, and the next start is an ordinary one. What the machine is made of stays:
+firmware and its variables, disks, TPM, Secure Boot, network card and its address, hardware and serial numbers, the
+installer and the shared folder. What the setup screen (F2) kept for the disk still applies.
+
+A suspended machine is not offered it, as its saved state fits only what it was suspended with. A safe start that is
+suspended resumes as a safe start; it cannot be forked. Tried only in tests, with a script in the engine's place.
+
 ## Restart, and changes that wait
 
 - **Restart** (Machine menu, Power menu, command palette, menu bar, Dock menu) asks the system to shut down, then starts

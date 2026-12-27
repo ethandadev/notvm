@@ -116,6 +116,7 @@ struct MachineView: View {
             HealthStrip(machine: machine, makeBigger: { (tab, showingDisk) = (.general, true) })
             ShutdownLaterBanner(machine: machine)
             SentNote(machine: machine)
+            SafeStartNote(machine: machine)
             ScrollViewReader { scroll in
                 let page = shownTab ?? tab
                 // Old and new lie over each other as one gives way, and do not split the height between them.
@@ -206,6 +207,7 @@ struct MachineView: View {
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar { if running && machine.hasControls { MachineTools(library: library, machine: machine) } }
+        .toolbar { if library.canSafeStart(machine) { StoppedMachineTools(library: library, machine: machine) } }
         .setUpSSH(machine, offering: $offeringSSH)
         // Also as the page appears: the menu bar may have just opened it.
         .onChange(of: library.sshAsked, initial: true) { _, asked in

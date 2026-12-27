@@ -98,6 +98,13 @@ struct ReportMachineButton: View {
         Button("Eject USB Sticks") { Task { await library.ejectSticks(eject) } }
         Button("Cancel", role: .cancel) {}
     }
+    if let id = library.problemSafeStart, let safe = library.machines.first(where: { $0.id == id }) {
+        Button("Safe Start") {
+            library.discardKept(kept)
+            // Once the message has gone, so that a second one can come up.
+            Task { @MainActor in library.safeStart(safe) }
+        }
+    }
     if let machine {
         Button("Report a Bug…") {
             // Once the message has gone, so that the sheet can come up.

@@ -28,7 +28,7 @@ struct MachineMenuTests {
         let all = items(of: menu)
         let titles = Set(all.map(\.title))
         for title in ["Start", "Shut Down", "Restart…", "Force Stop…", "Float Small Window", "Quick Look", "Pause", "Suspend",
-                      "Suspend All", "Pause All", "Shut Down All", "Show Window", "Keep on Top", "Enter Immersive Mode",
+                      "Suspend All", "Pause All", "Shut Down All", "Show Window", "Keep on Top", "Safe Start", "Enter Immersive Mode",
                       "Type Clipboard into Machine", "Screen Size", "Send Files…", "Eject USB Sticks",
                       "Send Control-Alt-Delete", "Send Keys", "Copy Screenshot", "Copy Screenshot in 5 Seconds",
                       "Copy Text from the Screen", "Save Screenshot…", "Record the Screen…",

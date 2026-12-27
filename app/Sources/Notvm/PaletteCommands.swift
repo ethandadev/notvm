@@ -149,6 +149,7 @@ struct PaletteCommand: Identifiable {
                     }
                 }
             }
+            commands += safeStart(of: machine, in: library)
             add("export", String(localized: "Export \(name)…"), "square.and.arrow.up", shortcut: "⌘E") {
                 library.exportWithPanel(machine)
             }

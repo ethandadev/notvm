@@ -102,6 +102,8 @@ struct Machine: Identifiable, Codable, Equatable {
     var immersion: ImmersiveChoices?
     /// Start this machine when the app opens.
     var startWithApp: Bool?
+    /// Set only on the copy a safe start runs, and so only in its launch record; never in the list (see `SafeStart.swift`).
+    var safeStart: Bool?
     /// Kept as it is, to make new machines from: not started itself.
     var template: Bool?
     var notes: String?

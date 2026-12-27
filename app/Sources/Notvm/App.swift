@@ -446,6 +446,8 @@ struct MachineCommands: Commands {
         .help("Keep the machine’s screen in a small window over everything else")
         .disabled(!(selected.map { library.canFloat($0) || library.floating == $0.id } ?? false))
         ScreenSizeMenu(library: library)
+        Divider()
+        SafeStartButton(library: library, machine: selected)
     }
 
     @ViewBuilder private var pictureItems: some View {
