@@ -1,6 +1,7 @@
 # Integers in shaders, drawn in a guest and compared with what Python makes of the same words (patches 0040 to 0042): shifts by
 # a computed count, results for some components only, bit fields with an offset for each component, findLSB of 0, and a value for
-# each vertex out of a buffer texture, as games keep their terrain. Needs python3, libEGL and libGL; ends with 1 if one is wrong.
+# each vertex out of a buffer texture, as games keep their terrain. The last case draws by gl_InstanceID into a target of
+# integers (patches 0043 and 0044). Needs python3, libEGL and libGL; ends with 1 if one is wrong.
 #
 #   python3 integers.py                              on the virtual GPU
 #   LIBGL_ALWAYS_SOFTWARE=1 python3 integers.py      on Mesa's llvmpipe, where all are right
@@ -113,6 +114,23 @@ for name, code, want in CASES:
             first = first or "point %d: %s, not %s" % (i, " ".join("%08x" % x for x in got), " ".join("%08x" % x for x in right))
     failed += wrong > 0
     print("%-28s %s" % (name, "right" if not wrong else "WRONG for %d of %d, %s" % (wrong, SIDE * SIDE, first)))
+
+# An instance for each pixel, and a fragment shader that only passes its integers on.
+gl.glBindTexture(0x0DE1, target)
+gl.glTexImage2D(0x0DE1, 0, 0x8D70, SIDE, SIDE, 0, 0x8D99, 0x1405, None)  # GL_RGBA32UI
+program = gl.glCreateProgram()
+shader(program, 0x8B31, "#version 330 core\nuniform usamplerBuffer words;\nflat out uvec4 value;\nvoid main() {\n"
+       " gl_Position = vec4((vec2(gl_InstanceID %% %d, gl_InstanceID / %d) + 0.5) / %d.0 * 2.0 - 1.0, 0.0, 1.0);\n"
+       " value = texelFetch(words, gl_InstanceID);\n}\n" % (SIDE, SIDE, SIDE))
+shader(program, 0x8B30, "#version 330 core\nflat in uvec4 value;\nout uvec4 c;\nvoid main() { c = value; }\n")
+gl.glLinkProgram(program)
+gl.glUseProgram(program)
+gl.glDrawArraysInstanced(0, 0, 1, SIDE * SIDE)
+pixels = create_string_buffer(SIDE * SIDE * 16)
+gl.glReadPixels(0, 0, SIDE, SIDE, 0x8D99, 0x1405, pixels)
+right = pixels.raw == data[:SIDE * SIDE * 16]
+failed += not right
+print("%-28s %s" % ("instances, integers out", "right" if right else "WRONG"))
 error = gl.glGetError()
-print("%d of %d wrong, GL error 0x%x" % (failed, len(CASES), error))
+print("%d of %d wrong, GL error 0x%x" % (failed, len(CASES) + 1, error))
 sys.exit(1 if failed or error else 0)
