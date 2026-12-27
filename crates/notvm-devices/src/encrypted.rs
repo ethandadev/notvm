@@ -1,7 +1,7 @@
 //! Encrypted disks (`.nenc`): AES-256-XTS by the sector under a random key, which is kept in the header wrapped by a
 //! key derived from the password. `docs/encryption.md` has the format and what it does not protect.
 use crate::crypto::{self, Prf, Secret, Xts};
-use crate::image::{barrier, punch, read_zero_filled, MAX_SIZE};
+use crate::image::{barrier, punch, reach, read_zero_filled, MAX_SIZE};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Error, ErrorKind};
@@ -380,6 +380,8 @@ impl Encrypted {
                 // Written whole, so that every sector of a cluster that is marked holds ciphertext.
                 let mut whole = vec![0; CLUSTER as usize];
                 whole[within as usize..within as usize + n].copy_from_slice(data);
+                // The file is only as long as what was written to it so far.
+                reach(&self.file, DATA + cluster as u64 * CLUSTER, CLUSTER)?;
                 self.store(cluster as u64 * (CLUSTER / SECTOR), &whole)?;
                 self.freed.remove(&cluster);
                 self.mark(cluster, true);
@@ -540,6 +542,26 @@ pub(crate) mod tests {
         let again = open(&path, PASSWORD).unwrap();
         again.read(&mut back, CLUSTER - 700).unwrap();
         assert_eq!(back, secret);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_far_past_the_end_of_the_file_does_not_fill_the_gap() {
+        let dir = directory("gap");
+        let path = dir.join("a.nenc");
+        create(&path, 64 << 20, PASSWORD, ROUNDS).unwrap();
+        let mut disk = open(&path, PASSWORD).unwrap();
+        crate::image::fills_no_gap(&path, |off| {
+            disk.write(&[3; CLUSTER as usize], off).unwrap();
+            disk.flush().unwrap();
+        });
+        drop(disk);
+        let again = open(&path, PASSWORD).unwrap();
+        for (off, byte) in [(0, 3), (30 << 20, 0), (48 << 20, 3), (50 << 20, 0)] {
+            let mut back = [0xee; 16];
+            again.read(&mut back, off).unwrap();
+            assert_eq!(back, [byte; 16], "at {off}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

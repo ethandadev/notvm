@@ -117,6 +117,24 @@ pub(crate) fn barrier(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
+/// The furthest past a file's end that a write may begin with [`reach`] leaving the file as it is.
+const SHORT_GAP: u64 = 1 << 20;
+
+/// Before a write of `len` bytes at `off`: make the file reach to the end of it, if it begins far past the file's end.
+///
+/// Such a write leaves a hole in front of it only as long as APFS holds no room that it set aside behind the old end.
+/// If it does, the one call fills everything in between with zeros. Nothing can stop that, not even ending the program,
+/// and the hundreds of gigabytes in front of the end of a large disk took a whole Mac down. A file that was made longer
+/// first has a hole there either way.
+///
+/// Nothing else may be making the file longer at the same time: what it wrote past `off + len` would be cut off.
+pub(crate) fn reach(file: &File, off: u64, len: u64) -> io::Result<()> {
+    if off.saturating_sub(file.metadata()?.len()) <= SHORT_GAP {
+        return Ok(());
+    }
+    file.set_len(off.saturating_add(len))
+}
+
 /// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
 /// Whether there was such a block and the file system did.
 pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
@@ -1011,6 +1029,28 @@ pub(crate) fn write_new(
     }
     copied
 }
+
+/// For the tests of writes far past a file's end. The file at `path` was just made [`TRUNCATED`] long and nothing was
+/// written to it. A write at its end a second later has APFS set room aside behind the new end, and the next write past
+/// that is the one that must not fill the gap: `write` is asked for both, by their offsets from [`TRUNCATED`]. The gap
+/// is 48 MiB, and **never to be more**: it is filled inside one call that nothing can stop, and hundreds of gigabytes
+/// of it take the Mac down.
+#[cfg(test)]
+pub(crate) fn fills_no_gap(path: &Path, mut write: impl FnMut(u64)) {
+    let file = File::open(path).unwrap();
+    assert_eq!(file.metadata().unwrap().len(), TRUNCATED);
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    write(0);
+    file.sync_all().unwrap();
+    let before = file.metadata().unwrap().blocks() * 512;
+    write(48 << 20);
+    file.sync_all().unwrap();
+    let grown = (file.metadata().unwrap().blocks() * 512).saturating_sub(before);
+    assert!(grown < 8 << 20, "a write of 64 KiB took {grown} bytes: the gap before it was filled");
+}
+
+#[cfg(test)]
+pub(crate) const TRUNCATED: u64 = 8 << 20;
 
 #[cfg(test)]
 mod tests {
