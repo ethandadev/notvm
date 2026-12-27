@@ -48,7 +48,8 @@ func troublePictures() async throws {
     }
     // SwiftUI's alert cannot be drawn unshown, so this is AppKit's with the same words and buttons.
     func stopped(crash: Bool) -> NSAlert {
-        let words = Library.stopped("Debian", why: "The disk could not be written to.", report: crash, thrownAway: false)
+        let why = "The disk could not be written to."
+        let words = Library.stopped("Debian", why: why, report: crash, thrownAway: false)
         let alert = NSAlert()
         alert.messageText = words.title
         alert.informativeText = words.message

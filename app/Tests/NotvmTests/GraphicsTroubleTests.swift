@@ -4,8 +4,8 @@ import Testing
 @testable import Notvm
 
 private let full = "[notvm] the guest's programs hold 16384 pictures and buffers on the Mac's GPU, 3.9 GB together, "
-    + "and get no more now (the most is 16384, or 4.0 GB, and less while the Mac is short of memory). A program that stops "
-    + "drawing has to be started again; closing others first makes room"
+    + "and get no more now (the most is 16384, or 4.0 GB, and less while the Mac is short of memory). A program "
+    + "that stops drawing has to be started again; closing others first makes room"
 
 private func lost(_ name: String) -> String {
     "[notvm] virglrenderer: check_copy_transfer3d_handles: context error reported 10 \"\(name)\" "
@@ -35,7 +35,8 @@ private func lost(_ name: String) -> String {
 
 @Test func aProgramsNameIsMadeHarmless() {
     let long = String(repeating: "a", count: 60)
-    let log = [lost(" \u{202E}evil\u{7}\u{2066} "), lost("\u{200F}\u{1} "), lost(""), lost(long)].joined(separator: "\n")
+    let names = [" \u{202E}evil\u{7}\u{2066} ", "\u{200F}\u{1} ", "", long]
+    let log = names.map(lost).joined(separator: "\n")
     #expect(GraphicsTrouble.found(in: log).programs == ["evil", String(long.prefix(40))])
 }
 
