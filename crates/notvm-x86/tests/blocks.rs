@@ -811,8 +811,8 @@ fn the_short_ways_do_what_execute_does() {
         let code = common(&mut random);
         let mut cpu = Cpu::long64();
         cpu.rip = CODE;
-        for n in 0..16 {
-            cpu.gpr[n] = match random.below(8) {
+        for register in &mut cpu.gpr {
+            *register = match random.below(8) {
                 0 => random.next(),
                 // The edges of what is canonical.
                 1 => 0x0000_8000_0000_0000 - random.below(12),

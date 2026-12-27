@@ -102,8 +102,11 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Snapshots and clones (APFS copies, with UEFI variables and TPM state)
 - [x] Own copy-on-write disk format (`.ndisk`): disks stacked on a shared base, `notvm img`
 - [x] Encrypted disks (`.nenc`): AES-256-XTS with CommonCrypto, password-wrapped key, `img create --encrypt`, `import`,
-  `passwd` ([encryption.md](encryption.md)); run under a Debian guest (import, boot, write, restart, new password)
-- [x] USB HID gamepad (`--gamepad`, `ctl gamepad`, Input in the app); read by a Debian guest when driven by `ctl`, not yet fed by a real pad
+  `passwd`, with the UEFI variables, TPM state and suspended memory sealed too ([encryption.md](encryption.md)); run under a
+  Debian guest (import, boot, new password, suspend, fork, snapshot, export, killed while writing). In the app for a disk
+  it makes empty; not tried with Windows
+- [x] USB HID gamepad (`--gamepad`, `ctl gamepad`, Input in the app); read by a Debian guest when driven by `ctl`, not yet fed by a real pad.
+  `--gamepad-kind xinput` makes it an XInput pad, whose rumble reached the Mac's side from Debian; not tried in Windows
 - [x] Setup screen on F2 or Delete, drawn by notvm before the guest starts, with POST beep and "No bootable device" ([setup-screen.md](setup-screen.md)); the real window is untried
 - [x] USB Precision Touchpad (`--pointer touchpad`, `ctl touch`): libinput in a Debian guest reports two-finger scroll, pinch, 3- and 4-finger swipes, taps and clicks from injected fingers; the Mac trackpad side and Windows are untried ([touchpad.md](touchpad.md))
 - [x] Host-only network, a network between machines (`--vm-network`), the console on a serial device, screen recording,
@@ -115,13 +118,20 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
   APFS). Not tried in Windows
 - [x] Hardware revision 3 for new machines: Write Zeroes, battery wear and cycle count, processor speeds (`_CPC`) and word
   of the power cable. Tried in Debian, not in Windows. Older machines keep theirs
+- [x] Hardware revision 4 for new machines: an Arm laptop's drive, host bridge and USB controller, its network on USB, and a
+  sound controller Linux drives under `--stealth` without `--gpu`. Tried in Debian, not in Windows
+- [x] Several monitors for Linux (`--gpu --monitors`), two tried in Debian in 2D, headless. The window shows the first only
+- [x] A virtio network card (`--nic virtio`), tried in Debian; not in OpenWrt, which it is for
+- [ ] Sending a machine to another Mac, and importing UTM and Parallels bundles: written and tested on one Mac with files
+  made by hand; not between two Macs, nor with a real export
+- [ ] Debian set up by itself from the app: written, and hidden until a run has gone from the click to the login untouched
 - [x] IP fragments in the NAT, so that datagrams over 1,472 bytes pass (tried over IPv4; IPv6 in unit tests)
 - [x] The guest asks for its address again when the Mac's routes change; not tried with a real VPN
 - [x] Checksum lists checked against the signatures of Debian, Ubuntu, Fedora 45, Archboot and OpenBSD 8.0
 - [x] Hardware breakpoints and watchpoints over `--gdb`, tried with LLDB
 - [x] Ambient light sensor (`--light-sensor`), read by a Debian guest
 - [ ] Fan noise (`--fan-noise`): written, never heard
-- [ ] Quick Look for `.notvm` files, the window's kept place and its picture sizes: written and tested, not yet seen
+- [ ] Quick Look for `.notvm` files, the window's kept place and its picture sizes: written and tested, not yet seen in use
 - [x] `tests/gate.sh`: boot, reboot, suspend, snapshot, sandbox, second disk, 3D, and updating machines of 1.0.0 and 0.9.0
 - [x] Machine files (`notvm run`), `notvm ps` and `notvm ctl` over a control socket
 - [x] macOS app: machines, snapshots, installer images, shared folders, developer options
@@ -135,7 +145,8 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Audio output (Intel HDA)
 - [x] Benchmarks against Virtualization.framework (CPU, disk, start; [benchmarks.md](benchmarks.md) for graphics)
 - [ ] Other CPU architectures, as UTM does with QEMU (x86-64, RISC-V, ...): emulation, not virtualization, and a
-  different engine from this one. Wanted as a separate, later piece; arm64 guests only today
+  different engine from this one. Begun: an interpreter of our own brings a small x86-64 Linux to its login in a test program
+  ([x86-emulation-plan.md](x86-emulation-plan.md)). Not in the app or `notvm`; arm64 guests only today
 
 ## Stealth backlog (see docs/stealth.md)
 - [x] H1 memory map, H2 disk identity, M1 MIDR, M2 RTC/RNG, M3 board identity
@@ -146,8 +157,9 @@ next, and in what order, is in the [roadmap](../ROADMAP.md).
 - [x] Arm laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, Dell XPS 13 9345): SMBIOS, ACPI OEM IDs, battery, memory,
   default cores and memory, and the Oryon `MIDR_EL1` (Linux only: booted three ways in Debian 13, 6.12, no difference
   but the MIDR; Windows is opt-in and untried). Sources and what stays Apple's in
-  [stealth.md](stealth.md#arm-laptop-profiles). Still to do: the same profiles for the PCI, USB and audio IDs (still Intel's
-  with Lenovo's subsystem IDs), a real NVMe and Wi-Fi name per laptop, and a newer kernel, Ubuntu and Windows with them
+  [stealth.md](stealth.md#arm-laptop-profiles). From hardware revision 4 the drive, host bridge and USB controller fit
+  too. Still to do: the sound controller (Intel's, as Linux drives none of Qualcomm's this way), Wi-Fi, and a newer kernel, Ubuntu
+  and Windows with them
 - [ ] L1 timing: the counter frequency is right, a physical counter read is no longer answered with zero, and every
   machine's counter starts at zero (without `--stealth` too; a resume carries on). Still to do: measure in a guest how late idle processors wake
   ([stealth.md](stealth.md#timing))

@@ -1,9 +1,11 @@
 //! The x86 front end: which instructions are translated and what each does to the flags.
 
-use notvm_x86::decode::sse::V;
 use notvm_x86::{Insn, Op, Operand};
 
 use crate::ir::{Effect, Flags};
+use crate::Options;
+
+pub mod sse;
 
 /// The flags condition `cc`, the low four bits of a Jcc's opcode, looks at.
 pub fn condition_reads(cc: u8) -> Flags {
@@ -47,17 +49,49 @@ fn plain_operand(o: Operand) -> bool {
     )
 }
 
+/// Whether the instruction reads its first operand from memory to write it back.
+pub fn modifies_memory(insn: &Insn) -> bool {
+    use Op::*;
+    let changes = matches!(
+        insn.op,
+        Add | Or
+            | Adc
+            | Sbb
+            | And
+            | Sub
+            | Xor
+            | Not
+            | Neg
+            | Inc
+            | Dec
+            | Shl
+            | Shr
+            | Sar
+            | Rol
+            | Ror
+            | Rcl
+            | Rcr
+            | Shld
+            | Shrd
+            | Bts
+            | Btr
+            | Btc
+            | Xchg
+            | Xadd
+            | Cmpxchg
+    );
+    changes && matches!(insn.operands[0], Operand::Mem { .. })
+}
+
 /// `None` for what is left to the interpreter.
-pub fn effect(insn: &Insn) -> Option<Effect> {
+pub fn effect(insn: &Insn, options: &Options) -> Option<Effect> {
     use Op::*;
     let memory = insn.operands.iter().any(|o| matches!(o, Operand::Mem { .. }));
     let all = Flags::ALL;
     let none = Flags::NONE;
     let (reads, writes) = match insn.op {
         Nop | Pause | Hint => return Some(Effect::default()),
-        Simd => {
-            return matches!(insn.vector?.op, V::Lfence | V::Mfence | V::Sfence).then(Effect::default);
-        }
+        Simd => return sse::effect(insn, insn.vector?, options),
         _ if !insn.operands.iter().all(|&o| plain_operand(o)) => return None,
         Mov | Movnti | Movzx | Movsx | Movsxd | Lea | Xchg | Bswap | Not | Cbw | Cwd | Push | Pop | Leave => {
             (none, none)
@@ -84,6 +118,27 @@ pub fn effect(insn: &Insn) -> Option<Effect> {
         Lahf => (all - Flags::OF, none),
         Sahf => (none, all - Flags::OF),
         Cld | Std => (none, none),
+        // What raises #DE is refused, and every flag must be there for that.
+        Div | Idiv => return Some(Effect { faults: true, ..Effect::default() }),
+        // One round of a string instruction. The repeated ones stay with the interpreter.
+        Movs | Stos | Lods | Cmps | Scas if insn.rep.is_none() => {
+            let writes = if matches!(insn.op, Cmps | Scas) { all } else { none };
+            return Some(Effect { reads: none, writes, faults: true, ends: false });
+        }
+        Pushf => return Some(Effect { reads: all, writes: none, faults: true, ends: false }),
+        Xlat => return Some(Effect { faults: true, ..Effect::default() }),
+        // Only without nesting, and with 64 bits.
+        Enter if insn.opsize == 8 && matches!(insn.operands[1], Operand::Imm(n) if n.is_multiple_of(32)) => {
+            return Some(Effect { faults: true, ..Effect::default() });
+        }
+        Cmpxchg8b => return memory.then_some(Effect { reads: none, writes: Flags::ZF, faults: true, ends: false }),
+        Loop | Loope | Loopne | Jcxz => {
+            if insn.opsize == 2 {
+                return None;
+            }
+            let reads = if matches!(insn.op, Loope | Loopne) { Flags::ZF } else { none };
+            return Some(Effect { reads, writes: none, faults: false, ends: true });
+        }
         Jcc | Jmp | Call | Ret => {
             let reads = if insn.op == Jcc { condition_reads(insn.cc) } else { none };
             // Near branches only, and 64 bits wide.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>notvm changelog: release notes for every version | notvm</title>
-<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.">
+<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.">
 <link rel="canonical" href="https://notvm.ethandadev.com/changelog/">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
@@ -21,7 +21,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://notvm.ethandadev.com/changelog/">
 <meta property="og:title" content="notvm changelog: release notes for every version | notvm">
-<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.">
+<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.">
 <meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -29,13 +29,13 @@
 <meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="notvm changelog: release notes for every version | notvm">
-<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.">
+<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.">
 <meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <link rel="stylesheet" href="/style.css?v=af602223">
 <link rel="stylesheet" href="/pages.css?v=50e93484">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://notvm.ethandadev.com/"},{"@type":"ListItem","position":2,"name":"Changelog","item":"https://notvm.ethandadev.com/changelog/"}]}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.1.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-27","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.2.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-27","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
 </head>
 <body class="inner">
 <a class="skip" href="#main">Skip to the page</a>
@@ -44,8 +44,80 @@
 <div class="crumbs" role="navigation" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Changelog</li></ol></div>
 <article>
 <h1>notvm changelog</h1>
-<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.1.0.</p>
-<p class="fine">Newest first. These are the release notes, from 1.1.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.2.0.</p>
+<p class="fine">Newest first. These are the release notes, from 1.2.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<section class="release" id="v1.2.0"><h2>notvm 1.2.0</h2><p class="fine"><time datetime="2026-12-27">27 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.2.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
+<h3>What matters most</h3>
+<ul>
+<li>A new machine that you install from your own image can be encrypted. Turn on “Encrypt the disk” in New Machine, and its disk, UEFI variables, TPM and suspended memory are kept under a password. There is no way back in without it. <a href="https://github.com/ethandadev/notvm/blob/main/docs/encryption.md" rel="noopener">What is protected, and what is not</a></li>
+<li><strong>Send to Another Mac…</strong>, in the File menu, copies a machine straight to another Mac on your network, paired by a six-digit code. <strong>It has not been tried between two real Macs yet.</strong></li>
+<li>Drop a machine from UTM or Parallels (<code>.utm</code>, <code>.pvm</code>) on the window, and notvm makes one of its own from it. Only bundles made by hand were tried, none that the real programs had written.</li>
+<li><strong>Run x86-64 Programs…</strong>, in the Machine menu, sets a running Linux machine up for programs made for Intel PCs, with box64 or FEX-Emu. It needs ssh with a key, and sudo without a password, in the machine. Not every program works.</li>
+<li>3D in Linux draws several programs right that it did not: GZDoom, Cool Retro Term, and games made with Godot that have particles.</li>
+</ul>
+<h3>Before you update</h3>
+<ul>
+<li>Shut down your machines first. A Debian machine that 1.1.0 or 1.0.0 had suspended did resume in 1.2.0, but nothing else was tried.</li>
+<li>Machines you already have keep the hardware they have. A new one differs only if it passes for an Arm laptop, or hides that it is virtual and has 3D off.</li>
+<li><strong>Nothing here was tried in Windows.</strong></li>
+<li>If you made an encrypted disk on the command line, 1.2 encrypts the UEFI variables and TPM beside it the first time it starts. <strong>Do not start it with an older notvm after that</strong>: the older one writes new variables over them.</li>
+<li>If you go back to 1.1.0, shut down the machines you made with 1.2 first, as it cannot resume them. It cannot start an encrypted machine from the app, and a machine with the VirtIO network card goes missing from its list, though its disk stays. This was read from its code, not tried.</li>
+</ul>
+<h3>Encrypted machines</h3>
+<ul>
+<li>Suspend, snapshots, forks and exports work, and all of them stay encrypted. This was tried with Debian.</li>
+<li>The password can be kept in your Keychain. <strong>Change Disk Password…</strong> is in the machine&#x27;s menu.</li>
+<li>notvm keeps no picture of an encrypted machine&#x27;s screen. A screenshot or recording you make yourself is an ordinary file.</li>
+</ul>
+<h3>Also new</h3>
+<ul>
+<li>The game controller can be an Xbox 360 one, with rumble, under Input. Many games on Windows know only that kind.</li>
+<li>A third network card, VirtIO, for custom machines, for small systems that have no driver for the other two. It is plainly virtual.</li>
+<li>A new machine that passes for an Arm laptop has that kind of drive, no Intel network or graphics, and its network on USB. Its sound is still Intel&#x27;s.</li>
+<li>Disks in notvm&#x27;s own <code>.ndisk</code> format read and write large files faster: about 1.4 times as fast with one program, and 1.5 to 2.1 times with four, in one test.</li>
+<li><a href="https://github.com/ethandadev/notvm/blob/main/docs/compatibility.md" rel="noopener">What works</a> lists 14 systems and 98 programs, with what was done in each.</li>
+</ul>
+<h3>Only on the command line</h3>
+<ul>
+<li>Up to four monitors for a Linux machine: <code>--gpu --monitors 2</code>. <strong>The window still shows only the first</strong>; <code>notvm ctl … screenshot --monitor 1</code> takes a picture of the second.</li>
+<li>An encrypted second disk. The app refuses one.</li>
+<li><code>notvm scorecard --serial</code>, for a machine without ssh.</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>A write near the end of a disk could fill your Mac&#x27;s drive with zeros, up to the size of that disk, and freeze the Mac until it restarted.</strong> It froze our own Mac twice, once while we tested an encrypted disk of 1.2.0 and once while we looked for the cause. 1.0.0 and 1.1.0 have the same fault. It takes an encrypted disk, a plain disk file used on the command line that is shorter than the disk the machine sees, or a program in the machine that writes far past the end of a file in a shared folder. Disks that the app of 1.0.0 or 1.1.0 made on an APFS drive are not affected.</li>
+<li>One program using Vulkan could freeze the 3D of every program in the machine.</li>
+<li>A download could stop for good when the machine was short of memory.</li>
+<li>Linux had no sound in a machine that hides that it is virtual and has 3D off. This is fixed for new machines only.</li>
+<li>An exported machine lost its fingerprint reader&#x27;s enrolled fingers.</li>
+<li>Restart gave up if the Mac slept while it waited.</li>
+<li>A machine on the private network lost its connection for a moment when the Mac&#x27;s VPN or network changed.</li>
+<li>Shut Down, Pause and Suspend were offered for a machine that was being suspended.</li>
+<li>Two monitors of the same model shared one remembered window place.</li>
+<li>A saved state that was left half written stayed on the Mac when its machine was removed.</li>
+</ul>
+<h3>Known limits</h3>
+<ul>
+<li>What <a href="https://github.com/ethandadev/notvm/blob/main/docs/releases/1.1.0.md" rel="noopener">1.1.0</a> and <a href="https://github.com/ethandadev/notvm/blob/main/docs/releases/1.0.0.md" rel="noopener">1.0.0</a> listed still holds, unless these notes say otherwise.</li>
+<li>The app encrypts only a disk it makes empty: not a machine you already have, one whose installer notvm downloads, or one made from another program&#x27;s disk. <code>notvm img import</code> makes an encrypted copy of a disk.</li>
+<li>The fingerprint reader&#x27;s enrolled names are not encrypted.</li>
+<li>A machine sent to another Mac takes its suspended state along only to the same chip and the same notvm. Its snapshots stay behind.</li>
+<li>From UTM and Parallels, at most two disks come over. Machines for Intel processors are refused.</li>
+<li>A setup of Debian that answers the installer&#x27;s questions by itself is written but hidden. It has not yet run from start to end without a hand.</li>
+<li>Our own translator for Intel systems starts a small Linux up to its login, in a test program. It is not in the app.</li>
+</ul>
+<h3>Not yet tried</h3>
+<ul>
+<li>Sending a machine between two real Macs. It was tried between two libraries on one Mac.</li>
+<li>A real export from UTM or Parallels, and starting a machine made from one.</li>
+<li>The new windows in the built app, by hand. They were drawn by tests and looked at.</li>
+<li>Encryption with Windows, or with a system that unlocks its own disk with the TPM, and a power cut of the Mac. Killing notvm while it wrote lost nothing.</li>
+<li>A real game controller, a game with the Xbox 360 one, and either in Windows. In Debian its buttons, sticks and rumble worked, driven from the command line.</li>
+<li>Several monitors on a second display, with 3D, or in Windows. Two were tried in Debian, without a window.</li>
+<li>The VirtIO network card in OpenWrt, which it was made for. It worked in Debian.</li>
+<li>FEX-Emu&#x27;s own set of system files, a download of about 500 MB, and x86-64 programs with a window.</li>
+<li>Arm laptop machines in Windows.</li>
+</ul></section>
 <section class="release" id="v1.1.0"><h2>notvm 1.1.0</h2><p class="fine"><time datetime="2026-12-27">27 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.1.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
 <h3>What matters most</h3>
 <ul>

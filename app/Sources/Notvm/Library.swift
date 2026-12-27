@@ -193,11 +193,7 @@ final class Library {
     /// Asks whether a machine that was sent to another Mac is to start here too; tests answer for themselves.
     @ObservationIgnored var confirmSentStart: @MainActor (String) -> Bool = { words in
         NSApp?.activate()
-        let alert = NSAlert()
-        alert.messageText = words
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.addButton(withTitle: String(localized: "Start Here Anyway"))
-        return alert.runModal() == .alertSecondButtonReturn
+        return Library.sentStartQuestion(words).runModal() == .alertSecondButtonReturn
     }
     @ObservationIgnored var diskSecrets = DiskSecrets()
     /// Machines whose saved password did not open the disk. It stays saved, as an older copy of the disk may need it.
@@ -229,6 +225,10 @@ final class Library {
         case names
         /// Words already typed into the command palette.
         case palette(String)
+        /// An encrypted disk for a new machine, with this typed as its password, twice.
+        case encrypting(String, again: String)
+        /// The account of an installer that sets itself up, with what is typed.
+        case account(name: String, user: String, password: String, again: String)
     }
 
     init() {
@@ -1366,6 +1366,8 @@ final class Library {
         return Library.importAlert(name).runModal() == .alertFirstButtonReturn
     }
 
+    /// Whether links may do things without being asked about, which the settings say. Tests say it themselves.
+    @ObservationIgnored var linksAllowed: () -> Bool = { UserDefaults.app.bool(forKey: Settings.allowLinks) }
     /// Asks whether a link may do what it says, once links are not allowed to; tests answer for themselves.
     @ObservationIgnored var confirmLink: @MainActor (MachineLink) -> Bool = { link in
         NSApp?.activate()
@@ -1386,8 +1388,7 @@ final class Library {
     func follow(_ link: MachineLink) -> Task<Void, Never> {
         Task {
             await firstLook?.value
-            let allowed = UserDefaults.app.bool(forKey: Settings.allowLinks)
-            guard !link.needsConfirmation(linksAllowed: allowed) || confirmLink(link) else { return }
+            guard !link.needsConfirmation(linksAllowed: linksAllowed()) || confirmLink(link) else { return }
             act(on: link)
         }
     }

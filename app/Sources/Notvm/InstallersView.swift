@@ -81,7 +81,10 @@ struct InstallersView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { library.downloads.measure(library) }
+        .onAppear {
+            library.downloads.measure(library)
+            if case .account = library.asked { automatic = Installer.all.first }
+        }
         // Coming back from making room in Finder.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             library.downloads.measure(library)

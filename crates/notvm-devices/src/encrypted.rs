@@ -1,7 +1,7 @@
 //! Encrypted disks (`.nenc`): AES-256-XTS by the sector under a random key, which is kept in the header wrapped by a
 //! key derived from the password. `docs/encryption.md` has the format and what it does not protect.
 use crate::crypto::{self, Prf, Secret, Xts};
-use crate::image::{barrier, punch, read_zero_filled, MAX_SIZE};
+use crate::image::{self, barrier, punch, reach, read_zero_filled, MAX_SIZE};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Error, ErrorKind};
@@ -253,7 +253,10 @@ pub fn create(path: &Path, size: u64, password: &[u8], rounds: u32) -> io::Resul
     // the clear.
     let header = Header::seal(size, STATE_SEALED, &key, password, rounds)?;
     let file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
-    let written = write_headers(&file, &header).and_then(|()| file.set_len(DATA));
+    // As long as it can get, where that takes no room, so that nothing is ever written past its end.
+    let written = write_headers(&file, &header)
+        .and_then(|()| file.set_len(DATA))
+        .and_then(|()| image::lengthen(&file, DATA + size));
     if written.is_err() {
         let _ = std::fs::remove_file(path);
     }
@@ -311,6 +314,11 @@ impl Encrypted {
 
     pub(crate) fn size(&self) -> u64 {
         self.size
+    }
+
+    /// Make the file as long as the disk can make it: one made by notvm 1.1 or before, or grown since, is shorter.
+    pub(crate) fn lengthen(&self) -> io::Result<()> {
+        image::lengthen(&self.file, DATA + self.size)
     }
 
     fn present(&self, cluster: usize) -> bool {
@@ -380,6 +388,9 @@ impl Encrypted {
                 // Written whole, so that every sector of a cluster that is marked holds ciphertext.
                 let mut whole = vec![0; CLUSTER as usize];
                 whole[within as usize..within as usize + n].copy_from_slice(data);
+                // The file may be only as long as what was written to it so far: a machine's is made longer at its first
+                // write, but on a drive without holes nothing is.
+                reach(&self.file, DATA + cluster as u64 * CLUSTER, CLUSTER)?;
                 self.store(cluster as u64 * (CLUSTER / SECTOR), &whole)?;
                 self.freed.remove(&cluster);
                 self.mark(cluster, true);
@@ -540,6 +551,49 @@ pub(crate) mod tests {
         let again = open(&path, PASSWORD).unwrap();
         again.read(&mut back, CLUSTER - 700).unwrap();
         assert_eq!(back, secret);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_as_long_as_its_disk_from_the_start_and_an_older_one_is_made_so() {
+        let dir = directory("length");
+        let path = dir.join("a.nenc");
+        // The size the app gives a machine: only its length is set, and nothing is written far into it.
+        let size = 500_107_862_016 / CLUSTER * CLUSTER;
+        create(&path, size, PASSWORD, ROUNDS).unwrap();
+        let state = || std::fs::metadata(&path).map(|m| (m.len(), m.blocks() * 512)).unwrap();
+        let (length, room) = state();
+        assert_eq!(length, DATA + size);
+        assert!(room < 1 << 20, "a new disk takes {room} bytes");
+        file(&path).set_len(DATA).unwrap();
+        let disk = open(&path, PASSWORD).unwrap();
+        disk.lengthen().unwrap();
+        disk.lengthen().unwrap();
+        let (length, room) = state();
+        assert_eq!(length, DATA + size);
+        assert!(room < 1 << 20, "a longer disk takes {room} bytes");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_write_far_past_the_end_of_the_file_does_not_fill_the_gap() {
+        let dir = directory("gap");
+        let path = dir.join("a.nenc");
+        create(&path, 64 << 20, PASSWORD, ROUNDS).unwrap();
+        // As notvm 1.1 left a new one.
+        file(&path).set_len(DATA).unwrap();
+        let mut disk = open(&path, PASSWORD).unwrap();
+        crate::image::fills_no_gap(&path, |off| {
+            disk.write(&[3; CLUSTER as usize], off).unwrap();
+            disk.flush().unwrap();
+        });
+        drop(disk);
+        let again = open(&path, PASSWORD).unwrap();
+        for (off, byte) in [(0, 3), (30 << 20, 0), (48 << 20, 3), (50 << 20, 0)] {
+            let mut back = [0xee; 16];
+            again.read(&mut back, off).unwrap();
+            assert_eq!(back, [byte; 16], "at {off}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

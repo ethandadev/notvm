@@ -303,7 +303,7 @@ Elsewhere the picture is scaled to the window.
 
 A machine's window opens where it was left, with a size and a place for each monitor and the choice of fitted, 100% or
 200%, kept in `<disk>.window`. Another `--screen` puts the window back to that size. Two monitors of the same model
-share one place. Not yet tried on real monitors.
+have a place each. Not yet tried on real monitors.
 
 ## Network
 
@@ -476,6 +476,10 @@ on top of another disk without changing it.
 ```sh
 ./target/release/notvm img create work.ndisk --backing base.img
 ```
+
+A raw file that is shorter than the drive the machine sees (`disk_bytes` of its profile, 500 GB by itself) is made as
+long as the drive when the machine first writes to it. That takes no room: the new part is a hole. It is done only on
+APFS. Another file system may set aside all of it at a write near the end, so keep large disks on an APFS drive.
 
 `work.ndisk` starts as `base.img` and keeps its own changes, so several machines can share one installation.
 `img convert` turns a disk from one format into the other, and `img info` describes it. The disk underneath must not

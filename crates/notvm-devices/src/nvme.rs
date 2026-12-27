@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -217,6 +217,8 @@ struct Shared {
     raw: Option<File>,
     /// The file of an `.ndisk`, for the part of a flush that the disk is not held for.
     table: Option<File>,
+    /// Whether the file is as long as the drive, which is seen to once, before the first write (`Shared::write_disk`).
+    lengthened: OnceLock<Result<(), std::io::ErrorKind>>,
     blocks: u64,
     /// Whether the drive takes Write Zeroes, which the revision of its hardware says (`Nvme::set_hardware`).
     write_zeroes: AtomicBool,
@@ -399,6 +401,11 @@ impl Shared {
     }
 
     fn write_disk(&self, buf: &[u8], off: u64) -> std::io::Result<()> {
+        // Every write waits for this one, as making the file longer must not meet a write that does so too. And only
+        // once the guest writes: a suspended machine knows its disk by its file's length and time, and has to be able
+        // to try again if it could not be resumed.
+        let lengthen = || self.disk.read().unwrap().lengthen(self.blocks * LBA).map_err(|e| e.kind());
+        (*self.lengthened.get_or_init(lengthen))?;
         match &self.raw {
             Some(file) => image::write_at(file, buf, off),
             None => {
@@ -714,6 +721,7 @@ impl Nvme {
             ram,
             raw,
             table,
+            lengthened: OnceLock::new(),
             disk: RwLock::new(disk),
             blocks,
             write_zeroes: AtomicBool::new(false),
@@ -1316,6 +1324,52 @@ mod tests {
         n.shared.write_disk(&vec![0; 1 << 20], 1 << 20).unwrap();
         watch.sync_all().unwrap();
         assert_eq!(watch.metadata().unwrap().blocks(), 0);
+    }
+
+    /// A raw disk whose file is shorter than the drive the guest sees.
+    #[test]
+    fn a_write_far_past_the_end_of_a_raw_disks_file_does_not_fill_the_gap() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-gap-{}", std::process::id()));
+        let file = File::options().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        file.set_len(image::TRUNCATED).unwrap();
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+        // Well past the second write: APFS fills a hole of a few megabytes that is left beside one.
+        let n = Nvme::new(ram, file, 40, |_, _| (), "model", "serial", 128 << 20).unwrap();
+        // Which also sees that a machine that has not written anything leaves its disk's file as it is.
+        image::fills_no_gap(&path, |off| n.shared.write_disk(&[3; 64 << 10], image::TRUNCATED + off).unwrap());
+        for (off, byte) in [(0, 0), (8 << 20, 3), (30 << 20, 0), (56 << 20, 3), (60 << 20, 0)] {
+            let mut back = [0xee; 16];
+            n.shared.read_disk(&mut back, off).unwrap();
+            assert_eq!(back, [byte; 16], "at {off}");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn first_writes_sent_at_once_all_arrive_and_the_file_is_never_cut() {
+        for round in 0..20 {
+            let file = tempfile();
+            file.write_all_at(&[9; 4096], 0).unwrap();
+            let watch = file.try_clone().unwrap();
+            let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+            let n = Nvme::new(ram, file, 40, |_, _| (), "model", "serial", 16 << 20).unwrap();
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|threads| {
+                for t in 1..=8u8 {
+                    let (n, start) = (&n, &start);
+                    threads.spawn(move || {
+                        start.wait();
+                        n.shared.write_disk(&[t; 4096], u64::from(t) << 20).unwrap();
+                    });
+                }
+            });
+            assert_eq!(watch.metadata().unwrap().len(), 16 << 20, "round {round}");
+            for (off, byte) in (1..=8u8).map(|t| (u64::from(t) << 20, t)).chain([(0, 9)]) {
+                let mut back = [0xee; 4096];
+                n.shared.read_disk(&mut back, off).unwrap();
+                assert_eq!(back, [byte; 4096], "round {round}, at {off}");
+            }
+        }
     }
 
     fn zeroes(lba: u64, blocks: u32, flags: u32) -> [u8; 64] {
