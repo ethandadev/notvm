@@ -258,6 +258,21 @@ private final class Frozen {
         frozen.view.end()
     }
 
+    /// More pictures at once than Swift has threads for its tasks. Vision holds the thread it is called on while it
+    /// waits for others: read on those threads, none of the readings ends, nor anything else that needs one.
+    @Test func manyPicturesCanBeReadAtOnce() async throws {
+        // A thread of its own: with all of the others held, no time limit of a test would be seen to.
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            if done.wait(timeout: .now() + 120) == .timedOut { fatalError("the readings hold every thread for tasks") }
+        }
+        defer { done.signal() }
+        let many = (0..<ProcessInfo.processInfo.activeProcessorCount + 2).map { _ in Frozen(LivePictures.make("terminal")) }
+        for one in many { try await one.ready() }
+        #expect(many.allSatisfy { $0.view.pill.words == .ready && !$0.view.finds.finds.isEmpty })
+        many.forEach { $0.view.end() }
+    }
+
     @Test func nothingFoundIsSaidAndThePictureLetGo() async throws {
         let frozen = Frozen(LivePictures.make("empty"))
         try await frozen.ready()
