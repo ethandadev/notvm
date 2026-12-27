@@ -1,7 +1,7 @@
 // A buffer that two contexts read as a texture goes, and new ones are made (patches 0036 and 0037). Without either one
 // Apple's OpenGL ends the process with a segmentation fault in glBufferData; without 0038 it keeps the memory of the
 // buffers. It also looks whether each context draws what is in the buffer of the round, and what a draw with 80 textures
-// shows (0037 and 0039). It runs on the Mac, against the library
+// shows (0037 and 0039), and how long vertex buffers take (0038). It runs on the Mac, against the library
 // that `scripts/build-virgl.sh` makes:
 //
 //   V=build/virgl; cc -O1 -I$V/include/virgl -I$V-work/virglrenderer-1.3.0/src $(pkg-config --cflags epoxy) \
@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <mach/mach.h>
 #include <sys/uio.h>
 
@@ -334,6 +335,47 @@ static void many_textures(uint32_t context)
    draw_patch(context, "after new buffers (patch 0039)");
 }
 
+// how long a buffer lasts, in microseconds: made, filled, drawn from as vertices, let go while still bound in OpenGL
+static double short_lived(uint32_t context, uint32_t first, uint32_t bind)
+{
+   enum { BUFFERS = 3000 };
+   uint64_t start = 0;
+   for (uint32_t i = 0; i < BUFFERS; i++) {
+      if (i == BUFFERS / 10) start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      uint32_t id = first + i, white = bits(1);
+      new_buffer_for(id, bind, 65536);
+      virgl_renderer_ctx_attach_resource(context, id);
+      COMMAND(VIRGL_CCMD_RESOURCE_INLINE_WRITE, 0, id, 0, 0, 0, 0, 0, 0, 0, 48, 1, 1, white, white, white, white,
+         white, white, white, white, white, white, white, white);
+      COMMAND(VIRGL_CCMD_SET_VERTEX_BUFFERS, 0, 16, 0, id);
+      COMMAND(VIRGL_CCMD_DRAW_VBO, 0, 0, 3, 4, 0, 1, 0, 0, 0, 0, 0, 2, 0);
+      submit(context);
+      virgl_renderer_ctx_detach_resource(context, id);
+      virgl_renderer_resource_unref(id);
+   }
+   double each = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e3 / (BUFFERS - BUFFERS / 10);
+   look(context, 0, 0xffffffff);
+   return each;
+}
+
+static void vertex_buffers(uint32_t context)
+{
+   prepare(context);
+   shader(VERTEX, 0, "VERT\nDCL IN[0]\nDCL SV[0], VERTEXID\nDCL OUT[0], POSITION\nDCL OUT[1], GENERIC[0]\nDCL TEMP[0..1]\n"
+      "IMM[0] FLT32 {4.0, -1.0, 0.0, 1.0}\nIMM[1] INT32 {1, 2, 0, 0}\n"
+      "0: USEQ TEMP[0].xy, SV[0].xxxx, IMM[1].xyyy\n1: AND TEMP[0].xy, TEMP[0].xyyy, IMM[0].wwww\n"
+      "2: MAD TEMP[1].xy, TEMP[0].xyyy, IMM[0].xxxx, IMM[0].yyyy\n3: MOV TEMP[1].zw, IMM[0].zzzw\n"
+      "4: MOV OUT[0], TEMP[1]\n5: MOV OUT[1], IN[0]\n6: END\n");
+   shader(FRAGMENT, 1, "FRAG\nDCL IN[0], GENERIC[0], PERSPECTIVE\nDCL OUT[0], COLOR\n0: MOV OUT[0], IN[0]\n1: END\n");
+   COMMAND(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_VERTEX_ELEMENTS, ELEMENTS + 100, 0, 0, 0, VIRGL_FORMAT_R32G32B32A32_FLOAT);
+   COMMAND(VIRGL_CCMD_BIND_OBJECT, VIRGL_OBJECT_VERTEX_ELEMENTS, ELEMENTS + 100);
+   submit(context);
+   double plain = short_lived(context, 100000, VIRGL_BIND_VERTEX_BUFFER);
+   double texture = short_lived(context, 200000, VIRGL_BIND_VERTEX_BUFFER | VIRGL_BIND_SAMPLER_VIEW);
+   printf("a short-lived vertex buffer takes %.1f us, one that may be a texture too %.1f us\n", plain, texture);
+   if (plain * 2 > texture) wrong++, printf("WRONG: vertex buffers take the way of buffer textures (patch 0038)\n");
+}
+
 int main(void)
 {
    static const CGLPixelFormatAttribute attributes[] = { kCGLPFAOpenGLProfile,
@@ -353,6 +395,7 @@ int main(void)
    virgl_renderer_reset();
    play();
    many_textures(3);
+   vertex_buffers(4);
    printf("%d rounds, %d wrong\n", 2 * ROUNDS, wrong);
    return wrong != 0;
 }

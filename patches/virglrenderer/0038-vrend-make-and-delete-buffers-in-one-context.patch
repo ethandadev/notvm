@@ -5,8 +5,12 @@ the buffer its memory (glBufferData) is also the one that deletes it. Nor that o
 still has the texture of an earlier buffer with the same name bound. vrend makes and deletes buffers in whichever context
 is current, and a guest that shares such buffers between contexts took gigabytes of the Mac's memory in seconds.
 
-The context of ctx0 now does both. It is there as long as any buffer of the guest, and reads none as a texture. Going to
-it and back takes no time worth counting (under 0.01 us).
+The context of ctx0 now does both. It is there as long as any buffer of the guest, and reads none as a texture.
+
+Only buffers that the guest makes to be read as textures go there, and those it gives no purpose, which is what Mesa does
+for some. Going there takes under 0.01 us, but deleting a buffer that another context still has bound takes Apple's
+OpenGL about 40 us instead of 5, and vertex buffers are mostly still bound. What this leaves: a buffer made for
+vertices alone that two contexts read as a texture all the same stays in memory for ever, as before.
 
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
@@ -18,59 +22,62 @@ it and back takes no time worth counting (under 0.01 us).
  #include "vrend_apple_pages.h"
  #endif
  #include "vrend_blitter.h"
-@@ -8464,7 +8465,22 @@
-       }
-    }
+@@ -8467,6 +8468,25 @@
     return 0;
-+}
-+
+ }
+ 
 +#ifdef __APPLE__
 +/* Makes the context of ctx0 current and returns the one that was. Apple's
 + * OpenGL keeps the memory of a buffer that two contexts read as a texture for
 + * ever, unless the context that gave it that memory deletes it, and that of a
 + * buffer deleted where a texture of an earlier one of its name is bound. This
-+ * context does both, for it outlives the buffers and reads none. */
-+static CGLContextObj vrend_enter_ctx0(void)
++ * context does both, for it outlives the buffers and reads none. The buffers
++ * that are not made to be read as textures stay where they are: deleting one
++ * that another context still has bound takes several times as long. The guest
++ * may not say what a buffer is for (0). */
++static CGLContextObj vrend_enter_ctx0(const struct vrend_resource *res)
 +{
 +   CGLContextObj before = CGLGetCurrentContext();
-+   if (vrend_state.ctx0)
++   bool texture = !res->base.bind || (res->base.bind & VIRGL_BIND_SAMPLER_VIEW);
++   if (vrend_state.ctx0 && texture)
 +      CGLSetCurrentContext(vrend_state.ctx0->sub->gl_context);
 +   return before;
- }
++}
 +#endif
- 
++
  static void vrend_create_buffer(struct vrend_resource *gr, uint32_t width, uint32_t flags)
  {
-@@ -8529,8 +8545,17 @@
+ 
+@@ -8530,8 +8550,17 @@
        gr->storage_bits |= VREND_STORAGE_GL_IMMUTABLE;
        gr->buffer_storage_flags = buffer_storage_flags;
        gr->size = width;
 -   } else
 +   } else {
 +#ifdef __APPLE__
-+      CGLContextObj before = vrend_enter_ctx0();
++      CGLContextObj before = vrend_enter_ctx0(gr);
 +      glBindBufferARB(gr->target, gr->gl_id);
-+      glBufferData(gr->target, width, NULL, GL_STREAM_DRAW);
+       glBufferData(gr->target, width, NULL, GL_STREAM_DRAW);
 +      glBindBufferARB(gr->target, 0);
 +      CGLSetCurrentContext(before);
 +#else
-       glBufferData(gr->target, width, NULL, GL_STREAM_DRAW);
++      glBufferData(gr->target, width, NULL, GL_STREAM_DRAW);
 +#endif
 +   }
  
     glBindBufferARB(gr->target, 0);
  }
-@@ -9107,6 +9132,9 @@
+@@ -9108,6 +9137,9 @@
     if (has_bit(res->storage_bits, VREND_STORAGE_GL_TEXTURE)) {
        glDeleteTextures(1, &res->gl_id);
     } else if (has_bit(res->storage_bits, VREND_STORAGE_GL_BUFFER)) {
 +#ifdef __APPLE__
-+      CGLContextObj before = vrend_enter_ctx0();
++      CGLContextObj before = vrend_enter_ctx0(res);
 +#endif
        if (res->tbo_tex_id) {
  #ifdef __APPLE__
           vrend_take_buffer_from_texture(res->tbo_tex_id);
-@@ -9114,6 +9142,9 @@
+@@ -9115,6 +9147,9 @@
           glDeleteTextures(1, &res->tbo_tex_id);
        }
        glDeleteBuffers(1, &res->gl_id);
