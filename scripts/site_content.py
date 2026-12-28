@@ -552,25 +552,15 @@ PAGES['changelog'] = dict(
 FILM = 'notvm in 53 seconds: a virtual machine for the Mac that thinks it\u2019s a laptop, from opening the lid to suspend, snapshots, immersive mode and speed.'
 PAGES['film'] = dict(
     title='The notvm film: a virtual machine in 53 seconds | notvm',
-    desc='Watch notvm in 53 seconds: Linux and Windows 11 on a Mac, in a virtual machine that thinks it is a laptop. With a description in words.',
+    desc='Watch notvm in 53 seconds: Linux and Windows 11 on a Mac, in a virtual machine that thinks it is a laptop.',
     h1='The film',
     lead='A virtual machine that thinks it\u2019s a laptop, in 53 seconds. There is music and no speech.',
-    crumb='Film', blurb='notvm in 53 seconds, with a description in words.', kind='web', cls=' film-page', published='2026-12-26',
+    crumb='Film', blurb='notvm in 53 seconds.', kind='web', cls=' film-page', published='2026-12-26',
     og=('/img/film.jpg', 'image/jpeg', 1280, 720, 'A laptop on black, under the words It just thinks it is.'),
     video={'name': 'The notvm film', 'description': FILM, 'thumbnailUrl': 'https://notvm.ethandadev.com/img/film.jpg', 'uploadDate': '2026-12-26T00:00:00Z',
            'duration': 'PT53S', 'contentUrl': 'https://notvm.ethandadev.com/film.mp4', 'inLanguage': 'en'},
-    body='<div class="player"><video controls playsinline preload="none" poster="/img/film.webp" width="1920" height="1080" aria-label="The notvm film, 53 seconds" aria-describedby="in-words">'
-    '<source src="/film.mp4" type="video/mp4"><a href="/film.mp4">Download the film</a></video></div>'
-    '<p class="fine">Nothing is fetched until you press play; then it is 7 MB. The film cuts quickly between dark and light scenes. <a href="/film.mp4" download>Download it</a></p>'
-    '<div id="in-words"><h2>What it shows</h2>' + ul([
-        '\u201cThis is not a laptop.\u201d A laptop opens on a Linux desktop. \u201cIt just thinks it is.\u201d The picture changes to Windows 11: \u201cOn Apple silicon.\u201d',
-        '\u201cInside, it\u2019s a ThinkPad.\u201d Then Dell, HP, ASUS, Framework, or \u201cwhatever you type\u201d. In a text-mode Linux, <code>systemd-detect-virt</code> answers \u201cnone\u201d.',
-        '\u201cClose it.\u201d The lid shuts and the machine is suspended. It opens again 0.4 seconds later with everything still open: the time an idle machine took to resume on an M3 Max.',
-        '\u201cGo ahead. Break it.\u201d The machine is shut down and a snapshot of its disk is taken. An update breaks it, and it goes back to the snapshot. \u201cClone.\u201d Copies of it fill the screen.',
-        'Three keys, Control, Option and Return, hand the whole screen to Windows 11. \u201cImmersive.\u201d \u201cEven \u2318Tab.\u201d',
-        '\u201cA real Mac app.\u201d The machines in the sidebar and as cards, the command palette on \u2318K, snapshots on a timeline, and the settings that suspend a machine when the Mac is idle or its battery is low. They are off until you turn them on.',
-        'Speed, next to Apple\u2019s Virtualization framework with the same Linux on an M3 Max, measured on 12 December 2026 with an early build and with the file already in the Mac\u2019s memory: 118,000 small disk reads a second against 23,000, and a 1 GiB read at 8.2 GB/s against 6.0. Flushed writes are slower, 1,700 against 6,700, on purpose, so that your files survive if the Mac crashes.',
-        '\u201cWritten from scratch. In Rust. Free. Open source.\u201d It ends on the notvm icon and the line that installs it, <code>brew install --cask ethandadev/tap/notvm</code>.']) + '</div>',
+    body='<div class="player"><video controls playsinline preload="none" poster="/img/film.webp" width="1920" height="1080" aria-label="The notvm film, 53 seconds">'
+    '<source src="/film.mp4" type="video/mp4"><a href="/film.mp4">Download the film</a></video></div>',
     related=['install', 'realistic-hardware', 'snapshots-and-suspend', 'compare/apple-virtualization-framework'])
 
 FAQ = [
