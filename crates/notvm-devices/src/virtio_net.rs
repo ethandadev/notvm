@@ -441,6 +441,7 @@ mod tests {
     use super::*;
     use crate::fuzz::Rng;
     use crate::pci::PciFunction;
+    use crate::virtio::driver;
     use notvm_net::pkt::{eth_frame, ipv4_packet, ipv6_packet, tcp_segment};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -466,6 +467,75 @@ mod tests {
         let (a, b) = (Ipv6Addr::from(1u128), Ipv6Addr::from(2u128));
         let segment = tcp_segment(IpAddr::V6(a), IpAddr::V6(b), 80, 5000, seq, 9, TCP_ACK, 65535, &[], payload);
         eth_frame([2; 6], [4; 6], 0x86dd, &ipv6_packet(a, b, 6, 64, &segment))
+    }
+
+    #[test]
+    fn stops_when_the_guest_clears_bus_master() {
+        let ram = Rng::new(1).ram();
+        let frame = ram.base + 0x8000;
+        // An empty frame, which goes nowhere.
+        ram.write(frame, &[0; HEADER]);
+        driver::stops_without_bus_master(
+            || new(ram.clone(), Box::new(|_| {}), |_, _| {}, [2; 6]).0,
+            &ram,
+            TX as u16,
+            |ring| ring.put(frame, HEADER as u32, false),
+        );
+    }
+
+    /// What the network sends while the bit is off is dropped, and its buffers stay for what comes after.
+    #[test]
+    fn receives_nothing_with_bus_master_cleared() {
+        let ram = Rng::new(1).ram();
+        let (mut pci, shared, _doorbell) = VirtioPci::new(device([2; 6]), ram.clone(), Box::new(|_| {}));
+        driver::bus_master(&mut pci, true);
+        let mut ring = driver::Ring::new(&mut pci, &ram, RX as u16, ram.base);
+        ring.put(ram.base + 0x4000, 2048, true);
+        driver::bus_master(&mut pci, false);
+        let then = ring.bytes();
+        let arrive = || {
+            let mut shared = shared.lock().unwrap();
+            let given = give(&mut shared, Header::default(), &data(60));
+            shared.wants_kicks(RX, false);
+            shared.signal(RX);
+            given
+        };
+        assert_eq!(arrive(), Given::Dropped);
+        assert!(ring.bytes() == then);
+        driver::bus_master(&mut pci, true);
+        assert_eq!(arrive(), Given::Delivered);
+        assert_eq!(ring.used(), 1);
+    }
+
+    /// A message is a write to memory: one that falls due while the bit is off is sent once it is on again.
+    #[test]
+    fn sends_no_message_with_bus_master_cleared() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let ram = Rng::new(1).ram();
+        let (mut pci, shared, _doorbell) = VirtioPci::new(device([2; 6]), ram, Box::new(|_| {}));
+        pci.with_msix(move |address, data| log.lock().unwrap().push((address, data)));
+        let link = |up: u16| shared.lock().unwrap().set_config(STATUS_AT, &up.to_le_bytes());
+        // Message 1 for the configuration.
+        pci.bar_write(0, 0x10, 2, 1);
+        pci.bar_write(2, 16, 8, 0x40);
+        pci.bar_write(2, 16 + 8, 4, 129);
+        pci.bar_write(2, 16 + 12, 4, 0);
+        let mut at = pci.config().read(0x34, 1) as usize;
+        while pci.config().read(at, 1) != 0x11 {
+            at = pci.config().read(at + 1, 1) as usize;
+        }
+        pci.config().write(at + 2, 2, 0x8000);
+        driver::bus_master(&mut pci, true);
+        link(0);
+        assert_eq!(*sent.lock().unwrap(), [(0x40, 129)]);
+        driver::bus_master(&mut pci, false);
+        link(1);
+        // Nor by unmasking it.
+        pci.bar_write(2, 16 + 12, 4, 0);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        driver::bus_master(&mut pci, true);
+        assert_eq!(sent.lock().unwrap().len(), 2);
     }
 
     /// The segments a joined frame is cut into again are the ones it was made of.

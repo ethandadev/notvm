@@ -84,6 +84,23 @@ mod tests {
     use super::*;
     use crate::fuzz::Rng;
     use crate::pci::PciFunction;
+    use crate::virtio::driver;
+
+    #[test]
+    fn stops_when_the_guest_clears_bus_master() {
+        let ram = Rng::new(1).ram();
+        let root = std::env::temp_dir().join(format!("notvm-virtiofs-bus-master-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let reply = ram.base + 0x8000;
+        driver::stops_without_bus_master(
+            || new(ram.clone(), &root, true, Box::new(|_| {})).unwrap(),
+            &ram,
+            1,
+            |ring| ring.put(reply, 64, true),
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// The notify register of queue 1.
     const NOTIFY_1: u64 = 0x3004;
 
