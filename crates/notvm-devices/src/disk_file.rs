@@ -3,6 +3,9 @@
 //! macOS shows a read what the drive had there before, even another file's data, while a write fills a hole at the same
 //! place (seen on 26.6 and 27.3, with a C program too). So nothing reads a page of a disk's file while it is being
 //! written or punched. Reads go on together, and what touches other pages does not wait.
+//!
+//! On macOS 27 a read that begins once the hole is punched can show the same. So where this program punched a hole, and
+//! nothing has been written since, reads are answered with zeros without asking the file.
 use crate::image::{identity, read_zero_filled, Identity};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -36,6 +39,47 @@ struct Line {
     all: Vec<Place>,
     next: u64,
     waiting: usize,
+    /// The holes that were punched and not written to since, from where to where, until a barrier has settled them.
+    holes: BTreeMap<u64, u64>,
+}
+
+/// So many holes are remembered of a file, in some 4 MB. Until a barrier has settled them no more are punched.
+const HOLES: usize = 1 << 16;
+
+impl Line {
+    /// Those in `[from, to)`, cut to it.
+    fn holes_in(&self, from: u64, to: u64) -> Vec<(u64, u64)> {
+        let before = self.holes.range(..from).next_back();
+        let holes = before.into_iter().chain(self.holes.range(from..to));
+        holes.map(|(&a, &b)| (a.max(from), b.min(to))).filter(|(a, b)| a < b).collect()
+    }
+
+    /// `[from, to)` was written to.
+    fn fill(&mut self, from: u64, to: u64) {
+        for (a, _) in self.holes_in(from, to) {
+            let (begin, end) = self.holes.range(..=a).next_back().map(|(&a, &b)| (a, b)).expect("it was found");
+            self.holes.remove(&begin);
+            if begin < from {
+                self.holes.insert(begin, from);
+            }
+            if end > to {
+                self.holes.insert(to, end);
+            }
+        }
+    }
+
+    /// `[from, to)` was punched. Holes that touch are one.
+    fn punched(&mut self, mut from: u64, mut to: u64) {
+        self.fill(from, to);
+        if let Some((&begin, _)) = self.holes.range(..from).next_back().filter(|(_, &end)| end == from) {
+            self.holes.remove(&begin);
+            from = begin;
+        }
+        if let Some(end) = self.holes.remove(&to) {
+            to = end;
+        }
+        self.holes.insert(from, to);
+    }
 }
 
 struct Place {
@@ -70,6 +114,46 @@ impl Drop for Held<'_> {
         if waiting {
             self.0.freed.notify_all();
         }
+    }
+}
+
+impl Held<'_> {
+    /// Where in `[off, off+len)`, which this has, there are holes that the file is not to be asked about.
+    pub(crate) fn holes(&self, off: u64, len: u64) -> Vec<(u64, u64)> {
+        let line = self.0.line();
+        if line.holes.is_empty() {
+            return Vec::new();
+        }
+        line.holes_in(off, off.saturating_add(len))
+    }
+
+    /// `[off, off+len)`, which this has alone, is written to from now on.
+    pub(crate) fn writes(&self, off: u64, len: u64) {
+        let mut line = self.0.line();
+        if !line.holes.is_empty() {
+            line.fill(off, off.saturating_add(len));
+        }
+    }
+
+    /// Punch `[off, off+len)`, which this has alone, by `punch`, which says whether it did.
+    pub(crate) fn punches(&self, off: u64, len: u64, punch: impl FnOnce() -> bool) -> bool {
+        if self.0.line().holes.len() >= HOLES {
+            return false;
+        }
+        let done = punch();
+        if done {
+            self.0.line().punched(off, off + len);
+        }
+        done
+    }
+}
+
+/// A barrier has put all of the file on the drive, and no hole was punched for a while: what is read of its holes now is
+/// zeros.
+pub(crate) fn settled(id: Identity) {
+    let pages = OPEN.lock().unwrap_or_else(|e| e.into_inner()).get(&id).and_then(Weak::upgrade);
+    if let Some(pages) = pages {
+        pages.line().holes.clear();
     }
 }
 
@@ -179,12 +263,20 @@ impl DiskFile {
 
     /// As [`read_zero_filled`].
     pub(crate) fn read_zero_filled(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
-        let _held = self.shared(off, buf.len() as u64)?;
-        read_zero_filled(&self.file, buf, off)
+        let held = self.shared(off, buf.len() as u64)?;
+        let mut done = 0;
+        for (from, to) in held.holes(off, buf.len() as u64) {
+            let (from, to) = ((from - off) as usize, (to - off) as usize);
+            read_zero_filled(&self.file, &mut buf[done..from], off + done as u64)?;
+            buf[from..to].fill(0);
+            done = to;
+        }
+        read_zero_filled(&self.file, &mut buf[done..], off + done as u64)
     }
 
     pub fn write_all_at(&self, buf: &[u8], off: u64) -> io::Result<()> {
-        let _held = self.alone(off, buf.len() as u64)?;
+        let held = self.alone(off, buf.len() as u64)?;
+        held.writes(off, buf.len() as u64);
         self.file.write_all_at(buf, off)
     }
 }
@@ -222,6 +314,42 @@ mod tests {
         assert!(without_waiting(|| drop(file.try_clone().unwrap().shared(0, 1))).is_none());
         drop(write);
         assert!(free(0, u64::MAX, true));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_file_is_not_asked_about_a_hole_until_it_is_written_to_or_settled() {
+        let (file, path) = file("holes");
+        // As if macOS showed what was there: what the holes are known to be is not what the file has.
+        File::options().write(true).open(&path).unwrap().write_all_at(&[9; 16 * PAGE as usize], 0).unwrap();
+        let punch = |off: u64, len: u64| assert!(file.alone(off, len).unwrap().punches(off, len, || true));
+        let read = |off: u64, len: usize| {
+            let mut buf = vec![1; len];
+            file.read_zero_filled(&mut buf, off).unwrap();
+            let mut places = vec![1; len];
+            let (one, two) = places.split_at_mut(len / 3);
+            let place = |b: &mut [u8]| libc::iovec { iov_base: b.as_mut_ptr().cast(), iov_len: b.len() };
+            // SAFETY: two buffers that are had alone.
+            unsafe { crate::image::read_file_places(&file, &[place(one), place(two)], off).unwrap() };
+            assert_eq!(buf, places);
+            buf
+        };
+        punch(4096, 4096);
+        punch(12288, 4096);
+        assert_eq!(read(0, 20480), [[9; 4096], [0; 4096], [9; 4096], [0; 4096], [9; 4096]].concat());
+        assert_eq!(read(5000, 100), [0; 100]);
+        punch(8192, 4096);
+        assert_eq!(file.pages.line().holes, BTreeMap::from([(4096, 16384)]));
+        file.write_all_at(&[5; 512], 8192).unwrap();
+        assert_eq!(read(4096, 12288), [&[0; 4096][..], &[5; 512], &[0; 7680]].concat());
+        assert_eq!(file.pages.line().holes, BTreeMap::from([(4096, 8192), (8704, 16384)]));
+        punch(0, 16 * PAGE);
+        assert_eq!(file.pages.line().holes, BTreeMap::from([(0, 16 * PAGE)]));
+        settled(identity(&file).unwrap());
+        assert_eq!(read(0, 4096), [9; 4096]);
+        // As many as are kept.
+        file.pages.line().holes = (0..HOLES as u64).map(|i| (i * 8192, i * 8192 + 4096)).collect();
+        assert!(!file.alone(0, 4096).unwrap().punches(0, 4096, || panic!("no more are punched")));
         std::fs::remove_file(path).unwrap();
     }
 

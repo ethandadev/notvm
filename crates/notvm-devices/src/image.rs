@@ -10,7 +10,7 @@
 //!
 //! The format is picked by the file's name, never by looking inside: a guest can write anything it likes to a raw
 //! disk, including a header that names a file of the host's.
-use crate::disk_file::DiskFile;
+use crate::disk_file::{self, DiskFile};
 use crate::encrypted::{self, Encrypted};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -66,6 +66,10 @@ pub struct Cow {
     freed: Vec<u64>,
     /// Whether the file can be made longer without that taking room ([`tells_holes`]).
     holes: bool,
+    /// The places of clusters in use that were found with a hole inside when the image was opened: 1.4.0 left some, and
+    /// so does a program that copies files. None is made any more, as macOS shows old data where a hole is filled (see
+    /// `disk_file`), and these are not filled either: the next write to such a cluster moves it to a new place.
+    torn: BTreeSet<u64>,
     under: Option<Box<Image>>,
 }
 
@@ -224,7 +228,34 @@ fn transfer(places: &Places, transfer: impl Fn(&Places, usize) -> isize) -> io::
 /// # Safety
 /// Every place is memory of this process that stays mapped and may be written.
 pub(crate) unsafe fn read_file_places(file: &DiskFile, places: &Places, off: u64) -> io::Result<()> {
-    let _held = file.shared(off, places_len(places) as u64)?;
+    let held = file.shared(off, places_len(places) as u64)?;
+    let mut done = 0;
+    for (from, to) in held.holes(off, places_len(places) as u64) {
+        let (from, to) = ((from - off) as usize, (to - off) as usize);
+        // SAFETY: the caller's promise; `cut` stays inside the places.
+        unsafe {
+            if done < from {
+                read_places(file, &cut(places, done, from - done), off + done as u64)?;
+            }
+            zero_places(&cut(places, from, to - from));
+        }
+        done = to;
+    }
+    // SAFETY: as above.
+    unsafe {
+        match done {
+            0 => read_places(file, places, off),
+            _ if done == places_len(places) => Ok(()),
+            _ => read_places(file, &cut(places, done, places_len(places) - done), off + done as u64),
+        }
+    }
+}
+
+/// [`read_file_places`] for who has the pages.
+///
+/// # Safety
+/// As there.
+unsafe fn read_places(file: &File, places: &Places, off: u64) -> io::Result<()> {
     let done = transfer(places, |left, done| {
         let at = (off + done as u64) as libc::off_t;
         // SAFETY: an open descriptor; the places are the caller's promise.
@@ -248,7 +279,8 @@ pub(crate) unsafe fn read_file_places(file: &DiskFile, places: &Places, off: u64
 /// # Safety
 /// Every place is memory of this process that stays mapped.
 unsafe fn write_places(file: &DiskFile, places: &Places, off: u64) -> io::Result<()> {
-    let _held = file.alone(off, places_len(places) as u64)?;
+    let held = file.alone(off, places_len(places) as u64)?;
+    held.writes(off, places_len(places) as u64);
     let done = transfer(places, |left, done| {
         let at = (off + done as u64) as libc::off_t;
         // SAFETY: an open descriptor; the places are the caller's promise.
@@ -313,6 +345,21 @@ pub(crate) fn next_in_file(file: &File, off: u64) -> io::Result<Option<u64>> {
     }
 }
 
+/// Which of the clusters that begin at `used` in the file have a hole inside.
+fn torn(file: &File, used: &BTreeSet<u64>) -> io::Result<BTreeSet<u64>> {
+    let (mut torn, length) = (BTreeSet::new(), file.metadata()?.len());
+    let mut at = used.first().copied().unwrap_or(length);
+    while at < length {
+        // SAFETY: an open descriptor. As in `next_in_file`, moving its offset is harmless.
+        let hole = unsafe { libc::lseek(file.as_raw_fd(), at as libc::off_t, libc::SEEK_HOLE) };
+        let Some(hole) = u64::try_from(hole).ok().filter(|&hole| hole < length) else { break };
+        let data = next_in_file(file, hole)?.unwrap_or(length);
+        torn.extend(used.range(hole / CLUSTER * CLUSTER..data));
+        at = data.max(hole + 1);
+    }
+    Ok(torn)
+}
+
 /// Have what was written so far reach the drive before anything written later. Waiting for the drive's own cache too
 /// (`F_FULLFSYNC`) takes tens of milliseconds each time; macOS offers the barrier for this.
 ///
@@ -357,6 +404,8 @@ fn barrier_begun(file: &File, begun: Instant, barrier: impl Fn(&File) -> io::Res
     // A hole punched since then, or shortly before, may have met something that ends only now.
     if holes.last.is_some_and(|last| last + SETTLED <= begun) {
         holes.last = None;
+        // With `punched` held, so that none is punched in between.
+        disk_file::settled(id);
     }
     Ok(())
 }
@@ -588,10 +637,10 @@ pub(crate) fn punch(file: &DiskFile, off: u64, len: u64) -> bool {
         fp_offset: start as libc::off_t,
         fp_length: (end - start) as libc::off_t,
     };
-    let Ok(_held) = file.alone(start, end - start) else { return false };
+    let Ok(held) = file.alone(start, end - start) else { return false };
     let _punching = Punching::new(id);
     // SAFETY: the structure is the one this request takes, and the descriptor is open.
-    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
+    held.punches(start, end - start, || unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 })
 }
 
 /// Whether the file system of `file` says truly where the file has holes. Only of APFS is that taken for granted: a
@@ -766,18 +815,13 @@ fn zero_data(file: &DiskFile, off: u64, end: u64, wait: bool) -> io::Result<()> 
 /// system can; what is left is written over with zeros, and what was a hole stays one. The file does not get longer:
 /// past its end everything reads as zeros already.
 pub(crate) fn zero_range(file: &DiskFile, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
-    zero_range_waiting(file, off, len, deallocate, true)
-}
-
-/// As [`zero_range`]; `wait` is that of [`zero_data`].
-fn zero_range_waiting(file: &DiskFile, off: u64, len: u64, deallocate: bool, wait: bool) -> io::Result<()> {
     let end = off.saturating_add(len).min(file.metadata()?.len());
     let (start, stop) = (off.next_multiple_of(HOST_PAGE), end / HOST_PAGE * HOST_PAGE);
     if deallocate && start < stop && punch(file, start, stop - start) {
-        zero_data(file, off, start, wait)?;
-        return zero_data(file, stop, end, wait);
+        zero_data(file, off, start, true)?;
+        return zero_data(file, stop, end, true);
     }
-    zero_data(file, off, end, wait)
+    zero_data(file, off, end, true)
 }
 
 fn invalid(what: &str) -> Error {
@@ -1083,8 +1127,12 @@ impl Image {
         }
         // Whatever nothing points at is free, including what a crash left behind.
         let free = (start..end).step_by(CLUSTER as usize).filter(|at| !used.contains(at)).collect();
+        let holes = tells_holes(&file);
+        // Nothing is written to an image underneath.
+        let torn = if holes && depth == 0 { torn(&file, &used)? } else { BTreeSet::new() };
         Ok(Image::Cow(Box::new(Cow {
-            holes: tells_holes(&file),
+            holes,
+            torn,
             file: file.into(),
             size: header.size,
             table,
@@ -1405,9 +1453,14 @@ impl Cow {
         self.dirty.insert(cluster / PAGE_ENTRIES);
     }
 
+    /// Whether what `entry` points at can be written to where it is.
+    fn has_room(&self, entry: u64) -> bool {
+        !matches!(entry, ABSENT | ZEROS) && !self.torn.contains(&entry)
+    }
+
     fn write_in_place(&self, buf: &[u8], off: u64) -> Option<io::Result<()>> {
         let has_room = |(cluster, ..): (usize, u64, usize, usize)| {
-            !matches!(self.table.get(cluster), None | Some(&(ABSENT | ZEROS)))
+            self.table.get(cluster).is_some_and(|&entry| self.has_room(entry))
         };
         (self.check(off, buf.len()).is_ok() && pieces(off, buf.len()).all(has_room)).then(|| {
             pieces(off, buf.len()).try_for_each(|(cluster, within, from, n)| {
@@ -1465,7 +1518,7 @@ impl Cow {
         self.check(off, len).ok()?;
         // SAFETY: the caller's promise, passed on; `cut` stays inside the places.
         let as_it_is = |(cluster, within, from, n): (usize, u64, usize, usize)| {
-            !matches!(self.table[cluster], ABSENT | ZEROS) && !unsafe { needs_a_look(&cut(places, from, n), within) }
+            self.has_room(self.table[cluster]) && !unsafe { needs_a_look(&cut(places, from, n), within) }
         };
         pieces(off, len).all(as_it_is).then(|| {
             self.runs(off, len).into_iter().try_for_each(|(entry, within, from, n)| {
@@ -1480,12 +1533,13 @@ impl Cow {
         for (cluster, within, from, n) in pieces(off, buf.len()) {
             let data = &buf[from..from + n];
             let entry = self.table[cluster];
-            if entry != ABSENT && entry != ZEROS {
+            if self.has_room(entry) {
                 write_at_once(&self.file, data, entry + within)?;
                 continue;
             }
+            let torn = entry != ABSENT && entry != ZEROS;
             // Zeros where zeros are read already: nothing to keep.
-            if all_zeros(data) && self.is_blank(off + from as u64, n)? {
+            if !torn && all_zeros(data) && self.is_blank(off + from as u64, n)? {
                 continue;
             }
             // A new cluster is written whole: what is around the new data comes from underneath, and nothing of a
@@ -1493,6 +1547,8 @@ impl Cow {
             let mut whole = vec![0; CLUSTER as usize];
             if entry == ABSENT && n < CLUSTER as usize {
                 self.read_under(&mut whole, cluster as u64 * CLUSTER)?;
+            } else if torn && n < CLUSTER as usize {
+                self.file.read_zero_filled(&mut whole, entry)?;
             }
             whole[within as usize..within as usize + n].copy_from_slice(data);
             let at = self.place();
@@ -1502,6 +1558,10 @@ impl Cow {
                 // The next one goes there: else each failure would leave the end further past the file's.
                 self.free.push(at);
                 return Err(e);
+            }
+            if torn {
+                self.torn.remove(&entry);
+                self.freed.push(entry);
             }
             self.set(cluster, at);
         }
@@ -1553,6 +1613,7 @@ impl Cow {
             // Another write may have given it room meanwhile. The two were under way together: this one is the later.
             let before = self.table[cluster];
             if before != ABSENT && before != ZEROS {
+                self.torn.remove(&before);
                 self.freed.push(before);
             }
             self.set(cluster, at);
@@ -1573,6 +1634,14 @@ impl Cow {
         }
     }
 
+    /// The cluster at `entry` is no longer wanted. Whoever reads goes by the table, which `self` is had alone to change:
+    /// nobody reads that place again before a flush has freed it, and another cluster has been written there whole.
+    fn give_back(&mut self, entry: u64) {
+        punch(&self.file, entry, CLUSTER);
+        self.torn.remove(&entry);
+        self.freed.push(entry);
+    }
+
     fn write_zeroes(&mut self, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
         self.check(off, usize::try_from(len).map_err(|_| invalid("too long a range"))?)?;
         for (cluster, within, from, n) in pieces(off, len as usize) {
@@ -1583,12 +1652,13 @@ impl Cow {
             }
             if whole && (deallocate || entry == ABSENT) {
                 if entry != ABSENT {
-                    punch(&self.file, entry, CLUSTER);
-                    self.freed.push(entry);
+                    self.give_back(entry);
                 }
                 self.set(cluster, ZEROS);
             } else if entry != ABSENT {
-                zero_range_waiting(&self.file, entry + within, n as u64, deallocate, false)?;
+                // Not a hole, though the guest may offer that: see `torn`.
+                let end = (entry + within + n as u64).min(self.file.metadata()?.len());
+                zero_data(&self.file, entry + within, end, false)?;
             } else if !self.is_blank(at, n)? {
                 self.write(&vec![0; n], at)?;
             }
@@ -1639,8 +1709,7 @@ impl Cow {
                 continue;
             }
             if entry != ABSENT {
-                punch(&self.file, entry, CLUSTER);
-                self.freed.push(entry);
+                self.give_back(entry);
             }
             self.set(cluster, ZEROS);
         }
@@ -2057,6 +2126,57 @@ mod tests {
         let file = File::options().read(true).write(true).create_new(true).open(dir.join("a.img")).unwrap();
         file.set_len(len).unwrap();
         file.into()
+    }
+
+    /// 1.4.0 left holes inside clusters. They are not filled where they are, and none are made any more.
+    #[test]
+    fn a_cluster_with_a_hole_inside_moves_when_it_is_written_to() {
+        let dir = directory("torn");
+        let path = dir.join("a.ndisk");
+        create(&path, 8 << 20, None).unwrap();
+        let mut image = open(&path).unwrap();
+        for cluster in 0..4 {
+            image.write(&[7; CLUSTER as usize], cluster * CLUSTER).unwrap();
+        }
+        image.write_zeroes(CLUSTER + 8192, 16384, true).unwrap();
+        image.flush().unwrap();
+        let entries = |image: &Image| match image {
+            Image::Cow(cow) => (cow.table[..4].to_vec(), cow.torn.clone()),
+            _ => unreachable!(),
+        };
+        let (before, none) = entries(&image);
+        assert!(none.is_empty());
+        drop(image);
+        let file = DiskFile::from(File::options().read(true).write(true).open(&path).unwrap());
+        assert_eq!(torn(&file, &before.iter().copied().collect()).unwrap(), BTreeSet::new(), "zeros, not a hole");
+        assert!(punch(&file, before[1] + 8192, 16384) && punch(&file, before[2], 4096));
+        drop(file);
+
+        let mut image = open(&path).unwrap();
+        assert_eq!(entries(&image), (before.clone(), BTreeSet::from([before[1], before[2]])));
+        assert!(image.write_shared(&[8; 512], 2 * CLUSTER + 4096).is_none(), "not where it is");
+        assert!(image.write_shared(&[8; 512], 3 * CLUSTER).is_some());
+        image.write(&[8; 512], CLUSTER + 8192).unwrap();
+        image.write(&[8; CLUSTER as usize], 2 * CLUSTER).unwrap();
+        let (after, none) = entries(&image);
+        assert!(none.is_empty() && after[1] != before[1] && after[2] != before[2]);
+        assert!(image.write_shared(&[9; 512], CLUSTER + 8704).is_some(), "now it has room");
+        // Until a flush the table in the file points at the old places, which are as they were.
+        let mut old = open(&path).unwrap();
+        let mut back = vec![1; CLUSTER as usize];
+        old.read(&mut back, CLUSTER).unwrap();
+        assert_eq!(back, [vec![7; 8192], vec![0; 16384], vec![7; CLUSTER as usize - 24576]].concat());
+        if let Image::Cow(cow) = &mut old {
+            cow.dirty.clear();
+        }
+        drop(old);
+        image.flush().unwrap();
+        image.accounted().unwrap();
+        drop(image);
+        open(&path).unwrap().read(&mut back, CLUSTER).unwrap();
+        let new = [vec![7; 8192], vec![8; 512], vec![9; 512], vec![0; 15360], vec![7; CLUSTER as usize - 24576]];
+        assert_eq!(back, new.concat());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Only a while after the last hole are barriers done without the page mapped, and for each file by itself.
