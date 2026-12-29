@@ -264,7 +264,12 @@ impl Shared {
     /// before it. Two kinds do not count: a flush, which is only about what came before itself and may take
     /// milliseconds, and what other processors are doing in this way, which is as short as this. Like any other, the
     /// command counts as under way until it is answered.
+    ///
+    /// Never for an encrypted disk: a flush has it alone until its barriers are over, which this would wait for.
     fn take_here(&self, job: &mut Job) -> bool {
+        if self.raw.is_none() && self.table.is_none() {
+            return false;
+        }
         let cmd = &job.cmd;
         let small = matches!(cmd[0], 0x01 | 0x02)
             && Nvme::dw(cmd, 12) & FUA == 0
@@ -2318,6 +2323,29 @@ mod tests {
         }
         assert!(here(0x02, 8, 0), "a flush keeps nothing waiting");
         *shared.work.lock().unwrap() = Work::default();
+    }
+
+    /// Its flush holds the disk through both barriers, and the processor would stand still for as long.
+    #[test]
+    fn no_command_of_an_encrypted_disk_is_done_on_the_spot() {
+        use crate::encrypted;
+        let path = std::env::temp_dir().join(format!("notvm-nvme-spot-{}.nenc", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        encrypted::create(&path, 4 << 20, b"password", encrypted::tests::ROUNDS).unwrap();
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        let key = encrypted::unlock(&file, b"password").unwrap();
+        let mut rig = Rig::on(Image::open_with(file, &path, Some(&key)).unwrap());
+        for op in [0x01, 0x02] {
+            let mut cmd = [0u8; 64];
+            cmd[0] = op;
+            let mut job = Job { seq: 0, sqid: 1, cqid: 1, sq_head: 0, cmd, here: false };
+            assert!(!rig.n.shared.take_here(&mut job), "command {op}");
+        }
+        rig.put(1, 0x02, 1, 0, 1, 0, DATA);
+        rig.ring(1);
+        assert_eq!(rig.answered(1), [(1, 0)], "a thread does it");
+        drop(rig);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
