@@ -93,9 +93,9 @@ struct Release: Equatable, Sendable {
 /// Where the updater may go.
 enum UpdateAddresses {
     private static let repository = "ethandadev/notvm"
-    /// The one request a check makes.
+    /// What a check asks, and most often all that it asks.
     static let latest = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
-    /// Where the newest release can be downloaded by hand.
+    /// Where the newest release can be downloaded by hand. GitHub sends this on to that release's own page.
     static let releases = URL(string: "https://github.com/\(repository)/releases/latest")!
 
     /// Over https, to a host that passes, with no name or password in the address and no other port.
@@ -117,6 +117,18 @@ enum UpdateAddresses {
     /// A file of one of this project's releases.
     static func isAsset(_ url: URL) -> Bool {
         isSecure(url) { $0 == "github.com" } && url.path().hasPrefix("/\(repository)/releases/download/")
+    }
+
+    /// The tag of a release of this project, from the address of its page.
+    static func tag(ofPage url: URL) -> String? {
+        let folder = "/\(repository)/releases/tag/"
+        guard isPage(url), url.path().hasPrefix(folder) else { return nil }
+        return String(url.path().dropFirst(folder.count))
+    }
+
+    /// Where the image of a release is, by the tag that `version` was read from.
+    static func image(tag: String, version: AppVersion) -> URL {
+        URL(string: "https://github.com/\(repository)/releases/download/\(tag)/notvm-\(version).dmg")!
     }
 
     /// A page about this project's releases.
@@ -214,8 +226,49 @@ struct ReleaseFeed: Sendable {
         switch answer.statusCode {
         case 200 where data.count <= 4_000_000: return try Release.read(data)
         case 404: throw UpdateError.noRelease
-        case 403, 429: throw UpdateError.rateLimited
+        case 403, 429:
+            do {
+                return try await latestByPages()
+            } catch {
+                throw error is CancellationError ? error : UpdateError.rateLimited
+            }
         default: throw UpdateError.badAnswer
+        }
+    }
+
+    /// The newest release by what GitHub's pages answer, for when its interface answers no more. It allows each address
+    /// 60 requests an hour, and everybody behind a VPN shares one; the pages have no such limit. They tell the version, and
+    /// the image and its size, but not its checksum or the notes. Who made the image is checked once it is here, as always.
+    private func latestByPages() async throws -> Release {
+        let (_, sentOnTo) = try await headers(of: UpdateAddresses.releases) { _ in false }
+        guard let page = sentOnTo, let tag = UpdateAddresses.tag(ofPage: page), let version = AppVersion(tag) else {
+            throw UpdateError.badAnswer
+        }
+        let image = UpdateAddresses.image(tag: tag, version: version)
+        let (answer, _) = try await headers(of: image) { UpdateAddresses.mayDownload($0) }
+        guard let answer, answer.statusCode == 200, answer.url.map(UpdateAddresses.mayDownload) == true,
+              let size = answer.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init),
+              (1...Release.largest).contains(size) else { throw UpdateError.noImage }
+        let notes = String(localized: "What is new is on [the release’s page](\(page.absoluteString)).")
+        return Release(version: version, notes: notes, page: page, image: image, size: size)
+    }
+
+    /// What is answered for an address without its contents, and where it would have been sent on to but may not go.
+    private func headers(
+        of url: URL, following allowed: @escaping @Sendable (URL) -> Bool
+    ) async throws -> (answer: HTTPURLResponse?, stoppedBefore: URL?) {
+        let redirects = Redirects(allowing: allowed)
+        let session = URLSession(configuration: configuration(), delegate: redirects, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest.anonymous(url, accept: "*/*")
+        request.httpMethod = "HEAD"
+        do {
+            let (_, response) = try await session.data(for: request)
+            return (response as? HTTPURLResponse, redirects.stoppedBefore)
+        } catch {
+            try Task.checkCancellation()
+            guard redirects.refused else { throw error }
+            return (nil, redirects.stoppedBefore)
         }
     }
 }
@@ -224,6 +277,8 @@ struct ReleaseFeed: Sendable {
 private class Redirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let allowed: @Sendable (URL) -> Bool
     private(set) var refused = false
+    /// Where the refused one led.
+    private(set) var stoppedBefore: URL?
 
     init(allowing allowed: @escaping @Sendable (URL) -> Bool) { self.allowed = allowed }
 
@@ -233,6 +288,7 @@ private class Redirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             completionHandler(request)
         } else {
             refused = true
+            stoppedBefore = request.url
             completionHandler(nil)
         }
     }

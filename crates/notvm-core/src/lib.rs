@@ -14,6 +14,7 @@ pub mod hardware;
 pub mod laptops;
 pub mod log;
 pub mod machine;
+pub mod media;
 pub mod mem;
 pub mod pause;
 pub mod ramfile;

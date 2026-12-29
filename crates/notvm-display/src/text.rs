@@ -3,6 +3,8 @@
 //! The keyboard sends keys by their place, and the guest's layout setting says what each one types, so typing a text
 //! takes knowing that layout.
 
+use notvm_core::media;
+
 /// One key press: a USB HID usage code, with or without Shift, AltGr (the right Alt key) and Control. Only the
 /// Unicode input convention ([`Typing::unicode`]) needs Control.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -332,6 +334,12 @@ impl Layout {
             ("left", 80),
             ("down", 81),
             ("up", 82),
+            ("volumeup", media::VOLUME_UP),
+            ("volumedown", media::VOLUME_DOWN),
+            ("volumemute", media::MUTE),
+            ("brightnessup", media::BRIGHTNESS_UP),
+            ("brightnessdown", media::BRIGHTNESS_DOWN),
+            ("micmute", media::MIC_MUTE),
         ];
         if let Some(&(_, usage)) = NAMED.iter().find(|(known, _)| *known == name) {
             return Some(usage);

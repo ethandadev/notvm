@@ -560,6 +560,18 @@ struct AppSnapshots {
                 world.library.update(machine)
                 world.show("Windows 11", tab: .input)
             },
+            Shot(name: "a8-light-and-fan", scene: .main(height: 1100)) { world in
+                var machine = world["Ubuntu 24.04"]
+                (machine.lightSensor, machine.fanNoise) = (true, true)
+                world.library.update(machine)
+                world.show("Ubuntu 24.04", tab: .display)
+            },
+            Shot(name: "a8-light-hidden-small", scene: .main(width: 780, height: 1300)) { world in
+                var machine = world["Ubuntu 24.04"]
+                machine.stealth = true
+                world.library.update(machine)
+                world.show("Ubuntu 24.04", tab: .display)
+            },
         ]
         let suspending: @MainActor (World) -> Void = { world in
             var pose = Samples.running(.linux, paused: true)

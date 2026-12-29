@@ -13,7 +13,7 @@ use notvm_hv::Gic;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use usb::{Contact, HidDevice, Kind, PadState};
+use usb::{Contact, HidDevice, Kind, PadState, MEDIA_DCI};
 
 const OP: u64 = 0x20;
 const DB: u64 = 0x1000;
@@ -907,9 +907,13 @@ impl Inner {
         if !ring.valid {
             return;
         }
-        while matches!(&self.devs[port], Some(Attached::Hid(d)) if d.has_report()) {
+        // The media keys' endpoint has its own reports.
+        let media = dci == MEDIA_DCI && matches!(&self.devs[port], Some(Attached::Hid(d)) if d.has_media_keys());
+        let waiting = |d: &HidDevice| if media { d.has_media_report() } else { d.has_report() };
+        while matches!(&self.devs[port], Some(Attached::Hid(d)) if waiting(d)) {
             let Some((addr, d)) = self.fetch(&mut ring) else { break };
             let rep = match self.devs[port].as_mut() {
+                Some(Attached::Hid(d)) if media => d.poll_media().unwrap_or_default(),
                 Some(Attached::Hid(d)) => d.poll_in().unwrap_or_default(),
                 _ => break,
             };
@@ -944,6 +948,9 @@ impl Inner {
         for s in 1..=NSLOTS {
             if self.slots[s].enabled && self.slots[s].port == port && self.usbcmd & 1 != 0 {
                 self.poll_in(s, 3);
+                if matches!(&self.devs[port], Some(Attached::Hid(d)) if d.has_media_keys()) {
+                    self.poll_in(s, MEDIA_DCI);
+                }
             }
         }
     }
@@ -1110,6 +1117,11 @@ impl XhciInput {
         s.poll_port(0);
     }
 
+    /// Whether the keyboard has the media keys ([`notvm_core::media`]).
+    pub fn has_media_keys(&self) -> bool {
+        matches!(&self.0.lock().unwrap().devs[0], Some(Attached::Hid(d)) if d.has_media_keys())
+    }
+
     pub fn mouse(&self, dx: i8, dy: i8, buttons: u8, wheel: i16) {
         self.with_pointer(|d| d.mouse(dx, dy, buttons, wheel), Kind::Mouse);
     }
@@ -1247,11 +1259,17 @@ impl Xhci {
     }
 
     /// Show the hardware of this revision (`notvm_core::hardware`): from [`notvm_core::hardware::V1_0`] the controller
-    /// has the PCI Express capability of an integrated endpoint, and before it none, as v0.9.0 had.
+    /// has the PCI Express capability of an integrated endpoint, and before it none, as v0.9.0 had. From
+    /// [`notvm_core::hardware::V1_5`] the keyboard has its media keys.
     pub fn set_hardware(&mut self, revision: u32) {
         if revision >= notvm_core::hardware::V1_0 && !self.pcie {
             self.cfg.add_pcie_integrated_endpoint();
             self.pcie = true;
+        }
+        if revision >= notvm_core::hardware::V1_5 {
+            if let Some(Attached::Hid(keyboard)) = self.inner.lock().unwrap().devs[0].as_mut() {
+                keyboard.add_media_keys();
+            }
         }
     }
 
@@ -2266,6 +2284,47 @@ mod tests {
         }
     }
 
+    /// Why a resumed machine is given every device it was suspended with: they are known by their ports, so without
+    /// the sensor the drive behind it moves down, gets the sensor's saved bytes and is pulled out.
+    #[test]
+    fn a_drive_behind_a_sensor_stays_only_if_the_sensor_does() {
+        struct Named(&'static [u8]);
+        impl HostDevice for Named {
+            fn speed(&self) -> Speed {
+                Speed::High
+            }
+            fn control(&self, _: [u8; 8], _: &mut [u8]) -> host::Outcome {
+                host::Outcome::Stall
+            }
+            fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> host::Outcome {
+                host::Outcome::Stall
+            }
+            fn save(&self) -> Option<Vec<u8>> {
+                Some(self.0.to_vec())
+            }
+            fn restore(&self, state: &[u8]) -> Result<(), String> {
+                (state == self.0).then_some(()).ok_or_else(|| "another device".into())
+            }
+        }
+        let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 16));
+        let machine = |names: &[&'static [u8]]| {
+            let mut inner = Inner::new(ram.clone(), Box::new(|_| {}));
+            for (port, &name) in names.iter().enumerate() {
+                inner.devs[port] = Some(Attached::Host(Arc::new(Named(name))));
+            }
+            inner.reset();
+            inner
+        };
+        let mut w = Writer::default();
+        machine(&[b"sensor", b"drive"]).save(&mut w).unwrap();
+
+        for (names, replugged) in [(&[b"sensor" as &[u8], b"drive"][..], &[][..]), (&[b"drive"], &[0, 1])] {
+            let mut after = machine(names);
+            after.restore(&mut Reader::new(&w.0)).unwrap();
+            assert_eq!(after.replugged, replugged);
+        }
+    }
+
     #[test]
     fn a_drive_is_plugged_in_and_pulled_out_while_the_guest_runs() {
         struct Drive(u64);
@@ -2388,5 +2447,25 @@ mod revision_tests {
     #[test]
     fn a_controller_of_the_current_revision_is_a_pcie_integrated_endpoint() {
         check(notvm_core::hardware::V1_0, include_str!("../../tests/fixtures/xhci_v1_0.txt"));
+    }
+
+    /// A guest looks at its keyboard again whenever it starts, so one that has been running must find it as it was.
+    #[test]
+    fn only_a_keyboard_of_1_5_has_media_keys() {
+        use notvm_core::hardware::{V0_9, V1_0, V1_1, V1_2, V1_4, V1_5};
+        let configuration = |revision: u32| {
+            let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
+            let (mut x, input) = Xhci::with_irq(ram, Box::new(|_| {}));
+            x.set_hardware(revision);
+            assert_eq!(input.has_media_keys(), revision >= V1_5, "revision {revision}");
+            let mut inner = x.inner.lock().unwrap();
+            let Some(Attached::Hid(keyboard)) = inner.devs[0].as_mut() else { panic!("no keyboard") };
+            keyboard.control(&[0x80, 6, 0, 2, 0, 0, 0xff, 0], &[]).unwrap()
+        };
+        let before = configuration(V0_9);
+        for revision in [V1_0, V1_1, V1_2, V1_4] {
+            assert_eq!(configuration(revision), before, "revision {revision}");
+        }
+        assert_ne!(configuration(V1_5), before);
     }
 }

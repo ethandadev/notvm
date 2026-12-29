@@ -606,6 +606,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         if args.gamepad && !(if args.xinput { xhci.add_xinput_gamepad() } else { xhci.add_gamepad() }) {
             eprintln!("notvm: no USB port is free for the gamepad");
         }
+        // For a machine of any hardware, as 1.1 to 1.4 had it: whoever runs one with the sensor goes on having it.
         if args.light_sensor {
             match notvm_devices::light::LightSensor::of_host() {
                 Some(sensor) => {
@@ -810,6 +811,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         let waiting = if args.gdb_wait { "; the machine waits for it to start" } else { "" };
         eprintln!("notvm: a debugger can connect to {at}{waiting}\r");
     }
+    let resumed = saved.is_some();
     let how = match saved {
         // The counter says nothing about how long the Mac has been up: it starts at zero, as a machine's does.
         None => Boot::Fresh { entry: entry.0, x0: entry.1, counter_from_zero: true },
@@ -955,6 +957,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             command_key: supervisor::kept_command_key().unwrap_or(args.command_key),
             by_character: args.keys_by_character,
             remote,
+            resumed,
         };
         let on_close = move || {
             // The first close presses the power button. A guest that does not answer is closed by a second close
