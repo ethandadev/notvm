@@ -160,7 +160,7 @@ fn lines_through_the_io_apic() {
 /// The disk that tests/x86/kernels/disk.c expects, new.
 fn disk(name: &str) -> PathBuf {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let mut blocks: Vec<u8> = (0..1024 * 128u32).flat_map(|n| ((n / 128) << 16 | n % 128).to_le_bytes()).collect();
+    let mut blocks: Vec<u8> = (0..1024 * 128u32).flat_map(|n| (n / 128 * 65536 + n % 128).to_le_bytes()).collect();
     for (block, answer) in [(8, 1), (16, 2)] {
         // mov eax, answer; ret
         blocks[512 * block..][..6].copy_from_slice(&[0xb8, answer, 0, 0, 0, 0xc3]);
