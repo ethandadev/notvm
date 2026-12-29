@@ -1,6 +1,29 @@
-//! A speed limit on one direction of the network.
+//! A speed limit on one direction of the network, and the limits the Mac itself sets.
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// Let the process hold more files open than the 256 a Mac starts it with. The guest decides how many connections the
+/// NAT has open, each of them two or three files here, and the disks and the window open theirs under the same limit;
+/// and a path being walked in a shared folder holds one for every folder on the way.
+pub fn raise_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is writable, then readable.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+            limit.rlim_cur = limit.rlim_cur.max(limit.rlim_max.min(10240));
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
+}
+
+/// How long to wait before a connection is taken again when one could not be.
+const TAKE_AGAIN: Duration = Duration::from_millis(100);
+
+/// The connections that `incoming` gives. With no file left to take one, it fails at once each time it is asked, for as
+/// long as the connection waits, so the thread rests between.
+pub fn accepted<T>(incoming: impl Iterator<Item = std::io::Result<T>>) -> impl Iterator<Item = T> {
+    incoming.filter_map(|taken| taken.inspect_err(|_| std::thread::sleep(TAKE_AGAIN)).ok())
+}
 
 /// How far ahead of its speed a direction may run, so that short bursts are not held back.
 const BURST: Duration = Duration::from_millis(50);
@@ -47,6 +70,15 @@ impl Limit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_that_cannot_be_taken_is_not_asked_for_without_a_pause() {
+        let started = Instant::now();
+        let failing = || Err(std::io::Error::from_raw_os_error(libc::EMFILE));
+        let taken = accepted([failing(), failing(), Ok(7)].into_iter()).next();
+        assert_eq!(taken, Some(7));
+        assert!(started.elapsed() >= TAKE_AGAIN * 2);
+    }
 
     #[test]
     fn waits_as_long_as_the_bytes_take() {

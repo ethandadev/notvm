@@ -6,6 +6,7 @@
 //! every file is opened by the folder's descriptor (see [`crate::folder`]).
 
 use crate::folder::{self, Folder, Place, Refused, Stat};
+use crate::limit;
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -100,19 +101,6 @@ struct Share {
     room: Mutex<Room>,
     /// How many connections are being served.
     connections: AtomicUsize,
-}
-
-/// Let the process hold more files open than the 256 a Mac starts it with: a path being walked holds one for every
-/// folder on the way, and the limit is shared with the NAT's sockets.
-fn raise_file_limit() {
-    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: `limit` is writable, then readable.
-    unsafe {
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
-            limit.rlim_cur = limit.rlim_cur.max(limit.rlim_max.min(10240));
-            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
-        }
-    }
 }
 
 /// The server of one shared folder.
@@ -686,7 +674,7 @@ impl Dav {
     }
 
     fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
-        raise_file_limit();
+        limit::raise_file_limit();
         let folder = Folder::open(folder)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
@@ -700,7 +688,7 @@ impl Dav {
         });
         let served = share.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for stream in limit::accepted(listener.incoming()) {
                 // Past the most, the connection is closed, which a client that wants one tries again.
                 if served.connections.fetch_add(1, Ordering::AcqRel) >= most {
                     served.connections.fetch_sub(1, Ordering::AcqRel);

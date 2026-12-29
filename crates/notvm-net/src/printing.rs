@@ -13,6 +13,7 @@ mod sink;
 pub use sink::{document_kind, open_documents_with, show_in_preview, Choice, Saver, MOST_JOB_BYTES, PDF_PRINTER};
 
 use crate::dav::{line, Body};
+use crate::limit;
 use ipp::{Answer, Request, Value, JOB, PRINTER};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -165,13 +166,13 @@ impl Printing {
         });
         let all = served.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for stream in limit::accepted(listener.incoming()) {
                 if all.connections.fetch_add(1, Ordering::AcqRel) >= CONNECTIONS {
                     all.connections.fetch_sub(1, Ordering::AcqRel);
                     continue;
                 }
                 let served = all.clone();
-                std::thread::spawn(move || {
+                let started = std::thread::Builder::new().name("printing".into()).spawn(move || {
                     let port = stream.peer_addr().map(|a| a.port());
                     let _ = served.serve(stream);
                     if let Ok(port) = port {
@@ -179,6 +180,9 @@ impl Printing {
                     }
                     served.connections.fetch_sub(1, Ordering::AcqRel);
                 });
+                if started.is_err() {
+                    all.connections.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         });
         Ok(Printing { served, address })

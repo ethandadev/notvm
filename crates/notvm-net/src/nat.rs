@@ -15,7 +15,7 @@
 use crate::bridge::Link;
 use crate::dav::Dav;
 use crate::helper::{self, Helper};
-use crate::limit::Limit;
+use crate::limit::{self, Limit};
 use crate::pcap::Pcap;
 use crate::pkt::*;
 use crate::printing::{self, Printing};
@@ -599,6 +599,7 @@ impl Nat {
     }
 
     fn with_caps(tx: SyncSender<Vec<u8>>, caps: Caps) -> Nat {
+        limit::raise_file_limit();
         Nat(Arc::new(Inner {
             tx,
             guest_mac: Mutex::new([0xff; 6]),
@@ -798,7 +799,7 @@ impl Nat {
         self.0.forwards.lock().unwrap().push((port, guest_port));
         let me = self.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for stream in limit::accepted(listener.incoming()) {
                 me.tcp_accept(stream, guest_port);
             }
         });
@@ -3037,6 +3038,15 @@ mod tests {
     }
 
     // ---- Limits on what the guest may open, and where it may go ----
+
+    #[test]
+    fn a_network_raises_the_limit_on_open_files() {
+        let _network = setup();
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `limit` is writable.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        assert!(limit.rlim_cur >= limit.rlim_max.min(10240), "{}", limit.rlim_cur);
+    }
 
     fn small_caps() -> (Nat, Receiver<Vec<u8>>) {
         let (tx, rx) = sync_channel(256);
