@@ -208,6 +208,27 @@ struct Work {
     closed: bool,
 }
 
+/// Something to be done once. Whoever needs it waits for whoever does it, and if it fails the next one tries again.
+#[derive(Default)]
+struct Once {
+    done: OnceLock<()>,
+    doing: Mutex<()>,
+}
+
+impl Once {
+    fn run(&self, work: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+        if self.done.get().is_some() {
+            return Ok(());
+        }
+        let _doing = self.doing.lock().unwrap_or_else(|e| e.into_inner());
+        if self.done.get().is_none() {
+            work()?;
+            let _ = self.done.set(());
+        }
+        Ok(())
+    }
+}
+
 /// What the controller shares with the threads that carry out its commands.
 struct Shared {
     ram: Arc<GuestRam>,
@@ -218,7 +239,7 @@ struct Shared {
     /// The file of an `.ndisk`, for the part of a flush that the disk is not held for.
     table: Option<File>,
     /// Whether the file is as long as the drive, which is seen to once, before the first write (`Shared::lengthen`).
-    lengthened: OnceLock<Result<(), std::io::ErrorKind>>,
+    lengthened: Once,
     blocks: u64,
     /// Whether the drive takes Write Zeroes, which the revision of its hardware says (`Nvme::set_hardware`).
     write_zeroes: AtomicBool,
@@ -372,8 +393,7 @@ impl Shared {
     /// making the file longer must not meet a write that does so too. And only once the guest writes: a suspended
     /// machine knows its disk by its file's length and time, and has to be able to try again if it could not be resumed.
     fn lengthen(&self) -> std::io::Result<()> {
-        let lengthen = || self.disk.read().unwrap().lengthen(self.blocks * LBA).map_err(|e| e.kind());
-        Ok((*self.lengthened.get_or_init(lengthen))?)
+        self.lengthened.run(|| self.disk.read().unwrap().lengthen(self.blocks * LBA))
     }
 
     /// Write straight from guest memory, as `read_places`.
@@ -734,7 +754,7 @@ impl Nvme {
             ram,
             raw,
             table,
-            lengthened: OnceLock::new(),
+            lengthened: Once::default(),
             disk: RwLock::new(disk),
             blocks,
             write_zeroes: AtomicBool::new(false),
@@ -2326,6 +2346,26 @@ mod tests {
         }
         assert!(here(0x02, 8, 0), "a flush keeps nothing waiting");
         *shared.work.lock().unwrap() = Work::default();
+    }
+
+    #[test]
+    fn what_is_done_once_is_tried_again_only_if_it_failed() {
+        let once = Once::default();
+        assert!(once.run(|| Err(std::io::ErrorKind::StorageFull.into())).is_err());
+        let times = AtomicU64::new(0);
+        let work = || {
+            std::thread::sleep(Duration::from_millis(20));
+            times.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        std::thread::scope(|threads| {
+            for _ in 0..4 {
+                threads.spawn(|| {
+                    once.run(work).unwrap();
+                    assert_eq!(times.load(Ordering::Relaxed), 1, "gone on before it was done, or done twice");
+                });
+            }
+        });
     }
 
     /// Its flush holds the disk through both barriers, and the processor would stand still for as long.
