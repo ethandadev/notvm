@@ -456,7 +456,7 @@ fn open_rw(path: &Path) -> File {
 fn raw(path: &Path, size: u64) -> Image {
     let file = File::options().read(true).write(true).create_new(true).open(path).unwrap();
     file.set_len(size).unwrap();
-    Image::Raw(file)
+    file.into()
 }
 
 /// Write some of the blocks in use of a disk of `size` bytes, and note which.

@@ -1132,7 +1132,7 @@ impl Foreign {
             if size == 0 || size > MAX_SIZE {
                 return Err(bad(format!("{} is not the size of a disk", path.display())));
             }
-            return Ok(Foreign { reader: Reader::Raw(Image::Raw(file)), size, cid: None });
+            return Ok(Foreign { reader: Reader::Raw(Image::from(file)), size, cid: None });
         }
         let (reader, size, cid) = if head.starts_with(b"QFI\xfb") {
             if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Qcow2) {
@@ -1201,7 +1201,7 @@ impl Foreign {
             if size == 0 || size > MAX_SIZE {
                 return Err(bad("the file is not the size of a disk"));
             }
-            (Reader::Raw(Image::Raw(file)), size, None)
+            (Reader::Raw(Image::from(file)), size, None)
         } else if expect == Expect::Chosen {
             return Err(unsupported(format!(
                 "{} is not a qcow2, VMDK, VDI, VHD, VHDX or raw disk image",

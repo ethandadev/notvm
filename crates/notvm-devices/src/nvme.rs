@@ -1,6 +1,7 @@
 //! NVMe 1.3 controller (1.4 for a machine with the hardware of v0.9.0) backed by a disk image (see `image`).
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
+use crate::disk_file::{without_waiting, DiskFile};
 use crate::group_commit::GroupCommit;
 use crate::image::{self, Image};
 use crate::irqline::Line;
@@ -205,6 +206,8 @@ struct Work {
     flushes: usize,
     next: u64,
     threads: usize,
+    /// How many of the threads have a flush, which may be waiting for commands before it.
+    flushing: usize,
     closed: bool,
 }
 
@@ -235,7 +238,7 @@ struct Shared {
     /// The disk. A raw one is also had as `raw`, which threads use at the same time. The other kinds are read by any
     /// number of threads at once, and so is written what an `.ndisk` has room for; what changes a table waits for all.
     disk: RwLock<Image>,
-    raw: Option<File>,
+    raw: Option<DiskFile>,
     /// The file of an `.ndisk`, for the part of a flush that the disk is not held for.
     table: Option<File>,
     /// Whether the file is as long as the drive, which is seen to once, before the first write (`Shared::lengthen`).
@@ -263,18 +266,37 @@ impl Shared {
         job.seq = work.next;
         work.next += 1;
         // A thread for each command taken, up to the most. One that has just answered counts as free.
-        if work.open.len() - work.here >= work.threads && work.threads < IO_THREADS {
-            let me = self.clone();
-            if std::thread::Builder::new().name("nvme-io".into()).spawn(move || me.thread()).is_ok() {
-                work.threads += 1;
-            } else if work.threads == 0 {
-                return Err(job);
-            }
+        let more = work.open.len() - work.here >= work.threads && work.threads < IO_THREADS;
+        if more && !self.add_thread(&mut work) && work.threads == 0 {
+            return Err(job);
         }
         let flush = job.cmd[0] == 0x00;
         work.flushes += usize::from(flush);
         work.open.insert(job.seq, flush);
         work.waiting.push_back(job);
+        drop(work);
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn add_thread(self: &Arc<Self>, work: &mut Work) -> bool {
+        let me = self.clone();
+        let begun = std::thread::Builder::new().name("nvme-io".into()).spawn(move || me.thread()).is_ok();
+        work.threads += usize::from(begun);
+        begun
+    }
+
+    /// Give a command that [`Shared::take_here`] took to a thread after all. It keeps its place among those under way,
+    /// so flushes may be waiting for it already: if all threads have one, there has to be one more. As with `submit`,
+    /// it comes back if there is none to be had.
+    fn hand_over(self: &Arc<Self>, mut job: Job) -> Result<(), Job> {
+        let mut work = self.work.lock().unwrap();
+        if work.threads == work.flushing && !self.add_thread(&mut work) {
+            return Err(job);
+        }
+        job.here = false;
+        work.here -= 1;
+        work.waiting.push_front(job);
         drop(work);
         self.wake.notify_one();
         Ok(())
@@ -328,6 +350,7 @@ impl Shared {
                 let mut work = self.work.lock().unwrap();
                 loop {
                     if let Some(job) = work.waiting.pop_front() {
+                        work.flushing += usize::from(job.cmd[0] == 0x00);
                         break job;
                     }
                     if work.closed {
@@ -338,12 +361,16 @@ impl Shared {
                 }
             };
             cores.keep_up();
+            let flush = job.cmd[0] == 0x00;
             self.carry_out(job, &mut buffer);
+            if flush {
+                self.work.lock().unwrap().flushing -= 1;
+            }
         }
     }
 
     /// Do what the command says, answer it, and say so to whoever waits for the answer.
-    fn carry_out(&self, job: Job, buffer: &mut Vec<u8>) {
+    fn carry_out(self: &Arc<Self>, mut job: Job, buffer: &mut Vec<u8>) {
         if job.cmd[0] == 0x00 {
             // Flush: the commands taken before it are done first, as a guest that sent a write and then this
             // without waiting would take for granted. Those are all in hand, being before it in the line. Flushes
@@ -354,7 +381,18 @@ impl Shared {
                 work = self.answered.wait(work).unwrap();
             }
         }
-        let (sct, sc, dw0) = self.execute(&job.cmd, buffer);
+        // A processor of the guest does not wait for what others do to the same pages of the file.
+        let mut done = None;
+        if job.here {
+            done = without_waiting(|| self.execute(&job.cmd, buffer));
+            if done.is_none() {
+                match self.hand_over(job) {
+                    Ok(()) => return,
+                    Err(back) => job = back,
+                }
+            }
+        }
+        let (sct, sc, dw0) = done.unwrap_or_else(|| self.execute(&job.cmd, buffer));
         let cid = u16::from_le_bytes([job.cmd[2], job.cmd[3]]);
         let answer = Answer { cqid: job.cqid, sqid: job.sqid, sq_head: job.sq_head, cid, dw0, sct, sc };
         {
@@ -373,7 +411,7 @@ impl Shared {
 
     fn read_disk(&self, buf: &mut [u8], off: u64) -> std::io::Result<()> {
         match &self.raw {
-            Some(file) => image::read_zero_filled(file, buf, off),
+            Some(file) => file.read_zero_filled(buf, off),
             None => self.disk.read().unwrap().read(buf, off),
         }
     }
@@ -2101,6 +2139,45 @@ mod tests {
         let mut block = [0u8; 512];
         rig.n.shared.read_disk(&mut block, 88 * 512).unwrap();
         assert_eq!(block, [88; 512]);
+    }
+
+    /// A processor of the guest does not wait for pages that another has: a thread does. Not even if every thread there
+    /// may be has a flush that waits for this very command.
+    #[test]
+    fn a_command_that_would_wait_for_pages_goes_from_the_processor_to_a_thread() {
+        let mut rig = Rig::new();
+        let shared = rig.n.shared.clone();
+        let file = shared.raw.as_ref().unwrap();
+        file.write_all_at(&[7; 512], 0).unwrap();
+        let held = file.alone(0, 1).unwrap();
+        let mut cmd = [0u8; 64];
+        cmd[0] = 0x02;
+        cmd[4] = 1;
+        cmd[24..32].copy_from_slice(&DATA.to_le_bytes());
+        let mut job = Job { seq: 0, sqid: 1, cqid: 1, sq_head: 0, cmd, here: false };
+        assert!(shared.take_here(&mut job));
+        for cid in 0..IO_THREADS as u16 {
+            rig.put(2, 0x00, 100 + cid, 0, 1, 0, 0);
+        }
+        rig.ring(2);
+        let begun = Instant::now();
+        while shared.work.lock().unwrap().flushing < IO_THREADS {
+            assert!(begun.elapsed().as_secs() < 10, "the flushes are not taken");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        shared.carry_out(job, &mut Vec::new());
+        {
+            let work = shared.work.lock().unwrap();
+            assert_eq!((work.here, work.threads, work.open.len()), (0, IO_THREADS + 1, IO_THREADS + 1));
+        }
+        assert!(rig.entry(1, 0).is_none() && rig.entry(2, 0).is_none());
+        drop(held);
+        shared.drain();
+        assert_eq!(rig.entry(1, 0).map(|e| e.1), Some(0));
+        assert!((0..IO_THREADS as u64).all(|i| rig.entry(2, i).is_some_and(|e| e.1 == 0)));
+        let mut block = [0; 512];
+        rig.ram.read(DATA, &mut block);
+        assert_eq!(block, [7; 512]);
     }
 
     /// Flushes of an `.ndisk` that arrive while its barrier is held up are all answered by the one barrier after it,

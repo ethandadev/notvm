@@ -10,6 +10,7 @@
 //!
 //! The format is picked by the file's name, never by looking inside: a guest can write anything it likes to a raw
 //! disk, including a header that names a file of the host's.
+use crate::disk_file::DiskFile;
 use crate::encrypted::{self, Encrypted};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -40,7 +41,7 @@ const HOST_PAGE: u64 = 4096;
 const FREE_TABLE: u64 = 16 << 20;
 
 pub enum Image {
-    Raw(File),
+    Raw(DiskFile),
     Cow(Box<Cow>),
     /// Its cipher takes one thread at a time, also to read.
     Encrypted(Box<Mutex<Encrypted>>),
@@ -48,12 +49,12 @@ pub enum Image {
 
 impl From<File> for Image {
     fn from(file: File) -> Image {
-        Image::Raw(file)
+        Image::Raw(file.into())
     }
 }
 
 pub struct Cow {
-    file: File,
+    file: DiskFile,
     size: u64,
     table: Vec<u64>,
     /// Pages of the table that differ from the file's.
@@ -222,7 +223,8 @@ fn transfer(places: &Places, transfer: impl Fn(&Places, usize) -> isize) -> io::
 ///
 /// # Safety
 /// Every place is memory of this process that stays mapped and may be written.
-pub(crate) unsafe fn read_file_places(file: &File, places: &Places, off: u64) -> io::Result<()> {
+pub(crate) unsafe fn read_file_places(file: &DiskFile, places: &Places, off: u64) -> io::Result<()> {
+    let _held = file.shared(off, places_len(places) as u64)?;
     let done = transfer(places, |left, done| {
         let at = (off + done as u64) as libc::off_t;
         // SAFETY: an open descriptor; the places are the caller's promise.
@@ -245,7 +247,8 @@ pub(crate) unsafe fn read_file_places(file: &File, places: &Places, off: u64) ->
 ///
 /// # Safety
 /// Every place is memory of this process that stays mapped.
-unsafe fn write_places(file: &File, places: &Places, off: u64) -> io::Result<()> {
+unsafe fn write_places(file: &DiskFile, places: &Places, off: u64) -> io::Result<()> {
+    let _held = file.alone(off, places_len(places) as u64)?;
     let done = transfer(places, |left, done| {
         let at = (off + done as u64) as libc::off_t;
         // SAFETY: an open descriptor; the places are the caller's promise.
@@ -289,7 +292,7 @@ unsafe fn needs_a_look(places: &Places, off: u64) -> bool {
 ///
 /// # Safety
 /// Every place is memory of this process that stays mapped.
-pub(crate) unsafe fn write_file_places(file: &File, places: &Places, off: u64) -> Option<io::Result<()>> {
+pub(crate) unsafe fn write_file_places(file: &DiskFile, places: &Places, off: u64) -> Option<io::Result<()>> {
     // SAFETY: the caller's promise, passed on.
     unsafe { (!needs_a_look(places, off)).then(|| write_places(file, places, off)) }
 }
@@ -452,7 +455,7 @@ const MAPPED: usize = 4096;
 const SETTLED: Duration = Duration::from_secs(1);
 
 /// A file's device and number.
-type Identity = (u64, u64);
+pub(crate) type Identity = (u64, u64);
 
 /// The holes that are punched in a file. Without any, a barrier has put all of it on the drive.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -518,7 +521,7 @@ fn untold(id: Identity) -> Arc<RwLock<()>> {
     lock_of(id, &UNTOLD)
 }
 
-fn identity(file: &File) -> io::Result<Identity> {
+pub(crate) fn identity(file: &File) -> io::Result<Identity> {
     file.metadata().map(|m| (m.dev(), m.ino()))
 }
 
@@ -571,7 +574,7 @@ pub(crate) fn lengthen(file: &File, length: u64) -> io::Result<()> {
 
 /// Give the whole host blocks inside `[off, off+len)` back to the host, where its filesystem can.
 /// Whether there was such a block and the file system did.
-pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
+pub(crate) fn punch(file: &DiskFile, off: u64, len: u64) -> bool {
     let Ok(meta) = file.metadata() else { return false };
     let (file_len, id) = (meta.len(), (meta.dev(), meta.ino()));
     let start = off.next_multiple_of(HOST_PAGE);
@@ -585,6 +588,7 @@ pub(crate) fn punch(file: &File, off: u64, len: u64) -> bool {
         fp_offset: start as libc::off_t,
         fp_length: (end - start) as libc::off_t,
     };
+    let Ok(_held) = file.alone(start, end - start) else { return false };
     let _punching = Punching::new(id);
     // SAFETY: the structure is the one this request takes, and the descriptor is open.
     unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 }
@@ -648,7 +652,8 @@ fn says_hole(file: &File, off: u64, len: u64) -> bool {
         && file.metadata().is_ok_and(|m| end <= m.len())
 }
 
-/// Whether there is nothing but zeros in `[off, end)`, read only up to the first piece that has something else.
+/// Whether there is nothing but zeros in `[off, end)`, read only up to the first piece that has something else. It does
+/// not wait for a write that is under way there: what it may see of one is not zeros, and then they are written.
 fn reads_as_zeros(file: &File, off: u64, end: u64) -> bool {
     let mut piece = [0; HOST_PAGE as usize];
     (off..end).step_by(piece.len()).all(|at| {
@@ -663,17 +668,17 @@ fn reads_as_zeros(file: &File, off: u64, end: u64) -> bool {
 pub(crate) const HOLE_WORTH: usize = 16 << 10;
 
 /// Write `buf` at `off`. Zeros over a hole are there already, and writing them would only take up room.
-pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+pub(crate) fn write_at(file: &DiskFile, buf: &[u8], off: u64) -> io::Result<()> {
     write_unless(is_hole, file, buf, off)
 }
 
 /// As [`write_at`], for who holds something that others wait for: it does not wait for a barrier under way. Zeros that
 /// may lie over a hole, but are not known to, are written.
-fn write_at_once(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+fn write_at_once(file: &DiskFile, buf: &[u8], off: u64) -> io::Result<()> {
     write_unless(|file, off, len| is_hole_unless_untold(file, off, len) == Some(true), file, buf, off)
 }
 
-fn write_unless(is_hole: impl Fn(&File, u64, u64) -> bool, file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+fn write_unless(is_hole: impl Fn(&File, u64, u64) -> bool, file: &DiskFile, buf: &[u8], off: u64) -> io::Result<()> {
     // Its beginning tells most data from zeros. All of it is read before the question, which may have to wait.
     let blank = buf.len() >= HOLE_WORTH && all_zeros(buf);
     if blank && is_hole(file, off, buf.len() as u64) {
@@ -693,7 +698,7 @@ static PART_WRITES: Locks = Mutex::new(BTreeMap::new());
 /// A write that fills only part of its first or last block. On APFS with the disk full, such a write into a hole can
 /// fail and leave bytes nobody wrote in the rest of the block: the block is made a hole again, so that it reads as the
 /// zeros it did.
-fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+fn write_part_of_a_block(file: &DiskFile, buf: &[u8], off: u64) -> io::Result<()> {
     let end = off.saturating_add(buf.len() as u64);
     let block = |at: u64| at / HOST_PAGE * HOST_PAGE;
     let holes = || {
@@ -716,7 +721,8 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     // Looked at again: another may have filled them meanwhile, and then they are not to be punched.
     let found = holes();
     let written = file.write_all_at(buf, off);
-    if written.is_err() {
+    // If it was not to wait (`disk_file::without_waiting`), nothing was written, and another may be filling them.
+    if written.as_ref().is_err_and(|e| e.kind() != ErrorKind::WouldBlock) {
         for at in found.into_iter().flatten() {
             punch(file, at, HOST_PAGE);
         }
@@ -726,7 +732,7 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
 
 /// Write zeros over `[off, end)`, leaving alone what is a hole already. If this is not to `wait` for a barrier under
 /// way, only what the file calls a hole meanwhile: a mapped one says "data" of its holes, and those are filled.
-fn zero_data(file: &File, off: u64, end: u64, wait: bool) -> io::Result<()> {
+fn zero_data(file: &DiskFile, off: u64, end: u64, wait: bool) -> io::Result<()> {
     let mut zeros = Vec::new();
     let holes = tells_holes(file);
     let untold = untold(identity(file)?);
@@ -759,12 +765,12 @@ fn zero_data(file: &File, off: u64, end: u64, wait: bool) -> io::Result<()> {
 /// Make `len` bytes at `off` read as zeros. With `deallocate` their whole host blocks are given back where the file
 /// system can; what is left is written over with zeros, and what was a hole stays one. The file does not get longer:
 /// past its end everything reads as zeros already.
-pub(crate) fn zero_range(file: &File, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
+pub(crate) fn zero_range(file: &DiskFile, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
     zero_range_waiting(file, off, len, deallocate, true)
 }
 
 /// As [`zero_range`]; `wait` is that of [`zero_data`].
-fn zero_range_waiting(file: &File, off: u64, len: u64, deallocate: bool, wait: bool) -> io::Result<()> {
+fn zero_range_waiting(file: &DiskFile, off: u64, len: u64, deallocate: bool, wait: bool) -> io::Result<()> {
     let end = off.saturating_add(len).min(file.metadata()?.len());
     let (start, stop) = (off.next_multiple_of(HOST_PAGE), end / HOST_PAGE * HOST_PAGE);
     if deallocate && start < stop && punch(file, start, stop - start) {
@@ -1041,7 +1047,7 @@ impl Image {
         }
         forget_settled(&file);
         if !is_cow(path) {
-            return Ok(Image::Raw(file));
+            return Ok(Image::Raw(file.into()));
         }
         let header = Header::read(&file)?;
         let under = match &header.backing {
@@ -1079,7 +1085,7 @@ impl Image {
         let free = (start..end).step_by(CLUSTER as usize).filter(|at| !used.contains(at)).collect();
         Ok(Image::Cow(Box::new(Cow {
             holes: tells_holes(&file),
-            file,
+            file: file.into(),
             size: header.size,
             table,
             dirty: BTreeSet::new(),
@@ -1101,7 +1107,7 @@ impl Image {
 
     /// The file of a raw disk, which several threads can read and write at once (`pread`, `pwrite`). The other kinds
     /// keep tables or cipher state, and take one thread at a time.
-    pub fn raw_file(&self) -> Option<&File> {
+    pub fn raw_file(&self) -> Option<&DiskFile> {
         match self {
             Image::Raw(file) => Some(file),
             _ => None,
@@ -1136,7 +1142,7 @@ impl Image {
     /// Read from the disk; anything never written reads as zeros.
     pub fn read(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
         match self {
-            Image::Raw(file) => read_zero_filled(file, buf, off),
+            Image::Raw(file) => file.read_zero_filled(buf, off),
             Image::Cow(cow) => cow.read(buf, off),
             Image::Encrypted(disk) => cipher(disk).read(buf, off),
         }
@@ -1388,7 +1394,7 @@ impl Cow {
             match self.table[cluster] {
                 ABSENT => self.read_under(into, off + from as u64)?,
                 ZEROS => into.fill(0),
-                at => read_zero_filled(&self.file, into, at + within)?,
+                at => self.file.read_zero_filled(into, at + within)?,
             }
         }
         Ok(())
@@ -2047,10 +2053,10 @@ mod tests {
         file.metadata().unwrap().blocks() * 512
     }
 
-    fn raw(dir: &Path, len: u64) -> File {
+    fn raw(dir: &Path, len: u64) -> DiskFile {
         let file = File::options().read(true).write(true).create_new(true).open(dir.join("a.img")).unwrap();
         file.set_len(len).unwrap();
-        file
+        file.into()
     }
 
     /// Only a while after the last hole are barriers done without the page mapped, and for each file by itself.
@@ -2059,6 +2065,7 @@ mod tests {
         let dir = directory("settled");
         let file = raw(&dir, 1 << 20);
         let other = File::options().read(true).write(true).create_new(true).open(dir.join("b.img")).unwrap();
+        let other = DiskFile::from(other);
         let state = |file: &File| punched().get(&identity(file).unwrap()).copied();
         assert_eq!(state(&file), None, "another program may have punched holes in it");
         barrier(&file).unwrap();
@@ -2082,12 +2089,12 @@ mod tests {
         assert_ne!(state(&file), settled, "a hole was still being punched");
         drop(long);
         // Opened again, which changes nothing as long as a hole is not settled.
-        let image = Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
+        let image = Image::open(File::try_clone(&file).unwrap(), &dir.join("a.img")).unwrap();
         assert!(state(&file).is_some_and(|holes| holes.last.is_some()));
         barrier_begun(&file, last() + SETTLED, plain_barrier).unwrap();
         assert_eq!(state(&file), settled);
         drop(image);
-        Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
+        Image::open(File::try_clone(&file).unwrap(), &dir.join("a.img")).unwrap();
         assert_eq!(state(&file), None, "another program may have punched holes in it since");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2141,12 +2148,12 @@ mod tests {
         // What a barrier sees of the file: whether it was mapped, for then its holes look like data.
         let seen = |punches: bool| {
             let seen = Mutex::new(Vec::new());
-            let one = |file: &File| {
-                seen.lock().unwrap().push(!says_hole(file, 32 << 20, HOST_PAGE));
+            let one = |_: &File| {
+                seen.lock().unwrap().push(!says_hole(&file, 32 << 20, HOST_PAGE));
                 if punches {
-                    assert!(punch(file, 0, CLUSTER));
+                    assert!(punch(&file, 0, CLUSTER));
                 }
-                plain_barrier(file)
+                plain_barrier(&file)
             };
             barrier_begun(&file, Instant::now(), one).unwrap();
             seen.into_inner().unwrap()
@@ -2204,6 +2211,7 @@ mod tests {
         let dir = directory("two-disks");
         let file = raw(&dir, 1 << 20);
         let other = File::options().read(true).write(true).create_new(true).open(dir.join("b.img")).unwrap();
+        let other = DiskFile::from(other);
         other.set_len(1 << 20).unwrap();
         assert_eq!(beside_a_barrier(&file, || is_hole(&other, 0, HOST_PAGE)), Some(true));
         assert!(beside_a_barrier(&file, || zero_range(&other, 0, 1 << 20, false).unwrap()).is_some());
@@ -2425,7 +2433,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let file = File::options().read(true).write(true).create_new(true).open(&path).unwrap();
         file.set_len(32 * M).unwrap();
-        let mut image = Image::Raw(file);
+        let mut image = Image::from(file);
         image.write(&vec![0xab; 16 << 20], 0).unwrap();
         image.flush().unwrap();
         let check = |image: &Image, what: &str| {
@@ -2471,6 +2479,7 @@ mod tests {
                 let _ = std::fs::remove_file(old);
             }
             let file = File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+            let file = DiskFile::from(file);
             file.set_len(SIZE).unwrap();
             // What each sector reads as, where that is known: not where a write failed.
             let mut model = vec![Some(0u8); (SIZE / 512) as usize];
