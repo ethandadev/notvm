@@ -2,6 +2,7 @@
 //! same, and leave the same processor, memory and time. `sh tests/x86/kernels/build.sh` assembles them.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use notvm_pc::board::Board;
 use notvm_pc::{Machine, Stopped};
@@ -184,4 +185,20 @@ fn the_disk_reads_writes_and_interrupts() {
     let written: Vec<u8> = (0..128u32).flat_map(|n| (901 << 16 | n).to_le_bytes()).collect();
     expected[900 * 512..901 * 512].copy_from_slice(&written);
     assert!(std::fs::read(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kernels-disk")).unwrap() == expected);
+}
+
+#[test]
+fn the_network_card_sends_and_receives() {
+    let fit = |m: &mut Machine| m.attach_network([2, 0, 0, 0, 0, 1]);
+    // Each time the kernel sleeps all that is on its way comes in, until it is quiet.
+    let answer = |m: &mut Machine, _: usize| {
+        let mut heard = false;
+        while m.listen(Duration::from_millis(if heard { 50 } else { 300 })) {
+            heard = true;
+        }
+        heard
+    };
+    let run = fitted(include_bytes!("../../../tests/x86/kernels/network.bin"), &fit, &answer);
+    println!("{}", run.printed);
+    assert!(run.printed.ends_with("done\n") && !run.printed.contains("FAIL"), "{}", run.printed);
 }

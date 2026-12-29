@@ -2,9 +2,10 @@
 //!
 //! ```text
 //! cargo run --release -p notvm-pc --example pc -- KERNEL INITRAMFS [--ram MiB] [--append TEXT] [--stepper]
+//!     [--disk IMAGE] [--network]
 //! ```
 //!
-//! Ctrl-] ends it.
+//! The guest writes to the raw disk image itself. Ctrl-] ends it.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -16,11 +17,17 @@ use notvm_pc::{linux, map, Machine, PcMemory, Stopped};
 use notvm_x86::flags::IF;
 use notvm_x86::{Blocks, Engine, Stepper};
 
-const USAGE: &str = "usage: pc KERNEL INITRAMFS [--ram MiB] [--append TEXT] [--stepper]";
+const USAGE: &str = "usage: pc KERNEL INITRAMFS [--ram MiB] [--append TEXT] [--stepper] [--disk IMAGE] [--network]";
 /// Ctrl-].
 const END: u8 = 0x1d;
 /// How much guest time runs between two looks at the terminal, in nanoseconds.
 const SLICE: u64 = 1_000_000;
+/// The network card's address, one of those that nobody was given.
+const MAC: [u8; 6] = [2, 0, 0, 0, 0, 1];
+/// How long the network is listened to between two slices while the guest is busy, and how long at a time while it
+/// sleeps, when keys are waited for too.
+const MOMENT: Duration = Duration::from_micros(50);
+const WHILE: Duration = Duration::from_millis(2);
 const ASLEEP: &str = "the processor sleeps, no timer is set and the input has ended";
 
 struct Options {
@@ -29,10 +36,13 @@ struct Options {
     ram: usize,
     command_line: String,
     stepper: bool,
+    disks: Vec<String>,
+    network: bool,
 }
 
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let (mut files, mut mib, mut stepper) = (Vec::new(), 512u64, false);
+    let (mut disks, mut network) = (Vec::new(), false);
     let mut command_line = String::from("console=ttyS0");
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
@@ -40,6 +50,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--ram" => mib = value()?.parse().map_err(|e| format!("--ram: {e}"))?,
             "--append" => command_line = format!("{command_line} {}", value()?),
             "--stepper" => stepper = true,
+            "--disk" => disks.push(value()?),
+            "--network" => network = true,
             _ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
             _ => files.push(arg),
         }
@@ -49,7 +61,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     if mib == 0 || mib > most {
         return Err(format!("--ram: 1 to {most} MiB"));
     }
-    Ok(Options { kernel, initramfs, ram: (mib << 20) as usize, command_line, stepper })
+    Ok(Options { kernel, initramfs, ram: (mib << 20) as usize, command_line, stepper, disks, network })
 }
 
 /// A signal asked for the end.
@@ -169,7 +181,7 @@ impl Keyboard {
 }
 
 /// Run until something ends it, and say what did.
-fn run(machine: &mut Machine, terminal: bool) -> io::Result<String> {
+fn run(machine: &mut Machine, terminal: bool, network: bool) -> io::Result<String> {
     let mut keyboard = Keyboard { waiting: Vec::new(), open: true, terminal };
     let mut out = io::stdout().lock();
     let (mut slept, mut due) = (0, Instant::now());
@@ -180,7 +192,16 @@ fn run(machine: &mut Machine, terminal: bool) -> io::Result<String> {
         }
         // Wait out what the guest slept, or for a key when only that can wake it.
         let left = due.saturating_duration_since(Instant::now());
+        if network {
+            let time = if idle || left > WHILE { WHILE } else { left.max(MOMENT) };
+            if machine.listen(time) {
+                (idle, due) = (false, Instant::now());
+            }
+        }
+        let left = due.saturating_duration_since(Instant::now());
         let wait = match idle {
+            // The network may wake it as well as a key, so it is only looked whether there is one.
+            _ if network && (idle || left >= Duration::from_millis(1)) => Some(Duration::ZERO),
             true if keyboard.open && keyboard.waiting.is_empty() => None,
             // The port had no room for all of it: no key has to come for the rest to go. Not zero, so
             // that a port that still refuses does not keep this loop busy.
@@ -194,6 +215,9 @@ fn run(machine: &mut Machine, terminal: bool) -> io::Result<String> {
             return Ok("ended with Ctrl-]".into());
         }
         let given = keyboard.give(machine);
+        if network && !given && (idle || left >= Duration::from_millis(1)) {
+            continue;
+        }
         if idle && !given {
             if !keyboard.open {
                 return Ok(ASLEEP.into());
@@ -234,19 +258,27 @@ fn start(options: &Options) -> Result<Machine, String> {
         if options.stepper { Box::new(Stepper) } else { Box::new(Blocks::new()) };
     let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut machine = Machine::new(options.ram, engine, started);
+    for (n, path) in options.disks.iter().enumerate() {
+        let disk = std::fs::File::options().read(true).write(true).open(path).map_err(|e| format!("{path}: {e}"))?;
+        machine.attach_disk(disk, &format!("PC{n}")).map_err(|e| format!("{path}: {e}"))?;
+    }
+    if options.network {
+        machine.attach_network(MAC);
+    }
     linux::load(&mut machine, &kernel, &initramfs, &options.command_line)?;
     Ok(machine)
 }
 
 fn main() -> ExitCode {
-    let mut machine = match options(std::env::args().skip(1)).and_then(|o| start(&o)) {
-        Ok(machine) => machine,
+    let started = options(std::env::args().skip(1)).and_then(|o| Ok((start(&o)?, o.network)));
+    let (mut machine, network) = match started {
+        Ok(started) => started,
         Err(why) => {
             eprintln!("pc: {why}");
             return ExitCode::FAILURE;
         }
     };
-    let ended = Raw::new().and_then(|raw| run(&mut machine, raw.is_some()));
+    let ended = Raw::new().and_then(|raw| run(&mut machine, raw.is_some(), network));
     // The terminal is as it was again, the guest's last line maybe not.
     let time = |nanoseconds: u64| nanoseconds as f64 / 1e9;
     match ended {

@@ -17,6 +17,7 @@ pub mod lapic;
 pub mod linux;
 pub mod machine;
 pub mod map;
+pub mod network;
 pub mod pci;
 pub mod power;
 pub mod tables;

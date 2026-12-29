@@ -1,6 +1,6 @@
 //! The machine without its chips, code that runs from RAM, prints and stops; and the two APICs by themselves.
 
-use notvm_pc::{Machine, Stopped};
+use notvm_pc::{map, Machine, Stopped};
 use notvm_x86::{Blocks, Cpu, Physical};
 
 fn machine(code: &[u8]) -> Machine {
@@ -110,6 +110,39 @@ fn a_write_to_a_watched_page_is_told_once() {
     assert_eq!((memory.written(), memory.written()), (Some(0x2000), None));
     assert_eq!(memory.ram(0x2fff).unwrap()[0xff8], 7);
     assert_eq!((memory.read(0xf000_0000, 4), memory.ram(0x10_0000)), (0xffff_ffff, None));
+}
+
+#[test]
+fn nothing_a_driver_writes_to_the_network_card_ends_the_machine() {
+    let mut m = machine(b"\xeb\xfe");
+    m.attach_network([2, 0, 0, 0, 0, 1]);
+    let at = map::PCI;
+    // xorshift
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    };
+    // Descriptors that all say they are done.
+    m.ram_mut()[0x4000..0x8000].fill(0x11);
+    for _ in 0..3000 {
+        let register = [0, 0xc8, 0xd0, 0xd8, 0x100, 0x2800, 0x2804, 0x2808, 0x2810, 0x2818, 0x3808, 0x3810, 0x3818]
+            [random(13) as usize];
+        let value = match (register, random(4)) {
+            (0x2804, 0..3) => 0,
+            (_, 0) => random(1 << 32),
+            (0x2808 | 0x3808, _) => random(8) * 128,
+            (0x2800, _) => 0x4000 + random(16) * 16,
+            _ => random(64),
+        };
+        m.board().write(at + register, 4, value);
+        if random(8) == 0 {
+            m.listen(std::time::Duration::ZERO);
+        }
+    }
+    assert_eq!(m.run(100), Stopped::Time);
 }
 
 mod chips {

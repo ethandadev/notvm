@@ -1,6 +1,7 @@
 //! The machine: a processor, its memory and chips, and the loop that runs them.
 
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use notvm_core::mem::GuestRam;
 use notvm_devices::image::Image;
@@ -58,6 +59,23 @@ impl Machine {
     /// Put a disk in the next free slot, an NVMe drive with this serial number. Before the processor runs.
     pub fn attach_disk(&mut self, disk: impl Into<Image>, serial: &str) -> std::io::Result<()> {
         self.board().pci.add_disk(disk.into(), serial)
+    }
+
+    /// Put a network card with this address in the next free slot, on a network of its own that leads out through
+    /// the Mac. Before the processor runs. What it sends goes out at once; what it receives, see
+    /// [`Machine::listen`].
+    pub fn attach_network(&mut self, mac: [u8; 6]) {
+        self.board().pci.add_network(mac);
+    }
+
+    /// Wait so long in real time, or until something has come from the network, which arrives only here: while
+    /// [`Machine::run`] runs a machine does the same at every start. Answers whether anything came. Whoever runs
+    /// a machine with a network does this between two runs, also for a moment when the guest does not sleep.
+    pub fn listen(&mut self, time: Duration) -> bool {
+        let mut board = self.board();
+        let heard = board.pci.listen(time);
+        board.settle();
+        heard
     }
 
     pub fn board(&self) -> MutexGuard<'_, Board> {

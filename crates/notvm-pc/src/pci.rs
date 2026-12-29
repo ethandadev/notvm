@@ -4,6 +4,7 @@
 //! There is no firmware to give the functions their addresses, so they have them from the start.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use notvm_core::mem::GuestRam;
 use notvm_devices::image::Image;
@@ -12,11 +13,15 @@ use notvm_devices::pci::{BarKind, PciConfig, PciFunction};
 use crate::disk::Drive;
 use crate::dma::Dma;
 use crate::map;
+use crate::network::Card;
 
 /// Intel's Q35, whose bridge needs no driver.
 const BRIDGE: (u16, u16) = (0x8086, 0x29c0);
 /// The command register: ports and memory are answered for.
 const ANSWERS: u64 = 0b11;
+
+/// How often to look whether a frame has come.
+const LOOK: Duration = Duration::from_micros(20);
 
 /// Messages the functions have sent and the local APIC has not had: address and data.
 pub type Messages = Arc<Mutex<Vec<(u64, u32)>>>;
@@ -38,6 +43,7 @@ impl PciFunction for Bridge {
 enum Function {
     Bridge(Box<Bridge>),
     Drive(Box<Drive>),
+    Card(Box<Card>),
 }
 
 impl Function {
@@ -45,6 +51,7 @@ impl Function {
         match self {
             Function::Bridge(f) => &mut **f,
             Function::Drive(f) => &mut **f,
+            Function::Card(f) => &mut **f,
         }
     }
 
@@ -53,6 +60,7 @@ impl Function {
         match self {
             Function::Bridge(_) => false,
             Function::Drive(f) => f.line(),
+            Function::Card(f) => f.line(),
         }
     }
 }
@@ -89,6 +97,34 @@ impl Pci {
         let drive = Drive::new(self.ram.clone(), self.dma.clone(), disk, serial, self.messages.clone())?;
         self.add(Function::Drive(Box::new(drive)));
         Ok(())
+    }
+
+    pub fn add_network(&mut self, mac: [u8; 6]) {
+        self.add(Function::Card(Box::new(Card::new(self.ram.clone(), self.dma.clone(), mac))));
+    }
+
+    /// Wait for so long, or until the network cards have written a frame to memory. Only here do they.
+    pub fn listen(&mut self, time: Duration) -> bool {
+        let end = Instant::now() + time;
+        let mut cards: Vec<&mut Card> = self
+            .functions
+            .iter_mut()
+            .filter_map(|f| if let Function::Card(c) = f { Some(&mut **c) } else { None })
+            .collect();
+        cards.iter_mut().for_each(|card| _ = card.listen(true));
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() || cards.iter_mut().any(|card| card.heard()) {
+                break;
+            }
+            // Without a card there is nothing to look for.
+            std::thread::sleep(if cards.is_empty() { left } else { left.min(LOOK) });
+        }
+        let mut heard = false;
+        for card in cards {
+            heard |= card.listen(false);
+        }
+        heard
     }
 
     /// Put it in the next slot, with addresses for its registers and the number of its line.

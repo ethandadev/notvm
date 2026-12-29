@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use notvm_native::{Counts, Native};
 use notvm_pc::{Machine, PcMemory, Stopped};
@@ -41,16 +42,31 @@ fn disk() -> std::fs::File {
     std::fs::File::options().read(true).write(true).open(path).unwrap()
 }
 
-fn run(kernel: &[u8], engine: Box<dyn Engine<PcMemory> + Send>, slice: u64) -> (Machine, Vec<u8>, Stopped) {
+/// Run a kernel, with the network card in the first slot or the disk.
+fn run(
+    network: bool,
+    kernel: &[u8],
+    engine: Box<dyn Engine<PcMemory> + Send>,
+    slice: u64,
+) -> (Machine, Vec<u8>, Stopped) {
     let mut m = Machine::new(8 << 20, engine, 0);
-    m.attach_disk(disk(), "PC1").unwrap();
+    if network {
+        m.attach_network([2, 0, 0, 0, 0, 1]);
+    } else {
+        m.attach_disk(disk(), "PC1").unwrap();
+    }
     m.ram_mut()[BASE as usize..][..kernel.len()].copy_from_slice(kernel);
     let sys = m.cpu.sys.clone();
     m.cpu = Cpu { rip: BASE, sys, ..Cpu::prot32() };
     loop {
         let stopped = m.run(m.time() + slice);
         assert!(m.time() < 2_000_000, "no end");
-        if stopped != Stopped::Time {
+        // All that is on its way comes in, until it is quiet.
+        let mut heard = false;
+        while network && stopped == Stopped::Idle && m.listen(Duration::from_millis(if heard { 50 } else { 300 })) {
+            heard = true;
+        }
+        if stopped != Stopped::Time && !heard {
             let printed = m.printed();
             return (m, printed, stopped);
         }
@@ -60,23 +76,26 @@ fn run(kernel: &[u8], engine: Box<dyn Engine<PcMemory> + Send>, slice: u64) -> (
 #[test]
 fn native_does_what_blocks_does() {
     // Whether the kernel goes to 64-bit code, where there is something to translate.
-    let kernels: [(&str, bool, &[u8]); 5] = [
+    let kernels: [(&str, bool, &[u8]); 6] = [
         ("faults", true, include_bytes!("../../../tests/x86/kernels/faults.bin")),
         ("paging", true, include_bytes!("../../../tests/x86/kernels/paging.bin")),
         ("legacy", false, include_bytes!("../../../tests/x86/kernels/legacy.bin")),
         ("timers", true, include_bytes!("../../../tests/x86/kernels/timers.bin")),
         ("disk", true, include_bytes!("../../../tests/x86/kernels/disk.bin")),
+        ("network", true, include_bytes!("../../../tests/x86/kernels/network.bin")),
     ];
     for (name, long, kernel) in kernels {
-        let (mut a, printed, stopped) = run(kernel, Box::new(Blocks::new()), 1_000_000);
+        let (mut a, printed, stopped) = run(name == "network", kernel, Box::new(Blocks::new()), 1_000_000);
         assert!(!printed.is_empty(), "{name} printed nothing");
+        assert!(!printed.windows(4).any(|w| w == b"FAIL"), "{name}: {}", String::from_utf8_lossy(&printed));
         // As it is used, with every block translated at once, and with room for only a few of them.
         let engines: [fn() -> Native; 3] =
             [Native::new, || Native::new().hot_after(1), || Native::new().hot_after(1).room(1024)];
         for (which, engine) in engines.into_iter().enumerate() {
             for slice in [1_000_000, 7] {
                 let counts = Arc::new(Mutex::new(Counts::default()));
-                let (mut b, again, end) = run(kernel, Box::new(Counted(engine(), counts.clone())), slice);
+                let (mut b, again, end) =
+                    run(name == "network", kernel, Box::new(Counted(engine(), counts.clone())), slice);
                 let what = format!("{name}, engine {which}, slices of {slice}");
                 assert_eq!(
                     (String::from_utf8_lossy(&printed), stopped),
