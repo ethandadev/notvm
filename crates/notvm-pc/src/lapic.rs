@@ -252,6 +252,16 @@ impl Lapic {
         self.tmr.put(vector, level);
     }
 
+    /// A message arrives, a device's write to this APIC's range of addresses. The trigger mode is not looked at:
+    /// what PCI functions send has none but edge.
+    pub fn message(&mut self, address: u64, data: u32) {
+        let logical = address & 1 << 2 != 0;
+        // Fixed, or lowest priority among a set that this processor may be all of.
+        if address >> 20 == 0xfee && data >> 8 & 7 <= 1 && self.addressed((address >> 12) as u8, logical) {
+            self.accept(data as u8, false);
+        }
+    }
+
     /// The vector to give the processor, if one is above its priority.
     pub fn pending(&self) -> Option<u8> {
         self.irr.highest().filter(|&v| v >> 4 > self.processor_priority() >> 4)

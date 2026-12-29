@@ -221,6 +221,29 @@ mod chips {
     }
 
     #[test]
+    fn messages_from_devices() {
+        let mut a = on();
+        a.write(LDR, 0x2100_0000, 0);
+        let mut got = |address, data| {
+            a.message(address, data);
+            let vector = a.take();
+            a.write(EOI, 0, 0);
+            vector
+        };
+        // This processor, all of them, another one.
+        assert_eq!(got(0xfee0_3000, 0x40), Some(0x40));
+        assert_eq!(got(0xfeef_f000, 0x40), Some(0x40));
+        assert_eq!(got(0xfee0_1000, 0x40), None);
+        // Logical, also for the lowest priority of a set, as Linux sends to it.
+        assert_eq!(got(0xfee0_1004, 0x41), Some(0x41));
+        assert_eq!(got(0xfee2_100c, 0x141), Some(0x41));
+        assert_eq!(got(0xfee0_2004, 0x41), None);
+        // An NMI has nowhere to go, and an address elsewhere is memory's.
+        assert_eq!(got(0xfee0_3000, 0x440), None);
+        assert_eq!((got(0xfed0_3000, 0x40), got(0x1_fee0_3000, 0x40)), (None, None));
+    }
+
+    #[test]
     fn errors_are_read_after_a_write() {
         let mut a = on();
         a.write(ERROR, 0xfe, 0);
