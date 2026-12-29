@@ -315,6 +315,21 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_made_by_an_earlier_release_keeps_its_hardware() {
+        let dir = folder("earlier");
+        let disk = dir.join("disk.img");
+        fs::write(&disk, "data").unwrap();
+        // 1.0, 1.1, 1.2, and 1.3 with 1.4.
+        for hardware in [2, 3, 4, 5] {
+            let text = format!("00000000000000ab\ndefault\nhardware {hardware}\n");
+            fs::write(identity_of(&disk), &text).unwrap();
+            assert_eq!(identity(Some(&disk), false).unwrap(), Some(Own { seed: 0xab, chipset: true, hardware }));
+            assert_eq!(fs::read_to_string(identity_of(&disk)).unwrap(), text);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn an_identity_made_by_stealth_alone_stays_stealths() {
         let dir = folder("old");
         let disk = dir.join("disk.img");

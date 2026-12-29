@@ -81,6 +81,10 @@ Revision 5, which a machine made by 1.3 gets, tells a Linux guest with Vulkan on
 of the Mac's, most of which cannot be mapped. A machine of revision 5 that was suspended is not resumed by 1.2 or
 earlier, which say the same and leave the file for the version that wrote it.
 
+Revision 6, which a machine made by 1.5 gets, adds a second interface to the USB keyboard, with keys for volume, mute,
+brightness and microphone mute; the ACPI tables are unchanged. A machine of revision 6 that was suspended is not resumed
+by 1.4 or earlier, which say the same and leave the file for the version that wrote it.
+
 **To give a machine that exists the new hardware**, when its guest can take new hardware (Linux can; Windows may ask
 for its drivers again, or to be activated again), shut it down (a suspended machine keeps the hardware it was suspended
 with, so do not suspend it) and add the line to its file:

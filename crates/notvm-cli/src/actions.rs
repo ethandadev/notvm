@@ -178,9 +178,11 @@ pub(crate) fn actions(
             }
             Request::Suspend => {
                 suspender.as_ref().ok_or("a disposable machine cannot be suspended")?.suspend(&machine)?;
-                // Once the answer has gone out. The machine stays held, and its disk as the file says.
-                std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                // The window closes like a lid, while the answer goes out.
+                let closing = window().map_or(std::time::Duration::ZERO, |window| notvm_display::close_lid(window));
+                // Then the process ends. The machine stays held, and its disk as the file says.
+                std::thread::spawn(move || {
+                    std::thread::sleep(closing.max(std::time::Duration::from_millis(200)));
                     restore_terminal();
                     std::process::exit(0);
                 });
@@ -251,6 +253,9 @@ pub(crate) fn actions(
             Request::Key(chord) => {
                 let usb = usb()?.clone();
                 let keys = typing.chord(&chord).ok_or("no such key")?;
+                if keys.iter().any(|&key| notvm_core::media::is_media(key)) && !usb.has_media_keys() {
+                    return Err("this machine's keyboard has no media keys (hardware from notvm 1.5)".into());
+                }
                 answer(in_turn(move || {
                     keys.iter().for_each(|&key| usb.key(key, true));
                     keys.iter().rev().for_each(|&key| usb.key(key, false));

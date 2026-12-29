@@ -22,7 +22,11 @@ pub const V1_1: u32 = 3;
 pub const V1_2: u32 = 4;
 /// With Vulkan on, the graphics memory a guest is told of is what notvm can give it, not the Mac's.
 pub const V1_4: u32 = 5;
+/// The USB keyboard has a second interface with the volume, brightness and microphone keys, as a keyboard with media
+/// keys does.
+pub const V1_5: u32 = 6;
 /// The newest revision this version knows.
-pub const CURRENT: u32 = V1_4;
+pub const CURRENT: u32 = V1_5;
 
-const _: () = assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && V1_2 < V1_4 && CURRENT == V1_4);
+const _: () =
+    assert!(V0_9 >= 1 && V0_9 < V1_0 && V1_0 < V1_1 && V1_1 < V1_2 && V1_2 < V1_4 && V1_4 < V1_5 && CURRENT == V1_5);

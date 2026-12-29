@@ -101,6 +101,13 @@ pub fn pretend_unplugged(on: bool) {
     UNPLUGGED.store(on, Ordering::Relaxed);
 }
 
+/// Whether pretending does anything: the guest is shown a battery, and the Mac has one to follow.
+static UNPLUGGABLE: AtomicBool = AtomicBool::new(false);
+
+pub fn can_pretend_unplugged() -> bool {
+    UNPLUGGABLE.load(Ordering::Relaxed)
+}
+
 pub fn pretending_unplugged() -> bool {
     UNPLUGGED.load(Ordering::Relaxed)
 }
@@ -274,6 +281,8 @@ impl Battery {
     /// The same as the machine of `profile` shows it: the capacities its DSDT has, and, where it is shown the
     /// power tables, the Mac's wear and its processors' speeds.
     pub fn shown_as(mut self, profile: &HardwareProfile) -> Battery {
+        // Every DSDT has a battery, so only the Mac decides whether there is one to unplug.
+        UNPLUGGABLE.store(self.host.lock().unwrap().power.present, Ordering::Relaxed);
         let capacity = match profile.laptop {
             Some(laptop) => Some((laptop.battery.design_mwh, laptop.battery.full_mwh)),
             None => profile.has_own_hardware().then_some((OWN_DESIGN, OWN_FULL)),
@@ -474,6 +483,12 @@ mod tests {
             told_on_ac: true,
         };
         Battery::new(Arc::new(Mutex::new(host)))
+    }
+
+    #[test]
+    fn a_machine_with_no_identity_of_its_own_can_be_unplugged() {
+        battery().shown_as(&HardwareProfile::default());
+        assert!(can_pretend_unplugged());
     }
 
     #[test]

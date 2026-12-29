@@ -955,8 +955,18 @@ remembered volume again.
 
 `notvm ctl <disk> unplugged on` tells the guest that its power adapter is out and its battery is discharging, at the
 charge the Mac's has, and `unplugged off` goes back to what the Mac does. On a Mac with no battery it changes nothing.
+`unplugged` on its own says which it is, and the app has **Pretend to Be Unplugged** in a running machine's More menu.
 A guest with hardware revision 3 is told within two seconds, and of a real cable within about ten; an older one sees it
 the next time it looks. A machine that starts again starts plugged in as the Mac is.
+
+## Volume, brightness and microphone keys
+
+A machine with hardware revision 6 has a keyboard with media keys, on a second USB interface, so a guest needs no
+driver for them. In immersive mode, once macOS lets notvm take the keyboard (Accessibility), the Mac's volume and
+brightness keys go to the machine, and its dictation key, which has a microphone on it, mutes the machine's
+microphone. Outside immersive mode, and for a machine with older hardware, the Mac keeps them. `ctl key` presses them
+too: `volumeup`, `volumedown`, `volumemute`, `brightnessup`, `brightnessdown` and `micmute`. A guest has no screen
+backlight of its own, so what the brightness keys do is up to its desktop.
 
 ## Recording the screen
 
@@ -987,10 +997,15 @@ tried.
 
 `--light-sensor` gives the machine a USB ambient light sensor that reports the Mac's (Linux: `monitor-sensor`, from
 iio-sensor-proxy). On a Mac whose sensor cannot be read notvm says so and the guest gets none. It is off unless asked
-for, and `--stealth` refuses it.
+for, and `--stealth` refuses it. In the app it is "Light sensor" on a machine's Display page, hidden on a Mac without a
+sensor. Tried with a Debian 13 guest: `monitor-sensor` found it, before and after a suspend.
 
 `--fan-noise` plays, on the Mac's sound output, the noise of the fan speed the guest is told, which follows how hard the
-guest works. At rest it is silent, and `notvm ctl <disk> mute on` silences it too. It is off unless asked for.
+guest works. At rest it is silent, and `notvm ctl <disk> mute on` silences it too. It is off unless asked for ("Fan
+noise" on a machine's Display page).
+
+A machine's windows close like a laptop's lid as it is suspended, and open again as it is resumed. With Reduce Motion
+on in System Settings they do not move.
 
 ## Game controllers
 

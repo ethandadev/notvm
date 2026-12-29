@@ -111,3 +111,9 @@ fn only_a_machine_with_an_identity_of_its_own_changes_between_the_revisions() {
 fn the_tables_and_the_profile_of_1_4_are_those_of_1_2() {
     assert_eq!(lines(hardware::V1_4), lines(hardware::V1_2));
 }
+
+/// 1.5 changes USB devices, and nothing a guest reads from the tables either.
+#[test]
+fn the_media_keys_change_no_table() {
+    assert_eq!(lines(hardware::V1_5), lines(hardware::V1_4));
+}
