@@ -13,7 +13,7 @@ import Testing
 
     static func port() async throws -> NWEndpoint.Port {
         if let port = listener?.port { return port }
-        let parameters = NWParameters.tcp
+        let parameters = TransferLink.parameters
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let new = try NWListener(using: parameters)
         new.newConnectionHandler = { [hand] in hand.yield($0) }
@@ -44,7 +44,7 @@ import Testing
 /// Two ends of a connection over loopback, to the listener here unless another port is given.
 @MainActor private func loopback(to other: NWEndpoint.Port? = nil) async throws -> (TransferLink, TransferLink) {
     let port = try await Loopback.port()
-    let connection = NWConnection(host: "127.0.0.1", port: other ?? port, using: .tcp)
+    let connection = NWConnection(host: "127.0.0.1", port: other ?? port, using: TransferLink.parameters)
     let one = TransferLink(connection)
     // Connected first: the listener is handed nothing where this fails, and waiting for it would have no end.
     try await one.start()
@@ -166,6 +166,14 @@ private final class TwoMacs {
         #expect(try await two.receive(most: 5) == Data("hello".utf8))
         one.close()
         two.close()
+    }
+
+    /// The other Mac may take up to an hour to answer, but one that is gone is not waited for that long.
+    @Test func aMacThatIsGoneIsNoticedInTwoMinutes() throws {
+        let transport = TransferLink.parameters.defaultProtocolStack.transportProtocol
+        let tcp = try #require(transport as? NWProtocolTCP.Options)
+        #expect(tcp.enableKeepalive)
+        #expect(tcp.keepaliveIdle + tcp.keepaliveInterval * tcp.keepaliveCount == 120)
     }
 
     @Test func aMachineGoesAndTheOriginalStaysMarkedUntilItHasStarted() async throws {
