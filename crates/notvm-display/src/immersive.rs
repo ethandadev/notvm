@@ -553,6 +553,11 @@ extern "C" fn tapped(_: Ref, kind: u32, event: Ref, _: *mut c_void) -> Ref {
             if !port.is_null() {
                 unsafe { CGEventTapEnable(port, true) };
             }
+            // Other keys that came up meanwhile were told to the window. These it is told by the tap alone, so the guest
+            // would hold one down until it is pressed again.
+            if MEDIA.load(Ordering::SeqCst) {
+                (media::VOLUME_UP..=media::MIC_MUTE).for_each(|usage| press((usage, false)));
+            }
         }
         KEY_DOWN | KEY_UP | FLAGS_CHANGED => unsafe {
             if CGEventGetIntegerValueField(event, USER_DATA_FIELD) == OURS {
@@ -653,6 +658,22 @@ impl Drop for Tap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_media_key_stays_down_when_macos_stops_the_tap() {
+        let stopped = || {
+            for kind in [DISABLED_BY_TIMEOUT, DISABLED_BY_INPUT] {
+                tapped(std::ptr::null(), kind, std::ptr::null(), std::ptr::null_mut());
+            }
+            take_media()
+        };
+        assert!(stopped().is_empty(), "the Mac has these keys");
+        MEDIA.store(true, Ordering::SeqCst);
+        let told = stopped();
+        MEDIA.store(false, Ordering::SeqCst);
+        assert_eq!(told.len(), 12);
+        assert!((0xe8..=0xed).all(|usage| told.contains(&(usage, false))) && told.iter().all(|key| !key.1));
+    }
 
     #[test]
     fn the_macs_pointer_is_hidden_and_shown_once_each() {
