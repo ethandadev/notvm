@@ -167,6 +167,9 @@ a test that failed, or, for the size of the lists, a measurement, before it was 
 
 ### Found and corrected
 
+Three sizes below are worked out, not reached: the 2 GiB of uploads, the 8 GB of transfers and the hundred connections.
+That another program can come from a port left behind was not tried either, only that the port stayed on the list.
+
 None lets a guest read or write memory or files that are not its own. A guest that ran the Mac out of threads or files
 could end its own machine; one that took memory without a bound could bring down whatever else runs on the Mac.
 
