@@ -465,24 +465,34 @@ struct MachineCommands: Commands {
     }
 
     @ViewBuilder private var pictureItems: some View {
-        Button("Copy Screenshot") { if let selected { library.copyScreenshot(of: selected.id) } }
+        Button("Copy Screenshot") { if let selected { library.copyScreenshot(of: selected.id, front: true) } }
             .keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(!running || !controls)
         TimedScreenshotButton(library: library, machine: selected)
         CopyTextButton(library: library, machine: selected)
         LiveScreenButton(library: library, machine: selected)
-        Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id) } }
+        Button("Save Screenshot…") { if let selected { library.saveScreenshot(of: selected.id, front: true) } }
             .keyboardShortcut("s", modifiers: [.command, .shift])
             .disabled(!running || !controls)
-        if let selected, Recordings.shared.active[selected.id] != nil, running {
-            Button("Stop Recording") { library.stopRecording(of: selected.id) }
-        } else {
-            Button("Record the Screen…") { if let selected { library.startRecording(of: selected.id, sound: false) } }
-                .disabled(!running || !controls || paused)
-            Button("Record the Screen with Sound…") {
-                if let selected { library.startRecording(of: selected.id, sound: true) }
+        if let selected, let take = Recordings.shared.active[selected.id], running {
+            if selected.monitorCount > 1 {
+                Button("Stop Recording Display \(take.display)") { library.stopRecording(of: selected.id) }
+                // Shown dimmed: a machine films one monitor at a time.
+                recordItems.disabled(true)
+            } else {
+                Button("Stop Recording") { library.stopRecording(of: selected.id) }
             }
-            .disabled(!running || !controls || paused)
+        } else {
+            recordItems.disabled(!running || !controls || paused)
+        }
+    }
+
+    @ViewBuilder private var recordItems: some View {
+        Button("Record the Screen…") {
+            if let selected { library.startRecording(of: selected.id, sound: false, front: true) }
+        }
+        Button("Record the Screen with Sound…") {
+            if let selected { library.startRecording(of: selected.id, sound: true, front: true) }
         }
     }
 

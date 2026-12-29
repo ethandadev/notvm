@@ -15,6 +15,10 @@ final class Recordings {
         let file: URL
         /// The process that is filming: a machine that has been stopped and started since films nothing.
         var pid: Int32?
+        /// Which monitor is filmed, from 0. Nil for the first, as in what an earlier app kept.
+        var monitor: Int?
+        /// The number its window's title gives it.
+        var display: Int { (monitor ?? 0) + 1 }
     }
 
     private(set) var active: [UUID: Take] = [:] {
@@ -33,8 +37,8 @@ final class Recordings {
         left = Dictionary(uniqueKeysWithValues: kept.compactMap { id, take in UUID(uuidString: id).map { ($0, take) } })
     }
 
-    func begin(_ id: UUID, file: URL, pid: Int32? = nil, at date: Date = .now) {
-        active[id] = Take(since: date, file: file, pid: pid)
+    func begin(_ id: UUID, file: URL, pid: Int32? = nil, monitor: Int = 0, at date: Date = .now) {
+        active[id] = Take(since: date, file: file, pid: pid, monitor: monitor == 0 ? nil : monitor)
     }
 
     func end(_ id: UUID) { active[id] = nil }
@@ -93,21 +97,40 @@ extension Library {
 
     /// The words that put `request` to a machine's control socket for filming: `record 0 <file>` films until told to
     /// stop, and `record sound 0 <file>` adds the sound the machine makes. Nil for a file name that would break the line.
-    nonisolated static func recordRequest(to file: String, sound: Bool) -> String? {
+    nonisolated static func recordRequest(to file: String, sound: Bool, monitor: Int = 0) -> String? {
         guard file.hasPrefix("/"), Control.isOneLine(file) else { return nil }
-        return "record \(sound ? "sound " : "")0 \(file)"
+        return "record \(monitor == 0 ? "" : "monitor=\(monitor) ")\(sound ? "sound " : "")0 \(file)"
     }
 
-    /// Ask where to save a film of the machine's screen, then start it. `sound` adds what the machine plays.
-    func startRecording(of id: UUID, sound: Bool) {
+    /// A name for a film of a machine's screen.
+    nonisolated static func filmName(of name: String, display: Int? = nil, at date: Date = .now) -> String {
+        let which = display.map { " (display \($0))" } ?? ""
+        return "\(name)\(which) \(date.formatted(.iso8601.year().month().day())).mp4"
+    }
+
+    /// Ask where to save a film of the machine's screen, then start it. `sound` adds what the machine plays. With
+    /// `front`, the monitor whose window is in front is filmed, and otherwise the first. A machine films one at a time.
+    func startRecording(of id: UUID, sound: Bool, front: Bool = false) {
         guard let machine = machines.first(where: { $0.id == id }), machine.hasControls, running.contains(id),
               Recordings.shared.active[id] == nil else { return }
+        guard front, machine.monitorCount > 1 else { return askWhereToFilm(machine, sound: sound, monitor: 0) }
+        Task {
+            let monitor = await frontMonitor(of: machine)
+            // Asked for twice before the first was answered, the one film is enough.
+            guard Recordings.shared.active[id] == nil else { return }
+            askWhereToFilm(machine, sound: sound, monitor: monitor)
+        }
+    }
+
+    private func askWhereToFilm(_ machine: Machine, sound: Bool, monitor: Int) {
+        let id = machine.id
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
-        panel.nameFieldStringValue = "\(machine.name) \(Date.now.formatted(.iso8601.year().month().day())).mp4"
+        panel.nameFieldStringValue = Self.filmName(of: machine.name,
+                                                   display: Self.displayNumber(of: monitor, on: machine))
         panel.message = String(localized: "Choose where to save the film of the screen.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let request = Self.recordRequest(to: url.path, sound: sound) else {
+        guard let request = Self.recordRequest(to: url.path, sound: sound, monitor: monitor) else {
             problem = String(localized: "That file name cannot be used for a film.")
             return
         }
@@ -115,7 +138,7 @@ extension Library {
         Task {
             guard await ask(request, of: id, within: 5000) else { return }
             let pid = await Task.detached { Control.status(disk, within: 1000)?.pid }.value
-            Recordings.shared.begin(id, file: url, pid: pid ?? statuses[id]?.pid)
+            Recordings.shared.begin(id, file: url, pid: pid ?? statuses[id]?.pid, monitor: monitor)
         }
     }
 
