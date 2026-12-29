@@ -7,8 +7,8 @@
 //! it, and what one read has shown no later one takes back. After a crash the same goes for what was flushed.
 //!
 //! `cargo test` runs a few seconds of it. `NOTVM_STRESS_SECS` says for how many seconds instead, `NOTVM_STRESS_THREADS`
-//! how many processors the guest has (8), `NOTVM_STRESS_KIND` which kind of disk alone (its place in `FORMATS`), and
-//! `NOTVM_STRESS_SEED` begins with other numbers:
+//! how many processors the guest has (8), `NOTVM_STRESS_KIND` which kind of disk alone (its place in `FORMATS`),
+//! `NOTVM_STRESS_LOAD` which load alone (0 to 4, see [`rounds`]), and `NOTVM_STRESS_SEED` begins with other numbers:
 //!
 //! ```text
 //! NOTVM_STRESS_SECS=600 cargo test --release -p notvm-devices stress -- --nocapture
@@ -19,7 +19,6 @@ use crate::fuzz::Rng;
 use notvm_core::bus::{Bus, Device};
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::fence;
 use std::time::Duration;
@@ -192,20 +191,10 @@ struct History {
     /// discard left inside a cluster of an `.ndisk`. macOS then shows what the drive had before in the places that a
     /// write is given: to a read beside that write, in a crash before it was flushed, and to anybody if it fails, until
     /// a later one goes well. (A C program without this project's code sees the same.) Nothing else is excused.
+    ///
+    /// With room on the volume too, a read beside a write that fills a hole shows such old places, of a raw disk and of
+    /// an `.ndisk`. That is not excused: [`DiskFile`] keeps the two apart.
     shows_old_places: bool,
-    /// The disk is a raw one on APFS, with room on the volume. Of the above macOS then does one thing only: where a hole
-    /// was punched, a read beside a write to the same block that is under way can show what the drive had before. (The C
-    /// program again, eight threads on one to three clusters: up to some 30 of 100,000 reads; none in 700,000 without holes
-    /// punched, none beside a hole alone or once the write was answered, and none in 38,000 clones.) An `.ndisk` never
-    /// showed it and is not excused: there it could be ours, room that the table points at before it is filled.
-    fills_holes: bool,
-}
-
-/// How many blocks were read in all, and in how many of those macOS was excused for what they showed.
-#[derive(Clone, Copy, Default, Debug)]
-struct Excused {
-    blocks: u64,
-    of: u64,
 }
 
 /// Something that may have made a block what it is.
@@ -275,7 +264,7 @@ impl History {
 
     /// Hold everything that was seen against everything that was asked for. `first` says which blocks were written
     /// before it all.
-    fn judge(&self, first: &[bool]) -> Result<Excused, String> {
+    fn judge(&self, first: &[bool]) -> Result<(), String> {
         // Each flush, by when it began, with the first answer to any that began then or later.
         let mut flushes: Vec<(u64, u64)> =
             self.ops.iter().filter(|o| o.kind == Kind::Flush && o.ok).map(|o| (o.began, o.ended)).collect();
@@ -295,7 +284,6 @@ impl History {
         // What was read of each block: when that began and ended, and what it was.
         let mut reads: Vec<Vec<(u64, u64, u32)>> = vec![Vec::new(); first.len()];
         let mut may_change = HashSet::new();
-        let mut excused_in_all = Excused::default();
         // The writes of each block that failed: when they began and ended.
         let mut failed: Vec<Vec<(u64, u64)>> = vec![Vec::new(); first.len()];
         for op in &self.ops {
@@ -350,18 +338,14 @@ impl History {
             let beside_a_write = |from: u64, to: u64, key: fn(&Cause) -> u64| {
                 causes.iter().any(|c| c.certain && c.id != 0 && c.began < to && key(c) > from)
             };
-            let punched = |to: u64| causes.iter().any(|c| c.id == 0 && c.began > 0 && c.began < to);
             let excused_read = |from: u64, to: u64, id| {
-                let may = self.shows_old_places || self.fills_holes && punched(to);
-                id == FOREIGN && may && beside_a_write(from, to, |c| c.ended)
+                id == FOREIGN && self.shows_old_places && beside_a_write(from, to, |c| c.ended)
             };
             let excused_crash = |crash: &Crash| {
                 let id = crash.seen[at];
                 id == FOREIGN && self.shows_old_places && beside_a_write(crash.from, crash.to, |c| c.lasting)
                     || crash.reads.iter().any(|&(from, to)| excused_read(from, to, id))
             };
-            excused_in_all.of += reads[at].len() as u64;
-            excused_in_all.blocks += reads[at].iter().filter(|r| excused_read(r.0, r.1, r.2)).count() as u64;
             reads[at].retain(|&(from, to, id)| !within(&spans, from, to) && !excused_read(from, to, id));
             let floor = Floor::new(causes, |c| c.ended);
             for &(from, to, id) in &reads[at] {
@@ -379,7 +363,7 @@ impl History {
             }
             one_after_the_other(causes, &reads[at]).map_err(|why| fail(why, NEVER))?;
         }
-        Ok(excused_in_all)
+        Ok(())
     }
 }
 
@@ -571,15 +555,16 @@ fn clone(from: &Path, to: &Path) -> bool {
 
 type Pages = BTreeMap<u64, [u8; 4096]>;
 
-/// The pages of a file that are not all zeros, each as it is when it is read.
+/// The pages of a file that are not all zeros, each as it is when it is read. As the drive reads them: not beside a
+/// write to the same place, of which macOS would show more than was ever in the file.
 fn contents(path: &Path) -> Pages {
-    let file = File::open(path).unwrap();
+    let file = DiskFile::from(File::open(path).unwrap());
     let mut out = BTreeMap::new();
     let mut at = 0;
     while let Some(data) = image::next_in_file(&file, at).unwrap() {
         at = data / PAGE * PAGE;
         let mut bytes = vec![0; 256 << 10];
-        image::read_zero_filled(&file, &mut bytes, at).unwrap();
+        file.read_zero_filled(&mut bytes, at).unwrap();
         for page in bytes.as_chunks::<4096>().0 {
             if page.iter().any(|&b| b != 0) {
                 out.insert(at, *page);
@@ -686,6 +671,8 @@ struct Load {
     small: bool,
     /// All of it goes to these clusters (the first, how many).
     clusters: Option<(u64, u64)>,
+    /// Nearly nothing but whole pages inside a cluster, given back and written again: where macOS fills holes.
+    parts: bool,
     /// The volume gets full, and commands may fail.
     full: bool,
 }
@@ -889,8 +876,14 @@ impl Processor<'_> {
         let from = self.history.ops.len();
         let mut cmd = [0u8; 64];
         let mut places = Vec::new();
-        let (at, n) = self.range();
-        let choice = self.rng.below(100);
+        let (mut at, mut n) = self.range();
+        let mut choice = self.rng.below(100);
+        let parts = self.world.load.parts;
+        if parts {
+            let skip = self.rng.below(15);
+            (at, n) = (at / PER * PER + skip * 8, 8 * (1 + self.rng.below(15 - skip)));
+            choice = [0, 0, 0, 0, 50, 50, 50, 75, 85, 85, 85, 85][self.rng.below(12) as usize];
+        }
         match choice {
             0..=69 => {
                 let write = choice < 45;
@@ -909,7 +902,7 @@ impl Processor<'_> {
             80..=89 => {
                 self.op(Kind::Zero, at, n);
                 cmd[0] = 0x08;
-                if self.rng.below(2) == 0 {
+                if parts || self.rng.below(2) == 0 {
                     cmd[51] = (DEAC >> 24) as u8;
                 }
             }
@@ -1086,11 +1079,16 @@ impl Fate<'_> {
         dir.join(name).with_extension(self.disk.path.extension().unwrap())
     }
 
-    /// The process is killed: what it had flushed is there, and what it had written since may be.
+    /// The process is killed: what it had flushed is there, and what it had written since may be. No call to write or
+    /// punch is cut in two by that, so the copy is not made beside one: a clone can show old places too.
     fn kill(&mut self) {
         let copy = self.copy_in(self.disk.path.parent().unwrap(), "killed");
         let from = self.world.now();
-        let copied = clone(&self.disk.path, &copy);
+        let file = DiskFile::from(File::open(&self.disk.path).unwrap());
+        let copied = {
+            let _held = file.shared(0, u64::MAX).unwrap();
+            clone(&self.disk.path, &copy)
+        };
         let to = self.world.now();
         if copied {
             self.note("a kill", &copy, from, to, Vec::new());
@@ -1271,9 +1269,9 @@ impl Fate<'_> {
     }
 }
 
-/// Everything at once for as long as it `lasts`, on a new disk in `dir`. How many commands there were, how many of them
-/// failed, and what macOS was excused for.
-fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scratch: &Path) -> (usize, u64, Excused) {
+/// Everything at once for as long as it `lasts`, on a new disk in `dir`. How many commands there were, and how many of
+/// them failed.
+fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scratch: &Path) -> (usize, u64) {
     let mut rng = Rng::new(seed);
     let disk = Disk::make(format, dir, scratch, &mut rng);
     let clock = Arc::new(AtomicU64::new(1));
@@ -1356,10 +1354,9 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
         assert!(std::fs::read(path).unwrap() == *before, "the image underneath was written to");
     }
     all.shows_old_places = load.full && format != Format::Encrypted;
-    all.fills_holes = format == Format::Raw;
-    let excused = all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
+    all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
     drop(watch);
-    (all.ops.len(), world.failures.load(Ordering::Relaxed), excused)
+    (all.ops.len(), world.failures.load(Ordering::Relaxed))
 }
 
 fn number(name: &str) -> Option<u64> {
@@ -1376,21 +1373,23 @@ fn rounds(within: &Path, full: bool) -> u64 {
     let end = secs.map(|secs| Instant::now() + Duration::from_secs(secs));
     let scratch = std::env::temp_dir().join(format!("notvm-stress-{}-{full}", std::process::id()));
     let within = if full { within.join("stress") } else { scratch.join("disk") };
-    let (mut commands, mut failures, mut excused) = (0, 0, Excused::default());
+    let (mut commands, mut failures) = (0, 0);
     let mut i = 0;
-    while end.map_or(i < 20, |end| Instant::now() < end) {
+    while end.map_or(i < 25, |end| Instant::now() < end) {
         let mut rng = Rng::new(seed.wrapping_add(i).wrapping_mul(0x2545_f491_4f6c_dd1d));
         let some = |rng: &mut Rng, n: u64| {
             let (first, all) = LIVE[rng.below(3) as usize];
             Some((first + rng.below(all - n + 1), n))
         };
-        let (deep, small, clusters) = match i / 5 % 4 {
+        let load = number("NOTVM_STRESS_LOAD").unwrap_or(i / 5 % 5);
+        let (deep, small, clusters) = match load {
             0 => (4, false, None),
             1 => (2, false, some(&mut rng, 1)),
             2 => (1, true, some(&mut rng, 3)),
-            _ => (6, false, some(&mut rng, 3)),
+            3 => (6, false, some(&mut rng, 3)),
+            _ => (2, false, some(&mut rng, 1)),
         };
-        let load = Load { processors, deep, small, clusters, full };
+        let load = Load { processors, deep, small, clusters, parts: load == 4, full };
         let format = FORMATS[number("NOTVM_STRESS_KIND").unwrap_or(i % 5) as usize];
         for dir in [&scratch, &within] {
             let _ = std::fs::remove_dir_all(dir);
@@ -1401,24 +1400,18 @@ fn rounds(within: &Path, full: bool) -> u64 {
         let begun = Instant::now();
         let seed_of_it = rng.next();
         let done = std::panic::catch_unwind(|| round(format, load, seed_of_it, lasts, &within, copies));
-        let Ok((ops, failed, old)) = done else {
+        let Ok((ops, failed)) = done else {
             panic!("round {i} with NOTVM_STRESS_SEED={seed} failed: {format:?}, {load:?}");
         };
         println!("round {i}: {format:?}, {ops} commands, {failed} failed, {:?}, {load:?}", begun.elapsed());
         commands += ops;
         failures += failed;
-        if !full {
-            excused.blocks += old.blocks;
-            excused.of += old.of;
-        }
         i += 1;
     }
     for dir in [&scratch, &within] {
         let _ = std::fs::remove_dir_all(dir);
     }
-    println!("{i} rounds, {commands} commands, {failures} failed; macOS showed old places in {excused:?}");
-    // It is rare, whatever the Mac does beside this. Were it not, it would be ours. One read shows up to 256 at once.
-    assert!(excused.blocks <= 1024 + excused.of / 1000, "too many blocks that nobody wrote: {excused:?}");
+    println!("{i} rounds, {commands} commands, {failures} failed");
     failures
 }
 
@@ -1482,28 +1475,6 @@ fn what_cannot_be_is_told_from_what_can() {
     let beside = |to| judge(&[&ops[..], &[read(FOREIGN, 11, to), write(9, 14, 16)]].concat(), None);
     assert!(beside(15) && !beside(13));
     assert!(!judge(&ops, Some((FOREIGN, 5))) && judge(&ops, Some((FOREIGN, 12))) && !judge(&ops, Some((FOREIGN, 13))));
-    // With room on the volume, a raw disk's read may show an old place beside a write to it, and nothing else may.
-    let raw = |fills_holes, more: Op, crash: Option<Vec<(u64, u64)>>| {
-        let mut seen = vec![0; LIVE_BLOCKS];
-        seen[0] = FOREIGN;
-        let crashes = crash.map(|reads| Crash { what: "a crash", from: 40, to: 41, reads, seen });
-        let ops = vec![discard(3, 4), write(5, 10, 20), discard(25, 30), more];
-        let history = History { ops, crashes: crashes.into_iter().collect(), fills_holes, ..History::default() };
-        history.judge(&[false; LIVE_BLOCKS]).map(|excused| excused.blocks).ok()
-    };
-    assert_eq!(raw(true, read(FOREIGN, 15, 16), None), Some(1));
-    assert_eq!(raw(true, read(FOREIGN, 5, 11), None), Some(1));
-    assert_eq!(raw(false, read(FOREIGN, 15, 16), None), None, "not of a raw disk");
-    assert_eq!(raw(true, read(FOREIGN, 5, 9), None), None, "before the write");
-    assert_eq!(raw(true, read(FOREIGN, 21, 24), None), None, "after it, though not flushed");
-    assert_eq!(raw(true, read(FOREIGN, 26, 27), None), None, "beside a discard alone");
-    let nothing = || read(0, 1, 2);
-    assert_eq!(raw(true, nothing(), Some(vec![])), None, "a copy that macOS made");
-    assert_eq!(raw(true, nothing(), Some(vec![(31, 32), (40, 41)])), None, "read with nothing beside it");
-    assert_eq!(raw(true, nothing(), Some(vec![(12, 13), (40, 41)])), Some(0), "read beside the write");
-    let never_punched =
-        History { ops: vec![write(5, 10, 20), read(FOREIGN, 15, 16)], fills_holes: true, ..History::default() };
-    assert!(never_punched.judge(&[false; LIVE_BLOCKS]).is_err());
     assert!(decode(3, &block(5, 3, 0)) == Ok((5, false)) && decode(4, &block(5, 3, 0)).is_err());
     let mixed = [&block(5, 3, 0)[..256], &block(6, 3, 0)[256..]].concat();
     assert!(decode(3, &mixed).is_err());
