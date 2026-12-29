@@ -2354,7 +2354,7 @@ mod tests {
         assert!(once.run(|| Err(std::io::ErrorKind::StorageFull.into())).is_err());
         let times = AtomicU64::new(0);
         let work = || {
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(20));
             times.fetch_add(1, Ordering::Relaxed);
             Ok(())
         };
