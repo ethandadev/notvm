@@ -10,7 +10,7 @@ use host::{HostDevice, Speed, Worker};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
 use notvm_hv::Gic;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use usb::{Contact, HidDevice, Kind, PadState, MEDIA_DCI};
@@ -127,6 +127,12 @@ struct Inner {
     me: std::sync::Weak<Mutex<Inner>>,
     /// Transfers on host devices being made right now.
     busy: usize,
+    /// The bytes those hold.
+    in_hand: usize,
+    /// How many threads there are, with those that have yet to notice that their endpoint is gone.
+    threads: usize,
+    /// Endpoints whose transfer waits for another to end, as there was no thread or no room for it.
+    owed: BTreeSet<(usize, usize)>,
     /// Ports whose devices changed over a suspend, and the guest is yet to be told.
     replugged: Vec<usize>,
     /// The port of the mouse beside a tablet: a port that was free when the tablet was given.
@@ -182,6 +188,9 @@ impl Inner {
             workers: HashMap::new(),
             me: std::sync::Weak::new(),
             busy: 0,
+            in_hand: 0,
+            threads: 0,
+            owed: BTreeSet::new(),
             replugged: Vec::new(),
             companion: None,
             key_tap: None,
@@ -207,6 +216,7 @@ impl Inner {
         self.er_segs.clear();
         self.slots = vec![Slot::default(); NSLOTS + 1];
         self.workers.clear();
+        self.owed.clear();
         for d in self.devs.iter_mut() {
             if let Some(Attached::Hid(hid)) = d {
                 hid.reset();
