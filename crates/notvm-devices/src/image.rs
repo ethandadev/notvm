@@ -343,8 +343,10 @@ fn barrier_begun(file: &File, begun: Instant, barrier: impl Fn(&File) -> io::Res
         let _untold = untold.read().unwrap_or_else(|e| e.into_inner());
         let mapped = Mapped::new(file);
         barrier(file)?;
-        if mapped.is_none() {
-            return Ok(());
+        if let Err(e) = mapped {
+            // On APFS it may have left something out, and `F_FULLFSYNC` would too (see `Mapped`). The holes stay
+            // unsettled, so the next one maps the file again. Elsewhere a barrier is as good as it is.
+            return if tells_holes(file) { Err(e) } else { Ok(()) };
         }
     }
     let mut punched = punched();
@@ -500,13 +502,15 @@ fn identity(file: &File) -> io::Result<Identity> {
 }
 
 impl Mapped {
-    /// `None` for a file that cannot be: the barrier is then as good as it is.
-    fn new(file: &File) -> Option<Mapped> {
+    fn new(file: &File) -> io::Result<Mapped> {
         // Only a shared mapping of a file open for writing counts, though it is only for reading.
         let (read, shared) = (libc::PROT_READ, libc::MAP_SHARED);
         // SAFETY: a new mapping of an open file, wherever there is room for it.
         let at = unsafe { libc::mmap(std::ptr::null_mut(), MAPPED, read, shared, file.as_raw_fd(), 0) };
-        (at != libc::MAP_FAILED).then_some(Mapped(at))
+        if at == libc::MAP_FAILED {
+            return Err(Error::last_os_error());
+        }
+        Ok(Mapped(at))
     }
 }
 
@@ -2064,6 +2068,23 @@ mod tests {
         drop(image);
         Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
         assert_eq!(state(&file), None, "another program may have punched holes in it since");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_barrier_that_could_not_map_the_file_fails_until_one_can() {
+        let dir = directory("unmapped");
+        let file = raw(&dir, 1 << 20);
+        assert!(tells_holes(&file), "this test is about APFS");
+        // One that is not open for reading cannot be mapped.
+        let blind = File::options().write(true).open(dir.join("a.img")).unwrap();
+        assert!(barrier(&blind).is_err());
+        assert!(barrier(&blind).is_err(), "still not settled");
+        barrier(&file).unwrap();
+        barrier(&blind).expect("without holes there is no need to map it");
+        assert!(punch(&file, 0, CLUSTER));
+        assert!(barrier(&blind).is_err());
+        barrier(&file).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
