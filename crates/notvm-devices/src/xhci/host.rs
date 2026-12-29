@@ -14,6 +14,8 @@ const MAX_TRBS: usize = 1024;
 /// The most threads at once, twice what 16 slots of 31 endpoints need: one whose endpoint was taken from it may have to
 /// wait for its device before it can end.
 const MOST_THREADS: usize = 2 * NSLOTS * 31;
+/// The most that all transfers being made may move together. One always may, whatever its size.
+const MOST_IN_HAND: usize = 256 << 20;
 
 const TRB_NOOP: u32 = 8;
 const CHAIN: u32 = 1 << 4;
@@ -173,7 +175,7 @@ impl Inner {
         Some(Worker { doorbell, epoch })
     }
 
-    /// Ring the endpoints that had to wait for a thread, now that there may be some.
+    /// Ring the endpoints that had to wait for a thread or for room, now that there may be some.
     fn pay(&mut self) {
         std::mem::take(&mut self.owed).into_iter().for_each(|(slot, dci)| self.wake(slot, dci));
     }
@@ -300,6 +302,10 @@ impl Inner {
         }
         let wanted = setup.as_ref().map_or(total, |t| (t.d[1] >> 16) as usize);
         let size = if input { wanted.min(total) } else { total };
+        if self.in_hand > 0 && self.in_hand + size > MOST_IN_HAND {
+            self.owed.insert((slot, dci));
+            return None;
+        }
         let mut buffer = vec![0; size];
         if !input {
             let mut at = 0;
@@ -426,6 +432,7 @@ fn run(inner: &Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, sl
                 let job = s.next_job(slot, dci);
                 if let Some(job) = &job {
                     s.busy += 1;
+                    s.in_hand += job.buffer.len();
                 }
                 (epoch.load(Ordering::SeqCst), job)
             };
@@ -434,6 +441,7 @@ fn run(inner: &Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, sl
             let outcome = perform(&mut job, dci, &|| epoch.load(Ordering::SeqCst) != began);
             let mut s = controller.lock().unwrap();
             s.busy -= 1;
+            s.in_hand -= size;
             // A cancelled transfer is told to nobody: its ring stays as it was, and it is made again if the guest
             // still wants it.
             if epoch.load(Ordering::SeqCst) == began {
@@ -443,6 +451,7 @@ fn run(inner: &Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, sl
                 };
                 s.finish(slot, dci, job, outcome);
             }
+            s.pay();
         }
     }
 }
@@ -474,6 +483,8 @@ mod tests {
         go: AtomicBool,
         started: AtomicUsize,
         inside: AtomicUsize,
+        most_bytes: AtomicUsize,
+        bytes: AtomicUsize,
     }
 
     impl HostDevice for Keeps {
@@ -483,7 +494,9 @@ mod tests {
         fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
             Outcome::Stall
         }
-        fn transfer(&self, _: u8, _: bool, _: &mut [u8], cancelled: &dyn Fn() -> bool) -> Outcome {
+        fn transfer(&self, _: u8, _: bool, data: &mut [u8], cancelled: &dyn Fn() -> bool) -> Outcome {
+            let bytes = self.bytes.fetch_add(data.len(), Ordering::SeqCst) + data.len();
+            self.most_bytes.fetch_max(bytes, Ordering::SeqCst);
             self.inside.fetch_add(1, Ordering::SeqCst);
             self.started.fetch_add(1, Ordering::SeqCst);
             while !self.go.load(Ordering::SeqCst) {
@@ -494,6 +507,7 @@ mod tests {
                 std::thread::sleep(MOMENT);
             }
             self.inside.fetch_sub(1, Ordering::SeqCst);
+            self.bytes.fetch_sub(data.len(), Ordering::SeqCst);
             Outcome::Done(0)
         }
     }
@@ -569,6 +583,21 @@ mod tests {
         assert!(soon(2000, || device.inside.load(Ordering::SeqCst) == 1), "both are at it");
         std::thread::sleep(MOMENT * 100);
         assert_eq!(device.started.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn what_all_transfers_together_hold_is_bounded_and_each_gets_its_turn() {
+        let ram = Arc::new(GuestRam::new(RAM, 1 << 20));
+        let device = Arc::new(Keeps::default());
+        let (x, _input) = running(&ram, device.clone(), 128);
+        // 16 slots for one device, each with four endpoints that take the most there is.
+        (1..=NSLOTS).for_each(|slot| ring_anew(&x, slot, 3..7));
+        std::thread::sleep(MOMENT * 300);
+        assert!(device.inside.load(Ordering::SeqCst) > 1);
+        device.go.store(true, Ordering::SeqCst);
+        assert!(soon(10_000, || device.started.load(Ordering::SeqCst) == NSLOTS * 4));
+        assert!(device.most_bytes.load(Ordering::SeqCst) <= MOST_IN_HAND);
+        assert!(soon(2000, || x.inner.lock().unwrap().in_hand == 0));
     }
 
     struct Idle;
