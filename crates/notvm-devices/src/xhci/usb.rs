@@ -370,9 +370,10 @@ impl HidDevice {
         self.left = (0, 0);
         self.awaiting_feature = false;
         self.mode = [0; 2];
-        // What was pressed before a system that takes these keys was there would all be played to it at once.
+        // What was pressed before a system that takes these keys was there would all be played to it at once. How they
+        // are now is told even if none is down: a system that resets the port may have read that one was.
         self.consumed.clear();
-        if self.consumer != 0 {
+        if self.media {
             self.consumed.push_back(self.consumer);
         }
     }
@@ -901,10 +902,24 @@ mod tests {
         }
         // SET_CONFIGURATION.
         keyboard.control(&[0, 9, 1, 0, 0, 0, 0, 0], &[]).unwrap();
-        assert!(!keyboard.has_media_report());
+        assert_eq!((keyboard.poll_media(), keyboard.poll_media()), (Some(vec![0]), None));
         keyboard.key(media::MUTE, true);
         keyboard.control(&[0, 9, 1, 0, 0, 0, 0, 0], &[]).unwrap();
         assert_eq!((keyboard.poll_media(), keyboard.poll_media()), (Some(vec![4]), None), "one still held is");
+    }
+
+    #[test]
+    fn a_media_key_let_go_before_a_reset_is_not_held_after_it() {
+        let mut keyboard = HidDevice::new(Kind::Keyboard);
+        keyboard.add_media_keys();
+        keyboard.key(media::VOLUME_UP, true);
+        assert_eq!(keyboard.poll_media(), Some(vec![1]));
+        keyboard.key(media::VOLUME_UP, false);
+        keyboard.reset();
+        assert_eq!((keyboard.poll_media(), keyboard.poll_media()), (Some(vec![0]), None));
+        let mut without = HidDevice::new(Kind::Keyboard);
+        without.reset();
+        assert!(!without.has_media_report(), "a keyboard without these keys has nothing to say of them");
     }
 
     #[test]
