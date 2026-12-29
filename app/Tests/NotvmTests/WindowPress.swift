@@ -130,6 +130,20 @@ extension NSWindow {
         try await Task.sleep(for: .milliseconds(60))
     }
 
+    /// Scroll to `frame`, in the window's coordinates, where a page holds it further down than it shows: a click there
+    /// would hit nothing. How far down a thing is depends on the Mac, whose scroll bars, shown while a mouse is plugged
+    /// in, take width from the text and make it longer.
+    private func reveal(_ frame: NSRect) -> Bool {
+        for scroll in views(NSScrollView.self) {
+            guard let page = scroll.documentView else { continue }
+            let place = page.convert(frame, from: nil)
+            if page.bounds.contains(place), !scroll.documentVisibleRect.contains(place) {
+                return page.scrollToVisible(place)
+            }
+        }
+        return false
+    }
+
     /// Click the middle of what `find` finds, once it is there, and wait for `done`. A click into a window that is
     /// still coming in is lost, as a person's would be, and is then made again. So `done` must be the first thing the
     /// click is seen to do, not the end of the work it starts.
@@ -137,7 +151,12 @@ extension NSWindow {
     func click(_ what: String, _ find: () -> Element?, until done: () -> Bool) async throws {
         try await until("\(what) to be there") { (find()?.frame.width ?? 0) > 0 }
         for _ in 0..<30 where !done() {
-            guard let found = find() else { break }
+            guard var found = find() else { break }
+            if reveal(convertFromScreen(found.frame)) {
+                try await Task.sleep(for: .milliseconds(60))
+                guard let moved = find() else { continue }
+                found = moved
+            }
             let frame = convertFromScreen(found.frame)
             try await click(at: NSPoint(x: frame.midX, y: frame.midY))
             let patience = ContinuousClock.now + .seconds(2)
