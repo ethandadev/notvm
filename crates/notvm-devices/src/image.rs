@@ -1722,6 +1722,17 @@ impl Drop for Cow {
     }
 }
 
+/// Copy the file of a disk that nobody writes to now, on APFS as a clone. macOS 27 shows old data of the drive in a clone
+/// where the file was written to and that has not reached the drive, so it is put there first: whoever wrote it may
+/// have been killed.
+pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    // One that cannot be written to is as it was.
+    if let Ok(file) = File::options().read(true).write(true).open(from) {
+        barrier(&file)?;
+    }
+    std::fs::copy(from, to).map(drop)
+}
+
 /// `to` is a copy of the image at `from`: have it find the same image underneath. A name that was found beside `from`
 /// stays a name beside `to` if the image underneath is beside it or below it, and is a whole path otherwise, which
 /// only an image in the app's library may have (see [`may_name`]): the copy is refused where it could not be opened.

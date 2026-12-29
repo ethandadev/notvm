@@ -112,7 +112,7 @@ fn folder(to: &Path) -> &Path {
 
 /// On APFS this shares the space until one side changes.
 fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
-    whole(to, |part| fs::copy(from, part).map(drop))
+    whole(to, |part| image::copy_file(from, part))
 }
 
 /// Copy `from` over `to`, if there is a `from`; otherwise there is to be no `to` either.
@@ -340,7 +340,7 @@ impl Drop for Unfinished<'_> {
 fn copy_disk(disk: &Path, to: &Path) -> io::Result<()> {
     let written = fs::metadata(disk)?.modified()?;
     whole(to, |part| {
-        fs::copy(disk, part)?;
+        image::copy_file(disk, part)?;
         image::follow_copy(disk, part)?;
         File::options().write(true).open(part)?.set_modified(written)
     })
