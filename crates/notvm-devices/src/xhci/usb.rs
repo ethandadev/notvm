@@ -54,6 +54,9 @@ pub const TOUCHPAD_HEIGHT: u16 = 2000;
 /// The bytes of a touchpad's input report (report 1): its number, five fingers of five bytes, the scan time, the
 /// count of fingers and the button.
 const TOUCHPAD_REPORT: usize = 1 + TOUCH_SLOTS * 5 + 2 + 1 + 1;
+/// The most of a keyboard's, mouse's or tablet's reports kept for a guest that takes none: far more than a text typed
+/// into the machine all at once makes.
+const INPUT_QUEUE: usize = 1 << 16;
 /// The most reports kept while the guest reads none.
 const TOUCHPAD_QUEUE: usize = 512;
 
@@ -556,7 +559,14 @@ impl HidDevice {
     }
 
     pub fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
-        self.queue = (0..r.u32()?).map(|_| Ok(r.bytes()?.to_vec())).collect::<Result<_, String>>()?;
+        self.queue.clear();
+        for _ in 0..r.u32()? {
+            // What is made of the next report looks at the last, and trusts its length.
+            let report = r.bytes()?;
+            if report.len() == self.report_length() {
+                self.hold(report.to_vec());
+            }
+        }
         self.modifiers = r.u8()?;
         self.keys = r.bytes()?.to_vec();
         let byte = r.u8()?;
@@ -604,6 +614,26 @@ impl HidDevice {
                 Kind::Tablet => self.pointer(self.position.0, self.position.1, 0, 0, 0),
             }
         }
+    }
+
+    /// How long a report of this kind is.
+    fn report_length(&self) -> usize {
+        match self.kind {
+            Kind::Keyboard => 8,
+            Kind::Mouse => 4,
+            Kind::Tablet => 7,
+            Kind::Touchpad => TOUCHPAD_REPORT,
+            Kind::Gamepad => PAD_REPORT,
+            Kind::XInput => crate::gamepad::XINPUT_REPORT,
+        }
+    }
+
+    /// Queue a report. Each says all that is held, so what a guest that takes none misses are the oldest.
+    fn hold(&mut self, report: Vec<u8>) {
+        if self.queue.len() >= INPUT_QUEUE {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(report);
     }
 
     pub fn poll_in(&mut self) -> Option<Vec<u8>> {
@@ -677,7 +707,7 @@ impl HidDevice {
                 return;
             }
         }
-        self.queue.push_back(report.to_vec());
+        self.hold(report.to_vec());
     }
 
     /// Where the pointer was last put.
@@ -814,7 +844,7 @@ impl HidDevice {
         let mut r = vec![self.modifiers, 0];
         r.extend_from_slice(&self.keys);
         r.resize(8, 0);
-        self.queue.push_back(r);
+        self.hold(r);
     }
 
     /// Mouse: relative motion, button mask (bit0 left, bit1 right, bit2 middle), and how far the wheel has turned,
@@ -833,7 +863,7 @@ impl HidDevice {
                 return;
             }
         }
-        self.queue.push_back(vec![self.buttons, dx as u8, dy as u8, wheel as u8]);
+        self.hold(vec![self.buttons, dx as u8, dy as u8, wheel as u8]);
     }
 }
 
@@ -933,6 +963,44 @@ mod tests {
         back.add_media_keys();
         back.restore(&mut Reader::new(&w.0)).unwrap();
         assert_eq!((back.poll_media(), back.poll_media()), (Some(vec![0]), None));
+    }
+
+    #[test]
+    fn input_a_guest_never_takes_is_not_kept_without_end() {
+        for kind in [Kind::Keyboard, Kind::Mouse, Kind::Tablet] {
+            let mut device = HidDevice::new(kind);
+            for n in 0..INPUT_QUEUE + 100 {
+                match kind {
+                    Kind::Keyboard => device.key(4, n % 2 == 0),
+                    Kind::Mouse => device.mouse(0, 0, n as u8 & 1, 0),
+                    _ => device.pointer(5, 5, n as u8 & 1, 0, 0),
+                }
+            }
+            assert_eq!(device.queue.len(), INPUT_QUEUE, "{kind:?}");
+        }
+    }
+
+    /// A file from elsewhere may say anything. What the report of another device would be is not kept.
+    #[test]
+    fn a_suspended_report_of_another_length_is_left_out() {
+        for kind in [Kind::Keyboard, Kind::Mouse, Kind::Tablet, Kind::Touchpad, Kind::Gamepad] {
+            let mut w = Writer::default();
+            w.u32(3);
+            (0..3).for_each(|n| w.bytes(&vec![1; n]));
+            w.u8(1);
+            w.bytes(&[4]);
+            w.u8(1);
+            w.u16(0);
+            w.u16(0);
+            let mut device = HidDevice::new(kind);
+            device.restore(&mut Reader::new(&w.0)).unwrap();
+            match kind {
+                Kind::Tablet => device.pointer(5, 5, 0, 0, 0),
+                Kind::Gamepad => device.gamepad(PadState { buttons: 1, ..Default::default() }),
+                _ => {}
+            }
+            assert!(device.queue.iter().all(|report| report.len() > 2), "{kind:?}");
+        }
     }
 
     #[test]
