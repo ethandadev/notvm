@@ -1541,7 +1541,9 @@ impl Nat {
             st.g_next = st.g_next.wrapping_add(data.len() as u32);
         }
         let fin_in_order = flags & TCP_FIN != 0 && seq.wrapping_add(payload.len() as u32) == st.g_next;
-        if fin_in_order && !st.fin_rcvd {
+        // Only the first counts: a guest may say it over and over, and each would wait its turn to be written.
+        let fin_rcvd_now = fin_in_order && !st.fin_rcvd;
+        if fin_rcvd_now {
             st.g_next = st.g_next.wrapping_add(1);
             st.fin_rcvd = true;
             need_ack = true;
@@ -1550,7 +1552,6 @@ impl Nat {
         }
         let (our_seq, g_next) = (st.our_seq, st.g_next);
         let done = st.fin_sent && st.fin_rcvd && st.acked == st.our_seq;
-        let fin_rcvd_now = fin_in_order;
         drop(st);
 
         if !data.is_empty() || fin_rcvd_now {
@@ -2767,6 +2768,20 @@ mod tests {
             nat.handle(&tcp_from_guest(GW_IP, 80, seq, 1, TCP_ACK, b"x"));
         }
         assert_eq!(uploads.try_iter().count(), UPLOAD_HELD / UPLOAD_LEAST);
+    }
+
+    /// The end of a connection, said again and again while the host takes nothing, is kept once.
+    #[test]
+    fn an_end_said_again_and_again_is_kept_once() {
+        let (tx, _rx) = sync_channel(10_000);
+        let nat = Nat::new(tx, GMAC);
+        let uploads = connection(&nat);
+        nat.handle(&tcp_from_guest(GW_IP, 80, 1, 1, TCP_ACK | TCP_FIN, b"x"));
+        for _ in 0..1000 {
+            nat.handle(&tcp_from_guest(GW_IP, 80, 3, 1, TCP_ACK | TCP_FIN, &[]));
+            nat.handle(&tcp_from_guest(GW_IP, 80, 2, 1, TCP_ACK | TCP_FIN, &[]));
+        }
+        assert_eq!(uploads.try_iter().filter(|upload| upload.fin).count(), 1);
     }
 
     #[test]
