@@ -93,7 +93,7 @@ final class TransferWindow {
 
     private func listen(_ library: Library) {
         do {
-            let listener = try NWListener(using: .tcp)
+            let listener = try NWListener(using: TransferLink.parameters)
             listener.service = NWListener.Service(name: TransferHost.thisMac.name, type: Self.service)
             listener.newConnectionHandler = { [weak self] connection in
                 Task { @MainActor in self?.take(connection, into: library) }
@@ -163,7 +163,7 @@ final class TransferWindow {
         }
         busy = true
         status = String(localized: "Connecting…")
-        let link = TransferLink(NWConnection(to: mac, using: .tcp))
+        let link = TransferLink(NWConnection(to: mac, using: TransferLink.parameters))
         self.link = link
         work = Task {
             var used = false

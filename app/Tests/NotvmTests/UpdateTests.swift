@@ -207,6 +207,7 @@ private final class Stub: URLProtocol, @unchecked Sendable {
 
     static let answers = OSAllocatedUnfairLock(initialState: [String: Answer]())
     static let asked = OSAllocatedUnfairLock(initialState: [String]())
+    static let methods = OSAllocatedUnfairLock(initialState: [String]())
 
     static var configuration: URLSessionConfiguration {
         let configuration = URLSessionConfiguration.anonymous
@@ -225,12 +226,14 @@ private final class Stub: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         Self.asked.withLock { $0.append(url.absoluteString) }
+        Self.methods.withLock { $0.append(request.httpMethod ?? "") }
         let answer = Self.answers.withLock { $0[url.absoluteString] } ?? Answer(status: 404)
         let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
                                        headerFields: answer.headers)!
         if let location = answer.headers["Location"] {
-            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: URL(string: location)!),
-                                redirectResponse: response)
+            var next = URLRequest(url: URL(string: location)!)
+            next.httpMethod = request.httpMethod
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
             client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
             return
         }
@@ -256,7 +259,66 @@ private final class Stub: URLProtocol, @unchecked Sendable {
     @Test(arguments: [(404, UpdateError.noRelease), (403, .rateLimited), (429, .rateLimited), (500, .badAnswer)])
     func aRefusalFromGitHubSaysWhich(status: Int, expected: UpdateError) async {
         Stub.set(UpdateAddresses.latest, .init(status: status))
+        Stub.set(UpdateAddresses.releases, .init(status: status))
         await #expect(throws: expected) { try await feed.latest() }
+    }
+
+    /// GitHub's interface answers no more, and its page of the newest release leads to `page`.
+    private func refused(
+        _ status: Int = 403, sentOnTo page: String, image: Stub.Answer? = nil
+    ) -> (image: URL, files: URL) {
+        let folder = "https://github.com/ethandadev/notvm/releases/download"
+        let address = URL(string: "\(folder)/v0.7.0/notvm-0.7.0.dmg")!
+        let files = URL(string: "https://release-assets.githubusercontent.com/\(UUID().uuidString)?sig=x")!
+        Stub.set(UpdateAddresses.latest, .init(status: status))
+        Stub.set(UpdateAddresses.releases, .init(status: 302, headers: ["Location": page]))
+        Stub.set(address, .init(status: 302, headers: ["Location": files.absoluteString]))
+        Stub.set(files, image ?? .init(headers: ["Content-Length": "27338459"]))
+        Stub.asked.withLock { $0 = [] }
+        return (address, files)
+    }
+
+    /// Many people behind one address, as with a VPN, use up what GitHub's interface answers it in an hour.
+    @Test(arguments: [403, 429])
+    func theNewestReleaseIsFoundWhenGitHubsInterfaceAnswersNoMore(status: Int) async throws {
+        let page = "https://github.com/ethandadev/notvm/releases/tag/v0.7.0"
+        let (image, files) = refused(status, sentOnTo: page)
+        let release = try #require(try await feed.latest())
+        #expect(release.version == version("0.7.0"))
+        #expect(release.image == image)
+        #expect(release.size == 27_338_459)
+        #expect(release.sha256 == nil)
+        #expect(release.page.absoluteString == page)
+        #expect(release.notes.contains(page))
+        // The page itself is not fetched, nor the image yet.
+        #expect(Stub.asked.withLock { $0 } == [UpdateAddresses.latest, UpdateAddresses.releases, image, files]
+            .map(\.absoluteString))
+        #expect(Stub.methods.withLock { $0 }.suffix(3) == ["HEAD", "HEAD", "HEAD"])
+    }
+
+    @Test(arguments: [
+        "https://example.com/ethandadev/notvm/releases/tag/v0.7.0",
+        "http://github.com/ethandadev/notvm/releases/tag/v0.7.0",
+        "https://github.com/ethandadev/other/releases/tag/v0.7.0", "https://github.com/ethandadev/notvm/releases",
+        "https://github.com/ethandadev/notvm/releases/tag/nightly",
+        "https://github.com/ethandadev/notvm/releases/v0.7.0",
+        "https://github.com/ethandadev/notvm/releases/tag/v0.7.0/..",
+    ])
+    func aPageThatIsNotAReleasesIsNotBelieved(_ page: String) async {
+        _ = refused(sentOnTo: page)
+        await #expect(throws: UpdateError.rateLimited) { try await feed.latest() }
+        #expect(Stub.asked.withLock { $0 } == [UpdateAddresses.latest, UpdateAddresses.releases].map(\.absoluteString))
+    }
+
+    @Test func aReleaseWithoutAnImageOfAKnownSizeIsNotOffered() async {
+        let page = "https://github.com/ethandadev/notvm/releases/tag/v0.7.0"
+        for image: Stub.Answer in [.init(status: 404), .init(), .init(headers: ["Content-Length": "0"]),
+                                   .init(headers: ["Content-Length": "\(Release.largest + 1)"]),
+                                   .init(status: 302, headers: ["Location": "https://example.com/notvm.dmg"])] {
+            _ = refused(sentOnTo: page, image: image)
+            await #expect(throws: UpdateError.rateLimited) { try await feed.latest() }
+            #expect(!Stub.asked.withLock { $0 }.contains("https://example.com/notvm.dmg"))
+        }
     }
 
     @Test func aCheckIsNotSentElsewhere() async {

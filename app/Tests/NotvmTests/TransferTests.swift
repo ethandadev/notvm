@@ -5,28 +5,52 @@ import Testing
 
 @testable import Notvm
 
-/// Two ends of a connection over loopback. Nothing is advertised and nothing is heard from outside the Mac.
-private func loopback() async throws -> (TransferLink, TransferLink) {
-    let parameters = NWParameters.tcp
-    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-    let listener = try NWListener(using: parameters)
-    let (accepted, hand) = AsyncStream.makeStream(of: NWConnection.self)
-    listener.newConnectionHandler = { hand.yield($0) }
-    let (ready, say) = AsyncStream.makeStream(of: Bool.self)
-    listener.stateUpdateHandler = { if case .ready = $0 { say.yield(true) } }
-    listener.start(queue: .global())
-    for await _ in ready { break }
-    let one = TransferLink(NWConnection(host: "127.0.0.1", port: listener.port!, using: .tcp))
-    async let started: Void = one.start()
-    var other: TransferLink?
-    for await connection in accepted {
-        other = TransferLink(connection)
-        break
+/// The one listener of all the links here, on loopback: nothing is advertised and nothing is heard from outside the
+/// Mac. With one for each link, ports came round again while the Mac still held them for a connection just closed.
+@MainActor private enum Loopback {
+    private static var listener: NWListener?
+    private static let (accepted, hand) = AsyncStream.makeStream(of: NWConnection.self)
+
+    static func port() async throws -> NWEndpoint.Port {
+        if let port = listener?.port { return port }
+        let parameters = TransferLink.parameters
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let new = try NWListener(using: parameters)
+        new.newConnectionHandler = { [hand] in hand.yield($0) }
+        let (states, say) = AsyncStream.makeStream(of: Bool.self)
+        new.stateUpdateHandler = {
+            switch $0 {
+            case .ready: say.yield(true)
+            case .failed, .cancelled: say.finish()
+            default: break
+            }
+        }
+        new.start(queue: .global())
+        guard await states.first(where: { $0 }) != nil, let port = new.port else { throw TransferError.lost }
+        listener = new
+        return port
     }
-    let two = try #require(other)
+
+    /// The listener's end of the connection that comes from `port`. Others are of links that were given up.
+    static func end(from port: NWEndpoint.Port) async throws -> NWConnection {
+        for await connection in accepted {
+            if case .hostPort(_, port) = connection.endpoint { return connection }
+            connection.cancel()
+        }
+        throw TransferError.lost
+    }
+}
+
+/// Two ends of a connection over loopback, to the listener here unless another port is given.
+@MainActor private func loopback(to other: NWEndpoint.Port? = nil) async throws -> (TransferLink, TransferLink) {
+    let port = try await Loopback.port()
+    let connection = NWConnection(host: "127.0.0.1", port: other ?? port, using: TransferLink.parameters)
+    let one = TransferLink(connection)
+    // Connected first: the listener is handed nothing where this fails, and waiting for it would have no end.
+    try await one.start()
+    guard case .hostPort(_, let mine)? = connection.currentPath?.localEndpoint else { throw TransferError.lost }
+    let two = TransferLink(try await Loopback.end(from: mine))
     try await two.start()
-    try await started
-    listener.cancel()
     return (one, two)
 }
 
@@ -133,6 +157,25 @@ private final class TwoMacs {
 }
 
 @MainActor @Suite(.serialized) struct TransferTests {
+    /// A link that cannot be made (nobody listens on port 1) ends its test, which waited for ever for the listener to be
+    /// handed it.
+    @Test(.timeLimit(.minutes(1))) func aLinkThatCannotBeMadeDoesNotHoldATest() async throws {
+        await #expect(throws: TransferError.lost) { _ = try await loopback(to: 1) }
+        let (one, two) = try await loopback()
+        try await one.send(Data("hello".utf8))
+        #expect(try await two.receive(most: 5) == Data("hello".utf8))
+        one.close()
+        two.close()
+    }
+
+    /// The other Mac may take up to an hour to answer, but one that is gone is not waited for that long.
+    @Test func aMacThatIsGoneIsNoticedInTwoMinutes() throws {
+        let transport = TransferLink.parameters.defaultProtocolStack.transportProtocol
+        let tcp = try #require(transport as? NWProtocolTCP.Options)
+        #expect(tcp.enableKeepalive)
+        #expect(tcp.keepaliveIdle + tcp.keepaliveInterval * tcp.keepaliveCount == 120)
+    }
+
     @Test func aMachineGoesAndTheOriginalStaysMarkedUntilItHasStarted() async throws {
         let macs = try TwoMacs("goes")
         // A folder of this Mac's, which stays behind.

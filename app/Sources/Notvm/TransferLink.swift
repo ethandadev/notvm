@@ -40,6 +40,18 @@ final class TransferLink: @unchecked Sendable {
         self.connection = connection
     }
 
+    /// How two Macs connect. The one may wait an hour for the other to check what it was sent, with nothing said
+    /// meanwhile, so macOS asks after half a minute of silence whether the other Mac is still there: one that lost its
+    /// power or its network is given up after two minutes, not after that hour.
+    static var parameters: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 30
+        tcp.keepaliveInterval = 10
+        tcp.keepaliveCount = 9
+        return NWParameters(tls: nil, tcp: tcp)
+    }
+
     /// Connect, giving up after `timeout` seconds.
     func start(timeout: Double = 10) async throws {
         try await bounded(timeout) { finish in
