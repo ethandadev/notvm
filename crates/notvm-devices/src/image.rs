@@ -359,12 +359,33 @@ fn barrier_begun(file: &File, begun: Instant, barrier: impl Fn(&File) -> io::Res
 }
 
 fn plain_barrier(file: &File) -> io::Result<()> {
-    // SAFETY: an open descriptor, and a command that takes no argument.
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
-        return Ok(());
+    let barrier = || {
+        // SAFETY: an open descriptor, and a command that takes no argument.
+        match unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } {
+            -1 => Err(Error::last_os_error()),
+            _ => Ok(()),
+        }
+    };
+    barrier_or(barrier, || file.sync_all())
+}
+
+/// Not every file system has barriers: only where there is none, `sync`. An error of the drive is returned, for it may
+/// be told only once, and `sync` would then say that all is well.
+fn barrier_or(barrier: impl Fn() -> io::Result<()>, sync: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    loop {
+        match barrier() {
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(libc::ENOTTY | libc::ENOTSUP | libc::EOPNOTSUPP | libc::EINVAL | libc::ENOSYS)
+                ) =>
+            {
+                return sync()
+            }
+            done => return done,
+        }
     }
-    // Not every filesystem has barriers.
-    file.sync_all()
 }
 
 /// For tests of what a loss of power leaves: told of every barrier of a file, before it begins and once it is over.
@@ -2069,6 +2090,29 @@ mod tests {
         Image::open(file.try_clone().unwrap(), &dir.join("a.img")).unwrap();
         assert_eq!(state(&file), None, "another program may have punched holes in it since");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_where_there_are_no_barriers_is_there_something_else_instead() {
+        let told = |error: i32| {
+            let (asked, synced) = (std::cell::Cell::new(0), std::cell::Cell::new(false));
+            let barrier = || {
+                asked.set(asked.get() + 1);
+                // Interrupted once, and asked again.
+                Err(Error::from_raw_os_error(if asked.get() == 1 { libc::EINTR } else { error }))
+            };
+            let done = barrier_or(barrier, || {
+                synced.set(true);
+                Ok(())
+            });
+            (done.map_err(|e| e.raw_os_error()), synced.get())
+        };
+        for none in [libc::ENOTTY, libc::ENOTSUP, libc::EINVAL] {
+            assert_eq!(told(none), (Ok(()), true));
+        }
+        for error in [libc::EIO, libc::ENOSPC, libc::ENXIO] {
+            assert_eq!(told(error), (Err(Some(error)), false));
+        }
     }
 
     #[test]
