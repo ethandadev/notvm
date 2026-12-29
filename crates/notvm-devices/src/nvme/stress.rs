@@ -590,6 +590,9 @@ fn contents(path: &Path) -> Pages {
     out
 }
 
+/// What was read of the file, and from when to when that took.
+type Begun = (Pages, (u64, u64));
+
 /// The disk's file as the drive certainly has it: what was in it when the last barrier that has finished began. Of
 /// what was written since, a loss of power leaves any part, in any order.
 ///
@@ -599,8 +602,8 @@ struct Lasting {
     path: PathBuf,
     clock: Arc<AtomicU64>,
     next: AtomicU64,
-    /// Of the barriers that have begun, by their numbers: what was read, and from when to when that took.
-    begun: Mutex<BTreeMap<u64, (Pages, (u64, u64))>>,
+    /// Of the barriers that have begun, by their numbers.
+    begun: Mutex<BTreeMap<u64, Begun>>,
     now: Mutex<(u64, Pages, (u64, u64))>,
 }
 
