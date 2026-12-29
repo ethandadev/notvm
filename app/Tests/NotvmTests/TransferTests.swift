@@ -8,28 +8,51 @@ import Testing
 /// Two ends of a connection over loopback. Nothing is advertised and nothing is heard from outside the Mac. With
 /// `clash` the first try cannot connect: its own port is the listener's, which is refused as an address in use.
 private func loopback(clash: Bool = false) async throws -> (TransferLink, TransferLink) {
+    for attempt in 0..<5 {
+        if let ends = try await connected(clash: clash && attempt == 0) { return ends }
+    }
+    throw TransferError.lost
+}
+
+/// One try at it with a listener of its own, or nil where the connection could not be made: its two ports may be those
+/// of one that has just closed, which the Mac holds for a while. Another try gets other ports.
+private func connected(clash: Bool) async throws -> (TransferLink, TransferLink)? {
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
     let listener = try NWListener(using: parameters)
+    defer { listener.cancel() }
     let (accepted, hand) = AsyncStream.makeStream(of: NWConnection.self)
     listener.newConnectionHandler = { hand.yield($0) }
-    let (ready, say) = AsyncStream.makeStream(of: Bool.self)
-    listener.stateUpdateHandler = { if case .ready = $0 { say.yield(true) } }
+    let (states, say) = AsyncStream.makeStream(of: Bool.self)
+    listener.stateUpdateHandler = {
+        switch $0 {
+        case .ready: say.yield(true)
+        case .failed, .cancelled: say.finish()
+        default: break
+        }
+    }
     listener.start(queue: .global())
-    for await _ in ready { break }
+    guard await states.first(where: { $0 }) != nil else { return nil }
     let own = NWParameters.tcp
     if clash { own.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: listener.port!) }
     let one = TransferLink(NWConnection(host: "127.0.0.1", port: listener.port!, using: own))
-    async let started: Void = one.start()
-    var other: TransferLink?
-    for await connection in accepted {
-        other = TransferLink(connection)
-        break
+    let starting = Task {
+        do {
+            try await one.start()
+            return true
+        } catch {
+            // Nobody will come to the listener, and what waits for it is to know.
+            hand.finish()
+            return false
+        }
     }
-    let two = try #require(other)
+    guard let connection = await accepted.first(where: { _ in true }) else { return nil }
+    let two = TransferLink(connection)
+    guard await starting.value else {
+        two.close()
+        return nil
+    }
     try await two.start()
-    try await started
-    listener.cancel()
     return (one, two)
 }
 
