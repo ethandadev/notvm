@@ -101,24 +101,27 @@ struct PaletteCommand: Identifiable {
                     }
                 }
                 add("screenshot", String(localized: "Copy Screenshot of \(name)"), "doc.on.doc", shortcut: "⇧⌘C") {
-                    library.copyScreenshot(of: id)
+                    library.copyScreenshot(of: id, front: true)
                 }
                 commands += timedScreenshot(of: machine, in: library)
                 commands += screenText(of: machine, in: library)
                 commands += liveScreen(of: machine, in: library)
                 add("save-screenshot", String(localized: "Save Screenshot of \(name)…"), "photo.badge.arrow.down", shortcut: "⇧⌘S") {
-                    library.saveScreenshot(of: id)
+                    library.saveScreenshot(of: id, front: true)
                 }
-                if Recordings.shared.active[id] != nil {
-                    add("stop-recording", String(localized: "Stop Recording \(name)"), "stop.circle") {
+                if let take = Recordings.shared.active[id] {
+                    let title = machine.monitorCount > 1
+                        ? String(localized: "Stop Recording Display \(take.display) of \(name)")
+                        : String(localized: "Stop Recording \(name)")
+                    add("stop-recording", title, "stop.circle") {
                         library.stopRecording(of: id)
                     }
                 } else if !paused {
                     add("record", String(localized: "Record the Screen of \(name)…"), "record.circle") {
-                        library.startRecording(of: id, sound: false)
+                        library.startRecording(of: id, sound: false, front: true)
                     }
                     add("record-sound", String(localized: "Record the Screen of \(name) with Sound…"), "waveform.circle",
-                        queryOnly: true) { library.startRecording(of: id, sound: true) }
+                        queryOnly: true) { library.startRecording(of: id, sound: true, front: true) }
                 }
             }
             if library.canEjectSticks(id) {

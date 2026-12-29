@@ -315,6 +315,7 @@ mod tests {
             "volume".to_string(),
         ];
         verbs.push("unplugged".to_string());
+        verbs.push("front-monitor".to_string());
         for line in body.lines() {
             // An arm of the match starts its line with its words in quotes: `"stop" if … =>`, `"click" =>`.
             let Some(arm) = line.strip_prefix("        \"") else { continue };

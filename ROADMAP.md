@@ -78,7 +78,9 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
 - [ ] Multiple monitors (partly: up to four for Linux, `--gpu --monitors <1-4>` or Monitors on the Display page, each in a
   window of its own; three tried in a Debian guest with `notvm ctl`, without windows. Not yet tried on real displays or in a
   Wayland desktop; [how it was planned](docs/monitors-plan.md))
-- [ ] Copy Screenshot, Save Screenshot, Copy Text and Record in the app for any monitor, not only the first (`notvm ctl` can)
+- [ ] Copy Screenshot, Save Screenshot, Copy Text and Record in the app for any monitor, not only the first (partly: the
+  Machine menu and the command palette take the monitor whose window was last in front, one recording at a time; tried
+  only in tests, not with real windows)
 - [ ] High refresh rate: 120 Hz on ProMotion screens (partly: Linux with `--gpu` is told the screen's rate; of 120
   pictures a second the window showed every one in one 5 s report and 113.6 a second in another, 32 of 570 a refresh
   late, on a busy Mac; the guest's flush is not timed to the display, and Windows is not tried)

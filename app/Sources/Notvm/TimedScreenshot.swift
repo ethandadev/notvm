@@ -29,7 +29,8 @@ final class TimedScreenshots {
             // its process is looked for too.
             guard let library, library.running.contains(id), let pid = library.statuses[id]?.pid,
                   library.isMachine(pid) else { return }
-            await library.putScreenshot(of: id, on: clipboard)
+            // Whichever is in front by now: the wait is time to go to a monitor and open a menu there.
+            await library.putScreenshot(of: id, front: true, on: clipboard)
         }
         waiting[id] = (task, notice)
     }
