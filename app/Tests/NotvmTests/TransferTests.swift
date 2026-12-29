@@ -5,8 +5,9 @@ import Testing
 
 @testable import Notvm
 
-/// Two ends of a connection over loopback. Nothing is advertised and nothing is heard from outside the Mac.
-private func loopback() async throws -> (TransferLink, TransferLink) {
+/// Two ends of a connection over loopback. Nothing is advertised and nothing is heard from outside the Mac. With
+/// `clash` the first try cannot connect: its own port is the listener's, which is refused as an address in use.
+private func loopback(clash: Bool = false) async throws -> (TransferLink, TransferLink) {
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
     let listener = try NWListener(using: parameters)
@@ -16,7 +17,9 @@ private func loopback() async throws -> (TransferLink, TransferLink) {
     listener.stateUpdateHandler = { if case .ready = $0 { say.yield(true) } }
     listener.start(queue: .global())
     for await _ in ready { break }
-    let one = TransferLink(NWConnection(host: "127.0.0.1", port: listener.port!, using: .tcp))
+    let own = NWParameters.tcp
+    if clash { own.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: listener.port!) }
+    let one = TransferLink(NWConnection(host: "127.0.0.1", port: listener.port!, using: own))
     async let started: Void = one.start()
     var other: TransferLink?
     for await connection in accepted {
@@ -133,6 +136,16 @@ private final class TwoMacs {
 }
 
 @MainActor @Suite(.serialized) struct TransferTests {
+    /// The two ports of a new connection are now and then those of one that has just closed, which the Mac still
+    /// holds. A test then waited for ever for a connection that nobody was making.
+    @Test(.timeLimit(.minutes(1))) func portsStillInUseDoNotHoldATest() async throws {
+        let (one, two) = try await loopback(clash: true)
+        try await one.send(Data("hello".utf8))
+        #expect(try await two.receive(most: 5) == Data("hello".utf8))
+        one.close()
+        two.close()
+    }
+
     @Test func aMachineGoesAndTheOriginalStaysMarkedUntilItHasStarted() async throws {
         let macs = try TwoMacs("goes")
         // A folder of this Mac's, which stays behind.
