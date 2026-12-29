@@ -635,10 +635,20 @@ fn reads_as_zeros(file: &File, off: u64, end: u64) -> bool {
 /// The shortest write that is worth asking the file system about: where the holes are is told to one thread at a time,
 /// which for a small write takes as long as writing it, and beside a barrier it can take as long as that does (see
 /// [`is_hole`]). What fills a new disk with zeros writes far more at once.
-const HOLE_WORTH: usize = 16 << 10;
+pub(crate) const HOLE_WORTH: usize = 16 << 10;
 
 /// Write `buf` at `off`. Zeros over a hole are there already, and writing them would only take up room.
 pub(crate) fn write_at(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+    write_unless(is_hole, file, buf, off)
+}
+
+/// As [`write_at`], for who holds something that others wait for: it does not wait for a barrier under way. Zeros that
+/// may lie over a hole, but are not known to, are written.
+fn write_at_once(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
+    write_unless(|file, off, len| is_hole_unless_untold(file, off, len) == Some(true), file, buf, off)
+}
+
+fn write_unless(is_hole: impl Fn(&File, u64, u64) -> bool, file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     // Its beginning tells most data from zeros. All of it is read before the question, which may have to wait.
     let blank = buf.len() >= HOLE_WORTH && all_zeros(buf);
     if blank && is_hole(file, off, buf.len() as u64) {
@@ -689,8 +699,9 @@ fn write_part_of_a_block(file: &File, buf: &[u8], off: u64) -> io::Result<()> {
     written
 }
 
-/// Write zeros over `[off, end)`, leaving alone what is a hole already.
-fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
+/// Write zeros over `[off, end)`, leaving alone what is a hole already. If this is not to `wait` for a barrier under
+/// way, only what the file calls a hole meanwhile: a mapped one says "data" of its holes, and those are filled.
+fn zero_data(file: &File, off: u64, end: u64, wait: bool) -> io::Result<()> {
     let mut zeros = Vec::new();
     let holes = tells_holes(file);
     let untold = untold(identity(file)?);
@@ -698,7 +709,10 @@ fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
     while at < end {
         let mut to = end;
         if holes {
-            let _told = untold.write().unwrap_or_else(|e| e.into_inner());
+            let _told = match wait {
+                true => Some(untold.write().unwrap_or_else(|e| e.into_inner())),
+                false => untold.try_write().ok(),
+            };
             let Some(data) = next_in_file(file, at)?.filter(|&data| data < end) else { break };
             at = data;
             // SAFETY: an open descriptor. As in `next_in_file`, moving its offset is harmless.
@@ -721,13 +735,18 @@ fn zero_data(file: &File, off: u64, end: u64) -> io::Result<()> {
 /// system can; what is left is written over with zeros, and what was a hole stays one. The file does not get longer:
 /// past its end everything reads as zeros already.
 pub(crate) fn zero_range(file: &File, off: u64, len: u64, deallocate: bool) -> io::Result<()> {
+    zero_range_waiting(file, off, len, deallocate, true)
+}
+
+/// As [`zero_range`]; `wait` is that of [`zero_data`].
+fn zero_range_waiting(file: &File, off: u64, len: u64, deallocate: bool, wait: bool) -> io::Result<()> {
     let end = off.saturating_add(len).min(file.metadata()?.len());
     let (start, stop) = (off.next_multiple_of(HOST_PAGE), end / HOST_PAGE * HOST_PAGE);
     if deallocate && start < stop && punch(file, start, stop - start) {
-        zero_data(file, off, start)?;
-        return zero_data(file, stop, end);
+        zero_data(file, off, start, wait)?;
+        return zero_data(file, stop, end, wait);
     }
-    zero_data(file, off, end)
+    zero_data(file, off, end, wait)
 }
 
 fn invalid(what: &str) -> Error {
@@ -1361,7 +1380,7 @@ impl Cow {
         };
         (self.check(off, buf.len()).is_ok() && pieces(off, buf.len()).all(has_room)).then(|| {
             pieces(off, buf.len()).try_for_each(|(cluster, within, from, n)| {
-                write_at(&self.file, &buf[from..from + n], self.table[cluster] + within)
+                write_at_once(&self.file, &buf[from..from + n], self.table[cluster] + within)
             })
         })
     }
@@ -1431,7 +1450,7 @@ impl Cow {
             let data = &buf[from..from + n];
             let entry = self.table[cluster];
             if entry != ABSENT && entry != ZEROS {
-                write_at(&self.file, data, entry + within)?;
+                write_at_once(&self.file, data, entry + within)?;
                 continue;
             }
             // Zeros where zeros are read already: nothing to keep.
@@ -1538,7 +1557,7 @@ impl Cow {
                 }
                 self.set(cluster, ZEROS);
             } else if entry != ABSENT {
-                zero_range(&self.file, entry + within, n as u64, deallocate)?;
+                zero_range_waiting(&self.file, entry + within, n as u64, deallocate, false)?;
             } else if !self.is_blank(at, n)? {
                 self.write(&vec![0; n], at)?;
             }
@@ -2159,6 +2178,35 @@ mod tests {
         // A hole says that it is data as long as the file is mapped, so this has to wait to leave it one.
         assert_eq!(beside_a_barrier(&file, || is_hole(&file, 32 << 20, HOST_PAGE)), None);
         assert!(is_hole(&file, 32 << 20, HOST_PAGE));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The disk is held for it, so everybody would wait along.
+    #[test]
+    fn a_barrier_holds_up_no_write_to_an_image() {
+        const PART: usize = 32 << 10;
+        let dir = directory("beside-image");
+        let path = dir.join("a.ndisk");
+        create(&path, 1 << 20, None).unwrap();
+        let mut image = open(&path).unwrap();
+        image.write(&[7; CLUSTER as usize], 0).unwrap();
+        let file = image.table_file().unwrap().try_clone().unwrap();
+        type Zeros = fn(&mut Image) -> io::Result<()>;
+        let ways: [(&str, Zeros); 3] = [
+            ("shared", |image| image.write_shared(&[0; PART], 16 << 10).unwrap()),
+            ("alone", |image| image.write(&[0; PART], 16 << 10)),
+            ("without data", |image| image.write_zeroes(16 << 10, PART as u64, false)),
+        ];
+        for (what, zeros) in ways {
+            // A hole inside a cluster that has room.
+            image.write_zeroes(16 << 10, PART as u64, true).unwrap();
+            let written = beside_a_barrier(&file, || zeros(&mut image));
+            written.unwrap_or_else(|| panic!("{what}: waited for the barrier")).unwrap();
+            let read = bytes(&image, 0, CLUSTER as usize);
+            let zero = 16 << 10..(16 << 10) + PART;
+            assert!(read.iter().enumerate().all(|(i, &b)| b == if zero.contains(&i) { 0 } else { 7 }), "{what}");
+        }
+        drop(image);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

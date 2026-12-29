@@ -271,10 +271,11 @@ impl Shared {
             return false;
         }
         let cmd = &job.cmd;
-        let small = matches!(cmd[0], 0x01 | 0x02)
-            && Nvme::dw(cmd, 12) & FUA == 0
-            && ((Nvme::dw(cmd, 12) & 0xffff) as u64 + 1) * LBA <= INLINE_BYTES;
-        if !small || self.recent.load(Ordering::Relaxed) > INLINE_NS {
+        let len = ((Nvme::dw(cmd, 12) & 0xffff) as u64 + 1) * LBA;
+        let small = matches!(cmd[0], 0x01 | 0x02) && Nvme::dw(cmd, 12) & FUA == 0 && len <= INLINE_BYTES;
+        // Zeros for a raw disk may wait for a barrier, to leave a hole one (`image::write_at`).
+        let may_wait = cmd[0] == 0x01 && self.raw.is_some() && len >= image::HOLE_WORTH as u64;
+        if !small || may_wait || self.recent.load(Ordering::Relaxed) > INLINE_NS {
             return false;
         }
         let mut work = self.work.lock().unwrap();
@@ -2305,7 +2306,9 @@ mod tests {
             taken
         };
         assert!(here(0x02, 8, 0));
-        assert!(here(0x01, 32, 0));
+        assert!(here(0x02, 32, 0));
+        assert!(here(0x01, 31, 0));
+        assert!(!here(0x01, 32, 0), "zeros may wait for a barrier");
         assert!(!here(0x02, 33, 0), "too large");
         assert!(!here(0x01, 8, FUA), "waits for the drive");
         assert!(!here(0x00, 1, 0), "a flush");
