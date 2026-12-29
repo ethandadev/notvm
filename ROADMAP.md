@@ -257,7 +257,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   (suspend says so): save such a picture, or have the guest let go of it
 - [x] The virtio network card, shared folders and the balloon stop when the guest clears Bus Master, as the graphics card
   does since 1.2.1, also in a machine suspended just then: what is in hand is finished first, and the rest waits until
-  the bit is set again (tried in tests of each device; not with a kexec of an older Linux)
+  the bit is set again (tried in tests of each device, and in Debian 13: the bit off and on for the network card and a
+  shared folder, the folder also across a suspend, and three kexecs; not with a kernel older than 6.12)
 - [x] Two requests to a machine's window within one turn of its loop no longer overwrite each other
 - [ ] The tests of Send to Another Mac now and then hang or fail on a busy Mac; their helper waits without a limit
 - [ ] Textures of geometry and tessellation shaders after a change of program: virglrenderer sets only those of vertex

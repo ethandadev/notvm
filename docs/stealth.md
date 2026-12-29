@@ -344,7 +344,8 @@ answered it, and on an Arm machine none does: up to revision 3, a Linux guest un
 sound (`snd_hda_intel: couldn't bind with audio component` in `dmesg`). A machine of
 [hardware revision](#the-hardware-revision) 4 that shows the display function has Broadwell's laptop sound controller in
 its place, 8086:9ca0, whose sound needs no graphics driver: one more part of another generation than the rest. Tried
-with a Debian 13 guest, which played a tone through it; not with Windows.
+with a Debian 13 guest, which played a tone through it (with revision 6 too, where a recording of the machine held the
+tone as played); not with Windows.
 
 | Machine to copy | Why it does not work |
 |-----------------|----------------------|
