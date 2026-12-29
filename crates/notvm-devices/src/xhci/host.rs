@@ -423,6 +423,8 @@ fn run(inner: &Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, sl
     while rung.recv().is_ok() {
         cores.keep_up();
         loop {
+            // The controller is not held on to while the device works, which may take for ever: when it is dropped, the
+            // transfer is given up.
             let Some(controller) = inner.upgrade() else { return };
             let (began, job) = {
                 let mut s = controller.lock().unwrap();
@@ -436,9 +438,11 @@ fn run(inner: &Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, sl
                 }
                 (epoch.load(Ordering::SeqCst), job)
             };
+            drop(controller);
             let Some(mut job) = job else { break };
             let size = job.buffer.len();
             let outcome = perform(&mut job, dci, &|| epoch.load(Ordering::SeqCst) != began);
+            let Some(controller) = inner.upgrade() else { return };
             let mut s = controller.lock().unwrap();
             s.busy -= 1;
             s.in_hand -= size;
@@ -598,6 +602,24 @@ mod tests {
         assert!(soon(10_000, || device.started.load(Ordering::SeqCst) == NSLOTS * 4));
         assert!(device.most_bytes.load(Ordering::SeqCst) <= MOST_IN_HAND);
         assert!(soon(2000, || x.inner.lock().unwrap().in_hand == 0));
+    }
+
+    /// Finding 14 of the review: a controller dropped while a device keeps a transfer stayed for ever, thread and all.
+    #[test]
+    fn ten_thousand_controllers_are_made_and_dropped_and_none_is_left() {
+        let ram = Arc::new(GuestRam::new(RAM, 1 << 20));
+        let device = Arc::new(Keeps { heeds: true, ..Default::default() });
+        let mut left = Vec::new();
+        for n in 0..10_000 {
+            let (x, _input) = running(&ram, device.clone(), 1);
+            if n % 100 == 0 {
+                ring_anew(&x, 1, 3..4);
+                assert!(soon(2000, || x.inner.lock().unwrap().busy == 1));
+            }
+            left.push(Arc::downgrade(&x.inner));
+        }
+        assert!(soon(5000, || left.iter().all(|inner| inner.strong_count() == 0)));
+        assert!(soon(5000, || Arc::strong_count(&device) == 1), "a thread still has the device");
     }
 
     struct Idle;
