@@ -22,9 +22,14 @@ section 1a with the commit for each. Where each stands on the main branch after 
     have no checksum or signature; expiry and revocation of keys are not looked at.
 - **Open, by design:** 2, the virgl and Venus renderer. OpenGL is parsed in the machine's own process; Vulkan runs in a
   render server of its own, in a sandbox. Isolating OpenGL as well is a design decision that has not been made.
-- **Open:** 14, the second half of 15 (the admission check), and the informational 18 to 21. Nothing in them needed a fix, or needs a design choice.
+- **Open:** the informational 18 to 21. Nothing in them needed a fix, or needs a design choice.
+- **Fixed on 29 December:** 14 and the second half of 15 (the admission check), see section 7.
 
-Not reviewed, listed again in section 4: the NVMe, xHCI and passthrough logic line by line, the unsafe blocks beyond a
+A second review, of what this one left out, began on 29 December 2026. Its first half, the USB controller and its
+devices, the TPM and the network, is section 7.
+
+Not reviewed, listed again in section 4: the NVMe, xHCI and passthrough logic line by line (the last two are in
+section 7), the unsafe blocks beyond a
 sample, the cargo-fuzz targets, the renderer at run time and the C libraries it bundles, and signing and notarization.
 Since then, notvm's own handling of 3D commands, command streams and saved 3D state has been given random and mutated
 input behind a stand-in for the renderer. The C decoder of OpenGL inside virglrenderer was fuzzed on 27 December 2026:
@@ -54,7 +59,7 @@ Legend. **Confirmed** = I saw the behaviour in code and, where stated, in a run 
 | 11 | Low | File modes | Other files are created with the default umask: new `.ndisk`, `.nvram`, screenshot temp, print output. | `image.rs:234`; `flash.rs:296`; `crates/notvm-cli/src/main.rs` (screenshot and `.nvram`, in 0.8.0; the file has been split since); `printing/sink.rs:153` | Confirmed (code) | `0eff7aa` (new files only; existing modes kept) |
 | 12 | Low | Helper | The guest chooses macOS notification title and body (up to 4096 bytes, one per 2 s): spoofed notifications. The quarantine xattr failure is ignored (`let _ =`). A guest may write up to 2 GiB per file and 4 GiB per run into Downloads. | `crates/notvm-net/src/helper.rs:272-289`, `:777-784`, `:~27-28` | Confirmed (code) | `e3be8b8` (see 1a) |
 | 13 | Low | Resource use | A `.ndisk` header declaring 2 TiB allocates about 2 x 256 MiB. A `.nenc` header may ask up to 100M PBKDF2 rounds (about 100 s per open). `.suspend` parts up to 1 GiB are allocated before the read. A guest can fill the disk or create huge sparse files on a read-write virtiofs share. | `image.rs:~337`; `encrypted.rs:~31`; `crates/notvm-cli/src/suspend.rs:22`, `:77`; `virtiofs/server.rs:43-50` | Confirmed (code) | `2dea37f` (.ndisk table needs a file as long as it, .nenc rounds at most 20 million, .suspend parts read as far as the file goes). `08559e0` (`--share-quota`, `--share-file-max`; see 1a) |
-| 14 | Low | Memory growth in fuzz run | `xhci::tests::survives_anything_the_guest_does` and `survives_any_command_or_transfer` reached about 15 GiB peak RSS in a 40 s run; memory grew linearly (1.7 GB at 3 s, 3.5 GB at 6 s). The harness allocates guest RAM per seed (`fuzz.rs:54`), and my first multi-test run was killed with SIGKILL while these two ran. Cause not determined: it may be the harness never freeing per-seed RAM, or each `Xhci` instance leaking (endpoint threads hold the controller). Not shown to be guest-reachable on a single long-lived device. | `crates/notvm-devices/src/fuzz.rs:54-58`; `crates/notvm-devices/src/xhci/host.rs` (`Drop`, threads) | Suspected |  |
+| 14 | Low | Memory growth in fuzz run | `xhci::tests::survives_anything_the_guest_does` and `survives_any_command_or_transfer` reached about 15 GiB peak RSS in a 40 s run; memory grew linearly (1.7 GB at 3 s, 3.5 GB at 6 s). The harness allocates guest RAM per seed (`fuzz.rs:54`), and my first multi-test run was killed with SIGKILL while these two ran. Cause not determined: it may be the harness never freeing per-seed RAM, or each `Xhci` instance leaking (endpoint threads hold the controller). Not shown to be guest-reachable on a single long-lived device. | `crates/notvm-devices/src/fuzz.rs:54-58`; `crates/notvm-devices/src/xhci/host.rs` (`Drop`, threads) | Confirmed on 29 December (section 7) | `24c033b4` |
 | 15 | Low | WebDAV | TOCTOU between the canonicalize check and use needs a host-side attacker. The loopback source-port ("ours") admission check could be raced just after a NAT connection closes. | `crates/notvm-net/src/dav.rs:183-204`, `:384-386` | Suspected |  |
 | 16 | Low | Scripts | `fetch-secureboot-keys.sh` fetches the Microsoft PK/KEK/db/dbx from raw.githubusercontent.com `main` with no pin or hash and builds them into the firmware trust anchors. `fetch-alpine.sh` has no checksum; `fetch-arch.sh` uses plain HTTP and an md5 fetched over HTTP; `fetch-distro.py` takes checksums from the same server with no signature. `Downloads.swift` / `Installers.swift` do the same (hash from the same server; Apple restore images have none). | `scripts/*`; `app/Sources/Notvm/Downloads.swift`, `Installers.swift` | Confirmed (code) | `3b66bb5` (Secure Boot keys pinned with per-file sha256, Alpine sha256 from latest-releases.yaml, Arch over https). `e88d59e` for `fetch-distro.py`, `Downloads.swift` and `Installers.swift`, partly: see 1a for what each guarantees and what is still only TLS |
 | 17 | Low/Info | URL scheme | `notvm://` verbs start, stop, pause, resume and screenshot; a confirmation is required unless the user enabled `allowLinks` (only `show` never asks). Machine name goes to `--title`; a leading `-` is untested. | `app/Sources/Notvm/MachineLink.swift`; `Library.swift:1095-1117` | Confirmed (code) | `0611a32` (see 1a) |
@@ -153,3 +158,59 @@ Left alone on purpose: the virgl renderer itself (2), which is a design decision
 5. Gate the guest-PDF auto-open and the `lp` pass-through behind a user choice and a type allowlist (finding 5); drop root after vmnet starts for `--bridge` (finding 6).
 
 Cheap follow-ups: 0600 and `O_NOFOLLOW` for `.tpm-new` and other state files, pin the Secure Boot keys, bind `--gdb` to a Unix socket by default.
+
+## 7. The review of 29 December 2026, first half
+
+Before 2.0.0, against the source after 1.4.0. The question was what a hostile guest can do: read or change what is not
+its own, crash or hang the monitor, or take memory without a bound. No machine was booted: each finding was shown with
+a test that failed, or, for the size of the lists, a measurement, before it was corrected. Every one of them is in 1.4.0.
+
+### Found and corrected
+
+None lets a guest read or write memory or files that are not its own. A guest that ran the Mac out of threads or files
+could end its own machine; one that took memory without a bound could bring down whatever else runs on the Mac.
+
+| Sev | Area | What a guest could do | Corrected |
+|-----|------|-----------------------|-----------|
+| Medium | NAT | Have one more entry kept, without end, for each time it repeated the end of a connection the host was slow to read. | `cf676077` |
+| Medium | NAT | Go past the limit of 1024 connections with a server of its own that reads slowly: a connection both ends had finished with was not counted, though its thread, socket and up to 2 MiB stayed. All connections together could also hold 2 GiB; now 256 MiB. | `ec971eeb` |
+| Medium | xHCI | With a device that is real or waits (USB passthrough above all), take a slot away and back until there were no threads left, which ended the machine. The thread left over also went on with the next owner's ring, so a transfer could be made twice. | `12570596` |
+| Medium | xHCI | Hold 16 MiB in each of 496 endpoints, nearly 8 GB; now 256 MiB together. | `026847e6` |
+| Medium | Camera | Start and stop the camera until there were no threads left: each start left one behind while the camera was in use. | `1f1fe0fe` |
+| Medium | Shared folder (`--web-share`) | Fill the folder with empty files, ask for the list on every connection and read none: 5,000 files came to 600 MB. Now 256 MiB for all lists. | `cff5fc6f` |
+| Low | NAT | On a machine without a shared folder, use up the 256 files a Mac lets a process hold with about a hundred connections. | `f3810acf` |
+| Low | Shared folder, printing | Leave behind the port of a connection that was turned down, from which another user's program on the Mac could then reach the folder or the printer (the second half of finding 15). | `31a62591` |
+| Low | xHCI | Take no input, so that what the owner typed and moved was kept without end. A resumed file could hold a report too short, which ended the machine. | `6ebd60e2` |
+| Low | xHCI | Nothing: a controller dropped while a device kept a transfer stayed for ever. Finding 14. | `24c033b4` |
+
+Finding 14 had two causes. One is the last row. The other, which made the numbers of the fuzz run, is that guest memory
+is not given back when it is dropped: a machine has one for as long as it runs, so no guest can use it, but tests make
+thousands. That is in `crates/notvm-core/src/mem.rs`, in the second half of this review. With one guest memory, 10,000
+controllers were made and dropped, each with a transfer in hand: the process grew by 7 MB the first time and by less
+than 1 MB the second.
+
+A guest that keeps to the limits sees no difference, so none of this needs a hardware revision.
+
+### Looked at
+
+- `xhci/`: every register, doorbell, command, context, ring, transfer descriptor and length; the event ring; what is
+  read twice from guest memory; the threads for host devices; restoring a state from a file. Rings linked back on
+  themselves are walked a bounded number of times: the worst doorbell measured held the controller for 13 ms, and 480
+  endpoints kept busy delayed a key by 6 ms on average and 125 ms at worst.
+- `libusb.rs`: how long a transfer and its buffer live, lengths, cancelling. `usb_camera/`: requests, payloads and the
+  sessions. `tpm/`: the register window, command and response lengths, the state file.
+- `notvm-net`, all but the helper: ARP, IPv4 and IPv6, fragments, ICMP, UDP, DHCP, TCP, what is accepted from the local
+  network, forwarded ports, the network between machines and its sockets, the bridge and its relay, captures, speed
+  limits, WebDAV with its walk of the folder, and printing.
+
+What held up without a change: bounds on every address and length above, the arithmetic of transfers, fragments (64
+datagrams, 1 MiB, 30 s), answers only from who was asked, the walk of a folder by descriptors, the limits of print jobs.
+
+### Not looked at
+
+- The helper (`crates/notvm-net/src/helper.rs`), and the USB devices outside `xhci/`: drive, network, display,
+  fingerprint reader and light. A real USB device and a real camera were not used, and no hostile USB device.
+- The C library behind the TPM (libtpms) and libusb itself, and vmnet.
+- The cargo-fuzz targets were not run; the tests with random input that are in the tree were.
+- The owner's choices stay as they were: a device passed through is the guest's to command in full, and a quota on a
+  shared folder counts bytes, not files.
