@@ -173,11 +173,7 @@ impl Printing {
                 }
                 let served = all.clone();
                 let started = std::thread::Builder::new().name("printing".into()).spawn(move || {
-                    let port = stream.peer_addr().map(|a| a.port());
                     let _ = served.serve(stream);
-                    if let Ok(port) = port {
-                        served.ours.lock().unwrap().remove(&port);
-                    }
                     served.connections.fetch_sub(1, Ordering::AcqRel);
                 });
                 if started.is_err() {
@@ -196,6 +192,16 @@ impl Printing {
     /// Answer the connection made from `port` of the loopback address.
     pub fn admit(&self, port: u16) {
         self.served.ours.lock().unwrap().insert(port);
+    }
+
+    /// The connection from `port` is about to be closed. Another program may have the port next.
+    pub fn forget(&self, port: u16) {
+        self.served.ours.lock().unwrap().remove(&port);
+    }
+
+    #[cfg(test)]
+    pub fn admitted(&self) -> usize {
+        self.served.ours.lock().unwrap().len()
     }
 }
 

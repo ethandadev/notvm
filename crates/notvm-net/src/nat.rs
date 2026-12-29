@@ -1742,6 +1742,8 @@ impl Nat {
                     return;
                 }
             };
+            // Asked for now: a connection that was reset does not say any more.
+            let from = stream.local_addr().ok();
             let _ = stream.set_nodelay(true);
             let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
             *flow.writer.lock().unwrap() = stream.try_clone().ok();
@@ -1758,7 +1760,12 @@ impl Nat {
                 }
                 me.emit_tcp(&key, isn, st.g_next, TCP_SYN | TCP_ACK, &options, &[]);
             }
-            me.tcp_reader(key, flow, stream);
+            me.tcp_reader(key, flow, &stream);
+            // While the port is still held, so that nobody else has it yet.
+            if let Some(from) = from {
+                share.inspect(|dav| dav.forget(from.port()));
+                print.inspect(|print| print.forget(from.port()));
+            }
         });
         if !started {
             // No thread for it: as if nothing listened.
@@ -1810,7 +1817,7 @@ impl Nat {
             let open = st.connected && !st.closed;
             drop(st);
             if open {
-                me.tcp_reader(key, flow, stream);
+                me.tcp_reader(key, flow, &stream);
             } else {
                 // Dropping `flow` and `stream` closes the host side.
                 me.0.tcp.lock().unwrap().remove(&key);
@@ -1822,7 +1829,7 @@ impl Nat {
     }
 
     /// Host -> guest direction: read from the host socket and segment into the guest's window.
-    fn tcp_reader(&self, key: TcpKey, flow: Arc<Flow>, mut stream: TcpStream) {
+    fn tcp_reader(&self, key: TcpKey, flow: Arc<Flow>, mut stream: &TcpStream) {
         // As much as the Mac has ready, in one call; it is cut into segments here.
         let mut buf = vec![0u8; READ_SIZE];
         let mss = if key.1.is_ipv4() { MSS } else { MSS6 };
@@ -2891,6 +2898,27 @@ mod tests {
         assert!(totals.queued.load(Ordering::Acquire) <= UPLOADS_HELD + CAPS.tcp * MSS);
         drop(flows);
         assert_eq!((totals.flows.load(Ordering::Acquire), totals.queued.load(Ordering::Acquire)), (0, 0));
+    }
+
+    /// A connection that the folder or the printer turned down, as there were too many, leaves no port behind that
+    /// another program on the Mac could then come from.
+    #[test]
+    fn a_port_is_not_the_guests_any_more_once_its_connection_is_gone() {
+        let (nat, rx) = setup_closed();
+        let dir = std::env::temp_dir().join(format!("notvm-nat-ports-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dav = Dav::start_with(&dir, false, 0).unwrap();
+        nat.share(dav.clone());
+        nat.handle(&tcp_from_guest(GW_IP, 80, 1000, 0, TCP_SYN, &[]));
+        let isn = next_tcp(&rx).1;
+        while next_tcp(&rx).0 & (TCP_FIN | TCP_RST) == 0 {}
+        nat.handle(&tcp_from_guest(GW_IP, 80, 1001, isn + 2, TCP_ACK | TCP_FIN, &[]));
+        let forgotten = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            dav.admitted() == 0
+        });
+        assert!(forgotten, "{} left", dav.admitted());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

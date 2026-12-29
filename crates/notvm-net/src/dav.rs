@@ -717,7 +717,7 @@ impl Dav {
         Dav::start_with(folder, writable, CONNECTIONS)
     }
 
-    fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
+    pub(crate) fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
         limit::raise_file_limit();
         let folder = Folder::open(folder)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -742,11 +742,7 @@ impl Dav {
                 }
                 let share = served.clone();
                 let started = std::thread::Builder::new().name("dav".into()).spawn(move || {
-                    let port = stream.peer_addr().map(|a| a.port());
                     let _ = share.serve(stream);
-                    if let Ok(port) = port {
-                        share.ours.lock().unwrap().remove(&port);
-                    }
                     share.connections.fetch_sub(1, Ordering::AcqRel);
                 });
                 if started.is_err() {
@@ -773,6 +769,16 @@ impl Dav {
     /// Answer the connection made from `port` of the loopback address.
     pub fn admit(&self, port: u16) {
         self.share.ours.lock().unwrap().insert(port);
+    }
+
+    /// The connection from `port` is about to be closed. Another program may have the port next.
+    pub fn forget(&self, port: u16) {
+        self.share.ours.lock().unwrap().remove(&port);
+    }
+
+    #[cfg(test)]
+    pub fn admitted(&self) -> usize {
+        self.share.ours.lock().unwrap().len()
     }
 }
 
