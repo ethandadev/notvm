@@ -5,53 +5,51 @@ import Testing
 
 @testable import Notvm
 
-/// Two ends of a connection over loopback. Nothing is advertised and nothing is heard from outside the Mac. With
-/// `clash` the first try cannot connect: its own port is the listener's, which is refused as an address in use.
-private func loopback(clash: Bool = false) async throws -> (TransferLink, TransferLink) {
-    for attempt in 0..<5 {
-        if let ends = try await connected(clash: clash && attempt == 0) { return ends }
+/// The one listener of all the links here, on loopback: nothing is advertised and nothing is heard from outside the
+/// Mac. With one for each link, ports came round again while the Mac still held them for a connection just closed.
+@MainActor private enum Loopback {
+    private static var listener: NWListener?
+    private static let (accepted, hand) = AsyncStream.makeStream(of: NWConnection.self)
+
+    static func port() async throws -> NWEndpoint.Port {
+        if let port = listener?.port { return port }
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let new = try NWListener(using: parameters)
+        new.newConnectionHandler = { [hand] in hand.yield($0) }
+        let (states, say) = AsyncStream.makeStream(of: Bool.self)
+        new.stateUpdateHandler = {
+            switch $0 {
+            case .ready: say.yield(true)
+            case .failed, .cancelled: say.finish()
+            default: break
+            }
+        }
+        new.start(queue: .global())
+        guard await states.first(where: { $0 }) != nil, let port = new.port else { throw TransferError.lost }
+        listener = new
+        return port
     }
-    throw TransferError.lost
+
+    /// The listener's end of the connection that comes from `port`. Others are of links that were given up.
+    static func end(from port: NWEndpoint.Port) async throws -> NWConnection {
+        for await connection in accepted {
+            if case .hostPort(_, port) = connection.endpoint { return connection }
+            connection.cancel()
+        }
+        throw TransferError.lost
+    }
 }
 
-/// One try at it with a listener of its own, or nil where the connection could not be made: its two ports may be those
-/// of one that has just closed, which the Mac holds for a while. Another try gets other ports.
-private func connected(clash: Bool) async throws -> (TransferLink, TransferLink)? {
-    let parameters = NWParameters.tcp
-    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-    let listener = try NWListener(using: parameters)
-    defer { listener.cancel() }
-    let (accepted, hand) = AsyncStream.makeStream(of: NWConnection.self)
-    listener.newConnectionHandler = { hand.yield($0) }
-    let (states, say) = AsyncStream.makeStream(of: Bool.self)
-    listener.stateUpdateHandler = {
-        switch $0 {
-        case .ready: say.yield(true)
-        case .failed, .cancelled: say.finish()
-        default: break
-        }
-    }
-    listener.start(queue: .global())
-    guard await states.first(where: { $0 }) != nil else { return nil }
-    let own = NWParameters.tcp
-    if clash { own.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: listener.port!) }
-    let one = TransferLink(NWConnection(host: "127.0.0.1", port: listener.port!, using: own))
-    let starting = Task {
-        do {
-            try await one.start()
-            return true
-        } catch {
-            // Nobody will come to the listener, and what waits for it is to know.
-            hand.finish()
-            return false
-        }
-    }
-    guard let connection = await accepted.first(where: { _ in true }) else { return nil }
-    let two = TransferLink(connection)
-    guard await starting.value else {
-        two.close()
-        return nil
-    }
+/// Two ends of a connection over loopback, to the listener here unless another port is given.
+@MainActor private func loopback(to other: NWEndpoint.Port? = nil) async throws -> (TransferLink, TransferLink) {
+    let port = try await Loopback.port()
+    let connection = NWConnection(host: "127.0.0.1", port: other ?? port, using: .tcp)
+    let one = TransferLink(connection)
+    // Connected first: the listener is handed nothing where this fails, and waiting for it would have no end.
+    try await one.start()
+    guard case .hostPort(_, let mine)? = connection.currentPath?.localEndpoint else { throw TransferError.lost }
+    let two = TransferLink(try await Loopback.end(from: mine))
     try await two.start()
     return (one, two)
 }
@@ -159,10 +157,11 @@ private final class TwoMacs {
 }
 
 @MainActor @Suite(.serialized) struct TransferTests {
-    /// The two ports of a new connection are now and then those of one that has just closed, which the Mac still
-    /// holds. A test then waited for ever for a connection that nobody was making.
-    @Test(.timeLimit(.minutes(1))) func portsStillInUseDoNotHoldATest() async throws {
-        let (one, two) = try await loopback(clash: true)
+    /// A link that cannot be made (nobody listens on port 1) ends its test, which waited for ever for the listener to be
+    /// handed it.
+    @Test(.timeLimit(.minutes(1))) func aLinkThatCannotBeMadeDoesNotHoldATest() async throws {
+        await #expect(throws: TransferError.lost) { _ = try await loopback(to: 1) }
+        let (one, two) = try await loopback()
         try await one.send(Data("hello".utf8))
         #expect(try await two.receive(most: 5) == Data("hello".utf8))
         one.close()
