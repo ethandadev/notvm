@@ -16,6 +16,37 @@ DefinitionBlock ("", "DSDT", 2, "NOTVM ", "NOTVMPC ", 1)
             Name (_UID, 0)
         }
 
+        /* The PCI bus. Its configuration space is where the MCFG says, its functions' first interrupt
+           pins on lines of their own. */
+        Device (PCI0)
+        {
+            Name (_HID, EisaId ("PNP0A08"))
+            Name (_CID, EisaId ("PNP0A03"))
+            Name (_UID, 0)
+            Name (_BBN, 0)
+            Name (_CRS, ResourceTemplate ()
+            {
+                WordBusNumber (ResourceProducer, MinFixed, MaxFixed, PosDecode,
+                    0x0000, 0x0000, 0x0000, 0x0000, 0x0001)
+                IO (Decode16, 0x0CF8, 0x0CF8, 0x01, 0x08)
+                WordIO (ResourceProducer, MinFixed, MaxFixed, PosDecode, EntireRange,
+                    0x0000, 0x1000, 0xFFFF, 0x0000, 0xF000)
+                DWordMemory (ResourceProducer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+                    0x00000000, 0xC0000000, 0xDFFFFFFF, 0x00000000, 0x20000000)
+            })
+            Name (_PRT, Package ()
+            {
+                Package () {0x0001FFFF, 0, 0, 16},
+                Package () {0x0002FFFF, 0, 0, 17},
+                Package () {0x0003FFFF, 0, 0, 18},
+                Package () {0x0004FFFF, 0, 0, 19},
+                Package () {0x0005FFFF, 0, 0, 20},
+                Package () {0x0006FFFF, 0, 0, 21},
+                Package () {0x0007FFFF, 0, 0, 22},
+                Package () {0x0008FFFF, 0, 0, 23}
+            })
+        }
+
         Device (COM1)
         {
             Name (_HID, EisaId ("PNP0501"))

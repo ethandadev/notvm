@@ -83,7 +83,7 @@ fn a_kernel_is_put_where_its_header_says() {
     let seed = long(ram, zero + 0x250) as usize;
     assert_eq!((long(ram, seed), word(ram, seed + 8), word(ram, seed + 12)), (0, 9, 32));
 
-    assert_eq!(ram[zero + 0x1e8], 3);
+    assert_eq!(ram[zero + 0x1e8], 4);
     let entry = |n: usize| {
         let at = zero + 0x2d0 + 20 * n;
         (long(ram, at), long(ram, at + 8), word(ram, at + 16))
@@ -91,6 +91,7 @@ fn a_kernel_is_put_where_its_header_says() {
     assert_eq!(entry(0), (0, 0x9_fc00, 1));
     assert_eq!(entry(1), (map::TABLES, map::TABLES_END - map::TABLES, 2));
     assert_eq!(entry(2), (0x10_0000, 63 << 20, 1));
+    assert_eq!(entry(3), (map::ECAM, map::ECAM_SIZE, 2));
 }
 
 #[test]
