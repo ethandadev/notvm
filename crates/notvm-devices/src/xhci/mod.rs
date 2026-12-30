@@ -1499,6 +1499,56 @@ impl PciFunction for Xhci {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        use crate::pci::saved::{halted, pinned};
+        struct Keeps;
+        impl HostDevice for Keeps {
+            fn speed(&self) -> Speed {
+                Speed::High
+            }
+            fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+                Outcome::Stall
+            }
+            fn transfer(&self, _: u8, _: bool, _: &mut [u8], _: &dyn Fn() -> bool) -> Outcome {
+                Outcome::Stall
+            }
+            fn save(&self) -> Option<Vec<u8>> {
+                Some(vec![1, 2, 3])
+            }
+        }
+        let (mut xhci, _input) = Xhci::with_irq(Arc::new(GuestRam::new(BASE, 1 << 16)), Box::new(|_| {}));
+        {
+            let mut s = xhci.inner.lock().unwrap();
+            (s.usbcmd, s.usbsts, s.dnctrl, s.config, s.iman, s.imod, s.erstsz) = (1, 2, 3, 4, 5, 6, 7);
+            (s.cmd_deq, s.dcbaap, s.erstba, s.erdp) = (8, 9, 10, 11);
+            (s.line, s.cmd_cycle, s.er_dirty) = (true, false, true);
+            (s.er_segs, s.er_seg, s.er_idx, s.er_pcs) = (vec![(12, 13), (14, 15)], 1, 16, false);
+            for (p, n) in s.ports.iter_mut().zip(20..) {
+                let even = n % 2 == 0;
+                *p = Port { ccs: even, ped: !even, pls: n, pp: even, csc: n % 3 == 0, prc: n % 5 == 0, speed: n + 1 };
+            }
+            for (slot, n) in s.slots.iter_mut().zip(0..) {
+                (slot.enabled, slot.port) = (n % 2 == 0, n % NPORTS);
+                for (ring, k) in slot.eps.iter_mut().zip(0..) {
+                    *ring = Ring { deq: (n * 100 + k) as u64, cycle: k % 2 == 0, valid: k % 3 == 0 };
+                }
+                slot.res = [None, Some(Ok(vec![4, 5])), Some(Err(()))][n % 3].clone();
+            }
+            // Beside the keyboard and the mouse, which are there from the start: one that is saved, one that is not.
+            s.devs[2] = Some(Attached::Host(Arc::new(Keeps)));
+            s.devs[3] = Some(Attached::Host(Arc::new(Counting)));
+        }
+        let mut save = |pin| {
+            let mut w = Writer::default();
+            xhci.save(&mut w).unwrap();
+            pinned("the USB controller", &w.0, pin);
+            xhci.bus = halted();
+        };
+        save((5961, 0xc82c_769a_0021_6952));
+        save((5962, 0x44f6_daae_38c5_f809));
+    }
+
     const BASE: u64 = 0x4000_0000;
 
     fn put(ram: &GuestRam, a: u64, w: &[u32]) {

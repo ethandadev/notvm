@@ -1362,6 +1362,34 @@ mod stress;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn what_is_saved_is_pinned() {
+        use crate::pci::saved::{halted, pinned};
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let mut nvme = Nvme::new(ram, tempfile(), 40, |_, _| {}, "m", "s", 4 << 20).unwrap();
+        (nvme.cc, nvme.csts, nvme.aqa, nvme.asq, nvme.acq) = (1, 2, 3, 4, 5);
+        for (sq, n) in nvme.sqs.iter_mut().zip(1..) {
+            *sq = Sq { base: n, size: 6, head: 7, tail: 8, cqid: 9, active: n % 2 == 0 };
+        }
+        {
+            let mut comp = nvme.shared.comp.lock().unwrap();
+            (comp.intms, comp.posted) = (10, 11);
+            comp.line.restore(true);
+            for (cq, n) in comp.cqs.iter_mut().zip(20..) {
+                let even = n % 2 == 0;
+                *cq = Cq { base: n, size: 12, head: 13, tail: 14, phase: even, ien: !even, vector: 15, active: even };
+            }
+        }
+        let mut save = |pin| {
+            let mut w = Writer::default();
+            nvme.save(&mut w).unwrap();
+            pinned("the NVMe drive", &w.0, pin);
+            nvme.bus = halted();
+        };
+        save((1079, 0x3706_f2ad_caab_35c4));
+        save((1080, 0x2c04_224f_60ec_5dbf));
+    }
     #[test]
     fn a_samsung_drive_has_samsungs_subsystem_nqn() {
         assert_eq!(

@@ -182,6 +182,26 @@ mod identity {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        struct Keeps;
+        impl Engine for Keeps {
+            fn process(&mut self, _command: &[u8]) -> Vec<u8> {
+                Vec::new()
+            }
+            fn save(&mut self) -> Result<Vec<u8>, String> {
+                Ok(vec![1, 2, 3])
+            }
+        }
+        let mut tpm = Tpm::new(BASE, Box::new(Keeps));
+        (tpm.granted, tpm.idle) = (true, false);
+        tpm.buffer.iter_mut().enumerate().for_each(|(i, v)| *v = i as u8);
+        let mut w = Writer::default();
+        tpm.save(&mut w).unwrap();
+        // What the engine holds is the library's own.
+        crate::pci::saved::pinned("the TPM", &w.0, (3989, 0x4d4d_fb62_c299_05f6));
+    }
+
     const BASE: u64 = 0x9004_0000;
 
     struct Fixed(Vec<u8>);

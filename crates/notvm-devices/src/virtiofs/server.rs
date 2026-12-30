@@ -1750,6 +1750,43 @@ fn host_flags(linux: u32) -> i32 {
 pub(super) mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        use crate::virtio::Persist;
+        use notvm_core::state::Writer;
+        use std::os::unix::fs::MetadataExt;
+        let dir = scratch("pinned");
+        let share = dir.join("share");
+        // The Mac's own numbers of the folder and of what is in it are others each time.
+        let saved = |s: &Server, file: u64| {
+            let mut w = Writer::default();
+            s.save(&mut w).unwrap();
+            for (number, by) in [(std::fs::metadata(&share).unwrap().ino(), 1u64), (file, 2)] {
+                let at: Vec<_> = (0..w.0.len() - 7).filter(|&i| w.0[i..i + 8] == number.to_le_bytes()).collect();
+                assert_eq!(at.len(), 1);
+                w.0[at[0]..at[0] + 8].copy_from_slice(&by.to_le_bytes());
+            }
+            w.0
+        };
+        // A file that is open and deleted; then one that is there, and a folder being read.
+        let mut s = Server::new(&share, false).unwrap();
+        ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "open"));
+        std::fs::write(share.join("open"), "contents").unwrap();
+        let number = std::fs::metadata(share.join("open")).unwrap().ino();
+        assert_eq!(ask(&mut s, 10, ROOT, &named(Bytes::default(), "open")).0, 0);
+        assert_eq!((s.nodes.len(), s.handles.len()), (1, 1));
+        let mut all = saved(&s, number);
+        let mut s = Server::new(&share, false).unwrap();
+        ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "file"));
+        s.handles.clear();
+        let entries =
+            vec![Entry { name: b"a".to_vec(), inode: 3, kind: 4 }, Entry { name: b"bc".to_vec(), inode: 5, kind: 6 }];
+        s.handles.insert(7, Handle::Dir(entries));
+        all.extend(saved(&s, std::fs::metadata(share.join("file")).unwrap().ino()));
+        crate::pci::saved::pinned("a shared folder", &all, (259, 0x55c1_cef7_281d_07c7));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A request, and the error and data of its answer.
     pub fn ask(server: &mut Server, opcode: u32, node: u64, body: &[u8]) -> (i32, Vec<u8>) {
         let mut request = Bytes::default().u32(40 + body.len() as u32).u32(opcode).u64(7).u64(node).0;

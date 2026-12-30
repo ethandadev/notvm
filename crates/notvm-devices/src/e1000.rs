@@ -677,6 +677,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_is_saved_is_pinned() {
+        use crate::pci::saved::{halted, pinned};
+        let mut card = E1000::new(Arc::new(GuestRam::new(0x4000_0000, 1 << 16)), 40, [2, 0, 0, 0, 0, 1]);
+        card.io_addr = 1;
+        {
+            let mut st = card.sh.st.lock().unwrap();
+            st.regs.iter_mut().zip(2..).for_each(|(v, n)| *v = n);
+            st.phy.iter_mut().zip(3..).for_each(|(v, n)| *v = n);
+            st.eeprom = Eeprom { words: [4; 64], bits_in: 5, val_in: 6, out: 7, bits_out: 8, eecd: 9 };
+            (st.icr, st.ims, st.irq_level) = (10, 11, true);
+        }
+        let mut save = |pin| {
+            let mut w = Writer::default();
+            card.save(&mut w).unwrap();
+            pinned("the Intel network card", &w.0, pin);
+            card.bus = halted();
+        };
+        save((131295, 0x85f9_c0ea_98d2_64f3));
+        save((131296, 0x79c7_c0a1_ad81_8736));
+    }
+
+    #[test]
     fn eeprom_checksum_and_mac() {
         let e = Eeprom::new([0x00, 0x1b, 0x21, 0x3a, 0x5c, 0x7e]);
         let sum = e.words.iter().fold(0u16, |a, &b| a.wrapping_add(b));

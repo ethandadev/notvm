@@ -212,3 +212,17 @@ fn scale(gain: [u8; 2], samples: &mut [u8]) {
         *sample = (value as i16).to_le_bytes();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let microphone = Some(Capture { gain: [6, 7], format: 8, stream: 9, pin_control: 10 });
+        let codec = Codec { gain: [1, 2], format: 3, stream: 4, pin_control: 5, microphone };
+        let mut w = Writer::default();
+        codec.save(&mut w);
+        crate::pci::saved::pinned("the sound card's codec", &w.0, (28, 0xefa1_65f2_da79_84ee));
+    }
+}

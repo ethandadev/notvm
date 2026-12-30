@@ -190,3 +190,18 @@ impl Device for Pl011 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let mut port = Pl011::new(33);
+        (port.rx, port.imsc, port.tx_ris) = ([1, 2, 3].into(), 4, true);
+        port.regs.iter_mut().zip(5..).for_each(|(v, n)| *v = n);
+        let mut w = Writer::default();
+        port.save(&mut w).unwrap();
+        crate::pci::saved::pinned("the serial port", &w.0, (1040, 0x9c67_6a35_5bf8_82c6));
+    }
+}

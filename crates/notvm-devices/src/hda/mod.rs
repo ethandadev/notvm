@@ -585,6 +585,32 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        use crate::pci::saved::{halted, pinned};
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 16));
+        let (output, _commands) = std::sync::mpsc::channel();
+        let (input, _recording) = std::sync::mpsc::channel();
+        let mut state = State::new(ram, Box::new(|_| {}), output, Some(input));
+        state.regs.iter_mut().enumerate().for_each(|(i, v)| *v = i as u8);
+        state.level = true;
+        (state.playback.entry, state.playback.offset) = (1, 2);
+        let capture = state.capture.as_mut().unwrap();
+        (capture.entry, capture.offset) = (3, 4);
+        let mut card = Hda::around(Arc::new(Mutex::new(state)));
+        let mut save = |pin| {
+            let mut w = Writer::default();
+            card.save(&mut w).unwrap();
+            // How long the card has been running, in nanoseconds.
+            let at = 8 + REGISTERS + 1;
+            w.0[at..at + 8].fill(0);
+            pinned("the sound card", &w.0, pin);
+            card.bus = halted();
+        };
+        save((253, 0x5c75_a9b2_663f_9824));
+        save((254, 0x5b87_7f23_be0f_86df));
+    }
+
     const BASE: u64 = 0x4000_0000;
 
     #[test]

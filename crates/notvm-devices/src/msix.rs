@@ -136,6 +136,16 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let mut m = Msix::new(2, |_, _| {});
+        m.table = vec![Entry { address: 1, data: 2, control: 3 }, Entry { address: 4, data: 5, control: 6 }];
+        m.pending = 7;
+        let mut w = Writer::default();
+        m.save(&mut w);
+        crate::pci::saved::pinned("a table of messages", &w.0, (44, 0xe1f6_dcca_8613_bea7));
+    }
+
     const ON: State = State { enabled: true, masked: false };
 
     /// Messages sent: (address, data).

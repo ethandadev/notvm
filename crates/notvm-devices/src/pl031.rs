@@ -148,6 +148,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_is_saved_is_pinned() {
+        let mut clock = Pl031 { offset: 1, match_reg: 2, imsc: 3, local: false, frozen: Some(4) };
+        let mut w = Writer::default();
+        clock.save(&mut w).unwrap();
+        crate::pci::saved::pinned("the clock", &w.0, (17, 0xff01_d552_9332_b7f8));
+    }
+
+    #[test]
     fn tracks_host_time_and_accepts_writes() {
         let mut r = Pl031::new();
         let host = Pl031::host_secs();

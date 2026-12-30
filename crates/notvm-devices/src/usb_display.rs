@@ -335,6 +335,21 @@ impl HostDevice for UsbDisplay {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let (_, display) = adapter(2, 2);
+        *display.state.lock().unwrap() = State {
+            registers: std::array::from_fn(|i| i as u8),
+            pixels: vec![1, 2, 3, 4, 5, 6],
+            width: 3,
+            height: 2,
+            showing: true,
+            dirty: None,
+            partial: vec![7, 8],
+        };
+        crate::pci::saved::pinned("the USB display adapter", &display.save().unwrap(), (314, 0x61dd_f0fa_b9a9_7f54));
+    }
+
     fn adapter(width: u32, height: u32) -> (Arc<Framebuffer>, UsbDisplay) {
         let screen = Arc::new(Framebuffer::new(64, 64));
         let display = UsbDisplay::new(screen.clone(), 7);

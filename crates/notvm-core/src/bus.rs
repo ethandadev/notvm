@@ -216,6 +216,15 @@ mod tests {
         assert!(Bus::default().restore(&mut Reader::new(&w.0)).is_err());
     }
 
+    /// A change here needs a bit of its own in the number of the file: see `WRITTEN_BY_1_6` in notvm-cli's suspend.rs.
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let mut w = Writer::default();
+        bus(0x100, 7).save(&mut w).unwrap();
+        let is = [&1u32.to_le_bytes()[..], &0x100u64.to_le_bytes(), &8u64.to_le_bytes(), &7u64.to_le_bytes()];
+        assert_eq!(w.0, is.concat());
+    }
+
     /// Keeps two numbers where [`Kept`] keeps one, as one network card does beside another.
     struct Longer;
 

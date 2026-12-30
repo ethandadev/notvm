@@ -545,6 +545,30 @@ impl HostDevice for UsbDisk {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let path = std::env::temp_dir().join(format!("notvm-usb-disk-pinned-{}", std::process::id()));
+        std::fs::write(&path, [0; 4096]).unwrap();
+        let disk = UsbDisk::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let mut all = Vec::new();
+        for phase in [
+            Phase::Command,
+            Phase::Status,
+            Phase::In { data: Data::Bytes(vec![1, 2]), left: 2 },
+            Phase::In { data: Data::Image(3), left: 4 },
+            Phase::Out { data: Data::Nowhere, left: 5 },
+        ] {
+            *disk.state.lock().unwrap() = State { phase, tag: 6, residue: 7, failed: true, sense: (8, 9) };
+            let mut bytes = disk.save().unwrap();
+            // The image's length, and when it was written to, which is now.
+            assert_eq!(bytes[12..20], 4096u64.to_le_bytes());
+            bytes[20..36].fill(0);
+            all.extend(bytes);
+        }
+        crate::pci::saved::pinned("a USB drive", &all, (285, 0x1f85_1f70_6771_31d7));
+    }
+
     /// Send a command and run its phases: what came in, and the status byte.
     fn run(disk: &UsbDisk, command: &[u8], expected: u32, out: Option<&[u8]>) -> (Vec<u8>, u8) {
         let mut cbw = b"USBC".to_vec();

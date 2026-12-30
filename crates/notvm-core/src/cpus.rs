@@ -92,4 +92,31 @@ mod tests {
         assert!(r.finish().is_ok());
         assert!(Processors::restore(&mut Reader::new(&w.0[..w.0.len() - 1])).is_err());
     }
+
+    /// A change here needs a bit of its own in the number of the file: see `WRITTEN_BY_1_6` in notvm-cli's suspend.rs.
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let cpu = CpuState {
+            registers: std::array::from_fn(|i| i as u64),
+            vectors: std::array::from_fn(|i| [i as u8; 16]),
+            system: vec![(1, 2)],
+            interrupt: vec![(3, 4), (5, 6)],
+            timer_masked: true,
+        };
+        let mut w = Writer::default();
+        Processors { cpus: vec![Some(cpu), None], interrupts: vec![7, 8, 9], counter: 10 }.save(&mut w);
+        let mut is = [&10u64.to_le_bytes()[..], &3u64.to_le_bytes(), &[7, 8, 9], &2u32.to_le_bytes(), &[1]].concat();
+        is.extend((0..35u64).flat_map(u64::to_le_bytes));
+        is.extend((0..32u8).flat_map(|v| [v; 16]));
+        for list in [&[(1u16, 2u64)][..], &[(3, 4), (5, 6)]] {
+            is.extend((list.len() as u32).to_le_bytes());
+            for (register, value) in list {
+                is.extend(register.to_le_bytes());
+                is.extend(value.to_le_bytes());
+            }
+        }
+        // The timer of the first is masked; the second is off.
+        is.extend([1, 0]);
+        assert!(w.0 == is);
+    }
 }

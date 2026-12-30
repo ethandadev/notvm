@@ -672,6 +672,16 @@ impl HostDevice for UsbFingerprint {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let reader = UsbFingerprint::new(1, None);
+        {
+            let mut state = reader.shared.state.lock().unwrap();
+            (state.seq, state.templates) = (2, vec![vec![3; MIN_TEMPLATE], vec![4; MAX_TEMPLATE]]);
+        }
+        crate::pci::saved::pinned("the fingerprint reader", &reader.save().unwrap(), (433, 0xa7f1_217a_c024_1563));
+    }
+
     fn hex(s: &str) -> Vec<u8> {
         unhex(s).unwrap()
     }

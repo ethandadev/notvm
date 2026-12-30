@@ -316,6 +316,13 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let sensor = sensor(Arc::default());
+        sensor.state.lock().unwrap().set = Set { reporting: 1, power: 2, interval_ms: 3, sensitivity: 4 };
+        crate::pci::saved::pinned("the light sensor", &sensor.save().unwrap(), (30, 0x53d4_f220_0177_1510));
+    }
+
     fn sensor(lux: Arc<AtomicU32>) -> LightSensor {
         LightSensor::new(Box::new(move || Some(lux.load(Ordering::Relaxed))))
     }

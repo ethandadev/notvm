@@ -328,6 +328,14 @@ impl HostDevice for UsbNet {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let card = UsbNet::new([2, 0, 0, 0, 0, 1]);
+        *card.control.lock().unwrap() = Control { ntb_in: 4096, notices: [vec![1, 2], vec![3]].into() };
+        card.sequence.store(4, Ordering::Relaxed);
+        crate::pci::saved::pinned("the USB network adapter", &card.save().unwrap(), (44, 0x23cb_2c5a_086a_b723));
+    }
+
     fn get(net: &UsbNet, kind: u8, index: u8) -> Vec<u8> {
         let mut data = [0; 255];
         let Outcome::Done(n) = net.control([0x80, 6, index, kind, 0, 0, 255, 0], &mut data) else { panic!() };

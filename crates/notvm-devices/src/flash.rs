@@ -295,6 +295,15 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let (mut f, _) = flash(None);
+        (f.mode, f.status, f.buffer) = (Mode::BufferData(3), 4, vec![(5, 6), (7, 8)]);
+        let mut w = Writer::default();
+        f.save(&mut w).unwrap();
+        crate::pci::saved::pinned("the flash", &w.0, (41, 0x6a05_c981_6dd1_86bf));
+    }
+
     const SIZE: usize = 4 * BLOCK_SIZE as usize;
 
     fn flash(file: Option<File>) -> (Flash, Arc<Mutex<Vec<bool>>>) {

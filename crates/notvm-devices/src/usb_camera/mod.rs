@@ -374,6 +374,16 @@ impl HostDevice for UsbCamera {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let camera = UsbCamera { stream: Arc::default(), frames: Arc::default(), test: true };
+        {
+            let mut stream = camera.stream.lock().unwrap();
+            (stream.size, stream.odd) = (1, true);
+        }
+        crate::pci::saved::pinned("the camera", &camera.save().unwrap(), (16, 0xd187_8de2_2e29_e4fa));
+    }
+
     fn ask(camera: &UsbCamera, setup: [u8; 8], data: &mut [u8]) -> usize {
         match camera.control(setup, data) {
             Outcome::Done(n) => n,

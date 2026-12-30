@@ -871,6 +871,19 @@ impl HidDevice {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let mut w = Writer::default();
+        for kind in [Kind::Keyboard, Kind::Mouse, Kind::XInput] {
+            let mut hid = HidDevice::new(kind);
+            hid.queue = [vec![1, 2], vec![3]].into();
+            (hid.modifiers, hid.keys, hid.buttons) = (4, vec![5, 6], 7);
+            (hid.multipliers, hid.position) = (8, (9, 10));
+            hid.save(&mut w);
+        }
+        crate::pci::saved::pinned("a USB input device", &w.0, (117, 0xcf97_103a_fe2d_7f06));
+    }
+
     /// GET_DESCRIPTOR of `kind` (2 the configuration, 0x22 the report) for `interface`.
     fn descriptor(device: &mut HidDevice, kind: u8, interface: u8) -> Vec<u8> {
         let to = if kind == 2 { 0x80 } else { 0x81 };

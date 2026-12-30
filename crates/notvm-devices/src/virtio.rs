@@ -968,6 +968,47 @@ mod tests {
     use super::*;
     use crate::fuzz::Rng;
 
+    #[test]
+    fn what_is_saved_is_pinned() {
+        struct Two;
+        impl Persist for Two {
+            fn save(&self, w: &mut Writer) -> Result<(), String> {
+                w.u16(2);
+                Ok(())
+            }
+            fn restore(&mut self, _r: &mut Reader) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let save = |messages, halted: bool, pin| {
+            let extra: Option<Arc<Mutex<dyn Persist>>> = Some(Arc::new(Mutex::new(Two)));
+            let device =
+                Device { pci_device: 1, class: 0, features: 0, queues: 2, max_request: 64, config: Vec::new(), extra };
+            let (mut pci, shared, _doorbell) = VirtioPci::new(device, Rng::new(1).ram(), Box::new(|_| {}));
+            if messages {
+                pci.with_msix(|_, _| {});
+            }
+            pci.regs = Regs { device_feature_select: 1, status: 2, queue_select: 3 };
+            {
+                let mut s = shared.lock().unwrap();
+                (s.isr, s.accepted, s.driver_feature_select) = (4, 5, 6);
+                for (q, n) in s.queues.iter_mut().zip(7..) {
+                    *q = Queue { size: 8, ready: n == 7, desc: n, avail: 9, used: 10, next_avail: 11, next_used: 12 };
+                }
+                if let Some(m) = &mut s.messages {
+                    (m.config_vector, m.queue_vectors) = (13, vec![14, 15]);
+                }
+            }
+            pci.halt = halted.then_some(Halt { bars: [0; 6], moved: true });
+            let mut w = Writer::default();
+            pci.save(&mut w).unwrap();
+            crate::pci::saved::pinned("a virtio device", &w.0, pin);
+        };
+        save(false, false, (68, 0x30aa_7897_bc12_17bf));
+        save(true, false, (146, 0xbafe_f290_f4e3_ea42));
+        save(true, true, (147, 0xa320_6f50_1f47_0fd9));
+    }
+
     /// A driver that has never set the bit is served, as it always was.
     #[test]
     fn a_driver_that_never_sets_bus_master_is_served() {

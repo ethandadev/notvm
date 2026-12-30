@@ -481,9 +481,89 @@ impl Device for MmioWindow {
     }
 }
 
+/// What each device saves, held against what it saved when its state was last given a number.
+#[cfg(test)]
+pub(crate) mod saved {
+    use super::{BusMaster, Halt};
+
+    /// `bytes` is what `device` saves with every field set to something of its own; `pin` is their length and FNV-1a.
+    #[track_caller]
+    pub fn pinned(device: &str, bytes: &[u8], pin: (usize, u64)) {
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        assert!(
+            (bytes.len(), hash) == pin,
+            "what {device} saves has changed. A release before would call such a machine damaged. If this is the first \
+             change since the last release, give the saved states a bit of their own (`WRITTEN_BY_1_6` in \
+             crates/notvm-cli/src/suspend.rs), and read the older ones on; then put ({}, {hash:#x}) here",
+            bytes.len()
+        );
+    }
+
+    /// As it is in a function that a driver has halted, after its BARs were moved.
+    pub fn halted() -> BusMaster {
+        BusMaster { on: false, halt: Some(Halt { bars: [0; 6], moved: true }) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_saved_is_pinned() {
+        let mut host = PciHost::default();
+        host.add(3, Box::new(Card(PciConfig::new(0x1234, 0x5678, 0x010203, 4, 5, 1), 2)));
+        host.add(5, Box::new(Card(PciConfig::new(0x4321, 0x8765, 0x030201, 5, 4, 1), 1)));
+        let mut w = Writer::default();
+        host.save(&mut w).unwrap();
+        saved::pinned("the PCI bus", &w.0, (574, 0x9cd1_9d80_0ce6_2f5f));
+    }
+
+    /// The virtio-gpu adapter without 3D, from outside: what 3D adds holds pictures of the Mac's GPU, and is not
+    /// pinned here.
+    #[test]
+    fn what_the_display_adapter_saves_is_pinned() {
+        use notvm_core::fb::{Framebuffer, CURSOR_SIZE};
+        let mut w = Writer::default();
+        [1, 2].iter().for_each(|&v| w.u32(v));
+        w.u64(3);
+        w.u8(4);
+        w.u16(1);
+        w.u32(5);
+        w.u8(6);
+        w.u8(1);
+        for q in 1..=2u64 {
+            w.u16(64);
+            w.bool(false);
+            [q << 12, q << 13, q << 14].iter().for_each(|&v| w.u64(v));
+            w.u16(7);
+        }
+        // One picture, which is a part of the screen's and the pointer's.
+        w.u32(1);
+        [1, CURSOR_SIZE, CURSOR_SIZE].iter().for_each(|&v| w.u32(v));
+        w.bool(true);
+        w.bytes(&(0..CURSOR_SIZE * CURSOR_SIZE * 4).map(|b| b as u8).collect::<Vec<_>>());
+        w.u32(1);
+        w.u64(0x4000_0000);
+        w.u32(CURSOR_SIZE * CURSOR_SIZE * 4);
+        w.bool(true);
+        [1, 2, 3, 32, 16].iter().for_each(|&v| w.u32(v));
+        w.u32(1);
+        w.bool(true);
+        [8, 9, 10, 11].iter().for_each(|&v| w.u32(v));
+        [640, 480].iter().for_each(|&v| w.u32(v));
+        w.bool(false);
+
+        let ram = std::sync::Arc::new(notvm_core::mem::GuestRam::new(0x4000_0000, 1 << 16));
+        let screen = std::sync::Arc::new(Framebuffer::new(64, 64));
+        let mut gpu = crate::virtio_gpu::VirtioGpu::with_irq(ram, screen, Box::new(|_| {}), false);
+        let mut r = Reader::new(&w.0);
+        gpu.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        let mut again = Writer::default();
+        gpu.save(&mut again).unwrap();
+        assert!(again.0 == w.0, "see `saved::pinned` for what to do");
+    }
 
     /// A card that keeps this many numbers, as two network cards in one slot keep different ones.
     struct Card(PciConfig, usize);
