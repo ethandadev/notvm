@@ -2,9 +2,10 @@
 //! that do to the folder what programs on the Mac do. What must hold whatever the order: the guest is shown nothing
 //! that was never in the folder, nothing outside is changed, and no line of a log that both write is lost.
 //!
-//! `NOTVM_SHARE_STRESS_SEED` and `NOTVM_SHARE_STRESS_SECONDS` choose another run. The seed gives each thread the same
-//! things to do; which comes first is up to the Mac.
-use super::server::{le32, le64, Bytes, ROOT};
+//! `NOTVM_SHARE_STRESS_SEED` and `NOTVM_SHARE_STRESS_SECONDS` choose another run, and `NOTVM_SHARE_STRESS_STEPS=1` one
+//! that goes each way step by step, as on a macOS that cannot do it in one call. The seed gives each thread the same things
+//! to do; which comes first is up to the Mac.
+use super::server::{le32, le64, Bytes, Server, ROOT};
 use crate::fuzz::Rng;
 use crate::pci::PciFunction;
 use crate::virtio::VirtioPci;
@@ -16,7 +17,7 @@ use std::os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const BASE: u64 = 0x4000_0000;
 /// What one request or answer may hold.
@@ -31,6 +32,9 @@ const PRIVATE: u32 = 0x5052_4956;
 const DEEP: usize = 60;
 /// The length of a private file in a folder that is moved out.
 const SECRET: u64 = 8192 + 8;
+/// How many writes that were under way may reach a file as its folder goes, however long the run. As a rule none does; without
+/// the look before each write it is more in every other run of two seconds.
+const MOST_LATE: u64 = 3;
 const FILES: [&str; 6] = ["f0", "f1", "f2", "F0", "caf\u{e9}", "cafe\u{301}"];
 const LINUX_ESTALE: i32 = 116;
 
@@ -58,9 +62,11 @@ struct Guest {
 const RING: u16 = 16;
 
 impl Guest {
-    fn new(share: &Path) -> Guest {
+    fn new(share: &Path, steps: bool) -> Guest {
         let ram = Arc::new(GuestRam::new(BASE, (0x1000 + ROOM * 2 * GUESTS as u64) as usize));
-        let mut pci = super::new(ram.clone(), share, false, Box::new(|_| {})).unwrap();
+        let mut server = Server::new(share, false).unwrap();
+        server.one_call &= !steps;
+        let mut pci = super::device(ram.clone(), server, Box::new(|_| {}));
         crate::virtio::driver::bus_master(&mut pci, true);
         pci.bar_write(0, 0x16, 2, 1);
         pci.bar_write(0, 0x18, 2, RING.into());
@@ -140,6 +146,8 @@ struct World {
     moved: AtomicU64,
     /// Files that a change by the guest still reached there: it was under way as the folder went.
     late: AtomicU64,
+    /// Files that the guest made there after that, and that were not taken away again.
+    left: AtomicU64,
     suspended: AtomicU64,
     /// How often a request of each kind was carried out.
     done: Mutex<HashMap<u32, u64>>,
@@ -281,7 +289,7 @@ impl Program<'_> {
                     self.open(known, flags);
                 }
                 for _ in 0..4 {
-                    match self.rng.below(8) {
+                    match self.rng.below(12) {
                         0 | 1 => {
                             if self.lookup(folder, "secret").is_some() {
                                 self.world.wrong("the guest found the PRIVATE file of a folder moved out".into());
@@ -303,7 +311,7 @@ impl Program<'_> {
                                 self.world.wrong("the guest took the PRIVATE file of a folder moved out".into());
                             }
                         }
-                        6 => {
+                        6..=8 => {
                             let flags = 2 | (0o1000 * self.rng.below(2) as u32);
                             let name = if self.rng.below(2) == 0 { "known" } else { "made" };
                             if let Some(made) =
@@ -311,6 +319,13 @@ impl Program<'_> {
                             {
                                 self.known.push(le64(&made, 0));
                                 self.open.push((le64(&made, 0), le64(&made, 128)));
+                            }
+                        }
+                        // The one it opened last, as a rule this folder's.
+                        9 | 10 => {
+                            let data = words(SHARED, 8, &mut self.rng);
+                            if let Some(&file) = self.open.last() {
+                                self.write(file, 0, &data, 0);
                             }
                         }
                         _ => self.use_open(),
@@ -450,20 +465,27 @@ fn moves_folders_out(world: &World, mut rng: Rng) {
     let private = |folder: &Path| {
         let mut entries: Vec<_> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name()).collect();
         entries.sort();
-        // What the guest makes at that moment is there and gone again.
+        // What the guest makes at that moment is there and gone again: looked at by itself.
         entries.retain(|e| e != "made");
         entries
     };
+    // Of the file "known", which the guest may have open: any change shows.
+    let state = |folder: &Path| fs::metadata(folder.join("known")).map(|m| (m.len(), m.mtime(), m.mtime_nsec())).ok();
+    // The file "made" that went along with the folder, or was put there as it went.
+    let made = |folder: &Path| fs::symlink_metadata(folder.join("made")).ok().map(|m| (m.ino(), m.created().unwrap()));
     let mut kept = Vec::new();
-    let settle = |(folder, entries, contents): (PathBuf, Vec<_>, Vec<u8>)| {
+    let settle = |(folder, entries, contents, changed_last, went, along): (PathBuf, Vec<_>, Vec<u8>, _, _, _)| {
         let secret = fs::read(folder.join("secret"));
-        let known = fs::read(folder.join("known"));
         if private(&folder) != entries || !secret.is_ok_and(|s| s == contents) {
             world.wrong(format!("the guest changed what is PRIVATE in a folder that was moved out: {folder:?}"));
         }
         // Only a write to an open file, already under way, may still come after the folder has gone.
-        let changed = !known.is_ok_and(|k| k.starts_with(&contents[..8192]));
+        let changed = state(&folder) != changed_last;
         world.late.fetch_add(changed.into(), SeqCst);
+        // By now all that was under way is done.
+        if made(&folder).is_some_and(|now| Some(now) != along || now.1 > went) {
+            world.left.fetch_add(1, SeqCst);
+        }
         fs::remove_dir_all(&folder).unwrap();
     };
     for n in 0.. {
@@ -473,11 +495,12 @@ fn moves_folders_out(world: &World, mut rng: Rng) {
         fs::rename(&new, world.at("share/box")).unwrap();
         pause(&mut rng);
         fs::rename(world.at("share/box"), &out).unwrap();
+        let (went, along) = (SystemTime::now(), made(&out));
         let contents = words(PRIVATE, SECRET / 8, &mut rng);
         fs::write(out.join("secret"), &contents).unwrap();
         File::options().write(true).open(out.join("known")).unwrap().write_all_at(&contents[..8192], 0).unwrap();
         world.moved.fetch_add(1, SeqCst);
-        kept.push((out.clone(), private(&out), contents));
+        kept.push((out.clone(), private(&out), contents, state(&out), went, along));
         if kept.len() > 20 {
             settle(kept.remove(0));
         }
@@ -572,7 +595,7 @@ fn works_on_the_files(world: &World, mut rng: Rng) {
     }
 }
 
-fn round(seed: u64, lasts: Duration) -> Result<String, String> {
+fn round(seed: u64, lasts: Duration, steps: bool) -> Result<String, String> {
     let dir = std::env::temp_dir().join(format!("notvm-share-stress-{}-{seed:x}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     for folder in ["share/data", "share/door", "mac", "out/vault"] {
@@ -590,12 +613,13 @@ fn round(seed: u64, lasts: Duration) -> Result<String, String> {
     fs::write(dir.join("share/log"), "").unwrap();
 
     let world = World {
-        guest: Guest::new(&dir.join("share")),
+        guest: Guest::new(&dir.join("share"), steps),
         dir: dir.clone(),
         stop: AtomicBool::new(false),
         wrong: Mutex::default(),
         moved: AtomicU64::new(0),
         late: AtomicU64::new(0),
+        left: AtomicU64::new(0),
         suspended: AtomicU64::new(0),
         done: Mutex::default(),
     };
@@ -664,8 +688,12 @@ fn round(seed: u64, lasts: Duration) -> Result<String, String> {
         world.wrong(format!("the log has {seen:?} lines, and {lines:?} were written"));
     }
     let (moved, late) = (world.moved.load(SeqCst), world.late.load(SeqCst));
-    if late > 1 + moved / 100 {
+    if late > MOST_LATE {
         world.wrong(format!("of {moved} folders moved out, {late} were changed there by the guest"));
+    }
+    let left = world.left.load(SeqCst);
+    if left > 0 {
+        world.wrong(format!("{left} files that the guest made were left in folders that had been moved out"));
     }
     let mut done: Vec<_> = world.done.lock().unwrap().iter().map(|(&opcode, &n)| (opcode, n)).collect();
     done.sort_unstable();
@@ -692,10 +720,11 @@ fn works_on_the_files_again(world: &World, rng: Rng) {
 #[test]
 fn a_folder_used_from_both_sides_at_once() {
     let number = |name: &str| std::env::var(name).ok().map(|v| v.parse::<u64>().unwrap());
-    let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos().into();
+    let clock = || SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos().into();
     let seed = number("NOTVM_SHARE_STRESS_SEED").unwrap_or_else(clock);
     let seconds = number("NOTVM_SHARE_STRESS_SECONDS").unwrap_or(2);
-    match round(seed, Duration::from_secs(seconds)) {
+    let steps = number("NOTVM_SHARE_STRESS_STEPS").is_some_and(|n| n != 0);
+    match round(seed, Duration::from_secs(seconds), steps) {
         Ok(told) => println!("NOTVM_SHARE_STRESS_SEED={seed}: {told}"),
         Err(wrong) => panic!("NOTVM_SHARE_STRESS_SEED={seed}: {wrong}"),
     }

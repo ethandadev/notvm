@@ -7,7 +7,7 @@ use notvm_core::state::{Reader, Writer};
 use std::fs;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, SystemTime};
 
 const LINUX_ESTALE: i32 = 116;
@@ -471,6 +471,12 @@ fn a_file_with_two_names_is_out_of_reach_when_neither_is_in_the_folder() {
             // Asked before anything else opens it by its other name, macOS still tells the old one after a replace.
             assert_eq!(read(&mut s, file), (-LINUX_ESTALE, Vec::new()));
             refuses_all(&mut s, file, &dir.join("out/second"));
+            // Nor when it is deleted there with the time it had.
+            let time = fs::metadata(dir.join("out/second")).unwrap().modified().unwrap();
+            fs::write(dir.join("out/second"), "private").unwrap();
+            fs::File::options().write(true).open(dir.join("out/second")).unwrap().set_modified(time).unwrap();
+            fs::remove_file(dir.join("out/second")).unwrap();
+            assert_eq!(read(&mut s, file), (-LINUX_ESTALE, Vec::new()));
             if replace {
                 assert_eq!(fs::read(&g).unwrap(), b"another");
             }
@@ -693,6 +699,175 @@ fn a_link_in_the_place_of_a_folder_is_not_followed() {
             }
         }
         assert!(followed > 10, "the link was there only {followed} times");
+    });
+}
+
+/// The Mac does `act` when the next request has come to `at` for the `nth` time.
+fn when_again(s: &mut Server, at: &'static str, nth: usize, act: impl Fn() + Send + 'static) {
+    let come = AtomicUsize::new(0);
+    s.meanwhile = Some(Box::new(move |reached| {
+        if reached == at && come.fetch_add(1, SeqCst) + 1 == nth {
+            act();
+        }
+    }));
+}
+
+/// Every look at where something is can be the last before the Mac takes the folder out and saves a new version there.
+#[test]
+fn what_the_mac_saves_in_a_folder_it_took_out_is_not_deleted_or_replaced() {
+    both_ways("new-version", |dir, mut s| {
+        for by_rename in [false, true] {
+            let mut taken = 0;
+            for nth in 1..=8 {
+                let _ = fs::remove_dir_all(dir.join("out/sub"));
+                fs::create_dir_all(dir.join("share/sub")).unwrap();
+                fs::write(dir.join("share/sub/f"), "shared").unwrap();
+                fs::write(dir.join("share/mine"), "mine").unwrap();
+                s.reset();
+                let sub = lookup(&mut s, ROOT, "sub").1;
+                open_named(&mut s, sub, "f");
+                let (from, to) = (dir.join("share/sub"), dir.join("out/sub"));
+                when_again(&mut s, "opened", nth, move || {
+                    fs::rename(&from, &to).unwrap();
+                    fs::write(to.join("new"), "of the owner").unwrap();
+                    fs::rename(to.join("new"), to.join("f")).unwrap();
+                });
+                let error =
+                    if by_rename { rename(&mut s, (ROOT, "mine"), (sub, "f")) } else { unlink(&mut s, sub, "f") };
+                s.meanwhile = None;
+                if dir.join("out/sub").exists() {
+                    taken += 1;
+                    assert!(error < 0, "by a rename: {by_rename}, at look {nth}");
+                    assert_eq!(fs::read(dir.join("out/sub/f")).unwrap(), b"of the owner");
+                }
+            }
+            assert!(taken > 0 || s.one_call, "never taken out");
+        }
+    });
+}
+
+/// It could not be looked for, which does not say that it is outside.
+#[test]
+fn a_file_that_cannot_be_looked_for_once_is_not_lost() {
+    both_ways("mode-0", |dir, mut s| {
+        let sub = dir.join("share/sub");
+        fs::write(sub.join("f"), "shared").unwrap();
+        let node = lookup(&mut s, ROOT, "sub").1;
+        let file = open_named(&mut s, node, "f");
+        let mode = |mode: u32| fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0);
+        assert_eq!(read(&mut s, file), (-LINUX_ESTALE, Vec::new()));
+        mode(0o755);
+        assert_eq!(read(&mut s, file), (0, b"shared".to_vec()));
+        assert_eq!(write(&mut s, file, 0, b"guest "), 0);
+        // Where it was when it was deleted is not known then.
+        mode(0);
+        assert_eq!(read(&mut s, file).0, -LINUX_ESTALE);
+        mode(0o755);
+        fs::remove_file(sub.join("f")).unwrap();
+        assert_eq!(read(&mut s, file), (-LINUX_ESTALE, Vec::new()));
+    });
+}
+
+#[test]
+fn times_set_by_the_name_are_the_guests_own_change() {
+    both_ways("times-by-name", |dir, mut s| {
+        let file = create(&mut s, "f");
+        assert_eq!(write(&mut s, file, 0, b"shared"), 0);
+        assert_eq!(set_mode_and_time(&mut s, file.0, 0o644, LONG_AGO), 0);
+        fs::remove_file(dir.join("share/f")).unwrap();
+        assert_eq!(read(&mut s, file), (0, b"shared".to_vec()));
+    });
+}
+
+/// A program in the guest saves by putting a new file over the old one, and just then the folder leaves.
+#[test]
+fn a_save_that_is_finished_as_the_folder_leaves_is_kept() {
+    both_ways("save-finished", |dir, mut s| {
+        let out = dir.join("out/sub");
+        // Within the folder, and from beside it.
+        for beside in [false, true] {
+            for old in [true, false] {
+                let _ = fs::remove_dir_all(&out);
+                fs::create_dir_all(dir.join("share/sub")).unwrap();
+                if old {
+                    fs::write(dir.join("share/sub/doc"), "old").unwrap();
+                }
+                let tmp = dir.join(if beside { "share/doc.tmp" } else { "share/sub/doc.tmp" });
+                fs::write(&tmp, "saved").unwrap();
+                s.reset();
+                let sub = lookup(&mut s, ROOT, "sub").1;
+                when(&mut s, "renamed", takes_out(dir));
+                assert!(rename(&mut s, (if beside { ROOT } else { sub }, "doc.tmp"), (sub, "doc")) < 0);
+                s.meanwhile = None;
+                // Where nothing was replaced, a file from beside it goes back.
+                if beside && !old {
+                    untouched(dir, &[]);
+                    assert_eq!(fs::read(&tmp).unwrap(), b"saved");
+                    fs::remove_file(&tmp).unwrap();
+                } else {
+                    untouched(dir, &["doc"]);
+                    assert_eq!(fs::read(out.join("doc")).unwrap(), b"saved");
+                    assert!(!tmp.exists());
+                }
+            }
+        }
+        // What came from the folder that left may be the Mac's own by then: it goes back in any case.
+        let _ = fs::remove_dir_all(&out);
+        fs::create_dir_all(dir.join("share/sub")).unwrap();
+        fs::write(dir.join("share/sub/doc"), "from there").unwrap();
+        fs::write(dir.join("share/doc"), "old").unwrap();
+        s.reset();
+        let sub = lookup(&mut s, ROOT, "sub").1;
+        when(&mut s, "renamed", takes_out(dir));
+        assert!(rename(&mut s, (sub, "doc"), (ROOT, "doc")) < 0);
+        s.meanwhile = None;
+        untouched(dir, &["doc"]);
+        assert!(!dir.join("share/doc").exists());
+    });
+}
+
+/// By the error it is known that the link was not gone through, and not only what is behind it refused afterwards.
+#[test]
+fn a_link_in_the_place_of_a_file_is_not_opened() {
+    both_ways("file-link", |dir, mut s| {
+        let (private, f) = (dir.join("out/private"), dir.join("share/f"));
+        fs::write(&private, "private").unwrap();
+        for request in 0..4 {
+            let _ = fs::remove_file(&f);
+            fs::write(&f, "shared").unwrap();
+            let node = lookup(&mut s, ROOT, "f").1;
+            fs::remove_file(&f).unwrap();
+            symlink("../out/private", &f).unwrap();
+            let error = match request {
+                0 => open(&mut s, node, 0).0,
+                1 => open(&mut s, node, 2 | 0o1000).0,
+                2 => ask(&mut s, 35, ROOT, &named(Bytes::default().u32(0).u32(0o644).u64(0), "f")).0,
+                _ => ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2 | 0o1000).u32(0o644).u64(0), "f")).0,
+            };
+            // Linux's ELOOP.
+            assert_eq!(error, -40, "request {request}");
+            assert_eq!(fs::read(&private).unwrap(), b"private");
+        }
+    });
+}
+
+/// macOS's way to what it keeps beside the contents of a file.
+#[test]
+fn a_files_fork_is_no_name() {
+    both_ways("fork", |dir, mut s| {
+        let file = create(&mut s, "f");
+        let fork = "..namedfork";
+        for parent in [ROOT, file.0] {
+            assert_eq!(lookup(&mut s, parent, fork).0, -libc::EINVAL);
+            assert_eq!(unlink(&mut s, parent, fork), -libc::EINVAL);
+            assert_eq!(rename(&mut s, (ROOT, "f"), (parent, fork)), -libc::EINVAL);
+            assert_eq!(rename(&mut s, (parent, fork), (ROOT, "g")), -libc::EINVAL);
+            let new = named(Bytes::default().u32(2).u32(0o644).u64(0), fork);
+            assert_eq!(ask(&mut s, 35, parent, &new).0, -libc::EINVAL);
+            assert_eq!(ask(&mut s, 9, parent, &named(Bytes::default().u32(0o755).u32(0), fork)).0, -libc::EINVAL);
+        }
+        assert_eq!(names(&dir.join("share")), ["f", "sub"]);
     });
 }
 

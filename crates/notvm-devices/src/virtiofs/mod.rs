@@ -41,7 +41,12 @@ pub fn new_with_limits(
     limits: Limits,
     line: Box<dyn Fn(bool) + Send>,
 ) -> std::io::Result<VirtioPci> {
-    let server = Arc::new(Mutex::new(Server::with_limits(root, read_only, limits)?));
+    Ok(device(ram, Server::with_limits(root, read_only, limits)?, line))
+}
+
+/// The device that hands `server` what the guest asks.
+fn device(ram: Arc<GuestRam>, server: Server, line: Box<dyn Fn(bool) + Send>) -> VirtioPci {
+    let server = Arc::new(Mutex::new(server));
     // The mount tag, and one request queue.
     let mut config = vec![0u8; 40];
     config[..TAG.len()].copy_from_slice(TAG.as_bytes());
@@ -80,7 +85,7 @@ pub fn new_with_limits(
             }
         }
     });
-    Ok(pci)
+    pci
 }
 
 #[cfg(test)]

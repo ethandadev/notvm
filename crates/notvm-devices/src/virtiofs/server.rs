@@ -235,9 +235,10 @@ fn same_file(a: &libc::stat, b: &libc::stat) -> bool {
 /// What is remembered of one file, for all the names and handles the guest has of it ([`Server::still_shared`]).
 #[derive(Default)]
 pub(super) struct Marks {
-    /// When it had been changed last, as it was seen in the folder or changed by the guest.
+    /// When it had been changed last, as it was seen in the folder or changed by the guest; none after a look that did not
+    /// find it there.
     seen: Mutex<Option<(i64, i64)>>,
-    /// It was found outside the folder, and has not been looked up in it since.
+    /// It was found elsewhere, and has not been looked up in the folder since.
     outside: AtomicBool,
     /// The guest itself deleted its last name.
     deleted: AtomicBool,
@@ -363,7 +364,7 @@ impl Server {
         let dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(root)?;
         raise_file_limit();
         let kind = kind_of_disk(&dir);
-        let numbers_for_good = matches!(kind.as_slice(), b"apfs" | b"hfs");
+        let (numbers_for_good, fine_times) = known_of_disk(&kind);
         let disk = numbers_for_good.then(|| dir.metadata().map(|m| m.dev() as libc::dev_t)).transpose()?;
         let one_call = goes_in_one_call(dir.as_raw_fd());
         let mut server = Server {
@@ -371,7 +372,7 @@ impl Server {
             path: root.to_path_buf(),
             read_only,
             disk,
-            fine_times: kind == b"apfs",
+            fine_times,
             one_call,
             limits,
             used: 0,
@@ -543,10 +544,11 @@ impl Server {
             }
             10 | 11 => {
                 let old = name(body)?.0;
+                // First, as it goes the way once more: nothing may come between the look at the folder and the delete.
+                self.last_seen(node, old);
                 let place = self.child(node, old)?;
                 let flags = if opcode == 11 { libc::AT_REMOVEDIR } else { 0 };
                 let freed = self.freed_by_removing(&place);
-                self.last_seen(node, old);
                 self.step("ready");
                 let below = if place.dir.is_none() { BELOW } else { 0 };
                 // SAFETY: as above.
@@ -738,9 +740,10 @@ impl Server {
     /// folder is not, and stays so until it is looked up in the folder again.
     ///
     /// Of one that was deleted it cannot be told where it was then. It is the guest's as long as nothing has been written
-    /// to it, but by the guest, since it was last seen in the folder. That goes by the time of its last change, which a
-    /// program of the Mac that writes through memory it mapped changes late: a file that was moved out, written to that
-    /// way and deleted, all while the guest had it open and asked nothing of it, is still shown. Where times are coarse
+    /// to it, but by the guest, since it was last seen in the folder. That goes by the time of its last change, which the
+    /// Mac can put back, and which a program that writes through memory it mapped changes late: a file that was moved out,
+    /// written to, given its old time again and deleted, all while the guest had it open and asked nothing of it, is still
+    /// shown. The other time, of any change to the file, is no help: deleting it changes that too. Where times are coarse
     /// it is the guest's only if the guest itself deleted it.
     ///
     /// A change to an open file can follow only after this look, so one that is under way as the Mac moves the file out may
@@ -766,8 +769,20 @@ impl Server {
                 return Ok(());
             }
         }
-        marks.outside.store(true, Relaxed);
+        // Only this request is refused, unless it is known to be elsewhere: a folder on the way there may be closed for a
+        // moment. But if it is deleted before it is seen in the folder again, nobody knows where it was.
+        if self.is_elsewhere(file) {
+            marks.outside.store(true, Relaxed);
+        }
+        *marks.seen.lock().unwrap() = None;
         Err(ESTALE)
+    }
+
+    /// Whether the open `file` is found at a place that is not in the folder.
+    fn is_elsewhere(&self, file: &File) -> bool {
+        let Ok(path) = path_of(file) else { return false };
+        let there = c_string(&path).and_then(|path| stat_at(libc::AT_FDCWD, &path, AT_SYMLINK_NOFOLLOW_ANY));
+        self.within(&path).is_none() && there.is_ok_and(|there| stat_open(file).is_ok_and(|s| same_file(&there, &s)))
     }
 
     /// Whether the open `file`, which is `s`, has no name any more. ExFAT says of a deleted file, too, that it has one.
@@ -1191,7 +1206,10 @@ impl Server {
     fn rename(&mut self, from: u64, to: u64, flags: u32, names: &[u8]) -> Reply {
         let (old, rest) = name(names)?;
         let new = name(rest)?.0;
+        // First, as for a delete.
+        self.last_seen(to, new);
         let (from_dir, to_dir) = (self.walk(from)?, self.walk(to)?);
+        let within_one = same_file(&stat_open(&from_dir)?, &stat_open(&to_dir)?);
         self.step("opened");
         self.still_inside(&from_dir, from)?;
         self.still_inside(&to_dir, to)?;
@@ -1215,7 +1233,6 @@ impl Server {
         let replaces = flags == 0 && matches!((&moving, &there), (Ok(a), Ok(b)) if !same_file(a, b));
         // A file that is replaced is given back.
         let freed = if replaces { self.freed_by_removing(&target) } else { 0 };
-        self.last_seen(to, new);
         self.step("ready");
         // Step by step it could be another folder's file by now that is there.
         let host = if flags == 0 && !self.one_call && there.is_err() { libc::RENAME_EXCL } else { host };
@@ -1226,14 +1243,15 @@ impl Server {
         rename(self.dir(&source), &source.name, self.dir(&target), &target.name, host | below)?;
         self.step("renamed");
         // The Mac moved one of the two out at that moment. What came from there goes back, before the guest can look at
-        // it; what went there comes back, if it is still what the guest had.
+        // it: it may be the Mac's own. What went there comes back, if it is still what the guest had and replaced nothing:
+        // else the folder would be left with neither. Within one directory nothing came or went.
         let (old_c, new_c) = (c_string(old)?, c_string(new)?);
         let came = self.still_inside(&from_dir, from);
         if let Err(e) = came.and_then(|()| self.still_inside(&to_dir, to)) {
             let now = stat_at(to_dir.as_raw_fd(), &new_c, libc::AT_SYMLINK_NOFOLLOW);
             let unchanged = matches!((moving, now), (Ok(a), Ok(b)) if same_file(&a, &b)
                 && (a.st_size, a.st_mtime, a.st_mtime_nsec) == (b.st_size, b.st_mtime, b.st_mtime_nsec));
-            if came.is_err() || unchanged {
+            if !within_one && (came.is_err() || unchanged && !replaces) {
                 let back = if flags == 2 { libc::RENAME_SWAP } else { libc::RENAME_EXCL };
                 rename(to_dir.as_raw_fd(), &new_c, from_dir.as_raw_fd(), &old_c, back)?;
             }
@@ -1426,7 +1444,13 @@ impl Server {
             })?;
         }
         Ok(attr_out(&match now {
-            Now::Named(place, _) => self.stat(&place)?,
+            Now::Named(place, _) => {
+                let s = self.stat(&place)?;
+                if self.is_same(node, &s) {
+                    self.saw(node, &s);
+                }
+                s
+            }
             Now::Open(file) => {
                 let s = stat_open(file)?;
                 match handle {
@@ -1562,8 +1586,13 @@ fn append(mut file: &File, data: &[u8]) -> Result<()> {
     written
 }
 
-/// The kind of disk `dir` is on. APFS and HFS+ give a file a number that stays its own; on ExFAT it changes with the
-/// file's length, and what a server on the network says is not known. HFS+ keeps times in whole seconds.
+/// Whether a disk of that kind gives a file a number that stays its own, and whether it keeps times finely. On ExFAT the
+/// number changes with the file's length, and what a server on the network says is not known. HFS+ keeps whole seconds.
+fn known_of_disk(kind: &[u8]) -> (bool, bool) {
+    (matches!(kind, b"apfs" | b"hfs"), kind == b"apfs")
+}
+
+/// The kind of disk `dir` is on.
 fn kind_of_disk(dir: &File) -> Vec<u8> {
     // SAFETY: a zeroed `statfs` is a valid one for the call to fill.
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
@@ -1583,22 +1612,45 @@ fn path_from(names: &[&[u8]]) -> std::result::Result<CString, Errno> {
     c_string(&path)
 }
 
-/// Whether macOS takes the flags that have it go a whole path without leaving the directory `dir`. It was not always so,
-/// and a call that does not know one says EINVAL. Asked about a name that is too long for there to be anything.
-fn goes_in_one_call(dir: RawFd) -> bool {
-    let name = CString::new([b'x'; 300]).unwrap_or_default();
-    let known = |result: i32| result < 0 && Error::last_os_error().raw_os_error() == Some(libc::ENAMETOOLONG);
+/// The error, by macOS's number, with which each call that goes a way from the open directory `dir` refuses `way`: the six
+/// calls, a rename once for each of its two names. `way` must lead to nothing.
+fn refusals(dir: RawFd, way: &CString, at: i32, rename: u32, open: i32) -> [i32; 7] {
+    let error = |result: i32| if result < 0 { Error::last_os_error().raw_os_error().unwrap_or(0) } else { 0 };
     let omit = libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT };
-    let below = RENAME_NOFOLLOW_ANY | RENAME_RESOLVE_BENEATH;
-    // SAFETY: C strings, an open directory, and two times. Opening ignores a flag it does not know, so that is tried.
+    let (way, here) = (way.as_ptr(), c".".as_ptr());
+    // SAFETY: a zeroed `stat` is a valid one for the call to fill; C strings, and two times.
     unsafe {
-        known(libc::unlinkat(dir, name.as_ptr(), BELOW))
-            && known(libc::fchmodat(dir, name.as_ptr(), 0o600, BELOW))
-            && known(libc::utimensat(dir, name.as_ptr(), [omit, omit].as_ptr(), BELOW))
-            && known(libc::renameatx_np(dir, name.as_ptr(), dir, name.as_ptr(), below))
-            && stat_at(dir, &name, BELOW).is_err_and(|e| e == Errno(LINUX_ENAMETOOLONG))
-            && open_at(dir, &c"..".into(), libc::O_RDONLY | libc::O_NOFOLLOW_ANY | O_RESOLVE_BENEATH, 0).is_err()
+        let mut s: libc::stat = std::mem::zeroed();
+        [
+            error(libc::fstatat(dir, way, &mut s, at)),
+            error(libc::unlinkat(dir, way, at)),
+            error(libc::fchmodat(dir, way, 0o600, at)),
+            error(libc::utimensat(dir, way, [omit, omit].as_ptr(), at)),
+            error(libc::renameatx_np(dir, way, dir, here, rename)),
+            error(libc::renameatx_np(dir, here, dir, way, rename)),
+            error(libc::openat(dir, way, libc::O_RDONLY | libc::O_CLOEXEC | open)),
+        ]
     }
+}
+
+/// Whether macOS goes a whole path in one call without leaving the directory `dir`. It was not always so, and not every
+/// call says of a flag that it does not know it. So it is asked for what only a call that obeys answers.
+fn goes_in_one_call(dir: RawFd) -> bool {
+    obeys(|way, links_only| match links_only {
+        true => refusals(dir, way, AT_SYMLINK_NOFOLLOW_ANY, RENAME_NOFOLLOW_ANY, libc::O_NOFOLLOW_ANY),
+        false => {
+            let open = libc::O_NOFOLLOW_ANY | O_RESOLVE_BENEATH;
+            refusals(dir, way, BELOW, RENAME_NOFOLLOW_ANY | RENAME_RESOLVE_BENEATH, open)
+        }
+    })
+}
+
+/// Whether every call refuses, by the errors `ask` tells, to go up out of the directory, and to go through a link (`/var`
+/// is one on every Mac) with the flag for that alone. The name at the end is too long for there to be anything, which is
+/// the error of a call that went there.
+fn obeys(ask: impl Fn(&CString, bool) -> [i32; 7]) -> bool {
+    let to = |start: &str| CString::new([start.as_bytes(), &[b'x'; 300]].concat()).unwrap_or_default();
+    ask(&to("../"), false) == [ENOTCAPABLE; 7] && ask(&to("/var/"), true) == [libc::ELOOP; 7]
 }
 
 /// The Mac's usual limit of 256 open files is the guest's to use up in no time.
@@ -1662,6 +1714,46 @@ pub(super) mod tests {
         b.extend_from_slice(name.as_bytes());
         b.push(0);
         b
+    }
+
+    /// A macOS that ignores a flag, or says it does not know it, does not go in one call: be it for one call only.
+    #[test]
+    fn only_a_macos_that_obeys_goes_a_way_in_one_call() {
+        let dir = scratch("one-call");
+        let open = File::open(dir.join("share")).unwrap();
+        assert!(goes_in_one_call(open.as_raw_fd()), "this macOS does");
+        assert!(!goes_in_one_call(-1), "no directory, no answer");
+        let new = |links_only: bool| if links_only { libc::ELOOP } else { ENOTCAPABLE };
+        assert!(obeys(|_, links_only| [new(links_only); 7]));
+        for call in 0..7 {
+            for (old, only) in
+                [(libc::EINVAL, None), (libc::ENAMETOOLONG, Some(true)), (libc::ENAMETOOLONG, Some(false))]
+            {
+                assert!(!obeys(|_, links_only| {
+                    let mut answers = [new(links_only); 7];
+                    if only.is_none_or(|only| only == links_only) {
+                        answers[call] = old;
+                    }
+                    answers
+                }));
+            }
+        }
+        // And each call here tells the difference: without the flags, all go to the end of the way.
+        for way in ["../", "/var/"] {
+            let way = CString::new(format!("{way}{}", "x".repeat(300))).unwrap();
+            assert_eq!(refusals(open.as_raw_fd(), &way, 0, 0, 0), [libc::ENAMETOOLONG; 7]);
+        }
+        assert_eq!(std::fs::read_dir(dir.join("share")).unwrap().count(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_macs_own_disks_number_files_for_good_and_only_apfs_keeps_fine_times() {
+        assert_eq!(known_of_disk(b"apfs"), (true, true));
+        assert_eq!(known_of_disk(b"hfs"), (true, false));
+        for other in [&b"exfat"[..], b"msdos", b"smbfs", b"nfs", b""] {
+            assert_eq!(known_of_disk(other), (false, false));
+        }
     }
 
     /// A scratch directory holding `share/` to be shared, and `secret` beside it.
