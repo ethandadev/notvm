@@ -1,0 +1,44 @@
+kk: look at the last level and layer of a view too
+
+A view of compressed blocks as uncompressed texels is a new texture in the
+memory of the image. The patch that refuses views Metal does not have looked
+only whether its first level and layer are in the image, so with more of them
+than there are the texture went on into the memory behind.
+
+The same for the slices of a 3D image seen as layers: they were held to the
+depth of the image and not to that of the level, which has fewer.
+
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
+index 6eebd30..baed5ca 100644
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -247,6 +247,15 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+        view->vk.layer_count > UINT16_MAX)
+       return refuse_view(dev, view);
+ 
++   /* The slices of a 3D image as layers are fewer in each level, but Metal's
++    * array texture of them has all of them in every one */
++   if (image->vk.image_type == VK_IMAGE_TYPE_3D &&
++       view->vk.view_type != VK_IMAGE_VIEW_TYPE_3D &&
++       (view->vk.base_mip_level >= image->vk.mip_levels ||
++        view->vk.base_array_layer + view->vk.layer_count >
++           u_minify(image->vk.extent.depth, view->vk.base_mip_level)))
++      return refuse_view(dev, view);
++
+    if (image->wsi_opaque_alpha &&
+        (pCreateInfo->flags & VK_IMAGE_VIEW_CREATE_DRIVER_INTERNAL_BIT_MESA))
+       view->vk.swizzle.a = VK_COMPONENT_SWIZZLE_ONE;
+@@ -350,8 +359,11 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+        * having to create a texture for every possible subresource up-front */
+       if (util_format_is_compressed(plane->layout.format.pipe) &&
+           !util_format_is_compressed(view_layout.format.pipe)) {
+-         if (view_layout.base_level >= plane->layout.levels ||
+-             view_layout.base_array_layer >= plane->layout.layers)
++         if (view_layout.num_levels == 0u || view_layout.array_len == 0u ||
++             view_layout.base_level + view_layout.num_levels >
++                plane->layout.levels ||
++             view_layout.base_array_layer + view_layout.array_len >
++                plane->layout.layers)
+             return refuse_view(dev, view);
+ 
+          uint64_t subres_offset_B =
