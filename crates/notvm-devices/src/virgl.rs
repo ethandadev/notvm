@@ -1023,7 +1023,9 @@ mod tests {
 
     use super::*;
 
+    // It opens contexts on the Mac's GPU, so nobody is to run it by accident with all the others.
     #[test]
+    #[ignore = "uses the GPU: run it by name, with --ignored"]
     fn a_resource_can_be_released_while_memory_is_attached() {
         // Skipped where virglrenderer or a GPU is not available.
         let Some(mut gl) = Virgl::new() else { return };
