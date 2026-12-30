@@ -862,6 +862,10 @@ names that differ only in case (Linux source trees have some) cannot both exist 
 - What you move out of the folder on the Mac is no longer shared, also when the guest has it open: reading and writing
   it fail there from then on. Moving something to the Trash is moving it out. Moving it to another place within the
   folder changes nothing for a program in the guest that has it open.
+- The guest makes no hard links in the folder (`ln` without `-s` says "Operation not permitted"): with a second name for
+  a file it would keep the file when you move it out. Most programs copy instead. Some do not: unpacking a `tar` archive
+  that has hard links in it, `git clone --local`, and installing packages with `dpkg` into the folder. Do those on the
+  guest's own disk. Hard links you make on the Mac work.
 - Locks do not reach the other side. A program in the guest that locks a file (`flock`, `fcntl`) keeps out other
   programs in that guest, not those on the Mac, and the other way around. So do not open one database, mailbox or
   document on both sides at once.
@@ -869,6 +873,10 @@ names that differ only in case (Linux source trees have some) cannot both exist 
   wins, as with two programs on one computer.
 - Two machines may share one folder, and then the same is true between them: neither sees the other's locks. Each also
   counts `--share-quota` for itself, without what the other writes, until it mounts the folder again.
+- A folder on a drive formatted as ExFAT keeps no permissions and has no hard links, and tells less about its files: one
+  that the Mac puts in the place of another is not told apart from it, and the guest goes on with it as if it were the
+  same. For work on both sides use a folder on the Mac's own disk.
+- A path within the folder may be 1023 bytes long, as on the Mac; the guest is told "File name too long" past that.
 
 **Limits on what the guest writes** (a folder shared to be written to; they do nothing for `--share-ro`):
 
