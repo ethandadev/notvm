@@ -70,6 +70,18 @@ struct TcpState {
     fin_rcvd: bool,
     closed: bool,
     lost: Unacked,
+    silence: Silence,
+}
+
+/// How long nothing has come from the guest, as [`Nat::sweep`] counts it: time the guest spends paused is left out.
+#[derive(Default)]
+struct Silence {
+    /// Since the guest's last segment on this connection.
+    quiet: Duration,
+    /// How many times it has been asked since then whether it still has the connection.
+    asked: u32,
+    /// Since the host side ended, or the guest last sent anything after that.
+    closing: Duration,
 }
 
 /// What has gone to the guest and not been acknowledged, to be sent again. The way to the guest loses nothing, but a
@@ -104,6 +116,15 @@ impl TcpState {
             (self.lost.since, self.lost.tries) = (Some(Instant::now()), 0);
         }
         self.acked = ack;
+    }
+
+    /// For how long this connection has been about to end, or the guest has left something on it unanswered. None for
+    /// one in use, however quiet it is.
+    fn failing(&self) -> Option<Duration> {
+        let silence = &self.silence;
+        let unanswered = silence.asked > 0 || self.lost.tries > 0;
+        let since = if self.fin_sent { silence.closing } else { silence.quiet };
+        (!self.closed && (self.fin_sent || unanswered) && !since.is_zero()).then_some(since)
     }
 }
 
@@ -240,6 +261,10 @@ struct Inner {
     resumed: OnceLock<()>,
     /// The most flows of each kind at once.
     caps: Caps,
+    /// Set once a thread looks after the connections (see [`Nat::sweep`]).
+    swept: OnceLock<()>,
+    /// Set once the log has said that connections are ended to make room.
+    crowded: OnceLock<()>,
     /// Lets tests reach a listener on the Mac's IPv6 loopback, which the guest never may.
     #[cfg(test)]
     loopback6: std::sync::atomic::AtomicBool,
@@ -262,9 +287,20 @@ struct Caps {
 
 const CAPS: Caps = Caps { tcp: 1024, udp: 256, pings: 16, stalled: STALLED };
 
-/// How long a connection may be held up by a guest that will take nothing more, and say nothing, before it is cut.
-/// Time the guest spends paused does not count.
+/// How long a connection may be held up by a guest that will take nothing more, and say nothing, before it is cut; and
+/// how long the guest may leave the end of one unacknowledged. Time the guest spends paused does not count.
 const STALLED: Duration = Duration::from_secs(600);
+
+/// A connection may be quiet for as long as its ends like, but each end has to be there still. One with nothing to say
+/// for `KEEP_QUIET` is asked, every `KEEP_EVERY`, and cut only when `KEEP_ASKED` questions in a row had no answer. The
+/// Mac asks the far end in the same way ([`keep_alive`]).
+const KEEP_QUIET: Duration = Duration::from_secs(1800);
+const KEEP_EVERY: Duration = Duration::from_secs(60);
+const KEEP_ASKED: u32 = 10;
+/// How often the connections are looked over.
+const SWEEP_EVERY: Duration = Duration::from_secs(15);
+/// How many connections past the most there may be for the moment that those ended to make room take to go.
+const LEAVING: usize = 16;
 
 /// What of the Mac the guest may reach at the gateway's address. The gateway is the Mac's loopback only for ports
 /// the machine was given leave for: a guest that reached all of it would reach whatever listens there, such as the
@@ -333,6 +369,27 @@ fn roomy(socket: &UdpSocket) {
     unsafe {
         libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&raw const size).cast(), length);
     }
+}
+
+/// Have the Mac ask the far end of a quiet connection whether it is still there, and break the connection if not.
+fn keep_alive(stream: &TcpStream) {
+    let options = [
+        (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, KEEP_QUIET.as_secs() as libc::c_int),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, KEEP_EVERY.as_secs() as libc::c_int),
+        (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, KEEP_ASKED as libc::c_int),
+    ];
+    for (level, option, value) in options {
+        let length = std::mem::size_of_val(&value) as libc::socklen_t;
+        // SAFETY: each option is an int, and `value` is one for as long as the call.
+        unsafe { libc::setsockopt(stream.as_raw_fd(), level, option, (&raw const value).cast(), length) };
+    }
+}
+
+/// Whether a read only ran out of the time it was given. A far end that stopped answering is an error of its own
+/// (`TimedOut`), and the end of the connection.
+fn nothing_yet(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::WouldBlock
 }
 
 /// Start a thread, or say that it could not be, as a machine out of them cannot be allowed to stop the monitor.
@@ -633,6 +690,8 @@ impl Nat {
             born: Instant::now(),
             resumed: OnceLock::new(),
             caps,
+            swept: OnceLock::new(),
+            crowded: OnceLock::new(),
             #[cfg(test)]
             loopback6: Default::default(),
             #[cfg(test)]
@@ -1529,6 +1588,7 @@ impl Nat {
         };
 
         let mut st = flow.st.lock().unwrap();
+        (st.silence.quiet, st.silence.asked) = (Duration::ZERO, 0);
         // A SYN's own window is never scaled.
         let win = if flags & TCP_SYN == 0 { win << st.shift } else { win };
         if !st.connected {
@@ -1581,11 +1641,15 @@ impl Nat {
                 in_order = false;
             }
         }
-        let mut need_ack = !payload.is_empty();
+        // One with nothing in it from before what has come asks whether this end is still there (a keepalive).
+        let mut need_ack = !payload.is_empty() || seq_lt(seq, st.g_next);
         if in_order && !flow.held.room(upload_cost(data.len())) {
             // No room: it is as if this had not arrived, and the guest will send it again. An acknowledgement of what
             // came before, repeated for every segment, would make it send all the faster.
             (data, in_order, need_ack) = (&[], false, false);
+        }
+        if !data.is_empty() {
+            st.silence.closing = Duration::ZERO;
         }
         if in_order && !data.is_empty() {
             st.g_next = st.g_next.wrapping_add(data.len() as u32);
@@ -1638,12 +1702,116 @@ impl Nat {
     /// Break a connection the guest has bytes in that cannot be written: tell the guest, and let the host side go.
     fn abort(&self, key: &TcpKey, seq: u32, g_next: u32) {
         let Some(flow) = self.0.tcp.lock().unwrap().remove(key) else { return };
+        self.cut(key, &flow, seq, g_next);
+    }
+
+    /// Break this connection, unless it is over already and another may have its ports.
+    fn give_up(&self, key: &TcpKey, flow: &Arc<Flow>) -> bool {
+        let mut flows = self.0.tcp.lock().unwrap();
+        if !flows.get(key).is_some_and(|now| Arc::ptr_eq(now, flow)) {
+            return false;
+        }
+        flows.remove(key);
+        drop(flows);
+        let st = flow.st.lock().unwrap();
+        let (seq, g_next) = (st.our_seq, st.g_next);
+        drop(st);
+        self.cut(key, flow, seq, g_next);
+        true
+    }
+
+    /// End a connection that has been taken out of the map: its threads, both sockets, and the guest's side.
+    fn cut(&self, key: &TcpKey, flow: &Flow, seq: u32, g_next: u32) {
         flow.st.lock().unwrap().closed = true;
         flow.cv.notify_all();
         if let Some(w) = flow.writer.lock().unwrap().take() {
             let _ = w.shutdown(Shutdown::Both);
         }
         self.emit_tcp(key, seq, g_next, TCP_RST | TCP_ACK, &[], &[]);
+    }
+
+    /// Room for one more connection. With as many as there may be, the one that has been ending or unanswered longest
+    /// makes way; there is none only if all are in use.
+    fn room(&self) -> Option<Arc<Held>> {
+        let (totals, most) = (&self.0.totals, self.0.caps.tcp);
+        let held = match Held::new(totals, most) {
+            Some(held) => held,
+            None if self.end_longest_failing() => Held::new(totals, most + LEAVING)?,
+            None => return None,
+        };
+        if self.0.swept.set(()).is_ok() {
+            let inner = Arc::downgrade(&self.0);
+            spawn("nat-sweep", move || loop {
+                std::thread::sleep(SWEEP_EVERY);
+                let Some(inner) = inner.upgrade() else { return };
+                Nat(inner).sweep(SWEEP_EVERY);
+            });
+        }
+        Some(held)
+    }
+
+    /// The connections there are now. The map is not held while they are looked at.
+    fn flows(&self) -> Vec<(TcpKey, Arc<Flow>)> {
+        self.0.tcp.lock().unwrap().iter().map(|(key, flow)| (*key, flow.clone())).collect()
+    }
+
+    fn end_longest_failing(&self) -> bool {
+        // A guest that is held still answers nothing, and that says nothing about it.
+        if self.paused() {
+            return false;
+        }
+        let failing = |(key, flow): (TcpKey, Arc<Flow>)| {
+            let since = flow.st.lock().unwrap().failing()?;
+            Some((since, key, flow))
+        };
+        let longest = self.flows().into_iter().filter_map(failing).max_by_key(|(since, ..)| *since);
+        let ended = longest.is_some_and(|(_, key, flow)| self.give_up(&key, &flow));
+        if ended && self.0.crowded.set(()).is_ok() {
+            eprintln!(
+                "notvm: the guest has all {} network connections it may have: those that are ending or no longer \
+                 answered make way for new ones",
+                self.0.caps.tcp
+            );
+        }
+        ended
+    }
+
+    /// Look over the connections, `passed` after the last time: ask on the quiet ones whether the guest is still there,
+    /// and cut those where it is not. One that the host has ended is no different once the guest has that end: it may
+    /// be at work on its answer.
+    fn sweep(&self, passed: Duration) {
+        if self.paused() {
+            return;
+        }
+        for (key, flow) in self.flows() {
+            let mut st = flow.st.lock().unwrap();
+            // One not open yet has a time limit of its own.
+            if !st.connected || st.closed {
+                continue;
+            }
+            st.silence.quiet += passed;
+            if st.fin_sent {
+                // Only for who makes way when there is no room: the host may have ended its side and be waiting for an
+                // answer that takes the guest long. What the guest sent may take the host a while to accept, too.
+                let writing = flow.held.queued.load(Ordering::Acquire) > 0;
+                st.silence.closing = if writing { Duration::ZERO } else { st.silence.closing + passed };
+            }
+            if st.silence.quiet < KEEP_QUIET + KEEP_EVERY * st.silence.asked {
+                continue;
+            }
+            st.silence.asked += 1;
+            let over = st.silence.asked > KEEP_ASKED;
+            // Nothing in it, and from before what the guest has: it answers with where it is, or with a reset if it
+            // knows nothing of the connection.
+            let (seq, g_next) = (st.acked.wrapping_sub(1), st.g_next);
+            drop(st);
+            if over {
+                notvm_core::debug_limited!(20, "net", "a TCP connection (port {}) nobody answers on: cut", key.2);
+                self.give_up(&key, &flow);
+            } else {
+                self.emit_tcp(&key, seq, g_next, TCP_ACK, &[], &[]);
+            }
+        }
     }
 
     /// Guest -> host direction. Ends when the connection is forgotten and everything it sent is written.
@@ -1681,7 +1849,7 @@ impl Nat {
             notvm_core::debug_limited!(20, "net", "a connection to a time server ({} port {}) refused", key.1, key.2);
             return self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
         }
-        let Some(held) = Held::new(&self.0.totals, self.0.caps.tcp) else {
+        let Some(held) = self.room() else {
             notvm_core::debug_limited!(20, "net", "too many TCP connections: one refused");
             return self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
         };
@@ -1698,6 +1866,7 @@ impl Nat {
                 fin_rcvd: false,
                 closed: false,
                 lost: Unacked::default(),
+                silence: Silence::default(),
             },
             None,
             held,
@@ -1745,6 +1914,7 @@ impl Nat {
             // Asked for now: a connection that was reset does not say any more.
             let from = stream.local_addr().ok();
             let _ = stream.set_nodelay(true);
+            keep_alive(&stream);
             let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
             *flow.writer.lock().unwrap() = stream.try_clone().ok();
             let isn = initial_seq();
@@ -1776,13 +1946,14 @@ impl Nat {
 
     /// Open a connection into the guest for one accepted on a forwarded port.
     fn tcp_accept(&self, stream: TcpStream, guest_port: u16) {
-        let Some(held) = Held::new(&self.0.totals, self.0.caps.tcp) else {
+        let Some(held) = self.room() else {
             return; // too many: the connection is closed
         };
         let Ok(peer) = stream.peer_addr() else { return };
         let lan = self.lan();
         let key: TcpKey = (guest_port, IpAddr::V4(lan.gateway), peer.port(), IpAddr::V4(lan.guest));
         let _ = stream.set_nodelay(true);
+        keep_alive(&stream);
         let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
         let isn = initial_seq();
         let flow = Flow::new(
@@ -1798,6 +1969,7 @@ impl Nat {
                 fin_rcvd: false,
                 closed: false,
                 lost: Unacked::default(),
+                silence: Silence::default(),
             },
             stream.try_clone().ok(),
             held,
@@ -1846,7 +2018,7 @@ impl Nat {
             let n = match stream.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                Err(e) if nothing_yet(&e) => {
                     let st = self.send_again(&key, &flow, flow.st.lock().unwrap());
                     if st.closed {
                         return;
@@ -1926,6 +2098,13 @@ impl Nat {
                     } else if !self.paused() {
                         idle += RESEND_AFTER;
                     }
+                }
+                let unheard = !st.closed && st.our_seq != st.acked;
+                drop(st);
+                if unheard {
+                    // The guest never said that it has the end: it is gone. One that has it may still have something
+                    // to send, and is left to `sweep`.
+                    self.give_up(&key, &flow);
                 }
                 return;
             }
@@ -2536,12 +2715,200 @@ mod tests {
         let peer = client.local_addr().unwrap().port();
         let (_, isn, _, _) = next_tcp(&rx);
         nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 0, &[]));
-        next_tcp(&rx); // our ACK
+        // Our ACK. A test that was held up for a second gets the SYN once more before it.
+        while next_tcp(&rx).0 & TCP_SYN != 0 {}
 
         client.write_all(b"abc").unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(600)).is_err(), "cut while paused");
+        // Only what is about this connection: any program on the Mac can connect to the forwarded port.
+        let sent = |wait: Duration| {
+            let until = Instant::now() + wait;
+            std::iter::from_fn(|| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok())
+                .find(|frame| frame[34..36] == peer.to_be_bytes())
+                .map(|frame| frame[34..].to_vec())
+        };
+        assert_eq!(sent(Duration::from_millis(600)), None, "sent while paused");
         paused.store(false, Ordering::SeqCst);
-        assert_ne!(next_tcp(&rx).0 & TCP_RST, 0);
+        assert_ne!(sent(Duration::from_secs(5)).expect("not cut")[13] & TCP_RST, 0);
+    }
+
+    /// A connection forwarded into the guest and open: the Mac's end, its port, and the sequence number the guest is at
+    /// in what comes to it. The guest's own is 501.
+    fn open_forwarded(nat: &Nat, rx: &Receiver<Vec<u8>>) -> (TcpStream, u16, u32) {
+        let port = nat.forward(0, 22).unwrap();
+        let client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let peer = client.local_addr().unwrap().port();
+        let (_, isn, _, _) = next_tcp(rx);
+        nat.handle(&reply_from_guest(peer, 500, isn + 1, TCP_SYN | TCP_ACK, 65535, &[]));
+        while next_tcp(rx).0 & TCP_SYN != 0 {} // our ACK, after any repeated SYN
+        (client, peer, isn + 1)
+    }
+
+    /// Whether no connection is left in the map, nor any thread that still holds one, within a few seconds.
+    fn all_let_go(nat: &Nat) -> bool {
+        (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            nat.0.tcp.lock().unwrap().is_empty() && nat.0.totals.flows.load(Ordering::Acquire) == 0
+        })
+    }
+
+    #[test]
+    fn a_connection_whose_end_the_guest_never_acknowledges_is_let_go() {
+        let (tx, rx) = sync_channel(256);
+        let nat = Nat::with_caps(tx, Caps { stalled: Duration::from_millis(200), ..CAPS });
+        let (mut client, peer, ack) = open_forwarded(&nat, &rx);
+        // With a thread that writes, which has to go too. Read, or the end would be a reset.
+        nat.handle(&reply_from_guest(peer, 501, ack, TCP_ACK | TCP_PSH, 65535, b"x"));
+        client.read_exact(&mut [0]).unwrap();
+        drop(client);
+        while next_tcp(&rx).0 & TCP_FIN == 0 {}
+        let end = std::iter::repeat_with(|| next_tcp(&rx).0).find(|f| f & TCP_RST != 0);
+        assert_eq!(end, Some(TCP_RST | TCP_ACK));
+        assert!(all_let_go(&nat));
+    }
+
+    /// A client that asks, ends its side and waits, while a program in the guest takes hours over the answer.
+    #[test]
+    fn a_connection_ended_on_one_side_lives_while_the_guest_answers_and_is_cut_when_it_does_not() {
+        let (nat, rx) = setup();
+        let (mut client, peer, ack) = open_forwarded(&nat, &rx);
+        client.shutdown(Shutdown::Write).unwrap();
+        while next_tcp(&rx).0 & TCP_FIN == 0 {}
+        nat.handle(&reply_from_guest(peer, 501, ack + 1, TCP_ACK, 65535, &[]));
+        // Its end may have been sent twice, but nothing else has.
+        let asked = || std::iter::repeat_with(|| next_tcp(&rx)).find(|s| s.0 & TCP_FIN == 0).unwrap();
+        for _ in 0..20 {
+            // Far past what an end left unacknowledged is given.
+            nat.sweep(STALLED * 3);
+            assert_eq!((asked().0, nat.0.tcp.lock().unwrap().len()), (TCP_ACK, 1));
+            nat.handle(&reply_from_guest(peer, 501, ack + 1, TCP_ACK, 65535, &[]));
+        }
+        // The answer comes at last.
+        nat.handle(&reply_from_guest(peer, 501, ack + 1, TCP_ACK | TCP_PSH, 65535, b"done"));
+        let mut answer = [0; 4];
+        client.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"done");
+        assert_eq!(asked().2, 505);
+        // And then the guest is gone.
+        nat.sweep(KEEP_QUIET - KEEP_EVERY);
+        for _ in 0..KEEP_ASKED {
+            nat.sweep(KEEP_EVERY);
+            assert_eq!(asked().0, TCP_ACK);
+        }
+        nat.sweep(KEEP_EVERY);
+        assert_eq!(asked().0, TCP_RST | TCP_ACK);
+        assert_eq!(client.read(&mut [0]).unwrap_or(0), 0);
+        assert!(all_let_go(&nat));
+    }
+
+    /// Quiet for days, as a session somebody left open: it lives for as long as the guest answers.
+    #[test]
+    fn a_quiet_connection_lives_while_the_guest_answers_and_is_cut_when_it_does_not() {
+        let (nat, rx) = setup();
+        let (mut client, peer, ack) = open_forwarded(&nat, &rx);
+        for _ in 0..100 {
+            nat.sweep(KEEP_QUIET);
+            let (flags, seq, _, data) = next_tcp(&rx);
+            assert_eq!((flags, seq, data.len()), (TCP_ACK, ack.wrapping_sub(1), 0));
+            nat.handle(&reply_from_guest(peer, 501, ack, TCP_ACK, 65535, &[]));
+            assert!(rx.try_recv().is_err(), "an answer was answered");
+        }
+        client.write_all(b"still here").unwrap();
+        assert_eq!(next_tcp(&rx).3, b"still here");
+        nat.handle(&reply_from_guest(peer, 501, ack + 10, TCP_ACK, 65535, &[]));
+        // Now it says nothing more. Not asked before its time.
+        nat.sweep(KEEP_QUIET - KEEP_EVERY);
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+        for _ in 0..KEEP_ASKED {
+            nat.sweep(KEEP_EVERY);
+            assert_eq!(next_tcp(&rx).0, TCP_ACK);
+        }
+        nat.sweep(KEEP_EVERY);
+        assert_eq!(next_tcp(&rx).0, TCP_RST | TCP_ACK);
+        assert_eq!(client.read(&mut [0]).unwrap_or(0), 0);
+        assert!(all_let_go(&nat));
+    }
+
+    #[test]
+    fn a_paused_guest_is_not_taken_for_gone() {
+        let (nat, rx) = setup();
+        nat.paused_when(|| true);
+        let (_client, ..) = open_forwarded(&nat, &rx);
+        for _ in 0..=KEEP_ASKED + 1 {
+            nat.sweep(KEEP_QUIET * 2);
+        }
+        assert!(rx.try_recv().is_err());
+        assert_eq!(nat.0.tcp.lock().unwrap().len(), 1);
+    }
+
+    /// The guest asks in the same way, and gives the connection up if nobody answers.
+    #[test]
+    fn the_guest_is_answered_when_it_asks_whether_the_other_end_is_there() {
+        let (nat, rx) = setup();
+        let (_client, peer, ack) = open_forwarded(&nat, &rx);
+        nat.handle(&reply_from_guest(peer, 500, ack, TCP_ACK, 65535, &[]));
+        let (flags, seq, acked, data) = next_tcp(&rx);
+        assert_eq!((flags, seq, acked, data.len()), (TCP_ACK, ack, 501, 0));
+    }
+
+    #[test]
+    fn the_mac_asks_the_far_end_of_a_quiet_connection() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        keep_alive(&stream);
+        let get = |level, option| {
+            let (mut value, mut length) = (0 as libc::c_int, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+            // SAFETY: the options are ints, and `value` has room for one.
+            let got = unsafe {
+                libc::getsockopt(stream.as_raw_fd(), level, option, (&raw mut value).cast(), &raw mut length)
+            };
+            assert_eq!(got, 0);
+            value
+        };
+        assert_ne!(get(libc::SOL_SOCKET, libc::SO_KEEPALIVE), 0);
+        assert_eq!(get(libc::IPPROTO_TCP, libc::TCP_KEEPALIVE), 1800);
+        assert_eq!(get(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL), 60);
+        assert_eq!(get(libc::IPPROTO_TCP, libc::TCP_KEEPCNT), 10);
+        // A far end that no longer answers breaks the connection; it is not a read that found nothing yet.
+        assert!(nothing_yet(&std::io::Error::from_raw_os_error(libc::EAGAIN)));
+        assert!(!nothing_yet(&std::io::Error::from_raw_os_error(libc::ETIMEDOUT)));
+    }
+
+    #[test]
+    fn with_no_room_left_the_connection_unanswered_longest_makes_way() {
+        let (nat, rx) = small_caps();
+        let (_first, one, ack_one) = open_forwarded(&nat, &rx);
+        let (_second, two, _) = open_forwarded(&nat, &rx);
+        let ports = || {
+            let mut ports: Vec<u16> = nat.0.tcp.lock().unwrap().keys().map(|key| key.2).collect();
+            ports.sort_unstable();
+            ports
+        };
+        let sorted = |mut ports: Vec<u16>| {
+            ports.sort_unstable();
+            ports
+        };
+        // Both are asked, and only the first answers.
+        nat.sweep(KEEP_QUIET);
+        next_tcp(&rx);
+        next_tcp(&rx);
+        nat.handle(&reply_from_guest(one, 501, ack_one, TCP_ACK, 65535, &[]));
+        nat.sweep(Duration::from_secs(1));
+        let port = nat.forward(0, 22).unwrap();
+        let third = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (flags, isn, _, _) = std::iter::repeat_with(|| next_tcp(&rx)).find(|s| s.0 == TCP_SYN).unwrap();
+        assert_eq!(flags, TCP_SYN);
+        let three = third.local_addr().unwrap().port();
+        assert_eq!(ports(), sorted(vec![one, three]), "{two} was the one to go");
+        nat.handle(&reply_from_guest(three, 500, isn + 1, TCP_SYN | TCP_ACK, 65535, &[]));
+        // Both of these are in use, quiet as they are: a fourth is refused, once the second has gone.
+        let settled = (0..500).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            nat.0.totals.flows.load(Ordering::Acquire) == 2
+        });
+        assert!(settled);
+        assert!(nat.room().is_none());
+        assert_eq!(ports(), sorted(vec![one, three]));
     }
 
     #[test]
@@ -2779,6 +3146,7 @@ mod tests {
             fin_rcvd: false,
             closed: false,
             lost: Unacked::default(),
+            silence: Silence::default(),
         };
         let flow = Flow::new(st, None, Held::new(&nat.0.totals, CAPS.tcp).unwrap());
         let (queue, uploads) = std::sync::mpsc::channel();
@@ -2856,7 +3224,19 @@ mod tests {
             quiet.push(held);
             while next_tcp(&rx).0 & TCP_FIN == 0 {}
             let mut seq = 1001u32;
-            for _ in 0..60 {
+            // Until the writer is stuck. The Mac lets a socket nobody reads from grow, by more at some times than at
+            // others.
+            let waiting = || nat.0.tcp.lock().unwrap().values().next().unwrap().held.queued.load(Ordering::Acquire);
+            loop {
+                assert!(seq < 64 << 20, "the Mac took all of it");
+                if waiting() >= UPLOAD_HELD / 2 {
+                    let before = waiting();
+                    std::thread::sleep(Duration::from_millis(100));
+                    if waiting() == before {
+                        break;
+                    }
+                    continue;
+                }
                 nat.handle(&from(sport, seq, isn + 2, TCP_ACK, &chunk));
                 seq += chunk.len() as u32;
                 while rx.try_recv().is_ok() {}
@@ -3093,6 +3473,7 @@ mod tests {
                 fin_rcvd: false,
                 closed: false,
                 lost: Unacked::default(),
+                silence: Silence::default(),
             };
             Flow::new(st, None, Held::new(&nat.0.totals, 2).unwrap())
         };
