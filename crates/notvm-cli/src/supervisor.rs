@@ -22,7 +22,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Set for the child to the supervisor's process id.
 const VMM_ENV: &str = "NOTVM_VMM";
@@ -168,6 +168,20 @@ fn disposable_copy(disk: &Path) -> io::Result<File> {
     inheritable(file?)
 }
 
+/// What `open` gives, tried again for up to 2 s while somebody has the disk: a machine that was just cut off may have it
+/// for half a second yet, until its process has noticed.
+fn soon<T>(open: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    let begin = Instant::now();
+    loop {
+        match open() {
+            Err(e) if e.kind() == io::ErrorKind::Other && begin.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            opened => return opened,
+        }
+    }
+}
+
 /// An empty file that only this process and its children can reach.
 fn nameless_file(what: &str) -> io::Result<File> {
     let name = std::env::temp_dir().join(format!("notvm-{what}-{}", std::process::id()));
@@ -259,9 +273,9 @@ pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sa
     }
     let held = disk.map(|disk| {
         let opened = if disposable {
-            disposable_copy(disk).map_err(|e| io::Error::other(format!("cannot copy {}: {e}", disk.display())))
+            soon(|| disposable_copy(disk)).map_err(|e| io::Error::other(format!("cannot copy {}: {e}", disk.display())))
         } else {
-            crate::snapshot::open_locked(disk).and_then(inheritable)
+            soon(|| crate::snapshot::open_locked(disk)).and_then(inheritable)
         };
         opened.unwrap_or_else(|e| {
             eprintln!("notvm: {e}");
@@ -487,10 +501,16 @@ mod tests {
         assert_eq!(text, "original");
         assert_eq!(std::fs::read(&disk).unwrap(), b"original");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        let running = crate::snapshot::open_locked(&disk).unwrap();
+        // As at a start: a program that another test starts at this moment has what is open here until it runs, a lock too.
+        let running = soon(|| crate::snapshot::open_locked(&disk)).unwrap();
         assert!(disposable_copy(&disk).is_err(), "a machine writes to it");
-        drop(running);
-        assert!(disposable_copy(&disk).is_ok());
+        // Cut off, and noticed a little later.
+        let noticed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(running);
+        });
+        assert!(soon(|| disposable_copy(&disk)).is_ok());
+        noticed.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
