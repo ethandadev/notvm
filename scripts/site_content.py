@@ -57,9 +57,9 @@ guide('debian-on-mac', 'Debian on a Mac', 'Debian 13 for ARM, downloaded from in
        ('Start your Debian machine', 'When the installation finishes, start the machine again. Close it later and it can be suspended with everything still open.')],
       ['Debian 13.8\u2019s network installer was run to the end, installed to the disk, and the installed system booted, had a network and a disk, and rebooted. ' + SHARED_TESTED,
        'Debian 13 is the system notvm\u2019s own test machine runs (<a href="' + GH + '/blob/main/docs/lab-vm.md" rel="noopener">the lab machine</a>), so most of what the project has checked was checked in Debian first: suspend, snapshots, forking a running machine, the touchpad and USB drives among them.',
-       'Programs tried in Debian 13 on 18 December 2026 with notvm 0.8.0 and a checkout of 0.9.0: LibreOffice converting a file to PDF, GIMP scripted from the command line, Inkscape, ImageMagick, ffmpeg, Python with NumPy, gcc and make, Rust and Cargo, Podman running a hello-world container, and headless Firefox ESR and Chromium taking a screenshot of a web page. These were short single runs, not benchmarks (<a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">apps and games tried</a>).'],
-      ['The recorded Debian install was answered by a preseed file that left out recommended packages, so the power button did nothing there (<code>poweroff</code> worked). An install with the usual answers was not tried.',
-       'The recorded runs were headless, so a Debian desktop is not among the results. A KDE Plasma desktop was run on Arch Linux ARM (<a href="/arch-linux-arm-on-mac/">see that guide</a>).',
+       'Programs tried in Debian 13 on 18 December 2026 with notvm 0.8.0 and a checkout of 0.9.0: LibreOffice converting a file to PDF, GIMP scripted from the command line, Inkscape, ImageMagick, ffmpeg, Python with NumPy, gcc and make, Rust and Cargo, Podman running a hello-world container, and headless Firefox ESR and Chromium taking a screenshot of a web page. These were short single runs, not benchmarks (<a href="/compatibility/">what works</a>).'],
+      ['In an earlier Debian install, answered by a preseed file that left out recommended packages, the power button did nothing (<code>poweroff</code> worked). In a later install of 13.8 with the text installer, without a desktop, on a 1.1 test build, it worked.',
+       'The recorded Debian installs were without a desktop. Programs with windows were tried in a Debian 13 machine (<a href="/compatibility/">what works</a>).',
        'Debian here is ARM only. Intel (x86) Debian does not run, though x86-64 programs can run slowly through <a href="/x86-programs-on-arm-linux/">box64</a>.'],
       ['<code>notvm ssh &lt;machine&gt;</code> logs in to a machine of the app, and the app\u2019s Ports row has a copy-able ssh command.',
        'The disk file only takes the space the guest has written. Debian trims freed space weekly by itself, so deleted data is given back to your Mac.',
@@ -74,10 +74,12 @@ guide('ubuntu-on-apple-silicon', 'Ubuntu on Apple silicon', 'Ubuntu Server for A
       [('Choose Get an Installer', 'In notvm, choose <strong>Get an Installer</strong> and pick Ubuntu Server. The app shows the size of the download first.'),
        ('Install Ubuntu', 'The installer starts in the machine\u2019s window. Answer its questions there.'),
        ('Start it', 'Start the finished machine. Use <code>notvm ssh</code> or the app\u2019s Ports row to log in over ssh.')],
-      ['Ubuntu 26.04.1\u2019s official arm64 cloud image booted, with a working network, disk and reboot, and the power button shut it down. ' + SHARED_TESTED,
+      ['Ubuntu Server 26.10 was installed with its text installer, offline because its mirror was slow. With notvm 1.1.0 the network, sound, 3D, restart, power button, snapshot and suspend worked.',
+       'Ubuntu 26.04.1\u2019s official arm64 cloud image booted, with a working network, disk and reboot, and the power button shut it down. ' + SHARED_TESTED,
        'Ubuntu is the one guest where the optional <a href="/x86-programs-on-arm-linux/">FEX-Emu</a> engine for x86 programs applies (<code>notvm guest x86-setup --engine fex</code>); box64 is the default engine for other Linux guests.',
        'Ubuntu trims freed disk space weekly, which gives deleted data back to your Mac.'],
-      ['This is a server system: no desktop was booted. Ubuntu\u2019s server installer ISO was not booted in the recorded tests, only the cloud image.',
+      ['No Ubuntu desktop was tried.',
+       'In a smaller window, Ubuntu Server 26.10\u2019s text console keeps its old size, so its last lines are cut off; probably the system\u2019s own doing.',
        'FEX-Emu was never run (there was no Ubuntu guest when the x86 notes were written), so its setup is written but untried.',
        'ARM only: an Intel (x86) Ubuntu will not run.'],
       ['Machines made by the app report a laptop\u2019s firmware and hardware names to Ubuntu; <a href="/realistic-hardware/">what they report, and what still shows</a>.',
@@ -92,14 +94,15 @@ guide('fedora-on-apple-silicon', 'Fedora on an M-series Mac', 'Fedora Server for
       [('Choose Get an Installer', 'In notvm, choose <strong>Get an Installer</strong> and pick Fedora Server. The size of the download is shown before it is fetched.'),
        ('Install', 'Answer the installer in the machine\u2019s window.'),
        ('Start it', 'Start the machine and log in, in its window or over ssh.')],
-      ['Fedora 45\u2019s cloud image booted, with a working network and disk, a clean reboot, and a working power button. ' + SHARED_TESTED,
+      ['Fedora KDE Plasma Desktop 45 was installed from its live desktop. With notvm 1.1.0, Plasma, Firefox, a change of screen size, network, sound, 3D, restart, the power button (it opens Plasma\u2019s shut-down screen and waits for you), snapshot and suspend were tried and it works. Vulkan and the microphone were not tried.',
+       'Fedora 45\u2019s cloud image booted, with a working network and disk, a clean reboot, and a working power button. ' + SHARED_TESTED,
        'Snapshots, copies and templates work on any machine\u2019s disk, so you can snapshot a Fedora machine before an update and go back if it goes wrong (<a href="/snapshots-and-suspend/">snapshots and suspend</a>).'],
-      ['No desktop was booted: Fedora is the server edition here. Fedora\u2019s server installer ISO was not booted in the recorded tests, only the cloud image.',
+      ['The app downloads Fedora Server. Its installer ISO was not booted in the recorded tests, only the cloud image, and no desktop was tried on the server edition.',
        'ARM only. Intel (x86) Fedora does not run.'],
       ['Give the machine more of your Mac with the machine\u2019s settings, or choose which cores it uses and keep it on the efficiency cores while your Mac is on battery.'],
       ['install', 'debian-on-mac', 'snapshots-and-suspend', 'compare/parallels'])
 
-guide('arch-linux-arm-on-mac', 'Arch Linux ARM on a Mac', 'Arch Linux ARM and KDE Plasma, the best-tested desktop.',
+guide('arch-linux-arm-on-mac', 'Arch Linux ARM on a Mac', 'Arch Linux ARM, with a KDE Plasma desktop.',
       'Run Arch Linux ARM on a Mac | notvm',
       'How to run Arch Linux ARM, with a KDE Plasma desktop, on a Mac with Apple silicon using notvm, a free virtual machine.',
       'Run Arch Linux ARM on a Mac',
@@ -124,9 +127,12 @@ guide('alpine-linux-on-mac', 'Alpine Linux on a Mac', 'Alpine, a small ARM Linux
       [('Choose Get an Installer', 'In notvm, choose <strong>Get an Installer</strong> and pick Alpine. The app shows the size of the download before fetching it.'),
        ('Install', 'The installer starts in the machine\u2019s window. Answer its questions there.'),
        ('Start it', 'Start the machine, then log in in its window or over ssh.')],
-      ['Alpine\u2019s kernel was booted to a shell. It is in the app\u2019s installer list and downloads from inside the app.',
+      ['Alpine Linux 3.25.1 was installed with <code>setup-alpine</code> and Xfce added (installed with notvm 1.0.0, tried with a 1.1 test build): a change of screen size, network, 3D, restart, power button, snapshot and suspend worked.',
+       'It is in the app\u2019s installer list and downloads from inside the app.',
        'Anything notvm does for every machine applies to an Alpine machine too: suspend and resume, snapshots, copies, export as one <code>.notvm</code> file, network limits and choosing which cores it uses.'],
-      ['Alpine was not installed in testing, and no desktop was tried (<a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">systems tried</a>). If you install it, a <a href="' + GH + '/issues/new?template=bug_report.yml" rel="noopener">report</a> helps.',
+      ['Playing and recording sound, and Vulkan, were not tried (<a href="/compatibility/">what works</a>).',
+       'Alpine\u2019s <code>virt</code> kernel has no driver for the sound card; the <code>lts</code> kernel sees it.',
+       'After a change of screen size, Xfce needs <code>xrandr --output Virtual-1 --auto</code>.',
        'ARM only. Intel (x86) Alpine does not run.'],
       ['A small system is quick to download and start, but how quick has not been measured here.'],
       ['install', 'debian-on-mac', 'freebsd-openbsd-on-apple-silicon', 'networking'])
@@ -135,16 +141,19 @@ guide('freebsd-openbsd-on-apple-silicon', 'FreeBSD and OpenBSD on Apple silicon'
       'Run FreeBSD and OpenBSD on Apple silicon | notvm',
       'How to run FreeBSD and OpenBSD (ARM) on a Mac with Apple silicon using notvm, a free virtual machine: steps, results, and the one setting OpenBSD needs.',
       'Run FreeBSD and OpenBSD on Apple silicon',
-      'notvm runs FreeBSD and OpenBSD for ARM on Macs with Apple silicon. Both are in the app\u2019s Get an Installer list. In testing OpenBSD was installed and FreeBSD\u2019s ready-made image was booted.',
+      'notvm runs FreeBSD and OpenBSD for ARM on Macs with Apple silicon. Both are in the app\u2019s Get an Installer list. Both were installed in testing.',
       [('Choose Get an Installer', 'In notvm, choose <strong>Get an Installer</strong> and pick FreeBSD or OpenBSD.'),
        ('Install', 'The installer starts in the machine\u2019s window. Answer its questions there. (OpenBSD has no ready-made image: it is installed from its miniroot or install image.)'),
        ('Start it', 'Start the finished machine. On a FreeBSD VM image, <code>root</code> has no password until you set one.')],
-      ['FreeBSD 15.2\u2019s VM image booted with a working network, disk, reboot and power button. Its boot-only installer ISO also booted and got an address.',
+      ['FreeBSD 15.2, the minimal set, was installed with its text installer. On a 1.1 test build the network, sound, restart, power button, snapshot and suspend worked.',
+       'OpenBSD 8.0 with its own desktop (xenodm, fvwm) was installed over the serial console. With notvm 1.1.0 the desktop with <code>--gpu</code>, network, sound, restart, power button, snapshot and suspend were tried. It works, with issues.',
+       'FreeBSD 15.2\u2019s VM image booted with a working network, disk, reboot and power button. Its boot-only installer ISO also booted and got an address.',
        'OpenBSD 8.0\u2019s miniroot installer was installed to the disk, and the installed system booted, with a working network, disk, reboot and power button. ' + SHARED_TESTED],
-      ['With a window, OpenBSD must have no 3D display adapter: with it, OpenBSD keeps writing to the screen the firmware set up, and the installer cannot be seen. The app makes OpenBSD machines without the adapter; from the command line, leave out <code>--gpu</code>.',
+      ['Install OpenBSD without the display adapter: with <code>--gpu</code> the installer takes no keys. The app makes OpenBSD machines without it; from the command line, leave <code>--gpu</code> out until OpenBSD is installed.',
+       'OpenBSD does not follow a change of screen size while it runs; <code>--screen</code> at the start works. On a 16 GB disk its automatic layout filled <code>/usr</code>.',
+       'FreeBSD\u2019s screen does not follow a change of size, and sound needs <code>kldload snd_hda</code>.',
        'OpenBSD\u2019s <code>fw_update</code> gave up fetching its file list at the first boots, because the server held the connection for 10 seconds after the file; other downloads worked.',
-       'FreeBSD was not installed: its installer started, and went no further.',
-       'The full-size FreeBSD and OpenBSD installers were not booted in the recorded tests, and no desktop of either was tried.',
+       'No desktop was tried on FreeBSD, nor the microphone.',
        'ARM only. x86 BSDs do not run.'],
       ['The serial console works either way for OpenBSD.'],
       ['install', 'debian-on-mac', 'networking', 'command-line'])
@@ -196,7 +205,7 @@ PAGES['3d-graphics'] = dict(
         'It is for Linux guests only. Use it only with a machine you trust.']) +
     '<h2>What it cannot do</h2>' + ul([
         'Windows graphics are not accelerated: Microsoft and virtio-win ship no ARM64 driver for the virtual GPU (<a href="/windows-11-arm-on-mac/">Windows 11 ARM</a>).',
-        'macOS\u2019s OpenGL stops at 4.1, so a program that needs more does not use the GPU. Blender 4 needs OpenGL 4.3 with storage buffers: it opens and works on the guest\u2019s software OpenGL (llvmpipe), slowly.',
+        'macOS\u2019s OpenGL stops at 4.1, so a program that needs more does not use the GPU. Blender 4 needs OpenGL 4.3 with storage buffers: it opens on the guest\u2019s software OpenGL (llvmpipe), where modelling and a small render worked and sculpting crashed it.',
         'Direct3D games have not been made to work. Two small Direct3D 9 and 11 test programs drew correctly, with a patched DXVK that is not part of notvm; <a href="' + GH + '/blob/main/docs/directx-on-linux.md" rel="noopener">the feasibility study</a> says what it would take.',
         'A running Vulkan program cannot be suspended.',
         'A guest can tell that 3D is a virtual device (<a href="/realistic-hardware/">what still shows</a>).']) +
@@ -224,7 +233,7 @@ PAGES['3d-graphics'] = dict(
                                                    ['GPU memory copy', '124 GB/s', '118 GB/s', '95%'],
                                                    ['GPU round trips, empty work', '12,300 /s', '5,600 /s', '46%']]) +
     '<p>Full tables and caveats: <a href="' + GH + '/blob/main/docs/benchmarks.md" rel="noopener">benchmarks.md</a> and <a href="' + GH + '#speed" rel="noopener">the README\u2019s speed section</a>.</p>'
-    '<h2>Apps tried</h2><p>On 18 December 2026, with 0.8.0 and a checkout of 0.9.0 in a Debian 13 guest: glmark2 ran its scenes off screen, and Firefox drew a WebGL 2 page on the guest\u2019s display. On 19 December, with builds of the code that became 1.0.0, SuperTuxKart ran its benchmark at 114 to 118 frames a second, 0 A.D. a recorded replay at 57.5, and Godot 4.8 its editor and a small project. More games were only started, to their menus. These were short single runs; see <a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">apps and games tried</a>.</p>',
+    '<h2>Apps tried</h2><p>On 18 December 2026, with 0.8.0 and a checkout of 0.9.0 in a Debian 13 guest: glmark2 ran its scenes off screen, and Firefox drew a WebGL 2 page on the guest\u2019s display. On 19 December, with builds of the code that became 1.0.0, SuperTuxKart ran its benchmark at 114 to 118 frames a second, 0 A.D. a recorded replay at 57.5, and Godot 4.8 its editor and a small project. More games were only started, to their menus. These were short single runs; see <a href="/compatibility/">what works</a>.</p>',
     related=['realistic-hardware', 'arch-linux-arm-on-mac', 'windows-11-arm-on-mac', 'compare/parallels'])
 
 PAGES['snapshots-and-suspend'] = dict(
@@ -308,7 +317,7 @@ PAGES['x86-programs-on-arm-linux'] = dict(
         ['ripgrep 14.1.1 (amd64)', 'works', '80 ms for a search of /usr/share/doc and /usr/share/man'],
         ['xz 5.8.1 (amd64)', 'works with <code>BOX64_EMULATED_LIBS=liblzma.so.5</code>; aborts without', '18.9 s against 9.8 s for the guest\u2019s own ARM xz: about half the speed'],
         ['jq 1.7.1 (amd64)', 'does not work with box64 0.3.4', 'box64\u2019s libm wrapper lacks functions jq\u2019s library uses; a newer box64 may have them']]) +
-    '<h2>Not tried</h2>' + ul(['FEX-Emu at all.', 'Programs with a window, Steam and Wine.', 'A guest with 16 KiB pages (box64 and FEX are built for 4 KiB).']) +
+    '<h2>Not tried</h2>' + ul(['FEX-Emu at all.', 'Programs with a window and Wine. Steam was only started: its 32-bit starter program runs under box64, then stops, and no window was seen.', 'A guest with 16 KiB pages (box64 and FEX are built for 4 KiB).']) +
     '<p>Full notes: <a href="' + GH + '/blob/main/docs/x86-programs.md" rel="noopener">x86-programs.md</a>. For whole x86 systems you want an emulator: see <a href="/compare/utm/">notvm next to UTM</a>.</p>',
     related=['debian-on-mac', 'ubuntu-on-apple-silicon', 'compare/utm', 'command-line'])
 
@@ -354,7 +363,7 @@ PAGES['command-line'] = dict(
         'Disks: images made by other programs (qcow2, VMDK, raw), flushes and snapshots (<a href="/snapshots-and-suspend/">snapshots and suspend</a>).',
         'USB devices, and the trackpad as a touchpad.',
         'Time: start a machine at a chosen date, or block time servers.',
-        'Systems tried from a source checkout: Debian 13.8, Ubuntu 26.04.1, Fedora 45, NixOS 26.11 (installer ISO booted), FreeBSD 15.2 and OpenBSD 8.0.']) +
+        'Which systems were tried, and how each went: <a href="/compatibility/">what works</a>.']) +
     '<h2>Only here, for now</h2><p>The app has no button for these yet:</p>' + ul([
         '<a href="' + GH + '/blob/main/docs/encryption.md" rel="noopener">Encrypted disks</a> (AES-256-XTS under a password). Such a machine cannot be suspended or forked.',
         'A <a href="/snapshots-and-suspend/">fork</a> of a machine, even a running one.',
@@ -513,7 +522,7 @@ DOCS = [
                      ('docs/sandbox.md', 'The sandbox', 'The macOS sandbox around a machine\u2019s process.'),
                      ('docs/setup-screen.md', 'The setup screen', 'The firmware setup screen shown when you press F2.'),
                      ('docs/suspend-plan.md', 'Suspend and resume', 'How a running machine is saved and what can be suspended.'),
-                     ('docs/compatibility.md', 'Apps and games tried', 'What ran in a Linux guest, with results and caveats.')]),
+                     ('docs/compatibility.md', 'What works', 'Systems, apps and games tried, with results and caveats.')]),
     ('Looking like a laptop', [('docs/stealth.md', 'Stealth notes', 'How the guest is made to look like a real arm64 machine, and what still shows.'),
                                ('docs/scorecard.md', 'The scorecard', 'Virtualization detectors run against a machine, failures left in.'),
                                ('docs/firmware.md', 'UEFI firmware', 'The firmware notvm boots guests with.')]),
@@ -546,6 +555,16 @@ PAGES['changelog'] = dict(
     lead='The release notes for every published version of notvm, newest first. The latest release is ' + VERSION + '.',
     crumb='Changelog', blurb='Release notes for every version.', kind='web', body='', related=['install', 'docs'])
 
+# ---------------------------------------------------------------- what works
+# The list itself is made by scripts/gen-compat.py from docs/compat/ and docs/compatibility.md.
+PAGES['compatibility'] = dict(
+    title='What works in notvm: systems, programs and games tried | notvm',
+    desc='Which systems, programs and games work in a notvm virtual machine on a Mac, which have issues or do not work, the version each was tried with, and what was not tried.',
+    h1='What works in notvm',
+    lead='The systems, programs and games that were tried, how each went, and with which version. What isn\u2019t listed wasn\u2019t tried.',
+    crumb='What works', blurb='Systems, programs and games tried, with the result of each.', kind='web', body='', script='compat.js',
+    published='2026-12-30', related=['install', 'debian-on-mac', '3d-graphics', 'docs'])
+
 # ---------------------------------------------------------------- the film
 # From the film itself. site/film.mp4 is an H.264 copy, since not every browser plays the app's HEVC one:
 #   ffmpeg -i notvm-film.mp4 -c:v libx264 -preset veryslow -crf 26 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart film.mp4
@@ -569,7 +588,7 @@ FAQ = [
     ('Which Macs does it run on?', 'Any Mac with Apple silicon (an M1 or newer) on macOS 26.'),
     ('Can I run Windows 11 on a Mac with notvm?', 'Yes, Windows 11 for ARM. You bring your own Windows installer and licence. It installs with a TPM and Secure Boot and runs to the desktop; little beyond that has been tested, and on a machine made by 1.0.0 only the start of the installer was tried. Its graphics are not accelerated. <a href="/windows-11-arm-on-mac/">The Windows 11 ARM guide</a> has the details.'),
     ('Can notvm run Intel (x86) Windows or Linux?', 'No. Machines are ARM only. x86-64 Linux programs can run inside a Linux machine through box64, slowly and not all of them. <a href="/x86-programs-on-arm-linux/">What ran and what did not</a>.'),
-    ('Which Linux systems can I run?', 'From inside the app you can download installers for Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM, FreeBSD and OpenBSD. Debian and OpenBSD were installed in testing; Arch, Ubuntu, Fedora, FreeBSD, NixOS and Alpine were booted. See the guides for <a href="/debian-on-mac/">Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> and <a href="/arch-linux-arm-on-mac/">Arch</a>.'),
+    ('Which Linux systems can I run?', 'From inside the app you can download installers for Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM, FreeBSD and OpenBSD. In testing, Debian, Ubuntu Server, Fedora KDE Plasma, Alpine, Kali, Void, NixOS, Chimera, Rocky Linux and Gentoo were installed, as were FreeBSD and OpenBSD, and Arch Linux ARM was used from a disk made by the project\u2019s scripts. See <a href="/compatibility/">what works</a> and the guides for <a href="/debian-on-mac/">Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> and <a href="/arch-linux-arm-on-mac/">Arch</a>.'),
     ('Do I have to install anything inside the virtual machine?', 'No guest tools and no agent are needed. A small optional script lets you copy and paste text between the Mac and a machine, and you run it yourself if you want it.'),
     ('Is notvm an alternative to UTM, Parallels or VMware Fusion?', 'For ARM Linux and BSD guests it can be, and it is free. It cannot run Intel systems as UTM can, and its Windows support is far younger than the commercial products\u2019. <a href="/compare/">A fair comparison</a> states the limits.'),
     ('Does notvm hide completely that it is a virtual machine?', 'No. In Linux, <code>systemd-detect-virt</code> and <code>virt-what</code> find nothing, but a closer look does: of the 41 checks in notvm\u2019s own scorecard, a new machine passes 25 and fails 9, and 7 only inform. Timing gives it away too, and 3D is a virtual device by name. <a href="/realistic-hardware/">What it hides and what it does not</a>.'),
@@ -587,5 +606,5 @@ def GROUPS(rel=''):
                           ('x86 programs', '/x86-programs-on-arm-linux/'), ('Networking', '/networking/'), ('Command line', '/command-line/')]),
         ('Compare', [('All comparisons', '/compare/'), ('notvm and UTM', '/compare/utm/'), ('notvm and Parallels', '/compare/parallels/'), ('notvm and VMware Fusion', '/compare/vmware-fusion/'),
                      ('notvm and Apple\u2019s framework', '/compare/apple-virtualization-framework/')]),
-        ('Project', [('Install', '/install/'), ('The film', '/film.html'), ('Docs', '/docs/'), ('Changelog', '/changelog/'), ('Release feed', '/feed.xml'), ('Source on GitHub', GH), ('Releases', GH + '/releases')]),
+        ('Project', [('Install', '/install/'), ('What works', '/compatibility/'), ('The film', '/film.html'), ('Docs', '/docs/'), ('Changelog', '/changelog/'), ('Release feed', '/feed.xml'), ('Source on GitHub', GH), ('Releases', GH + '/releases')]),
     ]
