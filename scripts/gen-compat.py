@@ -175,7 +175,8 @@ def site_body(text=None):
         cells = [c.strip() for c in line.strip().strip('|').split('|')]
         if len(cells) != 3 or cells[1].strip('*') not in EARLIER:
             sys.exit(f'{PAGE}: a row of the earlier table that the website does not know: {line}')
-        earlier_items.append(entry(3, cells[0].strip('*'), EARLIER[cells[1].strip('*')], parts=[('', inline(cells[2]))]))
+        earlier_items.append(entry(3, cells[0].strip('*'), EARLIER[cells[1].strip('*')], parts=[
+            ('tried', tried_with(intro.group(1)) + ', not again'), ('', inline(cells[2]))]))
     after_earlier = text[table_text.end():text.index('\n## ', table_text.end())].strip()
 
     def app(r):
