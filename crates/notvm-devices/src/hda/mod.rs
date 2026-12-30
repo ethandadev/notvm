@@ -4,7 +4,7 @@
 mod codec;
 mod coreaudio;
 
-use crate::pci::{PciConfig, PciFunction};
+use crate::pci::{BusMaster, PciConfig, PciFunction, Turn};
 use codec::Codec;
 use notvm_core::mem::GuestRam;
 pub use notvm_core::sound::{muted, set_muted};
@@ -72,6 +72,8 @@ pub struct State {
     capture: Option<Stream>,
     /// The machine is being saved: the samples stay where they are.
     frozen: bool,
+    /// Bus Master has been cleared (see [`BusMaster`]): the guest's memory is neither read nor written.
+    halted: bool,
     /// A beep the VMM itself plays, before the guest has any sound of its own (see [`Beeper`]).
     beep: Option<(Vec<u8>, usize)>,
 }
@@ -172,6 +174,7 @@ impl State {
             playback: Stream::new(capture.is_some() as usize, output),
             capture,
             frozen: false,
+            halted: false,
             beep: None,
         };
         state.reset();
@@ -269,7 +272,7 @@ impl State {
 
     /// Carry out the verbs the guest has put in its command ring.
     fn run_commands(&mut self) {
-        if self.regs[CORBCTL] & RUN == 0 {
+        if self.regs[CORBCTL] & RUN == 0 || self.halted {
             return;
         }
         let (corb, rirb) = (self.base(CORBLBASE), self.base(RIRBLBASE));
@@ -295,6 +298,13 @@ impl State {
         }
     }
 
+    /// Take up the commands again, which were left where they were. The streams go on by themselves.
+    fn go_on(&mut self) {
+        self.halted = false;
+        self.run_commands();
+        self.update_irq();
+    }
+
     /// Take the next `out.len()` bytes of what is played, silence if nothing is.
     pub fn pull(&mut self, out: &mut [u8]) {
         out.fill(0);
@@ -309,7 +319,7 @@ impl State {
         }
         let sd = self.playback.at();
         let (mut entry, mut offset) = (self.playback.entry, self.playback.offset);
-        if !self.playback.running || self.frozen {
+        if !self.playback.running || self.frozen || self.halted {
             return;
         }
         self.walk(sd, &mut entry, &mut offset, out.len(), |ram, from, at, n| ram.read(from, &mut out[at..at + n]));
@@ -324,7 +334,7 @@ impl State {
         let Some(capture) = &self.capture else { return };
         let (number, sd, running) = (capture.number, capture.at(), capture.running);
         let (mut entry, mut offset) = (capture.entry, capture.offset);
-        if !running || self.frozen {
+        if !running || self.frozen || self.halted {
             return;
         }
         self.codec.apply_capture_volume(samples);
@@ -485,6 +495,7 @@ impl State {
 pub struct Hda {
     cfg: PciConfig,
     state: Arc<Mutex<State>>,
+    bus: BusMaster,
 }
 
 impl Hda {
@@ -499,9 +510,14 @@ impl Hda {
         if microphone {
             coreaudio::spawn_capture(state.clone(), recording);
         }
+        Hda::around(state)
+    }
+
+    /// The function of a card that is there already, with its threads or (in the tests) without.
+    fn around(state: Arc<Mutex<State>>) -> Hda {
         let mut cfg = PciConfig::new(0x8086, 0x293e, 0x040300, 0x17aa, 0x2315, 1);
         cfg.add_bar64(0, 0x4000);
-        Hda { cfg, state }
+        Hda { cfg, state, bus: BusMaster::default() }
     }
 
     /// What makes the card beep, which stays usable after the card is handed to the machine.
@@ -525,11 +541,24 @@ impl PciFunction for Hda {
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
         self.state.lock().unwrap().save(w);
+        self.bus.save(w);
         Ok(())
     }
 
     fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
-        self.state.lock().unwrap().restore(r)
+        let mut state = self.state.lock().unwrap();
+        state.restore(r)?;
+        state.halted = self.bus.restore(r, &self.cfg)?;
+        Ok(())
+    }
+
+    fn config_written(&mut self) {
+        // The lock waits for what is going into or out of memory.
+        match self.bus.written(&self.cfg) {
+            Turn::Halt => self.state.lock().unwrap().halted = true,
+            Turn::GoOn => self.state.lock().unwrap().go_on(),
+            Turn::Same => {}
+        }
     }
 
     fn bar_read(&mut self, _bar: usize, offset: u64, size: usize) -> u64 {
@@ -537,7 +566,17 @@ impl PciFunction for Hda {
     }
 
     fn bar_write(&mut self, _bar: usize, offset: u64, size: usize, value: u64) {
-        self.state.lock().unwrap().write(offset as usize, size, value);
+        let offset = offset as usize;
+        let mut state = self.state.lock().unwrap();
+        // The doorbells: a command put in the ring, and a stream told to run.
+        let stream = offset >= SD && (offset - SD).is_multiple_of(SD_SIZE) && value & RUN as u64 != 0;
+        if (offset == CORBWP || stream) && self.bus.rung() {
+            state.halted = false;
+        }
+        state.write(offset, size, value);
+        if offset == GCTL && value & 1 == 0 {
+            state.halted = self.bus.reset(&self.cfg);
+        }
     }
 }
 
@@ -795,5 +834,117 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// With Bus Master cleared the card reads no commands and no samples, records nothing, and writes no answer or
+    /// position.
+    #[test]
+    fn stops_when_the_guest_clears_bus_master() {
+        use crate::pci::driver::{bus_master, measure_bars};
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (corb, rirb, list, data) = (BASE + 0x1000, BASE + 0x2000, BASE + 0x3000, BASE + 0x4000);
+        let (mic_list, mic_data, positions) = (BASE + 0x5000, BASE + 0x6000, BASE + 0x7000);
+        let (output, _output) = std::sync::mpsc::channel();
+        let (input, _input) = std::sync::mpsc::channel();
+        let make = || {
+            let state = State::new(ram.clone(), Box::new(|_| {}), output.clone(), Some(input.clone()));
+            Hda::around(Arc::new(Mutex::new(state)))
+        };
+        let memory = || {
+            let mut all = vec![0; 1 << 20];
+            ram.read(BASE, &mut all);
+            all
+        };
+        let write = |card: &mut Hda, at: usize, size: usize, v: u64| card.bar_write(0, at as u64, size, v);
+        let answered = |card: &mut Hda| card.bar_read(0, RIRBWP as u64, 2);
+        // A buffer of 64 bytes for each direction.
+        for (list, data) in [(list, data), (mic_list, mic_data)] {
+            ram.write(list, &data.to_le_bytes());
+            ram.write(list + 8, &64u32.to_le_bytes());
+        }
+        ram.write(data, &[1; 64]);
+        let set_up = |card: &mut Hda| {
+            write(card, GCTL, 4, 1);
+            write(card, CORBLBASE, 4, corb);
+            write(card, RIRBLBASE, 4, rirb);
+            write(card, CORBCTL, 1, 2);
+            write(card, DPLBASE, 4, positions | 1);
+            for (sd, list) in [(SD, mic_list), (SD + SD_SIZE, list)] {
+                write(card, sd + SDBDPL, 4, list);
+                write(card, sd + SDCBL, 4, 64);
+                write(card, sd + SDFMT, 2, 0x0011);
+                write(card, sd + SDCTL, 1, RUN as u64);
+            }
+        };
+        let verb = |card: &mut Hda, n: u64| {
+            ram.write(corb + 4 * n, &0x000f_0000u32.to_le_bytes());
+            write(card, CORBWP, 2, n);
+        };
+        // What the Mac's threads ask for: 8 bytes played and 8 recorded.
+        let sound = |card: &Hda| {
+            let mut out = [9; 8];
+            let mut state = card.state.lock().unwrap();
+            state.pull(&mut out);
+            state.push(&mut [2; 8]);
+            out
+        };
+
+        let mut card = make();
+        bus_master(&mut card, true);
+        set_up(&mut card);
+        verb(&mut card, 1);
+        assert_eq!(answered(&mut card), 1);
+        assert_ne!(sound(&card), [0; 8]);
+
+        bus_master(&mut card, false);
+        let then = memory();
+        verb(&mut card, 2);
+        ram.write(corb + 8, &[0; 4]);
+        assert_eq!(sound(&card), [0; 8], "samples were read with Bus Master cleared");
+        assert!(memory() == then, "memory was written with Bus Master cleared");
+        assert_eq!(answered(&mut card), 1);
+        ram.write(corb + 8, &0x000f_0000u32.to_le_bytes());
+        bus_master(&mut card, true);
+        assert_eq!(answered(&mut card), 2, "what waited was not answered once the bit was set again");
+        assert_ne!(sound(&card), [0; 8]);
+
+        // It is so in a machine that is suspended then, and in the one that wakes.
+        bus_master(&mut card, false);
+        verb(&mut card, 3);
+        card.freeze();
+        let mut w = Writer::default();
+        card.save(&mut w).unwrap();
+        let mut card = make();
+        bus_master(&mut card, false);
+        let mut r = Reader::new(&w.0);
+        card.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        card.thaw();
+        let then = memory();
+        assert_eq!(sound(&card), [0; 8]);
+        assert!(memory() == then);
+        bus_master(&mut card, true);
+        assert_eq!(answered(&mut card), 3);
+
+        // Another system (kexec) sets the bit before it resets the card: the rings of the one before are left alone,
+        // until the reset or a doorbell.
+        bus_master(&mut card, false);
+        verb(&mut card, 4);
+        measure_bars(&mut card);
+        let then = memory();
+        bus_master(&mut card, true);
+        assert_eq!(sound(&card), [0; 8]);
+        assert!(memory() == then, "the rings of the system before were taken up again");
+        write(&mut card, CORBWP, 2, 4);
+        assert_eq!(answered(&mut card), 4);
+
+        // Reset with the bit off, it waits for the bit all the same.
+        bus_master(&mut card, false);
+        write(&mut card, GCTL, 4, 0);
+        set_up(&mut card);
+        verb(&mut card, 1);
+        assert_eq!(answered(&mut card), 0, "a command was run with Bus Master cleared, after a reset");
+        bus_master(&mut card, true);
+        assert_eq!(answered(&mut card), 1);
     }
 }
