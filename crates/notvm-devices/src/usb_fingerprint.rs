@@ -8,10 +8,12 @@
 //! The wire format is the one the driver speaks, which has no cryptography and no firmware to load: two bulk
 //! endpoints, a frame with an 8-byte header (a CRC-8 pair) and a CRC-32 behind it, and for every command an
 //! acknowledgement frame followed by the answer. See docs/fingerprint.md for the commands and where they come from.
+use crate::sealed::{self, Purpose, Sealer};
 use crate::xhci::host::{HostDevice, Outcome, Speed};
 use notvm_core::state::{Reader, Writer};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -167,6 +169,8 @@ struct State {
     prompt: Option<Prompt>,
     rng: u64,
     path: Option<PathBuf>,
+    /// The disk's key, if it is encrypted: the templates are kept sealed with it.
+    key: Option<&'static Sealer>,
 }
 
 impl State {
@@ -191,7 +195,14 @@ impl State {
         let Some(path) = &self.path else { return };
         let text: String =
             self.templates.iter().map(|t| t.iter().map(|b| format!("{b:02x}")).collect::<String>() + "\n").collect();
-        if let Err(e) = std::fs::write(path, text) {
+        // Written beside the file and moved into its place: it is the old list or the new one, whatever happens.
+        let written = match self.key {
+            Some(key) => {
+                key.seal(Purpose::Fingerprint, text.as_bytes()).and_then(|sealed| sealed::replace(path, &sealed))
+            }
+            None => sealed::replace(path, text.as_bytes()),
+        };
+        if let Err(e) = written {
             eprintln!("notvm: {}: {e}", path.display());
         }
     }
@@ -390,15 +401,58 @@ pub struct UsbFingerprint {
 }
 
 impl UsbFingerprint {
-    /// A reader whose serial number is made from `uid`, keeping its templates in `path` if there is one.
+    /// A reader whose serial number is made from `uid`, keeping its templates in `path` if there is one: sealed if the
+    /// machine's disk is encrypted. A file that cannot be had does not keep the machine from starting: the reader starts
+    /// with no fingers, and that is said on standard error. One whose contents are bad (not to be unsealed, or no list)
+    /// is put aside under another name; one that cannot be read is left alone, and this run writes nothing to it.
     pub fn new(uid: u32, path: Option<PathBuf>) -> UsbFingerprint {
-        let templates = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|text| {
-                text.lines().filter_map(unhex).filter(|t| (MIN_TEMPLATE..=MAX_TEMPLATE).contains(&t.len())).collect()
-            })
-            .unwrap_or_default();
+        let (reader, forgot) = UsbFingerprint::with_key(uid, path, sealed::current());
+        if let Some(line) = forgot {
+            eprintln!("{line}");
+        }
+        reader
+    }
+
+    /// A reader for a run whose changes are thrown away: it has the templates that are in `path`, and leaves the file
+    /// as it is, however it reads.
+    pub fn of_throwaway(uid: u32, path: Option<PathBuf>) -> UsbFingerprint {
+        let key = sealed::current();
+        let templates = path.as_ref().map(|p| stored(p, key).and_then(|read| read)).transpose();
+        if let Err(why) = &templates {
+            eprintln!("[notvm] this run has no fingerprints, as their file cannot be read: {why}");
+        }
+        let (reader, _) = UsbFingerprint::with_key(uid, None, key);
+        reader.shared.state.lock().unwrap().templates = templates.ok().flatten().unwrap_or_default();
+        reader
+    }
+
+    /// The reader, and what is to be said if the templates were not to be had. The app knows the line by its beginning.
+    fn with_key(uid: u32, mut path: Option<PathBuf>, key: Option<&'static Sealer>) -> (UsbFingerprint, Option<String>) {
+        let mut forgot = None;
+        let templates = match path.as_ref().map(|p| stored(p, key)) {
+            Some(Ok(Ok(templates))) => templates,
+            Some(Err(why)) => {
+                // It may well be sound: what stands in the way can pass.
+                path = None;
+                forgot = Some(format!("[notvm] this run has no fingerprints, as their file cannot be read: {why}"));
+                Vec::new()
+            }
+            Some(Ok(Err(why))) => {
+                let now = path.as_deref().map(|path| match put_aside(path) {
+                    Ok(kept) => Ok(format!("the old file is kept as {}", kept.display())),
+                    Err(e) => Err(format!("the old file is left as it is ({e}), and what is added now is not kept")),
+                });
+                // One that could not be moved is not to be written over.
+                if matches!(now, Some(Err(_))) {
+                    path = None;
+                }
+                let now = now.map(|now| now.unwrap_or_else(|left| left)).unwrap_or_default();
+                forgot =
+                    Some(format!("[notvm] the machine has forgotten its fingerprints, add them again: {why}; {now}"));
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
         let state = State {
             templates,
             out: VecDeque::new(),
@@ -413,9 +467,10 @@ impl UsbFingerprint {
             prompt: None,
             rng: 0x9e37_79b9_7f4a_7c15 ^ (uid as u64) << 17 | 1,
             path,
+            key,
         };
         let shared = Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new() });
-        UsbFingerprint { shared, serial: format!("UID{uid:08X}_XXXX_MOC_B0") }
+        (UsbFingerprint { shared, serial: format!("UID{uid:08X}_XXXX_MOC_B0") }, forgot)
     }
 
     pub fn finger(&self) -> Finger {
@@ -493,6 +548,53 @@ pub(crate) fn capture_command_for_tests(seq: u8) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn finger_arrived_for_tests(dev: &UsbFingerprint) -> Option<bool> {
     dev.shared.state.lock().unwrap().arrived
+}
+
+/// The templates in the file at `path`, which need not be there. The outer error is of reading the file, the inner one
+/// of what was read. One in the clear beside an encrypted disk is what 1.5 and older wrote, and is taken: it is sealed
+/// before the machine starts (`sealed::prepare`).
+fn stored(path: &Path, key: Option<&Sealer>) -> io::Result<io::Result<Vec<Vec<u8>>>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Ok(Vec::new())),
+        Err(e) => return Err(e),
+    };
+    Ok(contents(bytes, key))
+}
+
+fn contents(mut bytes: Vec<u8>, key: Option<&Sealer>) -> io::Result<Vec<Vec<u8>>> {
+    if sealed::is_sealed(&bytes) {
+        let key = key.ok_or_else(|| {
+            io::Error::other("it is encrypted with a disk's key, and this machine's disk is not encrypted")
+        })?;
+        bytes = key.open(Purpose::Fingerprint, &bytes)?;
+    }
+    templates_in(&bytes).ok_or_else(|| io::Error::other("it is damaged"))
+}
+
+/// The templates in what the file holds, one a line. `None` if it holds anything else: it is then not written over.
+pub(crate) fn templates_in(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    std::str::from_utf8(bytes)
+        .ok()?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| unhex(line).filter(|t| (MIN_TEMPLATE..=MAX_TEMPLATE).contains(&t.len())))
+        .collect()
+}
+
+/// Give the file at `path` a name that nothing has, beside where it was, and say which.
+fn put_aside(path: &Path) -> io::Result<PathBuf> {
+    for n in 1..1000 {
+        let mut name = path.as_os_str().to_owned();
+        name.push(if n == 1 { ".unreadable".into() } else { format!(".unreadable-{n}") });
+        let kept = PathBuf::from(name);
+        match std::fs::symlink_metadata(&kept) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return std::fs::rename(path, &kept).map(|()| kept),
+            Err(e) => return Err(e),
+            Ok(_) => {}
+        }
+    }
+    Err(io::Error::other("there are too many files put aside already"))
 }
 
 fn unhex(line: &str) -> Option<Vec<u8>> {
@@ -883,6 +985,116 @@ mod tests {
         assert_eq!(third.finger().templates(), 1);
         assert!(third.restore(b"junk").is_err());
         std::fs::remove_file(&dir).unwrap();
+    }
+
+    #[test]
+    fn templates_beside_an_encrypted_disk_are_kept_sealed() {
+        let path = std::env::temp_dir().join(format!("notvm-fp-sealed-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let key: &'static Sealer = Box::leak(Box::new(Sealer::new(&[7; 64])));
+        let open = |key| UsbFingerprint::with_key(7, Some(path.clone()), key).0;
+        let mut g = Guest { dev: open(None), seq: 0 };
+        g.command(CMD_COMMIT, 0, &encoded(&tid_of(3), "FP1-user"));
+        // In the clear, as 1.5 left it: read, and sealed at the next change.
+        let mut g = Guest { dev: open(Some(key)), seq: 0 };
+        assert_eq!(g.dev.finger().templates(), 1);
+        g.command(CMD_COMMIT, 0, &encoded(&tid_of(4), "FP2-user"));
+        let written = std::fs::read(&path).unwrap();
+        assert!(sealed::is_sealed(&written));
+        assert_eq!(open(Some(key)).finger().templates(), 2);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn templates_that_cannot_be_read_are_put_aside_and_the_reader_starts_with_none() {
+        let dir = std::env::temp_dir().join(format!("notvm-fp-aside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("d.img.fingerprint");
+        let key: &'static Sealer = Box::leak(Box::new(Sealer::new(&[7; 64])));
+        let other: &'static Sealer = Box::leak(Box::new(Sealer::new(&[8; 64])));
+        let sealed_by_other = other.seal(Purpose::Fingerprint, b"4300\n").unwrap();
+        let mut cut = key.seal(Purpose::Fingerprint, b"4300\n").unwrap();
+        cut.pop();
+        // Another disk's, a damaged one, one that no key is there for, and one in the clear that is no list.
+        let kinds: [(&[u8], Option<&'static Sealer>); 4] = [
+            (&sealed_by_other, Some(key)),
+            (&cut, Some(key)),
+            (&sealed_by_other, None),
+            (b"not a template\n", Some(key)),
+        ];
+        for (n, (bytes, key)) in kinds.into_iter().enumerate() {
+            std::fs::write(&path, bytes).unwrap();
+            let (reader, forgot) = UsbFingerprint::with_key(7, Some(path.clone()), key);
+            assert_eq!(reader.finger().templates(), 0);
+            let forgot = forgot.unwrap();
+            assert!(forgot.starts_with("[notvm] the machine has forgotten its fingerprints, add them again: "));
+            // Kept under a name of its own, none over another, and said only the once.
+            let name = if n == 0 { ".unreadable".into() } else { format!(".unreadable-{}", n + 1) };
+            assert_eq!(std::fs::read(dir.join(format!("d.img.fingerprint{name}"))).unwrap(), bytes);
+            assert!(!path.exists());
+            assert!(UsbFingerprint::with_key(7, Some(path.clone()), key).1.is_none());
+        }
+        // A new one is kept as usual.
+        let mut g = Guest { dev: UsbFingerprint::new(7, Some(path.clone())), seq: 0 };
+        g.command(CMD_COMMIT, 0, &encoded(&tid_of(3), "FP1-user"));
+        assert_eq!(UsbFingerprint::new(7, Some(path.clone())).finger().templates(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_run_whose_changes_are_thrown_away_writes_nothing_to_the_file() {
+        let dir = std::env::temp_dir().join(format!("notvm-fp-throwaway-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("d.img.fingerprint");
+        let mut g = Guest { dev: UsbFingerprint::new(7, Some(path.clone())), seq: 0 };
+        g.command(CMD_COMMIT, 0, &encoded(&tid_of(1), "FP1-user"));
+        let before = std::fs::read(&path).unwrap();
+        let mut g = Guest { dev: UsbFingerprint::of_throwaway(7, Some(path.clone())), seq: 0 };
+        assert_eq!(g.dev.finger().templates(), 1);
+        g.command(CMD_COMMIT, 0, &encoded(&tid_of(2), "FP2-user"));
+        assert_eq!(g.dev.finger().templates(), 2);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // Nor is a file that cannot be read moved.
+        std::fs::write(&path, b"not a template\n").unwrap();
+        assert_eq!(UsbFingerprint::of_throwaway(7, Some(path.clone())).finger().templates(), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), b"not a template\n");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_left_alone_and_not_written_to() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("notvm-fp-shut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("d.img.fingerprint");
+        let mode = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        std::fs::write(&path, b"what is in it is not looked at\n").unwrap();
+        mode(0o200);
+        let (reader, forgot) = UsbFingerprint::with_key(7, Some(path.clone()), None);
+        assert!(forgot.unwrap().starts_with("[notvm] this run has no fingerprints"));
+        let mut g = Guest { dev: reader, seq: 0 };
+        g.command(CMD_COMMIT, 0, &encoded(&tid_of(3), "FP1-user"));
+        mode(0o600);
+        assert_eq!(std::fs::read(&path).unwrap(), b"what is in it is not looked at\n");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn templates_in_the_clear_are_written_beside_and_moved_into_place() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("notvm-fp-whole-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("d.img.fingerprint");
+        std::fs::write(&path, b"").unwrap();
+        let before = std::fs::metadata(&path).unwrap().ino();
+        let mut g = Guest { dev: UsbFingerprint::new(7, Some(path.clone())), seq: 0 };
+        g.command(CMD_COMMIT, 0, &encoded(&tid_of(3), "FP1-user"));
+        // Not truncated and filled again, which a full drive or a lost process would leave half done.
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), before);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

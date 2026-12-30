@@ -191,16 +191,16 @@ fn with_state(
         PathBuf::from(name)
     };
     let done = make(&new).and_then(|()| {
-        snapshot::carry_kinds(from, to, &["identity", "fingerprint"])?;
+        snapshot::carry_kinds(from, to, &["identity"])?;
         let to_key = match password {
             Some(password) => Some(encrypted::unlock(&File::open(&new)?, password).map_err(|e| about(to, e))?),
             None => None,
         };
-        let old = [beside(from, "nvram"), beside(from, "tpm")];
-        let kept = [beside(to, "nvram"), beside(to, "tpm")];
+        let old = ["nvram", "tpm", "fingerprint"].map(|kind| beside(from, kind));
+        let kept = ["nvram", "tpm", "fingerprint"].map(|kind| beside(to, kind));
         sealed::carry(
-            ([old[0].as_path(), old[1].as_path()], from_key),
-            ([kept[0].as_path(), kept[1].as_path()], to_key.as_ref()),
+            (old.each_ref().map(PathBuf::as_path), from_key),
+            (kept.each_ref().map(PathBuf::as_path), to_key.as_ref()),
             NVRAM_SIZE as usize,
         )?;
         fs::rename(&new, to)
@@ -484,16 +484,19 @@ mod tests {
         fs::write(&plain, vec![0u8; 1 << 20]).unwrap();
         fs::write(dir.join("a.img.nvram"), b"variables").unwrap();
         fs::write(dir.join("a.img.tpm"), b"tpm state").unwrap();
+        fs::write(dir.join("a.img.fingerprint"), b"4300\n").unwrap();
         let passwords = Passwords { from: password::From::Given(b"a password".to_vec()), rounds: Some(1000) };
         let state = |disk: &str| {
             let file = File::open(dir.join(disk)).unwrap();
             let key = encrypted::unlock(&file, b"a password").unwrap();
-            let (nvram, tpm) = (dir.join("opened.nvram"), dir.join("opened.tpm"));
-            let files = [dir.join(format!("{disk}.nvram")), dir.join(format!("{disk}.tpm"))];
+            let opened = ["opened.nvram", "opened.tpm", "opened.fingerprint"].map(|name| dir.join(name));
+            let files = ["nvram", "tpm", "fingerprint"].map(|kind| dir.join(format!("{disk}.{kind}")));
             assert!(files.iter().all(|f| sealed::is_sealed(&fs::read(f).unwrap())), "{disk}");
-            let from = [files[0].as_path(), files[1].as_path()];
-            sealed::carry((from, Some(&key)), ([&nvram, &tpm], None), NVRAM_SIZE as usize).unwrap();
-            (fs::read(nvram).unwrap()[..9].to_vec(), fs::read(tpm).unwrap())
+            let from = files.each_ref().map(PathBuf::as_path);
+            let to = opened.each_ref().map(PathBuf::as_path);
+            sealed::carry((from, Some(&key)), (to, None), NVRAM_SIZE as usize).unwrap();
+            assert_eq!(fs::read(&opened[2]).unwrap(), b"4300\n", "{disk}");
+            (fs::read(&opened[0]).unwrap()[..9].to_vec(), fs::read(&opened[1]).unwrap())
         };
         let expected = (b"variables".to_vec(), b"tpm state".to_vec());
         import(&plain, &one, false, &passwords).unwrap();

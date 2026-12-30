@@ -136,6 +136,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Returns only in the process that runs the VM.
     let beside = |ending| format!("{}.{ending}", args.disk.as_deref().unwrap_or_default());
     let (nvram, tpm_state) = (args.nvram.clone().unwrap_or_else(|| beside("nvram")), beside("tpm"));
+    let fingerprint = beside("fingerprint");
     supervisor::enter(
         args.disk.as_deref().map(std::path::Path::new),
         args.disposable,
@@ -146,6 +147,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             nvram: nvram.as_ref(),
             flash_size: boot::NVRAM_SIZE as usize,
             tpm: tpm_state.as_ref(),
+            fingerprint: fingerprint.as_ref(),
         }),
         confined.is_ok().then_some(args.title.as_str()),
     );
@@ -583,11 +585,11 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if args.fingerprint {
-            let reader = UsbFingerprint::new(
-                // Its serial number differs from machine to machine and stays the same for one.
-                u32::from_be_bytes(args.profile.nic_mac[2..].try_into().unwrap()),
-                args.disk.as_ref().map(|d| format!("{d}.fingerprint").into()),
-            );
+            // Its serial number differs from machine to machine and stays the same for one.
+            let uid = u32::from_be_bytes(args.profile.nic_mac[2..].try_into().unwrap());
+            let file = args.disk.as_ref().map(|d| format!("{d}.fingerprint").into());
+            let reader =
+                if args.disposable { UsbFingerprint::of_throwaway(uid, file) } else { UsbFingerprint::new(uid, file) };
             if !args.fingerprint_ctl_only {
                 if !notvm_devices::touch_id::LocalAuth::available() {
                     eprintln!("notvm: Touch ID is not available on this Mac: the guest's reader answers only `notvm ctl <disk> finger`");

@@ -173,8 +173,8 @@ pub(crate) fn actions(
                 std::process::exit(0);
             }
             Request::Suspend | Request::Fork(_) if clear => {
-                return Err("the second disk is encrypted and the first is not, so suspending or forking would write \
-                            the memory, that disk's secrets included, to a file in the clear"
+                return Err("this machine cannot be suspended or forked, as its second disk is encrypted and its \
+                            first is not"
                     .into());
             }
             Request::Suspend => {

@@ -1,5 +1,5 @@
-//! What lies beside an encrypted disk and holds its machine's secrets (the UEFI variables, the TPM's state, the memory
-//! of a suspended machine), encrypted and authenticated under keys made from the disk's: AES-256-CTR, then
+//! What lies beside an encrypted disk and holds its machine's secrets (the UEFI variables, the TPM's state, the
+//! fingerprint reader's templates, the memory of a suspended machine), encrypted and authenticated under keys made from the disk's: AES-256-CTR, then
 //! HMAC-SHA256 over the ciphertext, both CommonCrypto's (see [`crate::crypto`]). `docs/encryption.md` has the format.
 //!
 //! The stream is a random 32-byte salt and chunks: a length (the top bit set on the last), the ciphertext, the MAC of
@@ -30,6 +30,7 @@ pub enum Purpose {
     Nvram = 1,
     Tpm = 2,
     Suspend = 3,
+    Fingerprint = 4,
 }
 
 /// The key everything beside one disk is sealed with.
@@ -310,7 +311,7 @@ fn read_whole(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 /// Put `bytes` at `path` whole or not at all.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut name = path.as_os_str().to_owned();
     name.push(".sealing");
     let new = PathBuf::from(name);
@@ -337,22 +338,36 @@ fn seal_flash(path: &Path, key: &Sealer, size: usize) -> io::Result<()> {
     replace(path, &key.seal(Purpose::Nvram, &plain)?)
 }
 
-/// Before a machine with an encrypted disk starts: seal the variables and the TPM's state that 1.0 left in the
-/// clear, then have the disk's header say so. Stopped at any point, the next start finishes it. `disk` is open for
-/// writing and held by nobody else, `key` is what `password` unlocked it to. True if the header was rewritten, so
-/// that `key` no longer says what it says.
+/// Before a machine with an encrypted disk starts: seal the variables and the TPM's state that 1.0 left in the clear,
+/// then have the disk's header say so. Stopped at any point, the next start finishes it. The fingerprint reader's
+/// templates, which 1.5 and older kept in the clear whatever the header says, are sealed whenever found so. `beside`
+/// are those three files, in that order. `disk` is open for writing and held by nobody else, `key` is what `password`
+/// unlocked it to. True if the header was rewritten, so that `key` no longer says what it says.
 pub fn prepare(
     disk: &File,
     key: &DataKey,
     password: &[u8],
-    nvram: &Path,
+    beside: [&Path; 3],
     flash_size: usize,
-    tpm: &Path,
     rounds: impl FnOnce() -> u32,
 ) -> io::Result<bool> {
+    let [nvram, tpm, fingerprint] = beside;
     let (bytes, _, done) = encrypted::parts(key)?;
     let key = Sealer::new(bytes);
     let about = |path: &Path, e: io::Error| Error::new(e.kind(), format!("{}: {e}", path.display()));
+    let seal_as = |path: &Path, purpose: Purpose| -> io::Result<()> {
+        match read_whole(path)?.filter(|s| !s.is_empty() && !is_sealed(s)) {
+            Some(plain) => key.seal(purpose, &plain).and_then(|s| replace(path, &s)),
+            None => Ok(()),
+        }
+    };
+    // The templates are never in the way of a start: one that is no list of them is left for the reader to put aside,
+    // and one that cannot be sealed now is sealed another time.
+    if let Ok(Some(plain)) = read_whole(fingerprint) {
+        if !plain.is_empty() && !is_sealed(&plain) && crate::usb_fingerprint::templates_in(&plain).is_some() {
+            let _ = key.seal(Purpose::Fingerprint, &plain).and_then(|s| replace(fingerprint, &s));
+        }
+    }
     if done {
         // Made now if it is not there, whole: a first write by the machine, cut off, would leave neither slot.
         if !nvram.exists() {
@@ -361,19 +376,17 @@ pub fn prepare(
         return Ok(false);
     }
     seal_flash(nvram, &key, flash_size).map_err(|e| about(nvram, e))?;
-    if let Some(state) = read_whole(tpm).map_err(|e| about(tpm, e))?.filter(|s| !s.is_empty() && !is_sealed(s)) {
-        key.seal(Purpose::Tpm, &state).and_then(|s| replace(tpm, &s)).map_err(|e| about(tpm, e))?;
-    }
+    seal_as(tpm, Purpose::Tpm).map_err(|e| about(tpm, e))?;
     encrypted::set_state_sealed(disk, password, rounds())?;
     Ok(true)
 }
 
-/// Give a disk made from another one its variables and TPM's state, sealed with the new disk's key if it has one and
-/// in the clear if not. `from` and `to` are each the variables' file and the TPM's, and what [`crate::encrypted::unlock`]
+/// Give a disk made from another one its variables, TPM's state and fingerprint templates, sealed with the new disk's
+/// key if it has one and in the clear if not. `from` and `to` are each those three files, and what [`crate::encrypted::unlock`]
 /// gave for that disk if it is encrypted. A file that is not there is left out.
 pub fn carry(
-    from: ([&Path; 2], Option<&DataKey>),
-    to: ([&Path; 2], Option<&DataKey>),
+    from: ([&Path; 3], Option<&DataKey>),
+    to: ([&Path; 3], Option<&DataKey>),
     flash_size: usize,
 ) -> io::Result<()> {
     let parts = |key: Option<&DataKey>| -> io::Result<Option<(Sealer, bool)>> {
@@ -383,7 +396,7 @@ pub fn carry(
     let required = old.as_ref().is_some_and(|(_, required)| *required);
     let old = old.as_ref().map(|(key, _)| key);
     let new = new.as_ref().map(|(key, _)| key);
-    let ([from_nvram, from_tpm], [to_nvram, to_tpm]) = (from.0, to.0);
+    let ([from_nvram, from_tpm, from_finger], [to_nvram, to_tpm, to_finger]) = (from.0, to.0);
     let about = |path: &Path, e: io::Error| Error::new(e.kind(), format!("{}: {e}", path.display()));
     let flash = || -> io::Result<()> {
         let file = match File::open(from_nvram) {
@@ -407,18 +420,39 @@ pub fn carry(
         };
         replace(to_nvram, &kept)
     };
-    let tpm = || -> io::Result<()> {
-        let Some(mut state) = read_whole(from_tpm)? else { return Ok(()) };
+    let whole = |from: &Path, to: &Path, purpose: Purpose, required: bool| -> io::Result<()> {
+        let Some(mut state) = read_whole(from)? else { return Ok(()) };
         if let Some(key) = decide(old, required, &state)?.filter(|_| !state.is_empty()) {
-            state = key.open(Purpose::Tpm, &state)?;
+            state = key.open(purpose, &state)?;
         }
         match new.filter(|_| !state.is_empty()) {
-            Some(key) => replace(to_tpm, &key.seal(Purpose::Tpm, &state)?),
-            None => replace(to_tpm, &state),
+            Some(key) => replace(to, &key.seal(purpose, &state)?),
+            None => replace(to, &state),
         }
     };
     flash().map_err(|e| about(from_nvram, e))?;
-    tpm().map_err(|e| about(from_tpm, e))
+    whole(from_tpm, to_tpm, Purpose::Tpm, required).map_err(|e| about(from_tpm, e))?;
+    // Never `required`: the header's word is older than the sealing of this one. One that cannot be read or unsealed
+    // is left where it is, and the new disk's machine starts without fingerprints.
+    let finger = || -> io::Result<Option<Vec<u8>>> {
+        let Some(state) = read_whole(from_finger)? else { return Ok(None) };
+        Ok(Some(match decide(old, false, &state)?.filter(|_| !state.is_empty()) {
+            Some(key) => key.open(Purpose::Fingerprint, &state)?,
+            None => state,
+        }))
+    };
+    match finger() {
+        Ok(Some(plain)) => match new.filter(|_| !plain.is_empty()) {
+            Some(key) => key.seal(Purpose::Fingerprint, &plain).and_then(|s| replace(to_finger, &s)),
+            None => replace(to_finger, &plain),
+        }
+        .map_err(|e| about(to_finger, e)),
+        Ok(None) => Ok(()),
+        Err(e) => {
+            eprintln!("notvm: the new disk's machine has no fingerprints, add them again: {}", about(from_finger, e));
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -523,7 +557,11 @@ mod tests {
         fs::write(&tpm, b"tpm state").unwrap();
         let unlock = || encrypted::unlock(&file, b"a password").unwrap();
         assert!(!encrypted::parts(&unlock()).unwrap().2);
-        let run = || prepare(&file, &unlock(), b"a password", &nvram, 256, &tpm, || 1000).unwrap();
+        let finger = dir.join("d.nenc.fingerprint");
+        // Two templates, as the reader writes them: one a line, in hex.
+        let [first_list, second_list] = ["00", "01"].map(|byte| format!("43{}\n", byte.repeat(79)).into_bytes());
+        fs::write(&finger, &first_list).unwrap();
+        let run = || prepare(&file, &unlock(), b"a password", [&nvram, &tpm, &finger], 256, || 1000).unwrap();
         assert!(run(), "the header says more now");
         let unlocked = unlock();
         let (bytes, _, done) = encrypted::parts(&unlocked).unwrap();
@@ -532,6 +570,20 @@ mod tests {
         let (image, _) = load_flash(&File::open(&nvram).unwrap(), &key, 256).unwrap();
         assert_eq!((&image[..9], image[9]), (&b"variables"[..], 0xff));
         assert_eq!(key.open(Purpose::Tpm, &fs::read(&tpm).unwrap()).unwrap(), b"tpm state");
+        let templates = |path: &Path| key.open(Purpose::Fingerprint, &fs::read(path).unwrap()).unwrap();
+        assert_eq!(templates(&finger), first_list);
+        // As 1.5 left one: the header says sealed, and the templates are in the clear.
+        fs::write(&finger, &second_list).unwrap();
+        assert!(!run());
+        assert_eq!(templates(&finger), second_list);
+        // One that is no list of templates, or that is no file, does not keep the machine from starting.
+        fs::write(&finger, b"damaged").unwrap();
+        assert!(!run());
+        assert_eq!(fs::read(&finger).unwrap(), b"damaged");
+        fs::remove_file(&finger).unwrap();
+        fs::create_dir(&finger).unwrap();
+        assert!(!run());
+        fs::remove_dir(&finger).unwrap();
         let (first, second) = (fs::read(&nvram).unwrap(), fs::read(&tpm).unwrap());
         assert!(!run(), "nothing to do, so the key need not be derived again");
         assert_eq!((fs::read(&nvram).unwrap(), fs::read(&tpm).unwrap()), (first, second));

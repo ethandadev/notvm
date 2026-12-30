@@ -112,6 +112,10 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
         p.file(&notvm_display::place::file_of(disk), false);
         // The fingerprint reader's templates (names), written when the guest enrols or deletes one.
         p.file(&beside(disk, ".fingerprint"), true);
+        // The new list is written beside the old one, and moved into its place.
+        if args.fingerprint {
+            p.file(&beside(disk, ".fingerprint.sealing"), true);
+        }
         // What the setup screen keeps, written when the person saves it (and replaced by a rename).
         for ending in [crate::setup::ENDING, ".setup.new"] {
             p.file(&beside(disk, ending), true);

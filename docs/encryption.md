@@ -36,11 +36,22 @@ FileVault is what covers that.
 
 ## In the app
 
-New Machine has “Encrypt the disk” for a disk the app makes empty, with your own installer image or none. Starting
+New Machine has “Encrypt the disk” for a disk the app makes empty: with your own installer image, with one that notvm
+downloads, or with none. For a downloaded one the password is held in memory until the disk is made. Starting
 such a machine asks for the password. “Keep it in my Keychain” saves it there (service `notvm disk`, the machine's
 number as the account) once it has opened the disk; without that it is kept nowhere. A saved password that does not
-open the disk stays saved, as an older snapshot may need it, and another is asked for. A start with nobody to ask, from Shortcuts or with the app, needs a saved one. “Change Disk
-Password…” is in the machine's menu. The app hands the password to notvm on standard input.
+open the disk stays saved, as an older snapshot may need it, and another is asked for. A start with nobody to ask, from Shortcuts or with the app, needs a saved one. The app forgets a
+saved password when its machine’s disk goes to the Trash, and the second disk’s when the machine is given another
+second disk or none; a machine that is removed and its disks kept keeps both. “Change Disk
+Password…” is in the machine's menu. The app hands the password to notvm on standard input, a line each, and refuses one that is not one
+line or is longer than 1024 bytes. A script that writes there itself has to see to that: what is left after the last
+password goes to the machine's console, as that is how input is piped to it on purpose. A pipe does not say which bytes
+were written together, so notvm cannot tell the two apart.
+
+A machine's second disk can be an encrypted one: chosen like any other, or made under Extras with “Make a new encrypted
+64 GB second disk…”. Its password is asked for by the file's name and kept apart from the first disk's (the same
+Keychain service, the machine's number and `.second` as the account). “Change Disk Password…” is for the first disk
+only, and says which that is where the second one is encrypted too; `notvm img passwd` changes the second's.
 
 ## The password
 
@@ -81,6 +92,7 @@ the ciphertext. Nothing is used before its HMAC has been checked, and a file cut
 | --- | --- |
 | `.tpm` | `NOTVMSLD`, then the salt and chunks; written beside and renamed over |
 | `.nvram` | the same with a write counter before the 1 MiB of flash, kept twice (at 0 and at 1088 KiB) and written in turn: a write that is cut off leaves the one before |
+| `.fingerprint` | `NOTVMSLD`, then the salt and chunks, with keys of its own; written beside and renamed over. One that 1.5 or older left in the clear is read, and sealed at the next start |
 | `.suspend` | `notvmsus`, version 8, then the salt and chunks around what an unencrypted disk's file holds, the number of monitors, and a digest of the variables and of the TPM's state; written beside and renamed over |
 
 A disk that is not encrypted suspends to versions 4 to 7 as before. Those and the older ones are still read, and are
@@ -90,7 +102,8 @@ refused beside an encrypted disk.
 
 `--second-disk data.nenc` works too. Its password is asked for after the first disk's (with `--password-stdin`, the
 next line; with `--password-keychain`, the same item). The variables, TPM and memory are sealed with the first
-disk's key, so with an encrypted second disk and a first disk that is not encrypted, suspend and fork are refused.
+disk's key, so with an encrypted second disk and a first disk that is not encrypted, suspend and fork are refused. The
+app says so where the disk is chosen.
 
 ## Cryptography
 
@@ -145,13 +158,26 @@ Read this before relying on it.
 
 - **A TPM that unlocks the guest.** A guest that unlocks its own disk with the TPM (BitLocker, or LUKS with a TPM)
   has given that key to whoever can run this machine, which takes the password of the disk here.
-- **Files beside the disk that are not listed above**: `.identity`, `.setup`, `.fingerprint`, snapshot names and the
-  like. `.fingerprint` holds the templates the guest's driver enrolled with the reader of `--fingerprint`, as it wrote
-  them, only hex-encoded: names and IDs, which can include a user name in the guest. No image of a finger is in them.
+- **Files beside the disk that are not listed above**: `.identity`, `.setup`, snapshot names and the like.
+- **A `.fingerprint` put in the clear.** The file holds the templates of the fingerprint reader of `--fingerprint`:
+  the names and IDs that the system in the machine enrolled, which can include a user name, and no image of a finger.
+  One found in the clear is still taken and sealed, as 1.5 and older wrote it so. Somebody who can write to the
+  machine's folder can use that:
+  - They can put templates of their own in place of yours, or add some. The reader then holds the entries they chose,
+    under the names and IDs they chose, and names one of them as matched when Touch ID on this Mac (or `notvm ctl <disk>
+    finger`) says yes. What a login in the machine makes of that depends on its system, which keeps its own record of
+    who enrolled. We have not tried it.
+  - They can take entries away, or damage the file, so that fingerprints have to be added again.
+  They cannot get a match without that yes, and they learn no password of the disk from it.
+  To close this, the disk's header would need a flag saying that the file has been sealed, as it has for the variables
+  and the TPM's state. It has none yet, and old snapshots hold the file in the clear. A `.fingerprint` that cannot be
+  read or unsealed does not stop the machine: it is put aside as `.fingerprint.unreadable`, and the fingerprints are
+  to be added again.
 - **Copies from before.** Variables and TPM state that 1.1 and older wrote in the clear are replaced by sealed ones, not erased
   from the drive, and backups and snapshots taken earlier still hold them.
-- **Older copies put back.** Whoever can write to your files can put back an older `.nvram` or `.tpm` of the same
-  disk, sealed as it was: that rolls the variables or the TPM back. A suspended machine notices, and does not resume.
+- **Older copies put back.** Whoever can write to your files can put back an older `.nvram`, `.tpm` or `.fingerprint`
+  of the same disk, sealed as it was: that rolls the variables or the TPM back, or brings back fingerprints that were
+  taken out. A suspended machine notices, and does not resume.
   Someone who also has a copy of the disk's header from before its files were sealed can put that back, and then
   variables and a TPM state of their own choosing are accepted.
 - **While it runs**, the data key and the guest's memory are in notvm's memory. macOS may swap it (its swap is
@@ -160,13 +186,12 @@ Read this before relying on it.
   back older contents of a sector, or clear bits of the cluster map so that parts read as zeros.
 - **What shows**: the disk's size, which 64 KiB clusters are in use, and which changed between two copies.
 - **Around the disk**: the shared folder, the clipboard, printing, screenshots, recordings, `--pcap` and the console
-  are all outside it. The pictures the app takes by itself to show a machine's screen are not kept for an encrypted
-  one: each is deleted as soon as it has been read.
+  are all outside it. The pictures the app takes by itself to show a machine's screen are not kept for one with an
+  encrypted disk, first or second: each is deleted as soon as it has been read.
 
 ## Not supported
 
-A `.nenc` disk cannot be a USB drive or the image under a `.ndisk`. In the app, a machine whose installer notvm
-downloads, or that is made from another program's disk, cannot be encrypted as it is made, and the app cannot use an
-encrypted disk as a second disk. `notvm img passwd` or `img grow` changes the disk file, so a machine that is suspended
+A `.nenc` disk cannot be a USB drive or the image under a `.ndisk`. In the app, a machine that is made from another
+program's disk cannot be encrypted as it is made. `notvm img passwd` or `img grow` changes the disk file, so a machine that is suspended
 on it then refuses to resume. `img convert` to a new `.nenc` makes a new key, and `img import` and
 `img convert` seal or open the `.nvram` and `.tpm` for the new disk. A suspended state is not carried over.

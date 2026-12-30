@@ -108,10 +108,11 @@ pub struct Sealing<'a> {
     pub disk: bool,
     /// The second disk, if it is encrypted.
     pub second: Option<&'a Path>,
-    /// The UEFI variables and the TPM's state of an encrypted disk, and the flash's size.
+    /// The UEFI variables, the TPM's state and the fingerprint templates of an encrypted disk, and the flash's size.
     pub nvram: &'a Path,
     pub flash_size: usize,
     pub tpm: &'a Path,
+    pub fingerprint: &'a Path,
 }
 
 /// Ask for the passwords and give the keys, one after the other. With `file`, the encrypted disk's, what lies beside
@@ -125,8 +126,8 @@ fn unlock(disk: Option<&Path>, file: Option<&File>, sealing: &Sealing, keep: boo
         if keep {
             encrypted::repair_second_header(file, &password).map_err(about(disk))?;
         }
-        let (nvram, tpm) = (sealing.nvram, sealing.tpm);
-        if keep && sealed::prepare(file, &key, &password, nvram, sealing.flash_size, tpm, encrypted::rounds)? {
+        let beside = [sealing.nvram, sealing.tpm, sealing.fingerprint];
+        if keep && sealed::prepare(file, &key, &password, beside, sealing.flash_size, encrypted::rounds)? {
             // Read again: the header says more than it did.
             keys.extend_from_slice(&encrypted::unlock(file, &password).map_err(about(disk))?);
         } else {
@@ -419,6 +420,32 @@ mod tests {
         });
         assert_eq!(code, 0);
         assert_eq!(told, [None, Some((false, true)), Some((true, true)), Some((false, false))]);
+    }
+
+    #[test]
+    fn a_wrong_password_stops_the_start_before_the_fingerprints_are_touched() {
+        let dir = std::env::temp_dir().join(format!("notvm-wrong-password-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [disk, nvram, tpm, finger] =
+            ["d.nenc", "d.nenc.nvram", "d.nenc.tpm", "d.nenc.fingerprint"].map(|n| dir.join(n));
+        encrypted::create(&disk, 1 << 20, b"a password", 1000).unwrap();
+        std::fs::write(&finger, b"damaged").unwrap();
+        let password = password::From::Given(b"another password".to_vec());
+        let sealing = Sealing {
+            password: &password,
+            disk: true,
+            second: None,
+            nvram: &nvram,
+            flash_size: 256,
+            tpm: &tpm,
+            fingerprint: &finger,
+        };
+        let file = File::options().read(true).write(true).open(&disk).unwrap();
+        let refused = unlock(Some(&disk), Some(&file), &sealing, true).err().unwrap();
+        assert!(refused.to_string().to_lowercase().contains("wrong password"), "{refused}");
+        assert_eq!(std::fs::read(&finger).unwrap(), b"damaged");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing was made or put aside");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
