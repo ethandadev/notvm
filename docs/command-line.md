@@ -878,12 +878,14 @@ or install on the guest's own disk.
 - The guest makes no hard links in the folder (`ln` without `-s` says "Operation not permitted"): with a second name for
   a file it would keep the file when you move it out. Programs that need them fail there: `cp -a` and `tar` with files
   that are hard links of each other, `git clone --local`, and `dpkg` installing into the folder. Do those on the guest's
-  own disk. Hard links you make on the Mac work.
+  own disk. `cargo build` works, but copies the finished program again each time, even if nothing has changed; set
+  `CARGO_TARGET_DIR` to a folder on the guest's own disk to avoid it. Hard links you make on the Mac work.
 - Locks do not reach the other side. A program in the guest that locks a file (`flock`, `fcntl`) keeps out other
   programs in that guest, not those on the Mac, and the other way around. So do not open one database, mailbox or
   document on both sides at once.
-- Lines that both sides append to one log file are all kept. Where both write to the same place in a file, the last one
-  wins, as with two programs on one computer.
+- What both sides append to one log file is all kept. A line of the Mac can still land in the middle of one of the
+  guest's when both write at the same moment: Linux can send what crosses a 4 KB boundary of the file, by its own count,
+  in two parts. Where both write to the same place in a file, the last one wins, as with two programs on one computer.
 - Two machines may share one folder, and then the same is true between them: neither sees the other's locks. Each also
   counts `--share-quota` for itself, without what the other writes, until it mounts the folder again.
 - A folder on a drive formatted as ExFAT keeps no permissions and has no hard links, and tells less about its files: one
