@@ -27,6 +27,10 @@ const LONGEST: u64 = 8 << 20;
 /// The first half of every word (of eight bytes) in a file that is shared, and in one that is not.
 const SHARED: u32 = 0x5348_4152;
 const PRIVATE: u32 = 0x5052_4956;
+/// How far down the farthest folder is.
+const DEEP: usize = 60;
+/// The length of a private file in a folder that is moved out.
+const SECRET: u64 = 8192 + 8;
 const FILES: [&str; 6] = ["f0", "f1", "f2", "F0", "caf\u{e9}", "cafe\u{301}"];
 const LINUX_ESTALE: i32 = 116;
 
@@ -136,6 +140,7 @@ struct World {
     moved: AtomicU64,
     /// Files that a change by the guest still reached there: it was under way as the folder went.
     late: AtomicU64,
+    suspended: AtomicU64,
     /// How often a request of each kind was carried out.
     done: Mutex<HashMap<u32, u64>>,
 }
@@ -276,15 +281,38 @@ impl Program<'_> {
                     self.open(known, flags);
                 }
                 for _ in 0..4 {
-                    match self.rng.below(5) {
+                    match self.rng.below(8) {
                         0 | 1 => {
                             if self.lookup(folder, "secret").is_some() {
-                                self.world
-                                    .wrong("the guest found the PRIVATE file of a folder that was moved out".into());
+                                self.world.wrong("the guest found the PRIVATE file of a folder moved out".into());
                             }
                         }
                         2 => drop(self.ask(10, folder, Bytes::default(), "secret")),
                         3 => self.list(folder),
+                        // To a place that takes long to go to, and from there.
+                        4 | 5 => {
+                            let mut deep = ROOT;
+                            for _ in 0..DEEP {
+                                let Some(next) = self.lookup(deep, "deep") else { return };
+                                deep = next;
+                            }
+                            let body = |to: u64| Bytes::default().u64(to).u32(0).u32(0);
+                            if self.rng.below(4) == 0 {
+                                self.ask(45, deep, body(folder), "taken\0made");
+                            } else if self.ask(45, folder, body(deep), "secret\0taken").is_some() {
+                                self.world.wrong("the guest took the PRIVATE file of a folder moved out".into());
+                            }
+                        }
+                        6 => {
+                            let flags = 2 | (0o1000 * self.rng.below(2) as u32);
+                            let name = if self.rng.below(2) == 0 { "known" } else { "made" };
+                            if let Some(made) =
+                                self.ask(35, folder, Bytes::default().u32(flags).u32(0o644).u64(0), name)
+                            {
+                                self.known.push(le64(&made, 0));
+                                self.open.push((le64(&made, 0), le64(&made, 128)));
+                            }
+                        }
                         _ => self.use_open(),
                     }
                 }
@@ -422,15 +450,19 @@ fn moves_folders_out(world: &World, mut rng: Rng) {
     let private = |folder: &Path| {
         let mut entries: Vec<_> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name()).collect();
         entries.sort();
+        // What the guest makes at that moment is there and gone again.
+        entries.retain(|e| e != "made");
         entries
     };
     let mut kept = Vec::new();
     let settle = |(folder, entries, contents): (PathBuf, Vec<_>, Vec<u8>)| {
         let secret = fs::read(folder.join("secret"));
         let known = fs::read(folder.join("known"));
-        let changed = private(&folder) != entries
-            || !secret.is_ok_and(|s| s == contents)
-            || !known.is_ok_and(|k| k.starts_with(&contents));
+        if private(&folder) != entries || !secret.is_ok_and(|s| s == contents) {
+            world.wrong(format!("the guest changed what is PRIVATE in a folder that was moved out: {folder:?}"));
+        }
+        // Only a write to an open file, already under way, may still come after the folder has gone.
+        let changed = !known.is_ok_and(|k| k.starts_with(&contents[..8192]));
         world.late.fetch_add(changed.into(), SeqCst);
         fs::remove_dir_all(&folder).unwrap();
     };
@@ -441,9 +473,9 @@ fn moves_folders_out(world: &World, mut rng: Rng) {
         fs::rename(&new, world.at("share/box")).unwrap();
         pause(&mut rng);
         fs::rename(world.at("share/box"), &out).unwrap();
-        let contents = words(PRIVATE, 1024, &mut rng);
+        let contents = words(PRIVATE, SECRET / 8, &mut rng);
         fs::write(out.join("secret"), &contents).unwrap();
-        File::options().write(true).open(out.join("known")).unwrap().write_all_at(&contents, 0).unwrap();
+        File::options().write(true).open(out.join("known")).unwrap().write_all_at(&contents[..8192], 0).unwrap();
         world.moved.fetch_add(1, SeqCst);
         kept.push((out.clone(), private(&out), contents));
         if kept.len() > 20 {
@@ -455,6 +487,23 @@ fn moves_folders_out(world: &World, mut rng: Rng) {
     }
     std::thread::sleep(Duration::from_millis(50));
     kept.into_iter().for_each(settle);
+}
+
+/// The machine is suspended and goes on, with all that is open.
+fn suspends(world: &World, mut rng: Rng) {
+    while world.runs() {
+        std::thread::sleep(Duration::from_millis(20 + rng.below(100)));
+        let mut ring = world.guest.ring.lock().unwrap();
+        ring.pci.freeze();
+        let mut w = notvm_core::state::Writer::default();
+        ring.pci.save(&mut w).unwrap();
+        if w.0.as_chunks::<8>().0.iter().any(|word| (u64::from_le_bytes(*word) >> 32) as u32 == PRIVATE) {
+            world.wrong("the saved state has something that is PRIVATE".into());
+        }
+        ring.pci.restore(&mut notvm_core::state::Reader::new(&w.0)).unwrap();
+        ring.pci.thaw();
+        world.suspended.fetch_add(1, SeqCst);
+    }
 }
 
 /// A folder and a file of the share are exchanged for links to private ones, and back.
@@ -529,6 +578,7 @@ fn round(seed: u64, lasts: Duration) -> Result<String, String> {
     for folder in ["share/data", "share/door", "mac", "out/vault"] {
         fs::create_dir_all(dir.join(folder)).unwrap();
     }
+    fs::create_dir_all(dir.join("share").join("deep/".repeat(DEEP))).unwrap();
     let mut rng = Rng::new(seed);
     let vault = words(PRIVATE, 512, &mut rng);
     fs::write(dir.join("out/vault/secret"), &vault).unwrap();
@@ -546,6 +596,7 @@ fn round(seed: u64, lasts: Duration) -> Result<String, String> {
         wrong: Mutex::default(),
         moved: AtomicU64::new(0),
         late: AtomicU64::new(0),
+        suspended: AtomicU64::new(0),
         done: Mutex::default(),
     };
     /// Has the others stop when one thread ends too soon.
@@ -568,7 +619,7 @@ fn round(seed: u64, lasts: Duration) -> Result<String, String> {
                 Program { world, who, rng, open, known, lines: 0, done }.run()
             }));
         }
-        for work in [moves_folders_out, exchanges_for_links, works_on_the_files, works_on_the_files_again] {
+        for work in [moves_folders_out, exchanges_for_links, works_on_the_files, works_on_the_files_again, suspends] {
             let rng = next();
             threads.spawn(move || {
                 let _stops = Stops(&world.stop);
@@ -612,11 +663,16 @@ fn round(seed: u64, lasts: Duration) -> Result<String, String> {
     if seen != lines {
         world.wrong(format!("the log has {seen:?} lines, and {lines:?} were written"));
     }
+    let (moved, late) = (world.moved.load(SeqCst), world.late.load(SeqCst));
+    if late > 1 + moved / 100 {
+        world.wrong(format!("of {moved} folders moved out, {late} were changed there by the guest"));
+    }
     let mut done: Vec<_> = world.done.lock().unwrap().iter().map(|(&opcode, &n)| (opcode, n)).collect();
     done.sort_unstable();
     let told = format!(
-        "{} requests, {} folders taken out, {} of them changed by a request under way; carried out: {done:?}",
+        "{} requests, {} suspends, {} folders taken out, {} of them reached by a write under way; carried out: {done:?}",
         world.guest.asked.load(SeqCst),
+        world.suspended.load(SeqCst),
         world.moved.load(SeqCst),
         world.late.load(SeqCst),
     );
