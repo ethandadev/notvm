@@ -598,6 +598,22 @@ fn adapter(line: &str, battery: bool, pretending: bool) -> Option<&'static str> 
     })
 }
 
+/// Whether what a machine said is what was asked for, and not why there is none.
+fn is_answer(said: &str) -> bool {
+    let answers = [
+        "running ",
+        "paused ",
+        "address ",
+        "helper ",
+        "muted ",
+        "volume ",
+        "unplugged ",
+        "live-screen ",
+        "front-monitor ",
+    ];
+    said == "ok" || answers.iter().any(|a| said.starts_with(a))
+}
+
 /// What `unplugged on|off` asks for, or None for any other request.
 fn unplugged(line: &str) -> Option<bool> {
     match line {
@@ -801,19 +817,7 @@ pub fn command(args: &[String]) -> ! {
         }
         Ok(answer) => {
             println!("{answer}");
-            let done = answer == "ok"
-                || [
-                    "running ",
-                    "paused ",
-                    "address ",
-                    "helper ",
-                    "muted ",
-                    "volume ",
-                    "live-screen ",
-                    "front-monitor ",
-                ]
-                .iter()
-                .any(|a| answer.starts_with(a));
+            let done = is_answer(&answer);
             // A machine with no sound card or network, one whose guest has no address yet, or one started by an
             // earlier notvm, has no such line.
             if request == "status" && done {
@@ -906,6 +910,8 @@ mod tests {
         assert_eq!(adapter("unplugged", true, true), Some("unplugged yes"));
         assert_eq!(adapter("unplugged", true, false), Some("unplugged no"));
         assert_eq!(adapter("unplugged on", true, false), None);
+        assert!([true, false].iter().all(|&out| is_answer(adapter("unplugged", true, out).unwrap())));
+        assert!(!is_answer(adapter("unplugged", false, false).unwrap()));
         assert_eq!((unplugged("unplugged off"), unplugged("unplugged maybe")), (Some(false), None));
     }
 
