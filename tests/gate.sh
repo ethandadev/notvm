@@ -11,7 +11,8 @@
 #   --only <step,...>   some steps: boot reboot suspend snapshot sandbox second_disk 3d update update_v09
 #   --keep              keep the machine's folder
 #
-# GATE_LAB (~/notvm-lab) holds pristine.img and key; GATE_SSH_PORT (2500) is the port forwarded to the guest.
+# GATE_LAB (~/notvm-lab) holds pristine.img and key; GATE_SSH_PORT (2500) is the port forwarded to the guest;
+# GATE_CPUS (4) is how many processors the machine has.
 # It ends with 0 only if every step that ran said ok.
 set -u
 
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
     --3d) THREE_D=1 ;;
     --only) [ $# -ge 2 ] || die "--only needs step names"; ONLY=,$2,; shift ;;
     --keep) KEEP=1 ;;
-    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (--help)" ;;
   esac
   shift
@@ -73,7 +74,7 @@ LOGS=$WORK/logs
 DISK=$M/lab.img
 mkdir -p "$M" "$LOGS"
 
-export NOTVM_LAB=$M LAB_SSH_PORT=$PORT LAB_CPUS=4 LAB_MEM=4096
+export NOTVM_LAB=$M LAB_SSH_PORT=$PORT LAB_CPUS=${GATE_CPUS:-4} LAB_MEM=4096
 export NOTVM_BIN NOTVM_FIRMWARE
 # lab-vm.sh leaves the machine to itself, so it is given this in the binary's place, which notes how a machine ended.
 # The .app/ in its path keeps lab-vm.sh from choosing a 3D library for it.
@@ -196,7 +197,7 @@ suspend_and_resume() {
 step_boot() {
   fresh
   start
-  same processors 4 "$(guest nproc)"
+  same processors "$LAB_CPUS" "$(guest nproc)"
   guest 'ip route | grep -q ^default'
   local state
   state=$(guest 'systemctl is-system-running --wait' || true)
