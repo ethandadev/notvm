@@ -1934,6 +1934,7 @@ impl Nat {
             // While the port is still held, so that nobody else has it yet.
             if let Some(from) = from {
                 share.inspect(|dav| dav.forget(from.port()));
+                help.inspect(|helper| helper.forget(from.port()));
                 print.inspect(|print| print.forget(from.port()));
             }
         });
@@ -3293,6 +3294,24 @@ mod tests {
         });
         assert!(forgotten, "{} left", dav.admitted());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The same of the helper: what it turns down never reaches the thread that answers.
+    #[test]
+    fn a_port_the_helper_turned_down_is_not_left_behind() {
+        let (nat, rx) = setup_closed();
+        let helper = Helper::start(GW_IP, Box::new(helper::Pasteboard), std::env::temp_dir()).unwrap();
+        helper.turn_everyone_away();
+        nat.helper(helper.clone());
+        nat.handle(&tcp_from_guest(GW_IP, helper::PORT, 1000, 0, TCP_SYN, &[]));
+        let isn = next_tcp(&rx).1;
+        while next_tcp(&rx).0 & (TCP_FIN | TCP_RST) == 0 {}
+        nat.handle(&tcp_from_guest(GW_IP, helper::PORT, 1001, isn + 2, TCP_ACK | TCP_FIN, &[]));
+        let forgotten = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            helper.admitted() == 0
+        });
+        assert!(forgotten, "{} left", helper.admitted());
     }
 
     #[test]

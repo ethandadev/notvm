@@ -12,6 +12,7 @@
 //! may be kept waiting (`X-Wait`, in seconds). A script that does neither still gets the text every time. Connections
 //! and requests are capped, and the Mac is told whenever the guest sets its clipboard.
 
+use crate::limit;
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -460,7 +461,7 @@ impl Helper {
         remove_stale_zips(&std::env::temp_dir());
         let all = served.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for stream in limit::accepted(listener.incoming()) {
                 // Past the most, the connection is closed, which a client that wants one tries again.
                 if all.connections.fetch_add(1, Ordering::AcqRel) >= CONNECTIONS {
                     all.connections.fetch_sub(1, Ordering::AcqRel);
@@ -468,11 +469,7 @@ impl Helper {
                 }
                 let served = all.clone();
                 let started = std::thread::Builder::new().name("helper".into()).spawn(move || {
-                    let port = stream.peer_addr().map(|a| a.port());
                     let _ = served.answer(stream);
-                    if let Ok(port) = port {
-                        served.ours.lock().unwrap().remove(&port);
-                    }
                     served.connections.fetch_sub(1, Ordering::AcqRel);
                 });
                 if started.is_err() {
@@ -551,6 +548,22 @@ impl Helper {
     /// Answer the connection made from `port` of the loopback address.
     pub fn admit(&self, port: u16) {
         self.served.ours.lock().unwrap().insert(port);
+    }
+
+    /// The connection from `port` is about to be closed. Another program may have the port next.
+    pub fn forget(&self, port: u16) {
+        self.served.ours.lock().unwrap().remove(&port);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn admitted(&self) -> usize {
+        self.served.ours.lock().unwrap().len()
+    }
+
+    /// As if as many connections as there may be were being served already.
+    #[cfg(test)]
+    pub(crate) fn turn_everyone_away(&self) {
+        self.served.connections.store(CONNECTIONS, Ordering::Release);
     }
 }
 
@@ -724,8 +737,7 @@ impl Served {
                     ("200 OK", list.into_bytes())
                 }
                 ("GET", _) if target.starts_with("/files/") => {
-                    let path = self.waiting(target).map(|i| self.waiting.lock().unwrap()[i].path.clone());
-                    match path.and_then(|p| File::open(p).ok()) {
+                    match self.waiting(target).and_then(|path| File::open(path).ok()) {
                         Some(mut file) => return send(&mut stream, &mut file),
                         None => ("404 Not Found", Vec::new()),
                     }
@@ -781,10 +793,11 @@ impl Served {
 }
 
 impl Served {
-    /// Where in the list the file that `/files/<number>` asks for is.
-    fn waiting(&self, target: &str) -> Option<usize> {
+    /// Where the file is that `/files/<number>` asks for. The path and not its place in the list, which another request
+    /// may change at any moment.
+    fn waiting(&self, target: &str) -> Option<PathBuf> {
         let id = target.strip_prefix("/files/")?.parse::<u64>().ok()?;
-        self.waiting.lock().unwrap().iter().position(|f| f.id == id)
+        self.waiting.lock().unwrap().iter().find(|f| f.id == id).map(|f| f.path.clone())
     }
 
     /// Whether this is within the most requests there may be in a second, which it then counts as one of.
