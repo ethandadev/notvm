@@ -35,3 +35,31 @@ kosmickrisp_stamp() {
 kosmickrisp_current() {
     [ -f "$1/libvulkan_kosmickrisp.dylib" ] && [ -f "$1/built-from" ] && [ "$(cat "$1/built-from")" = "$(kosmickrisp_stamp)" ]
 }
+
+# The two firmware files a release has, by checksum (docs/firmware.md): the one for machines of hardware revision 6 and
+# before, 1.2.1's for good, and the one for revision 7. Machines may have sealed a key to them, so no release changes them.
+OLDER_FIRMWARE=3e40477d089abfe00dcdece17b22383c229914e6
+FIRMWARE_7=a307c84ac9b2ef3f5dac4e7e986ca50dc4fd400c
+
+# is_firmware FILE CHECKSUM: whether FILE is that one.
+is_firmware() { [ -f "$1" ] && [ "$(shasum "$1" | cut -c1-40)" = "$2" ]; }
+
+# need_firmware DIR: stops any build that does not have both files, and a release build whose files are not those two. Only
+# with NOTVM_NO_FIRMWARE=1, to try the building itself, does a build that is no release go on without.
+need_firmware() {
+    for file in notvm-efi.fd notvm-efi-7.fd; do
+        [ ! -s "$1/$file" ] || continue
+        if ! release_build && [ "${NOTVM_NO_FIRMWARE:-}" = 1 ]; then
+            echo "warning: $1/$file is missing; machines that need it will not start" >&2
+            continue
+        fi
+        echo "error: $1/$file is missing; the app needs both firmware files. Take them from a release's app" \
+            "(Contents/Resources) or build them (docs/firmware.md)" >&2
+        exit 1
+    done
+    release_build || return 0
+    is_firmware "$1/notvm-efi.fd" "$OLDER_FIRMWARE" ||
+        { echo "error: $1/notvm-efi.fd is not the firmware of hardware revision 6 and before ($OLDER_FIRMWARE)" >&2; exit 1; }
+    is_firmware "$1/notvm-efi-7.fd" "$FIRMWARE_7" ||
+        { echo "error: $1/notvm-efi-7.fd is not the firmware of hardware revision 7 ($FIRMWARE_7)" >&2; exit 1; }
+}

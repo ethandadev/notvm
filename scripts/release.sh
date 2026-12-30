@@ -8,8 +8,9 @@
 #   --accept CHECK   go on although CHECK failed, for a difference there is a reason for: notes, ci, version, files,
 #                    libraries, entitlements or size. Every other check always stops it.
 #
-# SIGN_IDENTITY and NOTARY_PROFILE are build-app.sh's. NOTVM_FIRMWARE=file gives firmware built from the commit, which is
-# needed only if the firmware's source has changed since the last release; otherwise the last release's is used.
+# SIGN_IDENTITY and NOTARY_PROFILE are build-app.sh's. NOTVM_FIRMWARE_7=file gives the firmware of hardware revision 7,
+# built from the commit, for the first release that has it: every later one takes the last release's.
+# The older firmware is the last release's, or NOTVM_FIRMWARE=file, and always the one with OLDER_FIRMWARE's checksum.
 # What comes out is in build/release-<version>. Needs gh, meson, ninja and what build-app.sh needs, and takes some
 # twenty-five minutes, the longest part building the Vulkan driver, and some waiting for Apple.
 set -eu
@@ -153,15 +154,32 @@ ok "$last is signed by the team $team"
 
 step "The firmware, the renderer and the Vulkan driver"
 mkdir -p "$SRC/artifacts"
+# The older firmware is the one that machines of hardware revision 6 and before may have sealed a key to: 1.2.1's,
+# for good. The newer one (hardware revision 7) was built from the source once, and is as fixed. Their checksums are in
+# scripts/release-checks.sh.
+. "$SRC/scripts/release-checks.sh"
 if [ -n "${NOTVM_FIRMWARE:-}" ]; then
     cp "$NOTVM_FIRMWARE" "$SRC/artifacts/notvm-efi.fd"
     ok "the firmware is $NOTVM_FIRMWARE"
-elif git diff --quiet "$last" "$commit" -- firmware scripts/build-firmware.sh; then
-    cp "$LAST/Contents/Resources/notvm-efi.fd" "$SRC/artifacts/notvm-efi.fd"
-    ok "the firmware's source has not changed since $last, so it is the one that $last has"
 else
-    stop "the firmware's source has changed since $last: build it (docs/firmware.md) and name it with NOTVM_FIRMWARE"
+    cp "$LAST/Contents/Resources/notvm-efi.fd" "$SRC/artifacts/notvm-efi.fd"
+    ok "the firmware is the one that $last has"
 fi
+is_firmware "$SRC/artifacts/notvm-efi.fd" "$OLDER_FIRMWARE" ||
+    stop "that is not the firmware that the machines of hardware revision 6 and older have ($OLDER_FIRMWARE)"
+if [ -f "$LAST/Contents/Resources/notvm-efi-7.fd" ]; then
+    cp "$LAST/Contents/Resources/notvm-efi-7.fd" "$SRC/artifacts/notvm-efi-7.fd"
+    ok "the firmware of hardware revision 7 is the one that $last has"
+    git diff --quiet "$last" "$commit" -- firmware ':!firmware/NotvmX64' ||
+        echo "  its source has changed since $last: that is for machines of a newer revision, and a file of their own"
+elif [ -n "${NOTVM_FIRMWARE_7:-}" ]; then
+    cp "$NOTVM_FIRMWARE_7" "$SRC/artifacts/notvm-efi-7.fd"
+    ok "the firmware of hardware revision 7 is $NOTVM_FIRMWARE_7"
+else
+    stop "build the firmware of hardware revision 7 (docs/firmware.md) and name it with NOTVM_FIRMWARE_7"
+fi
+is_firmware "$SRC/artifacts/notvm-efi-7.fd" "$FIRMWARE_7" ||
+    stop "that is not the firmware of hardware revision 7 ($FIRMWARE_7)"
 # Always from the commit's own patches: there is no telling by dates which patches an older build has.
 mkdir -p "$SRC/build"
 for archive in "$ROOT"/build/virglrenderer-*.tar.bz2; do [ ! -f "$archive" ] || cp "$archive" "$SRC/build/"; done
@@ -264,13 +282,13 @@ sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homeb
     "$(xcrun -f python3)" -I -c 'import ctypes, sys; [ctypes.CDLL(p) for p in sys.argv[1:]]' "$WORK"/image/notvm.app/Contents/Frameworks/*.dylib ||
     stop "a library does not load without Homebrew"
 ok "its libraries load with Homebrew out of reach"
-# The last release's own firmware has a path of the Mac that built it, which is out already.
+# The older firmware has a path of the Mac that built it, which is out already.
 named=$(LC_ALL=C grep -rlaF -e "$HOME/" -e "$(id -un)" -e "$(git config user.email || echo "$HOME/")" "$APP" "$WORK/image/.DS_Store" |
     while read -r file; do
         cmp -s "$file" "$LAST/Contents/Resources/notvm-efi.fd" || echo "${file#"$WORK/"}"
     done)
 [ -z "$named" ] || stop "these name whoever built it: $named"
-ok "nothing in it names whoever built it, but for the firmware if that is $last's"
+ok "nothing in it names whoever built it, but for the older firmware"
 
 gone=$(LC_ALL=C comm -13 "$WORK/files" "$WORK/last-files" | tr '\n' ' ')
 [ -z "$gone" ] || soft files "$last had these too: $gone"
@@ -279,6 +297,7 @@ new=$(LC_ALL=C comm -23 "$WORK/files" "$WORK/last-files" | grep '/Frameworks/' |
 resources=$APP/Contents/Resources
 cmp -s "$resources/Film.mp4" "$SRC/app/Resources/Film.mp4" || stop "the film is not the commit's"
 cmp -s "$resources/notvm-efi.fd" "$SRC/artifacts/notvm-efi.fd" || stop "the firmware is not the one put in"
+cmp -s "$resources/notvm-efi-7.fd" "$SRC/artifacts/notvm-efi-7.fd" || stop "the newer firmware is not the one put in"
 cmp -s "$resources/Licenses/notvm-NOTICE.md" "$SRC/NOTICE.md" || stop "NOTICE.md is not the commit's"
 # Nothing, as long as the catalog has English alone: that is what is in the program.
 mkdir "$WORK/strings"

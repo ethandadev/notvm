@@ -26,7 +26,9 @@ All its options: [Command line](command-line.md).
 `scripts/make-dmg.sh` lays out its window, without opening the Finder, over the picture that
 `scripts/dmg-background.swift` draws. The app carries notvm, the firmware and the libraries for the TPM, USB
 passthrough and 3D inside it, so it needs nothing else (building it takes `brew install libtpms libusb virglrenderer`;
-their licences are in the app and in `NOTICE.md`).
+their licences are in the app and in `NOTICE.md`). The two firmware files have to be in `artifacts/` first, or the build
+stops: copy `notvm-efi.fd` and `notvm-efi-7.fd` from the `Contents/Resources` of a released app, or [build
+them](firmware.md#build). `NOTVM_NO_FIRMWARE=1` builds an app without them, which starts no machine that needs one.
 
 Building it needs macOS 26 and Xcode. The app is signed only for the Mac that built it: on
 another, macOS will refuse it until it is allowed in Privacy & Security. With a Developer ID (a paid Apple developer

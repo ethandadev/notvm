@@ -32,6 +32,8 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 # With SIGN_IDENTITY and NOTARY_PROFILE both set, a part that is missing stops the build, where otherwise it is warned of.
 . scripts/release-checks.sh
+# Before anything is built: both firmware files have to be there.
+need_firmware artifacts
 ./build.sh
 # The compiler also writes down what the App Intents of the app are, for the metadata made below. Those flags are an
 # extra: if this compiler will not take them, the app is built without and only lacks the metadata.
@@ -225,11 +227,12 @@ fi
 sign entitlements.plist "$HELPER_ENTITLEMENTS" "$APP/Contents/Helpers/notvm"
 cp target/release/notvm-mac "$APP/Contents/Helpers/notvm-mac"
 sign app/mac.entitlements app/mac.entitlements "$APP/Contents/Helpers/notvm-mac"
-if [ -f artifacts/notvm-efi.fd ]; then
-    cp artifacts/notvm-efi.fd "$APP/Contents/Resources/notvm-efi.fd"
-else
-    shortfall "artifacts/notvm-efi.fd is missing (scripts/build-firmware.sh); the app will not start machines"
-fi
+# The firmware of machines of hardware revision 6 and before, and beside it that of revision 7 and later, which the engine
+# takes by itself. None stays from a build before.
+for firmware in notvm-efi.fd notvm-efi-7.fd; do
+    rm -f "$APP/Contents/Resources/$firmware"
+    [ ! -s "artifacts/$firmware" ] || cp "artifacts/$firmware" "$APP/Contents/Resources/$firmware"
+done
 # Quick Look's preview of an exported machine. swift build makes no app extensions, so it is compiled here: the one
 # file of the extension with the app's reader of exports, entered through Foundation. It goes in before the app is
 # signed, and is signed with its own entitlements either way, as macOS loads no extension that is not sandboxed.

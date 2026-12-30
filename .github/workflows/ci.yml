@@ -94,4 +94,5 @@ jobs:
           fi
           wait $tests; status=$?
           cat test.log; exit $status
-      - run: ./scripts/build-app.sh --dmg
+      # There is no firmware here, and nothing is started: only whether the app can be built.
+      - run: NOTVM_NO_FIRMWARE=1 ./scripts/build-app.sh --dmg

@@ -50,4 +50,27 @@ rm patches/mesa-kosmickrisp/0002.patch
 echo changed >scripts/build-kosmickrisp.sh
 check "a changed build script makes it old" \
     ". '$CHECKS'; ! kosmickrisp_current build/kosmickrisp/icd"
+# Both firmware files, before anything is built.
+mkdir -p artifacts
+W=". '$CHECKS'; unset SIGN_IDENTITY NOTARY_PROFILE NOTVM_NO_FIRMWARE;"
+R=". '$CHECKS'; SIGN_IDENTITY=x NOTARY_PROFILE=y;"
+echo old >artifacts/notvm-efi.fd
+check "a build without the newer firmware stops, also for this Mac only" \
+    "$W (need_firmware artifacts 2>err); [ \$? -eq 1 ] && grep -q '^error: artifacts/notvm-efi-7.fd is missing' err"
+mv artifacts/notvm-efi.fd artifacts/notvm-efi-7.fd
+check "a build without the older firmware stops, also for this Mac only" \
+    "$W (need_firmware artifacts 2>err); [ \$? -eq 1 ] && grep -q '^error: artifacts/notvm-efi.fd is missing' err"
+check "it can be told to go on" \
+    "$W NOTVM_NO_FIRMWARE=1; need_firmware artifacts 2>err; [ \$? -eq 0 ] && grep -q '^warning: ' err"
+check "a release build cannot" \
+    "$R NOTVM_NO_FIRMWARE=1; (need_firmware artifacts 2>err); [ \$? -eq 1 ] && grep -q '^error: ' err"
+echo old >artifacts/notvm-efi.fd
+check "with both a build for this Mac goes on, whatever they are" \
+    "$W need_firmware artifacts"
+check "a release build takes no other older firmware" \
+    "$R FIRMWARE_7=\$(shasum artifacts/notvm-efi-7.fd | cut -c1-40); (need_firmware artifacts 2>err); [ \$? -eq 1 ] && grep -q 'revision 6' err"
+check "a release build takes no other newer firmware" \
+    "$R OLDER_FIRMWARE=\$(shasum artifacts/notvm-efi.fd | cut -c1-40); (need_firmware artifacts 2>err); [ \$? -eq 1 ] && grep -q 'revision 7' err"
+check "a release build goes on with the two it has to have" \
+    "$R OLDER_FIRMWARE=\$(shasum artifacts/notvm-efi.fd | cut -c1-40) FIRMWARE_7=\$OLDER_FIRMWARE; need_firmware artifacts"
 exit $failed
