@@ -138,6 +138,7 @@ pub(super) fn settle(disk: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::once_free;
     use super::*;
 
     #[test]
@@ -146,8 +147,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let disk = dir.join("disk.img");
         fs::write(&disk, "a disk").unwrap();
-        save(&disk, "a").unwrap();
-        save(&disk, "b").unwrap();
+        once_free(|| save(&disk, "a")).unwrap();
+        once_free(|| save(&disk, "b")).unwrap();
         note(&disk, "a", "before the update: it works").unwrap();
         assert_eq!(lines(&disk).unwrap(), ["a\tbefore the update: it works", "b"]);
         assert!(note(&disk, "a", "two\nlines").is_err());
@@ -159,7 +160,7 @@ mod tests {
         delete(&disk, "b").unwrap();
         assert!(!kept(&disk, "b", NOTE).exists());
         fs::write(kept(&disk, "b", NOTE), "left behind").unwrap();
-        save(&disk, "b").unwrap();
+        once_free(|| save(&disk, "b")).unwrap();
         assert_eq!(note_of(&disk, "b"), None);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -190,10 +191,10 @@ mod tests {
         for kind in STATE {
             fs::write(beside(&disk, kind), kind).unwrap();
         }
-        save(&disk, "root").unwrap();
-        save(&disk, "old").unwrap();
-        save(&disk, "child").unwrap();
-        restore(&disk, "old", Discard { current: true, state: false }).unwrap();
+        once_free(|| save(&disk, "root")).unwrap();
+        once_free(|| save(&disk, "old")).unwrap();
+        once_free(|| save(&disk, "child")).unwrap();
+        once_free(|| restore(&disk, "old", Discard { current: true, state: false })).unwrap();
         note(&disk, "old", "a note").unwrap();
         fs::create_dir_all(directory(&disk).join(PICTURES)).unwrap();
         fs::write(directory(&disk).join(PICTURES).join("old.png"), "picture").unwrap();

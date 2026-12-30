@@ -503,7 +503,7 @@ mod tests {
 
     /// `work`, tried again while the disk's lock is held: a program another test is starting holds a copy of each open
     /// file, and its lock with it, for a moment.
-    fn once_free<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    pub(super) fn once_free<T>(mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
         for _ in 0..500 {
             match work() {
                 Err(e) if e.to_string().contains("in use by another notvm") => {
