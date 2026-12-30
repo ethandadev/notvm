@@ -863,9 +863,9 @@ names that differ only in case (Linux source trees have some) cannot both exist 
   it fail there from then on. Moving something to the Trash is moving it out. Moving it to another place within the
   folder changes nothing for a program in the guest that has it open.
 - The guest makes no hard links in the folder (`ln` without `-s` says "Operation not permitted"): with a second name for
-  a file it would keep the file when you move it out. Most programs copy instead. Some do not: unpacking a `tar` archive
-  that has hard links in it, `git clone --local`, and installing packages with `dpkg` into the folder. Do those on the
-  guest's own disk. Hard links you make on the Mac work.
+  a file it would keep the file when you move it out. Programs that need them fail there: `cp -a` and `tar` with files
+  that are hard links of each other, `git clone --local`, and `dpkg` installing into the folder. Do those on the guest's
+  own disk. Hard links you make on the Mac work.
 - Locks do not reach the other side. A program in the guest that locks a file (`flock`, `fcntl`) keeps out other
   programs in that guest, not those on the Mac, and the other way around. So do not open one database, mailbox or
   document on both sides at once.
