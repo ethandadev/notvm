@@ -9,6 +9,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -445,18 +446,45 @@ pub fn bind(disk: &Path, owner: bool) -> io::Result<Option<UnixListener>> {
 pub fn listen(disk: &Path, actions: Actions, owner: bool) -> io::Result<()> {
     let Some(listener) = bind(disk, owner)? else { return Ok(()) };
     let disk = fs::canonicalize(disk)?;
-    let (disk, actions) = (Arc::new(disk), Arc::new(actions));
+    serve(listener, move |stream| {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+        let _ = answer(BufReader::new(stream), &disk, &actions);
+    });
+    Ok(())
+}
+
+/// The most requests carried out at once. Past them a connection is closed, as one is to a machine that has ended.
+const REQUESTS: usize = 32;
+
+/// One request under way, for as long as this lives: a request that panics is over too.
+struct Underway(Arc<AtomicUsize>);
+
+impl Drop for Underway {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Have `answer` take each connection to `listener`, on a thread of its own: a slow request (a screenshot) must not
+/// keep the next one, such as a question about the state, waiting.
+fn serve(listener: UnixListener, answer: impl Fn(UnixStream) + Send + Sync + 'static) {
+    let (answer, underway) = (Arc::new(answer), Arc::new(AtomicUsize::new(0)));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            // A slow request (a screenshot) must not keep the next one, such as a question about the state, waiting.
-            let (disk, actions) = (disk.clone(), actions.clone());
-            std::thread::spawn(move || {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-                let _ = answer(BufReader::new(stream), &disk, &actions);
+            let before = underway.fetch_add(1, Ordering::AcqRel);
+            let one = Underway(underway.clone());
+            if before >= REQUESTS {
+                notvm_core::debug_limited!(20, "ctl", "too many requests at once: one refused");
+                continue;
+            }
+            let answer = answer.clone();
+            // With no thread to be had, the connection is closed.
+            let _ = std::thread::Builder::new().name("ctl".into()).spawn(move || {
+                let _one = one;
+                answer(stream);
             });
         }
     });
-    Ok(())
 }
 
 /// The line of a request on `stream`.
@@ -1115,6 +1143,34 @@ mod tests {
         assert_eq!(asked.lock().unwrap()[..], [Request::Shutdown, Request::Resize(800, 600), Request::Pause]);
         fs::remove_file(socket).unwrap();
         fs::remove_file(disk).unwrap();
+    }
+
+    #[test]
+    fn so_many_requests_are_carried_out_at_once_and_no_more() {
+        use std::io::Read;
+        let path = std::env::temp_dir().join(format!("notvm-requests-{}.sock", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let (began, begun) = std::sync::mpsc::channel();
+        // Each says that it has begun, then takes as long as whoever asked stays.
+        serve(UnixListener::bind(&path).unwrap(), move |mut stream| {
+            began.send(()).unwrap();
+            let _ = stream.read(&mut [0]);
+        });
+        let wait = Duration::from_secs(5);
+        let mut asking: Vec<_> = (0..REQUESTS).map(|_| UnixStream::connect(&path).unwrap()).collect();
+        (0..REQUESTS).for_each(|_| begun.recv_timeout(wait).unwrap());
+        let mut refused = UnixStream::connect(&path).unwrap();
+        refused.set_read_timeout(Some(wait)).unwrap();
+        assert_eq!(refused.read(&mut [0]).unwrap(), 0);
+        assert!(begun.try_recv().is_err(), "one too many was carried out");
+        // Room again once one is done.
+        asking.pop();
+        let taken = (0..100).any(|_| {
+            asking.push(UnixStream::connect(&path).unwrap());
+            begun.recv_timeout(Duration::from_millis(50)).is_ok()
+        });
+        assert!(taken);
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]
