@@ -3,6 +3,7 @@ pub mod balloon;
 pub mod battery;
 pub mod chipset;
 pub mod crypto;
+pub mod disk_file;
 pub mod dylib;
 pub mod e1000;
 mod e1000_offload;

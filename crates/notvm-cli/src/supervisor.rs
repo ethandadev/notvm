@@ -13,7 +13,7 @@ use crate::password;
 use notvm_core::machine::{RESET_DEBUG_EXIT_CODE, RESET_EXIT_CODE, RESET_MUTED};
 use notvm_devices::crypto::Secret;
 use notvm_devices::encrypted::{self, DataKey, UNLOCKED};
-use notvm_devices::sealed;
+use notvm_devices::{image, sealed};
 use notvm_display::CommandKey;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -150,9 +150,16 @@ fn unlock(disk: Option<&Path>, file: Option<&File>, sealing: &Sealing, keep: boo
 /// A copy of `disk` that has no name, so it is gone when the last process holding it is, however that ends. On APFS
 /// the copy takes no time and no space until it is written to.
 fn disposable_copy(disk: &Path) -> io::Result<File> {
+    // Not while a machine writes to it: the copy would have a part of that, and macOS can show old data of the drive
+    // in the places that are being written.
+    let source = File::open(disk)?;
+    // Where files cannot be locked, nobody can tell.
+    if let Err(std::fs::TryLockError::WouldBlock) = source.try_lock_shared() {
+        return Err(io::Error::other("it is in use by a machine"));
+    }
     let mut name = disk.as_os_str().to_owned();
     name.push(format!(".disposable-{}", std::process::id()));
-    if let Err(e) = std::fs::copy(disk, &name) {
+    if let Err(e) = image::copy_file(disk, name.as_ref()) {
         // A half-made copy, on a full disk for one, is not left behind.
         let _ = std::fs::remove_file(&name);
         return Err(e);
@@ -423,6 +430,10 @@ mod tests {
         assert_eq!(text, "original");
         assert_eq!(std::fs::read(&disk).unwrap(), b"original");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let running = crate::snapshot::open_locked(&disk).unwrap();
+        assert!(disposable_copy(&disk).is_err(), "a machine writes to it");
+        drop(running);
+        assert!(disposable_copy(&disk).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

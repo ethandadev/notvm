@@ -1172,7 +1172,7 @@ Start the copy with the same options as the original (processors, memory, screen
   Windows.
 
 To try something and throw it away, add `--disposable`: the VM runs on a copy of the disk that is gone when it
-exits. Reboots inside the guest keep the changes.
+exits. Reboots inside the guest keep the changes. It cannot start while another VM runs on the disk itself.
 
 ```sh
 NOTVM_ARGS="--window --disposable" ./scripts/run-uefi.sh

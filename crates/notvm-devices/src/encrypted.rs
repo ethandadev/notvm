@@ -1,6 +1,7 @@
 //! Encrypted disks (`.nenc`): AES-256-XTS by the sector under a random key, which is kept in the header wrapped by a
 //! key derived from the password. `docs/encryption.md` has the format and what it does not protect.
 use crate::crypto::{self, Prf, Secret, Xts};
+use crate::disk_file::DiskFile;
 use crate::image::{self, barrier, punch, reach, read_zero_filled, MAX_SIZE};
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -291,7 +292,7 @@ fn map_bytes(size: u64) -> usize {
 
 /// An open encrypted disk.
 pub struct Encrypted {
-    file: File,
+    file: DiskFile,
     size: u64,
     xts: Xts,
     map: Vec<u8>,
@@ -309,7 +310,14 @@ impl Encrypted {
         }
         let mut map = vec![0; map_bytes(size)];
         read_zero_filled(&file, &mut map, MAP)?;
-        Ok(Encrypted { file, size, xts: Xts::new(key)?, map, dirty: BTreeSet::new(), freed: BTreeSet::new() })
+        Ok(Encrypted {
+            file: file.into(),
+            size,
+            xts: Xts::new(key)?,
+            map,
+            dirty: BTreeSet::new(),
+            freed: BTreeSet::new(),
+        })
     }
 
     pub(crate) fn size(&self) -> u64 {
@@ -344,7 +352,7 @@ impl Encrypted {
     /// The plaintext of `count` sectors from `first`, all in clusters that are present.
     fn load(&self, first: u64, count: usize) -> io::Result<Vec<u8>> {
         let mut sealed = vec![0; count * SECTOR as usize];
-        read_zero_filled(&self.file, &mut sealed, DATA + first * SECTOR)?;
+        self.file.read_zero_filled(&mut sealed, DATA + first * SECTOR)?;
         let mut plain = vec![0; sealed.len()];
         let pairs = sealed.chunks(SECTOR as usize).zip(plain.chunks_mut(SECTOR as usize));
         for (i, (from, to)) in pairs.enumerate() {

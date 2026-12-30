@@ -1,5 +1,6 @@
 //! MMIO bus: routes guest physical accesses to device models.
 use crate::state::{restore_own, Reader, Writer, OTHER_DEVICES};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
@@ -39,6 +40,27 @@ struct Spent {
     waiting: AtomicU64,
     /// Inside the device's own code.
     inside: AtomicU64,
+}
+
+/// What a device wants done once its lock has been let go.
+pub type Afterwards = Box<dyn FnOnce()>;
+
+thread_local! {
+    /// While this thread writes a register through a [`Bus`]: what is to follow.
+    static FOLLOWING: RefCell<Option<Vec<Afterwards>>> = const { RefCell::new(None) };
+}
+
+/// Called by a device whose register is being written: have `work` done by this same processor, before it goes back
+/// to the guest, but after the device's lock has been let go, so that other processors get at the device meanwhile.
+/// If the register is not being written through a [`Bus`], `work` comes back, to be done at once.
+pub fn afterwards(work: Afterwards) -> Result<(), Afterwards> {
+    FOLLOWING.with_borrow_mut(|following| match following {
+        Some(list) => {
+            list.push(work);
+            Ok(())
+        }
+        None => Err(work),
+    })
 }
 
 #[derive(Default)]
@@ -134,7 +156,14 @@ impl Bus {
     }
 
     pub fn write(&self, addr: u64, size: usize, value: u64) -> bool {
-        self.with(addr, |device, off| device.write(off, size, value)).is_some()
+        // What was asked for by a write that panicked is dropped here with the rest.
+        FOLLOWING.set(Some(Vec::new()));
+        let done = self.with(addr, |device, off| device.write(off, size, value)).is_some();
+        // Taken out first: what follows is not itself a register write.
+        for work in FOLLOWING.take().unwrap_or_default() {
+            work();
+        }
+        done
     }
 }
 
@@ -217,6 +246,38 @@ mod tests {
             saved.save(&mut w).unwrap();
             assert_eq!(by.restore(&mut Reader::new(&w.0)), Err(OTHER_DEVICES.to_string()));
         }
+    }
+
+    /// Notes whether its own lock could be had when the work it asked for was done.
+    struct Later(std::sync::Weak<Mutex<Later>>, Arc<AtomicU64>);
+
+    impl Device for Later {
+        fn read(&mut self, _: u64, _: usize) -> u64 {
+            0
+        }
+        fn write(&mut self, _: u64, _: usize, _: u64) {
+            let (me, free) = (self.0.clone(), self.1.clone());
+            let work = Box::new(move || {
+                let value = if me.upgrade().unwrap().try_lock().is_ok() { 1 } else { 2 };
+                free.store(value, Ordering::Relaxed);
+            });
+            if let Err(work) = afterwards(work) {
+                work();
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_device_asks_for_afterwards_is_done_with_its_lock_let_go() {
+        let free = Arc::new(AtomicU64::new(0));
+        let device = Arc::new_cyclic(|me| Mutex::new(Later(me.clone(), free.clone())));
+        let mut bus = Bus::default();
+        bus.add(0x100, 8, device.clone());
+        assert!(bus.write(0x100, 4, 1));
+        assert_eq!(free.swap(0, Ordering::Relaxed), 1, "done before the write returned, and outside the lock");
+        // Not through a bus: at once, with the lock held.
+        device.lock().unwrap().write(0, 4, 1);
+        assert_eq!(free.load(Ordering::Relaxed), 2);
     }
 
     #[test]

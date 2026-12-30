@@ -533,6 +533,28 @@ boundary; medians of six rounds, in turn, with the Mac busy with other work (loa
 
 No guest was measured for this.
 
+**Drives after 1.2.0 (27 December 2026).** Commands that several processors carry out at once, data straight to and
+from guest memory, and an `.ndisk` that is used while it is flushed and that takes new clusters side by side. Lab VM
+with 4 vCPUs and 4 GiB, a second disk of 4 GB written in full first, 1.2.0 and the new program in turn, a new start
+each time, medians of three rounds. The Mac was busy with other work (load 7 to 12), and single runs were far off on both sides.
+There was no `fio`: a small program of our own with `O_DIRECT` and `io_uring` did the same. Much of it is the Mac's file
+cache, not its drive.
+
+| | `.img`, 1.2.0 | `.img`, now | `.ndisk`, 1.2.0 | `.ndisk`, now |
+|---|---|---|---|---|
+| Read 1 MiB in order, 16 at a time, GB/s | 32.7 | 44.5 | 3.3 | 48.2 |
+| Write the same, GB/s | 30.9 | 38.2 | 18.8 | 38.7 |
+| The first write of the whole disk, GB/s | not comparable | not comparable | 4.3 | 11.5 |
+| Read 4 KiB anywhere, 32 at a time, thousands a second | 210 | 199 | 202 | 189 |
+| Write the same | 156 | 157 | 164 | 164 |
+| Read 4 KiB, 4 processes with one each | 126 | 138 | 102 | 164 |
+| Write the same | 71 | 104 | 63 | 145 |
+| Read 4 KiB, one at a time, beside writes and flushes | 46 | 102 | 5.2 | 100 |
+
+One process alone with one 4 KiB command at a time gained nothing. Each part was also switched off by itself: all were
+worth keeping. Going straight to guest memory shows least in the speed, but took 14 to 17% less processor time for each
+GB in order on an `.img`, and 31 to 53% less on an `.ndisk`.
+
 ## Against the Mac itself (12 December 2026)
 
 On battery, the same programs built with clang on both sides. An early build, before 0.3.0, on the M3 Max; not measured
