@@ -50,13 +50,16 @@ final class DockPicture {
         last = now
         let disk = machine.disk
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("notvm-dock-\(id.uuidString).png")
+        let hidden = library.hidesScreen(machine)
+        library.shotAsked(file, of: machine)
         Task {
             let taken = await Task.detached { () -> Data? in
-                defer { DiskPassword.discardPicture(file, of: disk) }
+                defer { if hidden { try? FileManager.default.removeItem(at: file) } }
                 return Control.ask(disk, "screenshot 480 \(file.path)", within: 1500) == "ok"
                     ? try? Data(contentsOf: file) : nil
             }.value
             asking = false
+            if taken == nil { library.shotUnanswered(file, of: machine) }
             guard let taken, Self.enabled(), take(taken, of: id) else { return }
             draw(on: tile)
         }

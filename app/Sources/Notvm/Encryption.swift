@@ -13,9 +13,9 @@ enum DiskPassword {
 
     static func isNeeded(_ disk: String) -> Bool { (disk as NSString).pathExtension.lowercased() == "nenc" }
 
-    /// Delete a picture of the screen of an encrypted machine, once read: it would show what the disk hides.
-    static func discardPicture(_ file: URL, of disk: String) {
-        if isNeeded(disk) { try? FileManager.default.removeItem(at: file) }
+    /// Whether what is on the machine's screen may be of an encrypted disk, so that no picture of it is kept.
+    static func hidesScreen(_ machine: Machine) -> Bool {
+        isNeeded(machine.disk) || machine.secondDisk.map(isNeeded) == true
     }
 
     /// Why `new`, typed again as `again`, cannot be a disk's password; nil when it can.
@@ -75,15 +75,29 @@ enum DiskPassword {
     }
 }
 
+/// The password a new disk is to have, and whether it is to be kept.
+struct DiskLock: Equatable {
+    let password: String
+    let remember: Bool
+}
+
 /// Where passwords come from and are kept; tests give their own, and neither ask nor touch the Keychain.
 struct DiskSecrets {
     /// The saved password of a machine, if one was asked to be kept.
     var saved: (UUID) -> String? = { DiskKeychain.read($0.uuidString) }
     var save: (UUID, String) -> Bool = { DiskKeychain.save($1, account: $0.uuidString) }
+    /// The same of a machine's second disk, which has a password of its own.
+    var savedSecond: (UUID) -> String? = { DiskKeychain.read($0.uuidString + ".second") }
+    var saveSecond: (UUID, String) -> Bool = { DiskKeychain.save($1, account: $0.uuidString + ".second") }
+    /// Forget what was saved under an account: a machine's number, with ".second" for its second disk.
+    var forget: (String) -> Void = { DiskKeychain.forget($0) }
+    /// Ask for the password of a new second disk of the machine of this name. Nil when cancelled.
+    var askNew: @MainActor (String) -> DiskLock? = { DiskAlerts.choose($0) }
     /// Ask for the password of the machine of this name: it, and whether to keep it. Nil when cancelled.
     var ask: @MainActor (String) -> (password: String, remember: Bool)? = { DiskAlerts.unlock($0) }
     /// Ask for a disk's old password and its new one. Nil when cancelled.
-    var askChange: @MainActor (String) -> (old: String, new: String)? = { DiskAlerts.change($0) }
+    /// The second argument names the first disk's file, where the machine has an encrypted second one too.
+    var askChange: @MainActor (String, String?) -> (old: String, new: String)? = { DiskAlerts.change($0, only: $1) }
 }
 
 /// The generic passwords of the service notvm's command line reads too, one for each machine.
@@ -151,13 +165,46 @@ enum DiskAlerts {
         return (password.stringValue, remember.state == .on)
     }
 
+    /// The question for the password of a new second disk, with `problem` said of what was typed before.
+    static func newQuestion(
+        _ name: String, problem: String?
+    ) -> (alert: NSAlert, new: NSSecureTextField, again: NSSecureTextField, remember: NSButton) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Password for the new second disk of “\(name)”")
+        alert.informativeText = [problem, DiskPassword.warning].compactMap { $0 }.joined(separator: "\n\n")
+        let new = field(String(localized: "Password"), y: 60)
+        let again = field(String(localized: "Password again"), y: 28)
+        let remember = NSButton(checkboxWithTitle: String(localized: "Keep it in my Keychain"), target: nil, action: nil)
+        remember.frame = NSRect(x: 0, y: 0, width: 260, height: 20)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 84))
+        [new, again, remember].forEach(view.addSubview)
+        (new.nextKeyView, again.nextKeyView) = (again, new)
+        alert.accessoryView = view
+        alert.addButton(withTitle: String(localized: "Make Disk"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.window.initialFirstResponder = new
+        return (alert, new, again, remember)
+    }
+
+    static func choose(_ name: String) -> DiskLock? {
+        var problem: String?
+        while true {
+            let (alert, new, again, remember) = newQuestion(name, problem: problem)
+            NSApp?.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+            problem = DiskPassword.refusal(new.stringValue, again: again.stringValue)
+            if problem == nil { return DiskLock(password: new.stringValue, remember: remember.state == .on) }
+        }
+    }
+
     /// The question for a disk's old and new password, with `problem` said of what was typed before.
     static func changeQuestion(
-        _ name: String, problem: String?
+        _ name: String, problem: String?, only disk: String? = nil
     ) -> (alert: NSAlert, old: NSSecureTextField, new: NSSecureTextField, again: NSSecureTextField) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Change the disk password of “\(name)”")
-        alert.informativeText = [problem, DiskPassword.warning, String(
+        let which = disk.map { String(localized: "This changes the password of the first disk, “\($0)”, not of the second.") }
+        alert.informativeText = [problem, which, DiskPassword.warning, String(
             localized: "Copies and snapshots made before still open with the old password.")]
             .compactMap { $0 }.joined(separator: "\n\n")
         let old = field(String(localized: "Current password"), y: 64)
@@ -173,10 +220,10 @@ enum DiskAlerts {
         return (alert, old, new, again)
     }
 
-    static func change(_ name: String) -> (old: String, new: String)? {
+    static func change(_ name: String, only disk: String? = nil) -> (old: String, new: String)? {
         var problem: String?
         while true {
-            let (alert, old, new, again) = changeQuestion(name, problem: problem)
+            let (alert, old, new, again) = changeQuestion(name, problem: problem, only: disk)
             NSApp?.activate()
             guard alert.runModal() == .alertFirstButtonReturn else { return nil }
             problem = DiskPassword.refusal(new.stringValue, again: again.stringValue)
@@ -186,10 +233,11 @@ enum DiskAlerts {
 }
 
 extension Library {
-    /// The password that opens `machine`'s disk: the saved one, or the one asked for. Nil, with the reason said where
-    /// there is one, when there is none. `unattended` asks nothing.
-    func diskPassword(for machine: Machine, unattended: Bool) -> String? {
-        if let saved = savedPassword(of: machine) { return DiskPassword.opening(saved) }
+    /// The password that opens `machine`'s disk, or its `second` one: the saved one, or the one asked for. Nil, with the
+    /// reason said where there is one, when there is none. `unattended` asks nothing.
+    func diskPassword(for machine: Machine, unattended: Bool, second: Bool = false) -> String? {
+        if !second, let typed = passwordInHand[machine.id] { return typed }
+        if let saved = savedPassword(of: machine, second: second) { return DiskPassword.opening(saved) }
         let cannot = String(localized: "Cannot start “\(machine.name)”")
         if unattended {
             alert(cannot, String(localized: """
@@ -197,30 +245,43 @@ extension Library {
                 """))
             return nil
         }
-        guard let answer = diskSecrets.ask(machine.name) else { return nil }
+        // The second disk is named by its file, so that it is not taken for the machine's own.
+        let disk = second ? (machine.secondDisk ?? "" as String) : ""
+        guard let answer = diskSecrets.ask(second ? (disk as NSString).lastPathComponent : machine.name) else { return nil }
         let password = DiskPassword.opening(answer.password)
-        toKeep[machine.id] = answer.remember ? password : nil
+        let kept = answer.remember ? password : nil
+        if second { toKeepSecond[machine.id] = kept } else { toKeep[machine.id] = kept }
         return password
     }
 
-    private func savedPassword(of machine: Machine) -> String? {
-        unopened.contains(machine.id) ? nil : diskSecrets.saved(machine.id)
+    private func savedPassword(of machine: Machine, second: Bool = false) -> String? {
+        (second ? unopenedSecond : unopened).contains(machine.id)
+            ? nil : (second ? diskSecrets.savedSecond : diskSecrets.saved)(machine.id)
     }
 
-    /// The password typed for `id` has opened its disk: keep it, if that was asked.
+    /// The passwords typed for `id` have opened its disks: keep them, if that was asked.
     func opened(_ id: UUID) {
-        guard let password = toKeep.removeValue(forKey: id),
-              let machine = machines.first(where: { $0.id == id }) else { return }
-        keep(password, for: machine)
+        let typed = (toKeep.removeValue(forKey: id), toKeepSecond.removeValue(forKey: id))
+        guard let machine = machines.first(where: { $0.id == id }) else { return }
+        if let password = typed.0 { keep(password, for: machine) }
+        if let password = typed.1 { keep(password, for: machine, second: true) }
     }
 
-    private func keep(_ password: String, for machine: Machine) {
-        if diskSecrets.save(machine.id, password) {
-            unopened.remove(machine.id)
+    private func keep(_ password: String, for machine: Machine, second: Bool = false) {
+        if (second ? diskSecrets.saveSecond : diskSecrets.save)(machine.id, password) {
+            if second { unopenedSecond.remove(machine.id) } else { unopened.remove(machine.id) }
             return
         }
         alert(String(localized: "The password was not kept"),
               String(localized: "The Keychain refused it, so “\(machine.name)” will ask again."))
+    }
+
+    /// The second disk `machine` had is no longer its own, or is gone: so is its saved password, and the one in hand.
+    func forgetSecondPassword(of machine: Machine) {
+        guard machine.secondDisk.map(DiskPassword.isNeeded) == true else { return }
+        diskSecrets.forget(machine.id.uuidString + ".second")
+        toKeepSecond[machine.id] = nil
+        unopenedSecond.remove(machine.id)
     }
 
     /// A new machine whose disk notvm makes encrypted. Nil, with the problem said, if it could not.
@@ -255,6 +316,39 @@ extension Library {
         return machine.id
     }
 
+    /// Make an encrypted second drive of `gigabytes` for `machine`, with a password that is asked for, and give it to it.
+    @discardableResult
+    func addEncryptedSecondDisk(to machine: Machine, gigabytes: Int) -> Task<Void, Never>? {
+        let second = { [unowned self] in machines.first { $0.id == machine.id }.map(\.secondDisk) }
+        let before = second()
+        guard !busy.contains(machine.id), before != nil, let lock = diskSecrets.askNew(machine.name),
+              // The question was on screen for as long as the person took.
+              !busy.contains(machine.id), second() == before else { return nil }
+        try? FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
+        let file = freeDataDisk(for: machine.name, ending: "nenc")
+        activity[machine.id] = String(localized: "Making disk…")
+        return Task {
+            defer { activity[machine.id] = nil }
+            let made = await DiskPassword.feed(
+                binary, ["img", "create", "--encrypt", file.path, "--size", String(gigabytes), "--password-stdin"],
+                [lock.password])
+            guard let made, made.0 == 0 else {
+                let why = made.map { Self.sentence($0.1) }
+                    ?? String(localized: "Part of notvm is missing. Download notvm again.")
+                problem = String(localized: "Could not make the disk: \(why)")
+                return
+            }
+            guard second() == before, var changed = machines.first(where: { $0.id == machine.id }) else {
+                // Made above, and nobody's.
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            changed.secondDisk = file.path
+            update(changed)
+            if lock.remember { keep(lock.password, for: changed, second: true) }
+        }
+    }
+
     /// Whether the disk password can be changed now. Not while suspended: the saved state would not fit the disk.
     func canChangePassword(_ machine: Machine) -> Bool {
         DiskPassword.isNeeded(machine.disk) && !running.contains(machine.id) && !busy.contains(machine.id)
@@ -262,7 +356,9 @@ extension Library {
     }
 
     func changePassword(_ machine: Machine) async {
-        guard canChangePassword(machine), let asked = diskSecrets.askChange(machine.name) else { return }
+        let first = machine.secondDisk.map(DiskPassword.isNeeded) == true
+            ? (machine.disk as NSString).lastPathComponent : nil
+        guard canChangePassword(machine), let asked = diskSecrets.askChange(machine.name, first) else { return }
         activity[machine.id] = String(localized: "Changing password…")
         defer { activity[machine.id] = nil }
         let done = await DiskPassword.feed(

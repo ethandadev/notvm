@@ -94,7 +94,10 @@ extension Library {
         defer { try? FileManager.default.removeItem(at: temporary) }
         var monitor = 0
         if front, let machine = machines.first(where: { $0.id == id }) { monitor = await frontMonitor(of: machine) }
-        guard await ask(Self.screenshotRequest(of: monitor, to: temporary.path), of: id, within: 5000) else { return }
+        guard await ask(Self.screenshotRequest(of: monitor, to: temporary.path), of: id, within: 5000) else {
+            if let machine = machines.first(where: { $0.id == id }) { shotUnanswered(temporary, of: machine) }
+            return
+        }
         // Gone before the reading, which takes a while, in which the app may be quit.
         let picture = try? Data(contentsOf: temporary)
         try? FileManager.default.removeItem(at: temporary)

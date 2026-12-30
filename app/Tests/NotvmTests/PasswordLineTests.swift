@@ -31,7 +31,7 @@ import Testing
             saved: { [unowned self] _ in kept },
             save: { [unowned self] in kept = $1; return true },
             ask: { [unowned self] _ in asked += 1; return (typed, false) },
-            askChange: { [unowned self] _ in (typed, "new password") })
+            askChange: { [unowned self] _, _ in (typed, "new password") })
     }
 
     deinit { try? FileManager.default.removeItem(at: dir) }
@@ -45,7 +45,7 @@ import Testing
 
     /// Start the machine and wait for the stand-in to end. False if it was not started.
     func start() async throws -> Bool {
-        guard library.start(machine) else { return false }
+        guard library.start(library.machines[0]) else { return false }
         try library.inputs[machine.id]?.fileHandleForWriting.close()
         for _ in 0..<3000 where library.processes[machine.id] != nil { try await Task.sleep(for: .milliseconds(10)) }
         return true
@@ -96,4 +96,16 @@ import Testing
         await bench.library.growEncrypted(bench.machine, toGigabytes: 2)?.value
         #expect(bench.asked == 1 && bench.read() == "typed password\n")
     }
+}
+
+@Test @MainActor func aSecondDisksPasswordLosesItsOneLineBreakAtTheEndToo() async throws {
+    let bench = try Bench()
+    var machine = bench.machine
+    machine.secondDisk = bench.dir.appendingPathComponent("b.nenc").path
+    try Data().write(to: URL(fileURLWithPath: machine.secondDisk!))
+    bench.library.machines = [machine]
+    bench.kept = "typed password\n"
+    bench.library.diskSecrets.savedSecond = { _ in "second password\r\n" }
+    #expect(try await bench.start())
+    #expect(bench.read() == "typed password\nsecond password\n")
 }

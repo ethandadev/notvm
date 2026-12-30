@@ -12,16 +12,7 @@ extension Library {
                 """)
             return
         }
-        guard !DiskPassword.isNeeded(file.path) else {
-            problem = Self.noEncryptedSecondDisk(file.path)
-            return
-        }
         machine.secondDisk = file.path
-    }
-
-    static func noEncryptedSecondDisk(_ path: String) -> String {
-        let name = (path as NSString).lastPathComponent
-        return String(localized: "\(name) is encrypted, and the app cannot use an encrypted disk as a second disk.")
     }
 
     /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VDI, VHD or VHDX.
@@ -430,7 +421,7 @@ extension Library {
 
 extension Library {
     /// What a running machine was started with where that is known, as the copy of its memory fits nothing else.
-    private func asStarted(_ machine: Machine) -> Machine {
+    func asStarted(_ machine: Machine) -> Machine {
         guard let started = runRecord(of: machine.id) else { return machine }
         var kept = Self.keepingLaunchedHardware(started, now: machine)
         (kept.disposable, kept.throwaway, kept.template) = (machine.disposable, machine.throwaway, machine.template)
@@ -451,6 +442,7 @@ extension Library {
         if (launchRecord(of: id) ?? machine).disposable == true {
             return String(localized: "A machine that throws away its changes cannot be forked.")
         }
+        if let why = Self.whyNeverSaved(started) { return why }
         if started.secondDisk != nil {
             return String(localized: """
                 It has a second disk, which both machines would write to. Shut it down, detach the second disk on its \

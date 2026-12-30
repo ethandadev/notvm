@@ -228,7 +228,7 @@ extension Library {
     /// have `tar` take it from there. Nothing if there is none, or if either disk is encrypted: what was on the screen
     /// would then lie in the file for anyone to see.
     func exportedPicture(of machine: Machine, in folder: URL) -> [String] {
-        guard ![machine.disk, machine.secondDisk].compactMap({ $0 }).contains(where: DiskPassword.isNeeded),
+        guard !hidesScreen(machine),
               let data = try? Data(contentsOf: picture(of: machine.id)), data.count <= MachinePreview.largestPicture,
               (try? data.write(to: folder.appendingPathComponent(MachinePreview.pictureName))) != nil else { return [] }
         return ["./" + MachinePreview.pictureName]

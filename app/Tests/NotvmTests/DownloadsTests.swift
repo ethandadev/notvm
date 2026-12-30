@@ -113,8 +113,8 @@ private func blake2bInstaller(at folder: URL) -> Installer {
                      sums: .blake2b(list), size: "tiny")
 }
 
-@MainActor private func settle(_ downloads: Downloads) async throws {
-    for _ in 0..<500 where !downloads.active.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+@MainActor private func settle(_ downloads: Downloads, tries: Int = 500) async throws {
+    for _ in 0..<tries where !downloads.active.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     #expect(downloads.active.isEmpty)
 }
 
@@ -588,6 +588,42 @@ private func blake2bInstaller(at folder: URL) -> Installer {
     try await settle(library.downloads)
     #expect(library.machines.map(\.name) == ["Kept Name"])
     #expect(library.downloads.cards.isEmpty)
+}
+
+@Test @MainActor func aDownloadedInstallerCanBeGivenAnEncryptedDisk() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let (listener, folder, _) = try await server(distribution())
+    defer { listener.cancel() }
+    let library = library(dir)
+    library.downloads.trusts = { _ in true }
+    library.downloads.showInDock = { _ in }
+    let tool = dir.appendingPathComponent("notvm")
+    try "#!/bin/sh\necho \"$@\" > \"\(dir.path)/args\"\ncat > \"\(dir.path)/input\"\n: > \"$4\"\n"
+        .write(to: tool, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+    library.binaryOverride = tool
+    library.diskSecrets = DiskSecrets(
+        saved: { _ in nil }, save: { _, _ in Issue.record("kept unasked"); return false },
+        ask: { _ in Issue.record("asked again"); return nil }, askChange: { _, _ in nil })
+    var given: String?
+    library.launch = { library, machine in
+        given = library.diskPassword(for: machine, unattended: false)
+        return true
+    }
+    let test = installer(at: folder)
+    library.downloads.find(test, into: library)
+    try await settle(library.downloads)
+    library.downloads.download(test, into: library, lock: DiskLock(password: "a password", remember: false))
+    // A program makes the disk, which takes seconds to start and end while the whole suite runs.
+    try await settle(library.downloads, tries: 6000)
+    let machine = try #require(library.machines.first)
+    #expect(machine.disk.hasSuffix(".nenc") && machine.installer != nil)
+    let args = try String(contentsOf: dir.appendingPathComponent("args"), encoding: .utf8)
+    #expect(args.hasPrefix("img create --encrypt \(machine.disk) ") && !args.contains("a password"))
+    #expect(try String(contentsOf: dir.appendingPathComponent("input"), encoding: .utf8) == "a password\n")
+    #expect(given == "a password" && library.passwordInHand.isEmpty)
 }
 
 @Test(arguments: [true, false]) @MainActor func aDownloadSaysThatItEnded(away: Bool) async throws {

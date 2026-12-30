@@ -9,7 +9,18 @@ struct SuspendRound {
 /// What is done to every running machine at once.
 extension Library {
     /// Whether a machine can be saved as it is: not a Mac one, nor one whose changes are thrown away.
-    nonisolated static func canSuspend(_ machine: Machine) -> Bool { machine.hasControls && machine.disposable != true }
+    nonisolated static func canSuspend(_ machine: Machine) -> Bool {
+        machine.hasControls && machine.disposable != true && whyNeverSaved(machine) == nil
+    }
+
+    /// Why the machine's memory can never be written beside it, to suspend or to fork it: it holds what an encrypted
+    /// second disk does, and is sealed only with the key of an encrypted first one.
+    nonisolated static func whyNeverSaved(_ machine: Machine) -> String? {
+        guard machine.system != .macos, machine.disposable != true, !DiskPassword.isNeeded(machine.disk),
+              machine.secondDisk.map(DiskPassword.isNeeded) == true else { return nil }
+        return String(localized:
+            "This machine cannot be suspended or forked, as its second disk is encrypted and its first is not.")
+    }
 
     private var runningMachines: [Machine] { machines.filter { running.contains($0.id) } }
 

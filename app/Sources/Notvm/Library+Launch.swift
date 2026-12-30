@@ -129,12 +129,6 @@ extension Library {
             alert(cannot, String(localized: "It is already running."))
             return false
         }
-        // The app has one password to give; notvm would wait for a second, and take what is typed as it.
-        if machine.system != .macos, machine.disposable != true, let second = machine.secondDisk,
-           DiskPassword.isNeeded(second) {
-            alert(cannot, Self.noEncryptedSecondDisk(second))
-            return false
-        }
         for needed in (machine.system == .macos ? [macBinary] : [binary, firmware]) where !FileManager.default.fileExists(atPath: needed.path) {
             alert(cannot, fromCheckout ? String(localized: "\(needed.path) is missing. Build notvm first (see the README).")
                   : String(localized: "Part of notvm is missing. Download notvm again."))
@@ -142,18 +136,25 @@ extension Library {
         }
         guard mayStartSent(machine, unattended: unattended) else { return false }
         let machine = toStart(forgettingOutgrownSize(machine), safe: safe)
-        var password: String?
-        if machine.system != .macos, DiskPassword.isNeeded(machine.disk) {
-            password = diskPassword(for: machine, unattended: unattended)
-            // The question may have been on screen for a while.
-            guard password != nil, processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
-            if let password, DiskPassword.input([password]) == nil {
-                // Another is asked for at the next start.
-                unopened.insert(machine.id)
-                toKeep[machine.id] = nil
-                alert(cannot, DiskPassword.unusable)
-                return false
+        // One for each encrypted disk the machine is given, the first disk's first: notvm reads them in that order.
+        var passwords: [String] = []
+        if machine.system != .macos {
+            let second = machine.disposable == true ? nil : machine.secondDisk
+            for (disk, isSecond) in [(machine.disk, false), (second, true)] {
+                guard let disk, DiskPassword.isNeeded(disk) else { continue }
+                guard let password = diskPassword(for: machine, unattended: unattended, second: isSecond)
+                else { return false }
+                guard DiskPassword.input([password]) != nil else {
+                    // Another is asked for at the next start.
+                    if isSecond { unopenedSecond.insert(machine.id) } else { unopened.insert(machine.id) }
+                    if isSecond { toKeepSecond[machine.id] = nil } else { toKeep[machine.id] = nil }
+                    alert(cannot, DiskPassword.unusable)
+                    return false
+                }
+                passwords.append(password)
             }
+            // A question may have been on screen for a while.
+            guard processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
@@ -171,7 +172,7 @@ extension Library {
             alert(cannot, String(localized: "Cannot write the machine’s hardware names: \(error.localizedDescription)"))
             return false
         }
-        process.arguments = arguments(machine) + (password == nil ? [] : ["--password-stdin"])
+        process.arguments = arguments(machine) + (passwords.isEmpty ? [] : ["--password-stdin"])
         forwarded[machine.id] = Set(machine.advanced.ports)
         process.environment = ProcessInfo.processInfo.environment.merging(Self.environment(for: machine)) { $1 }
         process.standardInput = input
@@ -184,14 +185,15 @@ extension Library {
         }
         noteLaunch(of: machine)
         forced.remove(machine.id)
+        forgottenSaid.remove(machine.id)
         stoppedWithError.remove(machine.id)
         saved[machine.id] = nil
         startedWithHelper[machine.id] = machine.helper == true && machine.hasNetwork
         do {
             try process.run()
             // First on its standard input, before anything that is typed into the console.
-            if let password, let line = DiskPassword.input([password]) {
-                try input.fileHandleForWriting.write(contentsOf: line)
+            if !passwords.isEmpty, let lines = DiskPassword.input(passwords) {
+                try input.fileHandleForWriting.write(contentsOf: lines)
             }
         } catch {
             alert(cannot, error.localizedDescription)
@@ -218,6 +220,7 @@ extension Library {
         inputs[id] = nil
         noteTransferRun(id, status: status)
         refresh()
+        sweepLateShots()
         stateRevision += 1
         // What this run was started with, before the record of it is settled.
         let asRun = runRecord(of: id)
@@ -238,11 +241,16 @@ extension Library {
         finishInstall(id)
         // A saved password that no longer opens the disk is asked for again, and says nothing of the saved state.
         let locked = failed && DiskPassword.isWrong(why)
-        if locked { unopened.insert(id) }
+        // notvm names the disk it could not open.
+        if locked, (asRun ?? machine)?.secondDisk.map({ why?.contains($0 + ":") == true }) == true {
+            unopenedSecond.insert(id)
+        } else if locked {
+            unopened.insert(id)
+        }
         if status == 0 { opened(id) }
-        toKeep[id] = nil
+        (toKeep[id], toKeepSecond[id]) = (nil, nil)
         // One asked for just before the end, that nobody waited for.
-        if let machine { DiskPassword.discardPicture(picture(of: id), of: machine.disk) }
+        if let machine { discardLeftPictures(of: machine, run: asRun) }
         // Only a resume that failed leaves a saved state that other settings would fit.
         var resume = false
         if failed, !locked, !thrownAway, let machine, machine.disposable != true,

@@ -98,7 +98,11 @@ extension Library {
             let which = number == 0 ? "" : "monitor=\(number) "
             // Also of one that was refused or took too long, which may have been written all the same.
             defer { if number > 0 { try? FileManager.default.removeItem(at: to) } }
-            guard await control(machine.disk, "screenshot \(which)\(width) \(to.path)", within) == "ok" else { break }
+            shotAsked(to, of: machine)
+            guard await control(machine.disk, "screenshot \(which)\(width) \(to.path)", within) == "ok" else {
+                shotUnanswered(to, of: machine)
+                break
+            }
             let data = await Task.detached { try? Data(contentsOf: to) }.value
             guard let data else { break }
             taken.append(data)

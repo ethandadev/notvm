@@ -53,9 +53,12 @@ extension Library {
             // The last look at the screen, which is the picture the snapshot gets.
             if snapshot, !stillLife {
                 let file = picture(of: id)
-                _ = await control(machine.disk, "screenshot 960 \(file.path)", 2000)
+                shotAsked(file, of: machine)
+                if await control(machine.disk, "screenshot 960 \(file.path)", 2000) != "ok" {
+                    shotUnanswered(file, of: machine)
+                }
                 keepPicture((try? Data(contentsOf: file)).flatMap(NSImage.init(data:)), of: id)
-                DiskPassword.discardPicture(file, of: machine.disk)
+                discardPicture(file, of: machine)
             }
             // It may have been called off meanwhile.
             if restarts[id] != nil { powerButton(self, id) }

@@ -224,8 +224,18 @@ final class Library {
     @ObservationIgnored var diskSecrets = DiskSecrets()
     /// Machines whose saved password did not open the disk. It stays saved, as an older copy of the disk may need it.
     @ObservationIgnored var unopened: Set<UUID> = []
+    /// The files of pictures that may yet be written, by the machine that was asked for them.
+    @ObservationIgnored var lateShots: [UUID: Set<URL>] = [:]
+    /// The same of second disks, which have passwords of their own.
+    @ObservationIgnored var unopenedSecond: Set<UUID> = []
     /// Typed passwords to be kept once they have opened their disk.
     @ObservationIgnored var toKeep: [UUID: String] = [:]
+    /// The same for second disks.
+    @ObservationIgnored var toKeepSecond: [UUID: String] = [:]
+    /// The machines of whose fingerprints, forgotten in this run, something has been said.
+    @ObservationIgnored var forgottenSaid: Set<UUID> = []
+    /// The password just typed for a new machine, while it is started for the first time.
+    @ObservationIgnored var passwordInHand: [UUID: String] = [:]
     /// Starts a machine the app has just made, and says whether it is running; tests start nothing.
     @ObservationIgnored var launch: @MainActor (Library, Machine) -> Bool = {
         $0.start($1)
@@ -290,6 +300,7 @@ final class Library {
             MainActor.assumeIsolated {
                 guard let self, self.refreshesItself else { return }
                 self.refresh()
+                self.sweepLateShots()
             }
         }
         // In every mode: while the app waits for machines to stop before quitting, the run loop is not in the usual one.
@@ -446,6 +457,7 @@ final class Library {
 
     func update(_ machine: Machine) {
         guard let index = machines.firstIndex(where: { $0.id == machine.id }), machines[index] != machine else { return }
+        if machines[index].secondDisk != machine.secondDisk { forgetSecondPassword(of: machines[index]) }
         machines[index] = Self.keptIfKept(machine, before: machines[index])
         save()
     }
@@ -754,6 +766,14 @@ final class Library {
             for suffix in Self.besideDisk {
                 try? moveToTrash(URL(fileURLWithPath: machine.disk + suffix))
             }
+            // And the fingerprint files that could not be read, which notvm put aside, numbered from the second on.
+            let disk = URL(fileURLWithPath: machine.disk)
+            let folder = disk.deletingLastPathComponent()
+            let aside = disk.lastPathComponent + ".fingerprint.unreadable"
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where name == aside || name.hasPrefix(aside + "-") {
+                try? moveToTrash(folder.appendingPathComponent(name))
+            }
         }
         if let second {
             do {
@@ -763,6 +783,11 @@ final class Library {
                 // The machine's own disk has gone, so it is unlisted all the same.
                 problem = String(localized: "Could not move the second disk to the Trash: \(error.localizedDescription)")
             }
+        }
+        if trash && owns(machine) {
+            // Not where the disks stay: the machine may be put back.
+            if DiskPassword.isNeeded(machine.disk) { diskSecrets.forget(machine.id.uuidString) }
+            forgetSecondPassword(of: machine)
         }
         forget(machine)
     }
@@ -1034,14 +1059,52 @@ final class Library {
         store.deletingLastPathComponent().appendingPathComponent("\(id.uuidString).png")
     }
 
-    /// Delete whatever pictures of an encrypted machine's screen are lying about: the library's, and those of the Dock
-    /// icon, the floating window and the large preview in the temporary folder.
-    private func discardLeftPictures(of machine: Machine) {
-        let temporary = FileManager.default.temporaryDirectory
-        let passing = ["dock", "float", "look"].map {
-            temporary.appendingPathComponent("notvm-\($0)-\(machine.id.uuidString).png")
+    /// A picture is asked for in `file`: one of that name that was given up is not to take this one with it.
+    func shotAsked(_ file: URL, of machine: Machine) {
+        lateShots[machine.id]?.remove(file)
+    }
+
+    /// A machine was asked for a picture of its screen in `file` and did not answer "ok": it may still write it.
+    func shotUnanswered(_ file: URL, of machine: Machine) {
+        // The library's own picture of a machine with nothing to hide may stay, however late.
+        guard file != picture(of: machine.id) || hidesScreen(machine) else { return }
+        lateShots[machine.id, default: []].insert(file)
+    }
+
+    /// Delete those that have been written since. Done as long as the machine runs, and once when it has ended.
+    func sweepLateShots() {
+        for (id, files) in lateShots {
+            for file in files { try? FileManager.default.removeItem(at: file) }
+            if !running.contains(id) { lateShots[id] = nil }
         }
-        for file in [picture(of: machine.id)] + passing { DiskPassword.discardPicture(file, of: machine.disk) }
+    }
+
+    /// Whether no picture of the machine's screen is to be kept: for its disks as it is set now, or as the run under way
+    /// was started, which detaching one since has not taken out of the machine.
+    func hidesScreen(_ machine: Machine) -> Bool {
+        DiskPassword.hidesScreen(machine) || runRecord(of: machine.id).map(DiskPassword.hidesScreen) == true
+    }
+
+    /// Delete a picture of the screen of an encrypted machine, once read: it would show what the disk hides.
+    func discardPicture(_ file: URL, of machine: Machine) {
+        if hidesScreen(machine) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Delete whatever pictures of an encrypted machine's screen are lying about: the library's, and those of the Dock
+    /// icon, the floating window and the large preview in the temporary folder, with those of further monitors. `run` is
+    /// what a run that has ended was started with.
+    func discardLeftPictures(of machine: Machine, run: Machine? = nil) {
+        guard hidesScreen(machine) || run.map(DiskPassword.hidesScreen) == true else { return }
+        let temporary = FileManager.default.temporaryDirectory
+        let passing = ["dock", "float", "look"].flatMap { kind in
+            let name = "notvm-\(kind)-\(machine.id.uuidString)"
+            return ([""] + (1..<Machine.mostMonitors).map { ".\($0)" }).map {
+                temporary.appendingPathComponent("\(name)\($0).png")
+            }
+        }
+        for file in [picture(of: machine.id)] + passing { try? FileManager.default.removeItem(at: file) }
+        pictures[machine.id] = nil
+        readPictures[machine.id] = nil
     }
 
     func watch(_ on: Bool) {
@@ -1051,14 +1114,20 @@ final class Library {
 
     /// Ask each running machine for a small picture of its screen, away from the main thread.
     private func takePictures() {
-        let wanted = machines.filter { statuses[$0.id] != nil }.map { ($0.id, $0.disk, picture(of: $0.id)) }
+        let wanted = machines.filter { statuses[$0.id] != nil }.map { ($0, picture(of: $0.id)) }
         guard !wanted.isEmpty, !picturing, !stillLife else { return }
         picturing = true
         Task {
-            for (id, disk, file) in wanted {
+            for (machine, file) in wanted {
+                let (id, disk) = (machine.id, machine.disk)
                 // One that comes too late to be shown is not left lying there either.
-                defer { DiskPassword.discardPicture(file, of: disk) }
-                guard await control(disk, "screenshot 960 \(file.path)", 2000) == "ok" else { continue }
+                let hidden = hidesScreen(machine)
+                defer { if hidden || hidesScreen(machine) { try? FileManager.default.removeItem(at: file) } }
+                shotAsked(file, of: machine)
+                guard await control(disk, "screenshot 960 \(file.path)", 2000) == "ok" else {
+                    shotUnanswered(file, of: machine)
+                    continue
+                }
                 showPicture(await Task.detached { try? Data(contentsOf: file) }.value, of: id)
             }
             picturing = false
@@ -1215,6 +1284,10 @@ final class Library {
 
     /// Note the machine as being saved, and save it. Nil when it is noted already.
     private func beginWriting(_ id: UUID) -> Task<Bool, Never>? {
+        if let machine = machines.first(where: { $0.id == id }), let why = Self.whyNeverSaved(asStarted(machine)) {
+            alert(String(localized: "Cannot suspend “\(machine.name)”"), why)
+            return nil
+        }
         guard suspending.insert(id).inserted else { return nil }
         let write = Task {
             defer { writing[id] = nil }
@@ -1230,9 +1303,10 @@ final class Library {
         // The last look at the screen, for the snapshots made while it sleeps.
         if let machine = machines.first(where: { $0.id == id }), machine.hasControls, !stillLife {
             let (disk, file) = (machine.disk, picture(of: id))
-            _ = await control(disk, "screenshot 960 \(file.path)", 2000)
+            shotAsked(file, of: machine)
+            if await control(disk, "screenshot 960 \(file.path)", 2000) != "ok" { shotUnanswered(file, of: machine) }
             pictures[id] = (try? Data(contentsOf: file)).flatMap(NSImage.init(data:))
-            DiskPassword.discardPicture(file, of: disk)
+            discardPicture(file, of: machine)
         }
         // The answer comes once the machine's memory has been written.
         guard await ask("suspend", of: id, within: 600_000) else { return false }
@@ -1527,7 +1601,7 @@ final class Library {
     /// Keep the machine's last picture of its screen with the snapshot just made of its disk. The machine is off by
     /// then, so this is how its screen looked when it last ran (or was suspended); nothing is asked of the guest.
     func keepPicture(for machine: Machine, with name: String) {
-        guard !stillLife, !DiskPassword.isNeeded(machine.disk) else { return }
+        guard !stillLife, !hidesScreen(machine) else { return }
         SnapshotPictures.keep(picture(of: machine.id), disk: machine.disk, name: name)
     }
 
@@ -1828,7 +1902,7 @@ final class Library {
         }
         if statuses != answers { statuses = answers }
         // A machine that answers has opened its disk.
-        for id in toKeep.keys where answers[id] != nil { opened(id) }
+        for id in Set(toKeep.keys).union(toKeepSecond.keys) where answers[id] != nil { opened(id) }
         Recordings.shared.match(answers)
         if running != found {
             for id in found.subtracting(running) {
@@ -1925,7 +1999,10 @@ final class Library {
             of: "\u{1B}\\[[0-9;?=]*[A-Za-z]", with: "", options: .regularExpression
         ).replacingOccurrences(of: "\r", with: "")
         if consoles[id] != plain { consoles[id] = plain }
-        if running.contains(id) { lookForGraphicsTrouble(in: plain, of: id) }
+        if running.contains(id) {
+            lookForGraphicsTrouble(in: plain, of: id)
+            lookForForgottenFingerprints(of: id)
+        }
     }
 }
 

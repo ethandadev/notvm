@@ -147,14 +147,22 @@ extension MachineView {
                 attachment("Second disk", path: machine.secondDisk, choose: .secondDisk, removal: "Detach") {
                     machine.secondDisk = nil
                 }
+                if let why = Library.whyNeverSaved(machine) {
+                    Text(why).font(.caption).foregroundStyle(.secondary)
+                }
                 let others = library.alsoUsingSecondDisk(of: machine)
                 if !others.isEmpty {
                     let names = others.map { "“\($0.name)”" }.formatted(.list(type: .and))
                     Text("This second disk is also used by \(names).").font(.caption).foregroundStyle(.secondary)
                 }
                 if machine.secondDisk == nil {
-                    Button("Make a new 64 GB second disk") { library.addSecondDisk(to: machine, gigabytes: 64) }
-                        .disabled(running || library.busy.contains(machine.id))
+                    Group {
+                        Button("Make a new 64 GB second disk") { library.addSecondDisk(to: machine, gigabytes: 64) }
+                        Button("Make a new encrypted 64 GB second disk…") {
+                            library.addEncryptedSecondDisk(to: machine, gigabytes: 64)
+                        }
+                    }
+                    .disabled(running || library.busy.contains(machine.id))
                 } else if machine.disposable == true {
                     Text("Left out while changes are thrown away.").font(.caption).foregroundStyle(.secondary)
                 }

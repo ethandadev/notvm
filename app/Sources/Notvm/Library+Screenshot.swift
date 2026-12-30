@@ -36,7 +36,11 @@ extension Library {
         guard let machine = machines.first(where: { $0.id == id }) else { return }
         // The machine writes it, to the library's folder, from where it is moved to where it was asked for.
         let temporary = folder.appendingPathComponent("\(id.uuidString).shot.png")
-        guard await ask(Self.screenshotRequest(of: monitor, to: temporary.path), of: id, within: 5000) else { return }
+        shotAsked(temporary, of: machine)
+        guard await ask(Self.screenshotRequest(of: monitor, to: temporary.path), of: id, within: 5000) else {
+            shotUnanswered(temporary, of: machine)
+            return
+        }
         do {
             // Replaced in one step, so that a failure leaves what was there.
             if FileManager.default.fileExists(atPath: url.path) {
@@ -75,7 +79,10 @@ extension Library {
         let temporary = folder.appendingPathComponent("\(id.uuidString).\(UUID().uuidString).clip.png")
         let monitor = front ? await frontMonitor(of: machine) : 0
         let display = Self.displayNumber(of: monitor, on: machine)
-        guard await ask(Self.screenshotRequest(of: monitor, to: temporary.path), of: id, within: 5000) else { return }
+        guard await ask(Self.screenshotRequest(of: monitor, to: temporary.path), of: id, within: 5000) else {
+            shotUnanswered(temporary, of: machine)
+            return
+        }
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let data = try? Data(contentsOf: temporary) else {
             problem = String(localized: "Could not copy the picture.")

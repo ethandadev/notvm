@@ -73,6 +73,8 @@ final class Downloads {
         let bytes: Int64?
         /// What an installer that installs itself is to be told.
         var answers: DebianAnswers? = nil
+        /// For a disk that is to be encrypted. Here only, in memory, until the disk is made.
+        var lock: DiskLock? = nil
     }
 
     /// A download as All Machines shows it.
@@ -202,7 +204,7 @@ final class Downloads {
     @discardableResult
     func download(
         _ installer: Installer, into library: Library, name: String? = nil, gigabytes: Int? = nil,
-        answers: DebianAnswers? = nil
+        answers: DebianAnswers? = nil, lock: DiskLock? = nil
     ) -> Bool {
         guard tasks[installer.id] == nil, !stillLife, case .offered(let offer) = states[installer.id] else {
             return false
@@ -218,7 +220,7 @@ final class Downloads {
             return false
         }
         asked[installer.id] = Request(installer: installer, name: name, gigabytes: gigabytes, file: offer.file,
-                                      bytes: offer.bytes, answers: answers)
+                                      bytes: offer.bytes, answers: answers, lock: lock)
         run(installer, Self.first(of: offer), in: library) { [self] in
             try await bring(offer, of: installer, into: library)
         }
@@ -240,10 +242,14 @@ final class Downloads {
         let usual = library.newDiskGigabytes
         let size = request?.gigabytes
             ?? (installer.system == .macos || library.diskVolume.sparse ? max(usual, 64) : usual)
-        guard let id = library.create(
-            name: request?.name ?? library.unusedName(installer.shortName), system: installer.system, gigabytes: size,
-            installer: file),
-            await library.diskMade(id),
+        let name = request?.name ?? library.unusedName(installer.shortName)
+        let made: UUID? = if let lock = request?.lock {
+            await library.createEncrypted(name: name, system: installer.system, gigabytes: size, installer: file,
+                                          password: lock.password, remember: lock.remember)
+        } else {
+            library.create(name: name, system: installer.system, gigabytes: size, installer: file)
+        }
+        guard let id = made, await library.diskMade(id),
             let machine = library.machines.first(where: { $0.id == id }) else { return }
         if let answers = request?.answers {
             do {
@@ -256,7 +262,11 @@ final class Downloads {
         }
         // Show the new machine, unless the user has since gone to look at something else.
         if library.page == .installers || library.page == .overview { library.page = .machine(id) }
-        announce(ready: machine, started: library.launch(library, machine), in: library)
+        // The password was typed for this machine a moment ago: its first start does not ask for it again.
+        library.passwordInHand[id] = request?.lock?.password
+        let started = library.launch(library, machine)
+        library.passwordInHand[id] = nil
+        announce(ready: machine, started: started, in: library)
     }
 
     /// Say that a download became a machine, in the window and, to someone elsewhere, as a notification.

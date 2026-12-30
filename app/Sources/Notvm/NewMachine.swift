@@ -211,8 +211,8 @@ struct NewMachineView: View {
         installer.flatMap { Library.isForeign($0) ? $0 : nil }
     }
 
-    /// Only for a disk notvm makes now: not one that is copied or downloaded for, nor a Mac's.
-    private var mayEncrypt: Bool { fetched == nil && existingDisk == nil && system != .macos }
+    /// Only for a disk notvm makes, now or once an installer has come: not a copy of another program's, nor a Mac's.
+    private var mayEncrypt: Bool { (fetched != nil || existingDisk == nil) && system != .macos }
 
     private var passwordRefusal: String? {
         mayEncrypt && encrypted ? DiskPassword.refusal(password, again: passwordAgain) : nil
@@ -276,7 +276,9 @@ struct NewMachineView: View {
         // As Rename does: spaces typed round a name are not part of it.
         let name = name.trimmingCharacters(in: .whitespaces)
         if let fetched {
-            library.downloads.download(fetched, into: library, name: name, gigabytes: gigabytes)
+            library.downloads.download(
+                fetched, into: library, name: name, gigabytes: gigabytes,
+                lock: mayEncrypt && encrypted ? DiskLock(password: password, remember: remember) : nil)
             // Where its progress shows, and where it can be stopped.
             library.page = .installers
         } else if let existingDisk {

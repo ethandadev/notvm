@@ -22,7 +22,10 @@
     "%@ (this display)" : {
 
     },
-    "%@ cannot be a second disk as it is. Copy the disk out of a qcow2 or VMDK image first, with “notvm img import”." : {
+    "%@ cannot be a second disk as it is. Copy the disk out of the other program's image first, with “notvm img import”." : {
+
+    },
+    "%@ cannot be attached as it is. Copy the disk out of it first, with “notvm img import”." : {
 
     },
     "%@ copy" : {
@@ -62,13 +65,10 @@
     "%@ is already in use." : {
 
     },
-    "%@ is encrypted, and the app cannot use an encrypted disk as a second disk." : {
-
-    },
     "%@ is missing. Build notvm first (see the README)." : {
 
     },
-    "%@ is not a disk notvm can use. It takes .img, .raw, .ndisk and .nenc files, and copies qcow2 and VMDK disks into one of its own." : {
+    "%@ is not a disk notvm can use. It takes .img, .raw, .ndisk and .nenc files, and copies qcow2, VMDK, VDI, VHD and VHDX disks into one of its own." : {
 
     },
     "%@ is not a machine exported by notvm." : {
@@ -825,6 +825,9 @@
     "Cannot start “%@”" : {
 
     },
+    "Cannot suspend “%@”" : {
+
+    },
     "Cannot tell whether it is in use" : {
 
     },
@@ -1178,6 +1181,19 @@
 
     },
     "Could not copy the picture." : {
+
+    },
+    "Could not copy “%@”. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Could not copy “%1$@”. %2$@"
+          }
+        }
+      }
+    },
+    "Could not copy “%@”: there is not enough free space for it on this Mac." : {
 
     },
     "Could not discard the saved state: %@" : {
@@ -2485,6 +2501,9 @@
     "Make Bigger…" : {
 
     },
+    "Make Disk" : {
+
+    },
     "Make Report" : {
 
     },
@@ -2516,6 +2535,9 @@
 
     },
     "Make a new 64 GB second disk" : {
+
+    },
+    "Make a new encrypted 64 GB second disk…" : {
 
     },
     "Make a new machine, or drop a disk image or an installer here." : {
@@ -2678,6 +2700,9 @@
 
     },
     "New Machine…" : {
+
+    },
+    "New disks here are too small for a desktop. Choose %lld GB or more in Settings." : {
 
     },
     "New machine" : {
@@ -3060,6 +3085,9 @@
 
     },
     "Password again" : {
+
+    },
+    "Password for the new second disk of “%@”" : {
 
     },
     "Password for “%@”" : {
@@ -4881,6 +4909,9 @@
     "This cannot be undone." : {
 
     },
+    "This changes the password of the first disk, “%@”, not of the second." : {
+
+    },
     "This copy of notvm does not say which version it is." : {
 
     },
@@ -4924,6 +4955,9 @@
 
     },
     "This looks like an Intel image. This Mac needs one built for ARM64." : {
+
+    },
+    "This machine cannot be suspended or forked, as its second disk is encrypted and its first is not." : {
 
     },
     "This machine is on the private network. The copy starts offline, until Offline is turned off for it." : {
@@ -5122,6 +5156,9 @@
 
     },
     "Upload limit" : {
+
+    },
+    "Use" : {
 
     },
     "Use It as a Machine’s Disk" : {
@@ -5533,6 +5570,9 @@
     "pause the machine “%@”" : {
 
     },
+    "remove this machine from the list, then drop the file on notvm, which makes a new one with a copy of it" : {
+
+    },
     "resume the machine “%@”" : {
 
     },
@@ -5594,6 +5634,9 @@
 
     },
     "“%@” has an encrypted disk. Turn the encryption off in the program it belongs to, then try again." : {
+
+    },
+    "“%@” has forgotten its fingerprints: add them again." : {
 
     },
     "“%@” has it. Keep the one here until it has been started there. This window says when, while it stays open on both Macs." : {
@@ -5683,6 +5726,36 @@
     "“%@” is running. Shut it down or suspend it first, then take the snapshot." : {
 
     },
+    "“%@” names a machine’s disk, “%@”. It was not copied." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” names a machine’s disk, “%2$@”. It was not copied."
+          }
+        }
+      }
+    },
+    "“%@” needs %lld other files. Use them all?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” needs %2$lld other files. Use them all?"
+          }
+        }
+      }
+    },
+    "“%@” needs “%@”. Use both?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "“%1$@” needs “%2$@”. Use both?"
+          }
+        }
+      }
+    },
     "“%@” shuts down in a minute." : {
 
     },
@@ -5722,6 +5795,15 @@
 
     },
     "“%@” was not set up to the end. Starting it again opens the installer, where you answer its questions." : {
+
+    },
+    "“%@” was not set up: its disk is too small for the system. Delete this machine and set up one with a larger disk." : {
+
+    },
+    "“%@” was not set up: the installer could not download from Debian. Check the Mac’s internet connection, then delete this machine and set up a new one." : {
+
+    },
+    "“%@” was not set up: the installer stopped at a question. Delete this machine and set up a new one, or start it and answer the installer’s questions yourself." : {
 
     },
     "“%@” was not shut down. Shut it down in the program it belongs to, then try again." : {
