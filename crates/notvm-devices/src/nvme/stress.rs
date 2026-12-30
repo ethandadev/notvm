@@ -1311,9 +1311,16 @@ impl Fate<'_> {
     }
 }
 
+/// Kills, copies after a flush, and clones of the disk in use: those that showed old places, and all.
+type Copies = [usize; 4];
+
+fn told([kills, copies, old, clones]: Copies) -> String {
+    format!("{kills} kills and {copies} copies after a flush were right; {old} of {clones} clones of a disk in use showed old places")
+}
+
 /// Everything at once for as long as it `lasts`, on a new disk in `dir`. How many commands there were, and how many of
-/// them failed.
-fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scratch: &Path) -> (usize, u64) {
+/// them failed, and of the copies of the disk.
+fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scratch: &Path) -> (usize, u64, Copies) {
     let mut rng = Rng::new(seed);
     let disk = Disk::make(format, dir, scratch, &mut rng);
     let clock = Arc::new(AtomicU64::new(1));
@@ -1398,15 +1405,14 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
     all.shows_old_places = load.full && format != Format::Encrypted;
     all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
     let made = |what| all.crashes.iter().filter(move |c| c.what == what);
-    let old = made(CLONE).filter(|c| c.seen.contains(&FOREIGN)).count();
-    println!(
-        "right: {} kills and {} copies after a flush; old places in {old} of {} clones of the disk in use",
+    let copies = [
         made("a kill").count(),
         made(COPY).count(),
-        made(CLONE).count()
-    );
+        made(CLONE).filter(|c| c.seen.contains(&FOREIGN)).count(),
+        made(CLONE).count(),
+    ];
     drop(watch);
-    (all.ops.len(), world.failures.load(Ordering::Relaxed))
+    (all.ops.len(), world.failures.load(Ordering::Relaxed), copies)
 }
 
 fn number(name: &str) -> Option<u64> {
@@ -1423,7 +1429,7 @@ fn rounds(within: &Path, full: bool) -> u64 {
     let end = secs.map(|secs| Instant::now() + Duration::from_secs(secs));
     let scratch = std::env::temp_dir().join(format!("notvm-stress-{}-{full}", std::process::id()));
     let within = if full { within.join("stress") } else { scratch.join("disk") };
-    let (mut commands, mut failures) = (0, 0);
+    let (mut commands, mut failures, mut all) = (0, 0, Copies::default());
     let mut i = 0;
     while end.map_or(i < 25, |end| Instant::now() < end) {
         let mut rng = Rng::new(seed.wrapping_add(i).wrapping_mul(0x2545_f491_4f6c_dd1d));
@@ -1450,10 +1456,15 @@ fn rounds(within: &Path, full: bool) -> u64 {
         let begun = Instant::now();
         let seed_of_it = rng.next();
         let done = std::panic::catch_unwind(|| round(format, load, seed_of_it, lasts, &within, copies));
-        let Ok((ops, failed)) = done else {
+        let Ok((ops, failed, of_it)) = done else {
             panic!("round {i} with NOTVM_STRESS_SEED={seed} failed: {format:?}, {load:?}");
         };
-        println!("round {i}: {format:?}, {ops} commands, {failed} failed, {:?}, {load:?}", begun.elapsed());
+        println!(
+            "round {i}: {format:?}, {ops} commands, {failed} failed, {:?}, {load:?}; {}",
+            begun.elapsed(),
+            told(of_it)
+        );
+        all.iter_mut().zip(of_it).for_each(|(all, n)| *all += n);
         commands += ops;
         failures += failed;
         i += 1;
@@ -1461,7 +1472,9 @@ fn rounds(within: &Path, full: bool) -> u64 {
     for dir in [&scratch, &within] {
         let _ = std::fs::remove_dir_all(dir);
     }
-    println!("{i} rounds, {commands} commands, {failures} failed");
+    // Not by println!, which `cargo test` keeps to itself if all went well.
+    let line = format!("the drive under stress: {i} rounds, {commands} commands, {failures} failed; {}\n", told(all));
+    std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes()).unwrap();
     failures
 }
 
