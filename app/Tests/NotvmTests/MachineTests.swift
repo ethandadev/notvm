@@ -578,7 +578,26 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(Library.isForeign(try file("cloud.raw", Data("KDMV".utf8))))
     #expect(!Library.isForeign(try file("disk.img", Data(count: 512))))
     #expect(!Library.isForeign(try file("work.ndisk", qcow)))
-    #expect(!Library.isForeign(try file("old.vhd", Data("conectix".utf8))))
+    var vdi = Data("<<< Oracle VM VirtualBox Disk Image >>>\n".utf8)
+    vdi.append(Data(count: 64 - vdi.count))
+    vdi.append(Data([0x7f, 0x10, 0xda, 0xbe]))
+    for name in ["old.vhd", "new.VHDX", "box.vdi"] {
+        #expect(Library.isForeign(dir.appendingPathComponent(name)), "\(name)")
+    }
+    for (name, bytes) in [("a.img", vdi), ("b.raw", Data("vhdxfile".utf8)), ("c.img", Data("conectix".utf8))] {
+        let file = try file(name, bytes)
+        #expect(Library.isForeign(file) && Library.isPacked(file), "\(name)")
+    }
+}
+
+@Test func whyAnImageCouldNotBeCopiedIsSaidWithItsName() {
+    let image = URL(fileURLWithPath: "/x/old.vhd")
+    #expect(Library.importFailure("/x/old.vhd: the image is damaged.", image)
+        == "Could not copy “old.vhd”. The image is damaged.")
+    #expect(Library.importFailure("/x/old.vhd: there is not enough room for the disk.", image)
+        == "Could not copy “old.vhd”: there is not enough free space for it on this Mac.")
+    #expect(Library.importFailure("No space left on device (os error 28)", image).contains("free space"))
+    #expect(Library.importFailure("Part of notvm is missing.", image).hasSuffix("Part of notvm is missing."))
 }
 
 @Test @MainActor func anotherProgramsDiskIsNotMadeASecondDisk() throws {

@@ -16,15 +16,34 @@ extension Library {
         return ["ndisk", "nenc"].contains(ending) ? ending : "img"
     }
 
-    /// Whether the file is a qcow2 or VMDK disk, which a machine gets a copy of: by its name, or by what it holds
-    /// when it is called a raw one (cloud images that are qcow2 are often .img).
+    /// Whether the file is a qcow2, VMDK, VDI, VHD or VHDX disk, which a machine gets a copy of: by its name, or by
+    /// what it holds when it is called a raw one (cloud images that are qcow2 are often .img).
     nonisolated static func isForeign(_ disk: URL) -> Bool {
         let ending = disk.pathExtension.lowercased()
-        if ["qcow2", "qcow", "vmdk"].contains(ending) { return true }
-        guard ["img", "raw"].contains(ending), let file = try? FileHandle(forReadingFrom: disk) else { return false }
+        if ["qcow2", "qcow", "vmdk", "vhd", "vhdx", "vdi"].contains(ending) { return true }
+        guard ["img", "raw"].contains(ending) else { return false }
+        return holds(["QFI\u{FB}", "KDMV", "conectix", "vhdxfile"], disk)
+    }
+
+    /// Whether the file begins as one of `magics` does, or as a VDI, whose sign comes after 64 bytes of words.
+    nonisolated static func holds(_ magics: [String], _ disk: URL) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: disk) else { return false }
         defer { try? file.close() }
-        let head = (try? file.read(upToCount: 4)) ?? Data()
-        return head == Data([0x51, 0x46, 0x49, 0xfb]) || head == Data("KDMV".utf8)
+        let head = (try? file.read(upToCount: 68)) ?? Data()
+        return head.dropFirst(64).elementsEqual([0x7f, 0x10, 0xda, 0xbe]) || magics.contains { magic in
+            head.starts(with: magic.unicodeScalars.map { UInt8($0.value) })
+        }
+    }
+
+    /// What is said when `image` could not be copied: the file's name, then why.
+    nonisolated static func importFailure(_ why: String, _ image: URL) -> String {
+        let name = image.lastPathComponent
+        if why.localizedCaseInsensitiveContains("not enough room") || why.contains("No space left") {
+            return String(localized: "Could not copy “\(name)”: there is not enough free space for it on this Mac.")
+        }
+        let path = image.path + ": "
+        let reason = why.hasPrefix(path) ? sentence(String(why.dropFirst(path.count))) : why
+        return String(localized: "Could not copy “\(name)”. \(reason)")
     }
 
     /// A machine for a disk the user chose: the file itself if it is a raw one or notvm's own, and a copy if it is
@@ -71,7 +90,8 @@ extension Library {
             problem = String(localized: "Could not make the disk: \(error.localizedDescription)")
             return nil
         }
-        guard await tool(["img", "import", image.path, disk.path]) != nil else {
+        let failure = { (why: String) in self.problem = Self.importFailure(why, image) }
+        guard await tool(["img", "import", image.path, disk.path], quietly: failure) != nil else {
             // What there was room for of a copy that did not finish.
             try? FileManager.default.removeItem(at: disk)
             return nil

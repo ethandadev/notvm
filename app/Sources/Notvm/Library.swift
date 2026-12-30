@@ -466,7 +466,7 @@ final class Library {
         guard Self.diskEndings.contains(disk.pathExtension.lowercased()), !Self.isPacked(disk) else {
             problem = String(localized: """
                 \(disk.lastPathComponent) is not a disk notvm can use. It takes .img, .raw, .ndisk and .nenc files, and \
-                copies qcow2 and VMDK disks into one of its own.
+                copies qcow2, VMDK, VDI, VHD and VHDX disks into one of its own.
                 """)
             return nil
         }

@@ -492,7 +492,7 @@ struct OnboardingView: View {
     }
 
     /// What can be dropped on the welcome to make a machine of: an installer, or another program's disk.
-    static let droppable: Set<String> = ["iso", "ipsw", "img", "qcow2", "vmdk"]
+    static let droppable: Set<String> = ["iso", "ipsw", "img", "qcow2", "vmdk", "vhd", "vhdx", "vdi"]
 
     /// The first of `urls` the welcome can take, and the system its name says it is.
     static func dropped(_ urls: [URL]) -> (file: URL, system: Machine.System)? {

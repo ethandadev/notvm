@@ -7,7 +7,7 @@ extension Library {
     func secondDisk(_ file: URL, for machine: inout Machine) {
         guard !Self.isForeign(file), !Self.isPacked(file) else {
             problem = String(localized: """
-                \(file.lastPathComponent) cannot be a second disk as it is. Copy the disk out of a qcow2 or VMDK \
+                \(file.lastPathComponent) cannot be a second disk as it is. Copy the disk out of the other program's \
                 image first, with “notvm img import”.
                 """)
             return
@@ -24,14 +24,9 @@ extension Library {
         return String(localized: "\(name) is encrypted, and the app cannot use an encrypted disk as a second disk.")
     }
 
-    /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VHD or VHDX.
-    static func isPacked(_ disk: URL) -> Bool {
-        guard let file = try? FileHandle(forReadingFrom: disk) else { return false }
-        defer { try? file.close() }
-        let head = (try? file.read(upToCount: 32)) ?? Data()
-        return ["QFI\u{FB}", "KDMV", "# Disk DescriptorFile", "COWD", "conectix", "vhdxfile"].contains { magic in
-            head.starts(with: magic.unicodeScalars.map { UInt8($0.value) })
-        }
+    /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VDI, VHD or VHDX.
+    nonisolated static func isPacked(_ disk: URL) -> Bool {
+        holds(["QFI\u{FB}", "KDMV", "# Disk DescriptorFile", "COWD", "conectix", "vhdxfile"], disk)
     }
 
     /// A machine with an empty disk of `gigabytes`, which takes up space only as it is written to. It passes for
