@@ -997,6 +997,9 @@ afresh instead. 3D acceleration, shared folders, the camera and USB drives all c
 - The guest's clock does not count the time it was suspended: it is that far behind until the guest sets it again,
   from the network (the Intel card is replugged after a resume, as after the Mac's sleep) or with the
   [helper script's `clock` mode](sharing.md#the-clock-linux).
+  Until then, a build whose sources are on the guest's own disk and whose results go to a shared folder can miss a
+  change and leave the old program, without a message. [Set the clock](sharing.md#the-clock-linux) first, then `touch`
+  the files you changed since the resume, and build again.
 - A machine started with `--nested` cannot be suspended.
 
 ## Muting
