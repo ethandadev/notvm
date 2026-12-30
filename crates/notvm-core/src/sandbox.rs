@@ -3,8 +3,9 @@
 //!
 //! The profile allows everything but what it names: files are refused except the system's and those granted, and so
 //! are the ways of having another program do something unconfined (Apple events, Launch Services, launchd jobs,
-//! other programs' Unix sockets, preferences, the keychain's services, Spotlight), and so is making the tokens that widen the
-//! sandbox, which a process may otherwise make for itself. See `docs/sandbox.md` for what that leaves
+//! other programs' Unix sockets, preferences, the keychain's services, Spotlight), the camera and the microphone, starting
+//! any program but the few that are named, and making the tokens that widen the sandbox, which a process may otherwise
+//! make for itself. A machine with 3D is refused less for now ([`Profile::as_in_1_5`]). See `docs/sandbox.md` for what that leaves
 //! open.
 //!
 //! `sandbox_init` with a profile of one's own is deprecated but what Chromium and others use; there is no supported
@@ -37,6 +38,16 @@ pub struct Profile {
     pasteboard: bool,
     /// Preference domains beyond [`PREFERENCES`] that may be read.
     domains: Vec<String>,
+    /// The programs that may be started, each in this same sandbox.
+    programs: Vec<PathBuf>,
+    /// Whether nothing is to be reached over the network.
+    offline: bool,
+    /// Whether what Homebrew and `/usr/local` hold is refused.
+    own_libraries: bool,
+    camera: bool,
+    microphone: bool,
+    /// Whether no more is refused than 1.5 refused.
+    as_in_1_5: bool,
 }
 
 /// The system's own files, which any program reads to run. Nothing of a user's is here, except what other software
@@ -45,6 +56,15 @@ const SYSTEM: [&str; 8] =
     ["/System", "/usr", "/bin", "/sbin", "/Library", "/Applications", "/opt/homebrew", "/private/var/db"];
 /// Below those: other places the same files are reached from, and what is not the system's after all.
 const NOT_SYSTEM: [&str; 4] = ["/System/Volumes/Data", "/opt/homebrew/var", "/usr/local/var", "/Library/Keychains"];
+
+/// Where other software puts libraries, which a program that carries its own does not read.
+const OTHERS_LIBRARIES: [&str; 2] = ["/opt/homebrew", "/usr/local"];
+
+/// The services through which the system hands out cameras: the processes that drive them, and those that find them for
+/// a program. Their names as macOS 26 has them.
+const CAMERAS: &str = "(global-name-prefix \"com.apple.cmio.\") (global-name-prefix \"com.apple.appleh\") \
+    (global-name \"com.apple.cameracaptured\") (global-name \"com.apple.videoconference.camera\") \
+    (global-name \"com.apple.ptpcamerad\")";
 
 /// The preference domains (a program's settings, which the system's preference daemon reads for it) that any program may
 /// look at: the system-wide ones, which the frameworks consult for every program. Another program's, by contrast, hold
@@ -78,6 +98,38 @@ impl Profile {
         self.domains.push(name.to_owned());
     }
 
+    /// Let the program at `path` be started. It runs in this same sandbox.
+    pub fn program(&mut self, path: &str) {
+        self.programs.push(path.into());
+    }
+
+    /// Refuse every connection to the network, and the looking up of names, for a machine that has none.
+    pub fn offline(&mut self) {
+        self.offline = true;
+    }
+
+    /// Refuse the files of Homebrew and `/usr/local`, for a program that carries its own libraries.
+    pub fn own_libraries(&mut self) {
+        self.own_libraries = true;
+    }
+
+    /// Refuse no more than 1.5 did, whatever else is asked for: any program may be started, and the camera, the microphone,
+    /// the network and others' libraries are not refused. For a machine with 3D, whose graphics run in its process, until
+    /// the rest has been tried with the Mac's GPU.
+    pub fn as_in_1_5(&mut self) {
+        self.as_in_1_5 = true;
+    }
+
+    /// Let the Mac's cameras be used, as far as the user has allowed it.
+    pub fn camera(&mut self) {
+        self.camera = true;
+    }
+
+    /// Let the Mac's microphone be used, as far as the user has allowed it.
+    pub fn microphone(&mut self) {
+        self.microphone = true;
+    }
+
     /// The profile in the sandbox's language.
     pub fn source(&self) -> io::Result<String> {
         let mut s = String::from(
@@ -91,6 +143,9 @@ impl Profile {
         let subpaths = |list: &[&str]| list.iter().map(|p| format!(" (subpath \"{p}\")")).collect::<String>();
         writeln!(s, "(allow file-read*{})", subpaths(&SYSTEM)).unwrap();
         writeln!(s, "(deny file-read*{})", subpaths(&NOT_SYSTEM)).unwrap();
+        if self.own_libraries && !self.as_in_1_5 {
+            writeln!(s, "(deny file-read*{})", subpaths(&OTHERS_LIBRARIES)).unwrap();
+        }
         // After the refusals, so that a grant holds wherever it is.
         for (path, tree, write) in &self.files {
             let what = if *write { "file-read* file-write*" } else { "file-read*" };
@@ -102,11 +157,14 @@ impl Profile {
 
         // Other programs that would do things on our behalf. A program's own sockets, among them the control sockets
         // of other machines, are not to be connected to.
-        s.push_str(
+        s.push_str(if self.offline && !self.as_in_1_5 {
+            "(deny network-outbound)\n\
+             (allow network-outbound (remote unix-socket (literal \"/private/var/run/syslog\")))\n"
+        } else {
             "(deny network-outbound (remote unix-socket))\n\
              (allow network-outbound (remote unix-socket (literal \"/private/var/run/mDNSResponder\") \
-             (literal \"/private/var/run/syslog\")))\n",
-        );
+             (literal \"/private/var/run/syslog\")))\n"
+        });
         for path in &self.sockets {
             let path = quoted(&resolved(path))?;
             writeln!(s, "(allow network-outbound (remote unix-socket (subpath {path})))").unwrap();
@@ -117,6 +175,19 @@ impl Profile {
              (deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") \
              (global-name \"com.apple.security.agent\") (global-name \"com.apple.security.authhost\") (global-name \"com.apple.metadata.mds\"))\n",
         );
+        if !self.as_in_1_5 {
+            s.push_str("(deny process-exec*)\n");
+            for path in &self.programs {
+                writeln!(s, "(allow process-exec* (literal {}))", quoted(&resolved(path))?).unwrap();
+            }
+            // Whatever the user has allowed the app: the permission is the app's, and this process would use it.
+            if !self.camera {
+                writeln!(s, "(deny device-camera)\n(deny mach-lookup {CAMERAS})").unwrap();
+            }
+            if !self.microphone {
+                s.push_str("(deny device-microphone)\n");
+            }
+        }
         // What a program has set for itself is read through the preference daemon, which asks the sandbox; the
         // daemon answers with nothing for a domain that is refused, as for one that is not there.
         let domains = PREFERENCES.iter().copied().chain(self.domains.iter().map(String::as_str));

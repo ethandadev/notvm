@@ -11,6 +11,9 @@ app runs) and one with 3D (`--gpu`). `--no-sandbox` turns it off, which is the w
 stops from working (in the app: a machine's Advanced tab, For developers, Confine the machine's process); `--sandbox`
 turns it on for the machines that are left out.
 
+Since 1.6 the sandbox refuses more, but not to a machine with 3D, which keeps the one of 1.5 for now, word for word. See
+[Machines with 3D](#machines-with-3d).
+
 **Status of the window path.** The profile for a machine with a window was worked out and tried here with everything
 that can run without putting a window on the screen: the machine's process with 3D, audio, recording and screenshots,
 and a client of the window server, Metal, IOSurface, the clipboard and the keyboard's text input, run under the very
@@ -45,6 +48,17 @@ The profile allows everything except these, and so a hostile guest that gets cod
 - **Ask another program to act for it**: Apple events (so not Finder, Terminal or scripts), opening a file with
   Launch Services (`open`), submitting a launchd job, writing the user's preferences, the keychain and authorization
   services, and Spotlight. It cannot signal other processes.
+- **Start a program**, except the few the machine's options need, each of which runs in the same sandbox: `pmset`,
+  `ioreg` and `sysctl` (the battery and the Mac's memory) always; `pbpaste` and `osascript` with `--window`;
+  `osascript` and `ditto` with `--helper`; `lp` and `lpstat` with `--print-on`. So there is no shell. (Not refused to a
+  machine with 3D.)
+- **Use a camera or the microphone**, though the app may have been allowed them: the services that hand out cameras
+  cannot be looked up, and the system's camera and sound services, which ask the sandbox about a caller, are told no.
+  (Not refused to a machine with 3D.)
+- **Reach the network**, with `--no-net`: no connection and no looking up of names. A machine with a network has the
+  Mac's, see [What is not confined](#what-is-not-confined). (Not refused to a machine with 3D.)
+- **Read what Homebrew and `/usr/local` hold**, when the program is in the app, which carries its own libraries. (Not
+  refused to a machine with 3D.)
 - **Make a token that widens its own sandbox.** (This is a test, not an afterthought: with the rest allowed, a
   sandboxed process can otherwise grant itself any file.)
 - **Use the clipboard**, unless the machine has `--helper` or a window.
@@ -74,6 +88,20 @@ What it is given, by option. The disk's own files are always read; the lines say
 
 `--disk`, `--second-disk`, `--usb-image`, `--pcap`, `--serial-socket`, `--serial-device`, `--gdb`, `--nvram` and the
 kernel, initrd, firmware and profile need nothing: they are open already.
+
+### Machines with 3D
+
+| Machine | Its process |
+| --- | --- |
+| without 3D | the sandbox described here, in full |
+| with 3D, which is OpenGL (`NOTVM_3D=1`; the app's 3D acceleration) | the sandbox of 1.5: any program may be started, in the same sandbox, and the camera, the microphone, the network and Homebrew's files are not refused |
+| with Vulkan as well (`NOTVM_VULKAN`) | no sandbox, as in 1.5 |
+
+The graphics of a machine with 3D run in its process, through Apple's own graphics software. What that asks of the system
+shows only when it runs, and the four refusals that are new in 1.6 have not been run with it. Machines with 3D are to get
+them in a later version, once that has been tried. A test compares their profile with the one of 1.5.1
+(`confine::tests::a_machine_with_3d_has_the_profile_of_1_5_1`). The one thing they are given more is, with a fingerprint
+reader, the name under which its new list is written before it takes the old one's place.
 
 ### Requests to a running machine
 
@@ -213,17 +241,19 @@ The sandbox is about files, programs the process might reach, and sockets. A hos
 has:
 
 - **The network**, as the guest has it: the NAT's policy (`--host-only`, `--host-port`, `--vm-network`) applies, and
-  nothing more. The process can make any TCP or UDP connection the Mac can.
+  nothing more. The process can make any TCP or UDP connection the Mac can, unless the machine has no network
+  (`--no-net`) and no 3D.
 - **File names.** Looking a name up is allowed everywhere, so it can tell that a path exists, how large it is and where a
   link points, but not read the file or list a folder.
 - **The system's files**, which anyone can read, and what other software has put in `/Library`, `/Applications`,
-  `/opt/homebrew` and `/usr/local` outside their `var` folders.
+  `/opt/homebrew` and `/usr/local` outside their `var` folders (the last two not for a machine of the app without 3D).
 - **Mach and IOKit services that were not named.** Everything not in the lists above is allowed, because a profile of
   everything the frameworks (Hypervisor, Metal, CoreAudio, IOUSB) use could not be made complete and is not kept up
   with by macOS. A service that does something for any caller, and was not one of those named, is a way out; they
   are named as they are found. See [Deny by default](#deny-by-default) for why the profile is still a list of what
   is refused, and what a list of what is allowed would hold.
-- **What the app has been allowed by macOS.** The process of a machine is a child of the app, and macOS's permission
+- **What the app has been allowed by macOS**, but for the camera and the microphone, which are refused to a machine
+  without 3D. The process of a machine is a child of the app, and macOS's permission
   prompts (camera, microphone, Accessibility and Input Monitoring for immersive mode, Screen Recording) are tied to
   the app, not to a profile. A sandboxed process with a permission of the app's can use it. The sandbox does not narrow
   those.
@@ -267,12 +297,16 @@ given the file and answers the process with a generic icon.
 
 ## Trying it
 
+- `confine::tests::a_process_confined_as_a_machine_without_3d_cannot_get_out` runs a process under the profile of a machine
+  without 3D and has it read a file made in the home folder, list that folder, write there, start a program, connect to a
+  port and to a Unix socket, and reach the camera's service and the microphone. Each works without the profile and is
+  refused with it, but for the port where the machine has a network.
 - `crates/notvm-core/tests/sandbox.rs` runs a process that confines itself and checks that it is refused what it was
   not given: a file to read, to write, to make, to remove, to rename, to link; a folder to list; a link inside a shared
   folder pointing out of it; the same for a program it starts; a Unix socket that is not its own; `open`; the
   clipboard; signalling another process. It checks that a file it was given, read or written, works, that a token
   from outside gives a file and giving it up takes it away, and that it cannot make a token itself.
-- With a Debian machine (`scripts/lab-vm.sh`, [lab-vm.md](lab-vm.md)), on a clone of its disk and with every option
+- With the sandbox of 1.5, a Debian machine (`scripts/lab-vm.sh`, [lab-vm.md](lab-vm.md)), on a clone of its disk and with every option
   below, `sandbox_check` on the running process was refused the user's `.zshrc`, `.ssh`, other folders and the lab's
   key, and allowed the shared folder; the system log showed no other refusal. What was tried inside the guest, with the
   process sandboxed: boot with the TPM and UEFI variables written; the NVMe disks (a second one too), USB drive

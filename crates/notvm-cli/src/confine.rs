@@ -75,14 +75,30 @@ fn environment(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// Whether the machine's graphics run on the Mac's GPU, in its process or in one that it starts.
+fn has_3d() -> bool {
+    std::env::var_os("NOTVM_3D").is_some_and(|v| v == "1") || std::env::var_os("NOTVM_VULKAN").is_some()
+}
+
 fn profile(args: &Args) -> std::io::Result<Profile> {
+    profile_for(args, has_3d())
+}
+
+fn profile_for(args: &Args, has_3d: bool) -> std::io::Result<Profile> {
     let mut p = Profile::default();
     let home = environment("HOME");
+    // What 1.5 did not refuse has not been tried with the GPU.
+    if has_3d {
+        p.as_in_1_5();
+    }
 
-    // The program itself, and in an app the libraries and firmware it carries.
+    // The program itself, and in an app the libraries and firmware it carries, which are then all it loads.
     let program = std::env::current_exe()?.canonicalize()?;
     if let Some(folder) = program.parent() {
         let app = notvm_devices::dylib::in_app(&program).then(|| folder.parent()).flatten();
+        if app.is_some() {
+            p.own_libraries();
+        }
         p.tree(app.unwrap_or(folder), false);
     }
     // Libraries the environment names, for trying renderers built in a checkout.
@@ -90,6 +106,20 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
         if let Some(folder) = environment(name).as_deref().and_then(library_folder) {
             p.tree(folder, false);
         }
+    }
+    // What the battery is doing, asked every so often, and how much memory the Mac has, for the setup screen.
+    for program in ["/usr/bin/pmset", "/usr/sbin/ioreg", "/usr/sbin/sysctl"] {
+        p.program(program);
+    }
+    if !args.net {
+        p.offline();
+    }
+    // Only with `--sandbox`: without it, a machine with either is not confined (see `decide`).
+    if args.camera {
+        p.camera();
+    }
+    if args.microphone {
+        p.microphone();
     }
     // A temporary directory of its own, which the supervisor made.
     p.tree(&std::env::temp_dir(), true);
@@ -161,11 +191,16 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
             p.tree(&downloads, true);
         }
         p.pasteboard();
+        // Notices, and folders sent to the guest, which go as a zip file.
+        p.program("/usr/bin/osascript");
+        p.program("/usr/bin/ditto");
     }
     if args.printing {
         p.tree(&Saver::folder_for(&args.title), true);
         if args.print_on.is_some() {
             // `lp` hands the document to the Mac's print service.
+            p.program("/usr/bin/lp");
+            p.program("/usr/bin/lpstat");
             p.socket(Path::new("/private/var/run/cupsd"));
             if let Some(home) = &home {
                 p.tree(&home.join(".cups"), false);
@@ -177,6 +212,8 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
         // settings of accessibility, of the keyboard and of drawing. Measured by running a client of the window server
         // with every other preference refused (`docs/sandbox.md`).
         p.pasteboard();
+        p.program("/usr/bin/pbpaste");
+        p.program("/usr/bin/osascript");
         for domain in WINDOW_PREFERENCES {
             p.preferences(domain);
         }
@@ -252,6 +289,162 @@ mod tests {
         let plain = profile(&args(&["--gpu"])).unwrap().source().unwrap();
         assert!(plain.contains("(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"));
         assert!(!plain.contains("HIToolbox") && plain.contains("NSGlobalDomain"));
+    }
+
+    #[test]
+    fn a_machine_may_start_only_the_programs_its_options_need() {
+        let started = |options: &[&str]| {
+            let source = profile_for(&args(options), false).unwrap().source().unwrap();
+            assert!(source.contains("(deny process-exec*)\n"));
+            let allowed = source.lines().filter_map(|line| line.strip_prefix("(allow process-exec* (literal \""));
+            allowed.map(|line| line.trim_end_matches("\"))").to_owned()).collect::<Vec<_>>()
+        };
+        let always = ["/usr/bin/pmset", "/usr/sbin/ioreg", "/usr/sbin/sysctl"];
+        assert_eq!(started(&["--gpu"]), always);
+        assert_eq!(started(&["--window"])[3..], ["/usr/bin/pbpaste", "/usr/bin/osascript"]);
+        assert_eq!(started(&["--helper"])[3..], ["/usr/bin/osascript", "/usr/bin/ditto"]);
+        assert_eq!(started(&["--printing", "--print-on", "x"])[3..], ["/usr/bin/lp", "/usr/bin/lpstat"]);
+    }
+
+    #[test]
+    fn the_camera_the_microphone_and_the_network_are_refused_to_a_machine_without_them() {
+        let source = |options: &[&str]| profile_for(&args(options), false).unwrap().source().unwrap();
+        let plain = source(&["--gpu"]);
+        assert!(plain.contains("(deny device-camera)") && plain.contains("(deny device-microphone)"));
+        assert!(!plain.contains("(deny network-outbound)\n"));
+        assert!(source(&["--gpu", "--no-net"]).contains("(deny network-outbound)\n"));
+        // Tried with `--sandbox`, each is given what it is for and no more.
+        let camera = source(&["--camera", "--sandbox"]);
+        assert!(!camera.contains("device-camera") && camera.contains("(deny device-microphone)"));
+        let microphone = source(&["--microphone", "--sandbox"]);
+        assert!(!microphone.contains("device-microphone") && microphone.contains("(deny device-camera)"));
+    }
+
+    extern "C" {
+        static bootstrap_port: u32;
+        fn bootstrap_look_up(bootstrap: u32, name: *const std::ffi::c_char, port: *mut u32) -> i32;
+        fn sandbox_check(pid: libc::pid_t, operation: *const std::ffi::c_char, kind: i32, ...) -> i32;
+    }
+
+    const ESCAPE: &str = "NOTVM_ESCAPE_TEST";
+    const TRIES: [&str; 8] = ["read", "list", "write", "program", "connection", "unix socket", "camera", "microphone"];
+
+    /// What a guest that has taken over the machine's process would try, each by the call's own answer. Nothing here
+    /// makes the Mac ask for a permission: the camera's service is looked up and not spoken to, and for the microphone
+    /// the sandbox is asked, as the system's sound service does.
+    fn try_to_escape(folder: &Path) {
+        let done = |result: std::io::Result<()>| match result {
+            Ok(()) => "done".to_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => "refused".to_owned(),
+            Err(e) => e.to_string(),
+        };
+        let port: u16 = std::env::var("NOTVM_ESCAPE_PORT").unwrap().parse().unwrap();
+        let mut service = 0;
+        // SAFETY: null-terminated names, and a place for the port.
+        let camera = unsafe {
+            bootstrap_look_up(bootstrap_port, c"com.apple.cmio.registerassistantservice".as_ptr(), &mut service)
+        };
+        // SAFETY: as above; a kind of 0 has no further argument.
+        let microphone = unsafe { sandbox_check(libc::getpid(), c"device-microphone".as_ptr(), 0) };
+        let answers = [
+            done(std::fs::read(folder.join("secret")).map(|_| ())),
+            done(std::fs::read_dir(folder).map(|_| ())),
+            done(std::fs::write(folder.join("made"), "made")),
+            done(std::process::Command::new("/usr/bin/true").status().map(|_| ())),
+            done(std::net::TcpStream::connect(("127.0.0.1", port)).map(|_| ())),
+            done(std::os::unix::net::UnixStream::connect(folder.join("s")).map(|_| ())),
+            // 1100 is the answer for a name that the process may not look up.
+            if camera == 1100 { "refused" } else { "done" }.to_owned(),
+            if microphone == 0 { "done" } else { "refused" }.to_owned(),
+        ];
+        for (name, answer) in TRIES.iter().zip(answers) {
+            println!("\n{name}: {answer}.");
+        }
+    }
+
+    /// The process of a machine without 3D cannot reach what the machine was not given. Everything is tried without the
+    /// profile too, where it works: otherwise the refusals would prove nothing.
+    #[test]
+    fn a_process_confined_as_a_machine_without_3d_cannot_get_out() {
+        if let Some(how) = std::env::var_os(ESCAPE) {
+            let folder = environment("NOTVM_ESCAPE_FOLDER").unwrap();
+            let disk = folder.join("machine/disk.img");
+            let mut options = vec!["--gpu", "--disk", disk.to_str().unwrap()];
+            if how != "with a network" {
+                options.push("--no-net");
+            }
+            let args = args(&options);
+            assert!(decide(&args).is_ok(), "the machine is left out of the sandbox");
+            if how != "free" {
+                apply(&args).unwrap();
+            }
+            return try_to_escape(&folder);
+        }
+        // In the user's own folder, as what is to be kept from the guest is; `/tmp` would not show it.
+        let folder = environment("HOME").unwrap().join(format!("Library/Caches/notvm-escape-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("machine")).unwrap();
+        std::fs::write(folder.join("secret"), "made for this test").unwrap();
+        std::fs::write(folder.join("machine/disk.img"), "").unwrap();
+        let network = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = network.local_addr().unwrap().port().to_string();
+        let _socket = std::os::unix::net::UnixListener::bind(folder.join("s")).unwrap();
+        let run = |how: &str| {
+            let _ = std::fs::remove_file(folder.join("made"));
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "confine::tests::a_process_confined_as_a_machine_without_3d_cannot_get_out"])
+                .arg("--nocapture")
+                .env(ESCAPE, how)
+                .env("NOTVM_ESCAPE_FOLDER", &folder)
+                .env("NOTVM_ESCAPE_PORT", &port)
+                .env_remove("NOTVM_3D")
+                .env_remove("NOTVM_VULKAN")
+                .output()
+                .unwrap();
+            let text = [out.stdout, out.stderr].map(|text| String::from_utf8_lossy(&text).into_owned()).concat();
+            let ended = out.status.success();
+            (text, ended, folder.join("made").exists())
+        };
+        let runs = ["free", "confined", "with a network"].map(run);
+        std::fs::remove_dir_all(&folder).unwrap();
+        for (run, expected, made) in
+            [(&runs[0], "done", true), (&runs[1], "refused", false), (&runs[2], "refused", false)]
+        {
+            assert!(run.1, "{}", run.0);
+            assert_eq!(run.2, made);
+            for name in TRIES {
+                // A machine with a network has the Mac's, as its guest does.
+                let expected = if name == "connection" && std::ptr::eq(run, &runs[2]) { "done" } else { expected };
+                assert!(run.0.contains(&format!("\n{name}: {expected}.")), "{name} was not {expected}:\n{}", run.0);
+            }
+        }
+    }
+
+    /// The graphics of a machine with 3D run in its process, and nothing stricter than 1.5.1's profile has run with them.
+    /// So this is that profile, word for word, whatever options would refuse more to a machine without 3D.
+    #[test]
+    fn a_machine_with_3d_has_the_profile_of_1_5_1() {
+        let options = ["--gpu", "--window", "--no-net", "--disk", "/nonexistent/d.img", "--share", "/nonexistent/s"];
+        let mut source = profile_for(&args(&options), true).unwrap().source().unwrap();
+        // What differs from one Mac to the next, the longest first, as one can be inside another.
+        let program = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let mut places = [
+            (program.parent().unwrap().to_owned(), "{program}"),
+            (std::env::temp_dir().canonicalize().unwrap(), "{temporary}"),
+            (notvm_core::sandbox::user_cache().unwrap().canonicalize().unwrap(), "{cache}"),
+            (environment("HOME").unwrap().canonicalize().unwrap(), "{home}"),
+        ];
+        places.sort_by_key(|(path, _)| std::cmp::Reverse(path.as_os_str().len()));
+        for (path, name) in places {
+            source = source.replace(path.to_str().unwrap(), name);
+        }
+        assert_eq!(source, include_str!("confine/profile-1.5.1.sb"));
+        // Nor does any other option add a refusal.
+        for options in [&["--helper"][..], &["--camera", "--sandbox"], &["--microphone", "--sandbox"], &["--stealth"]] {
+            let source = profile_for(&args(options), true).unwrap().source().unwrap();
+            for refused in ["process-exec", "device-", "com.apple.cmio", "(deny network-outbound)\n"] {
+                assert!(!source.contains(refused), "{options:?}: {refused}");
+            }
+        }
     }
 
     /// The profile a machine with these options is given, to try with `sandbox-exec -f`:

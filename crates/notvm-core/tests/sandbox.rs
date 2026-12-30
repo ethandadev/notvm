@@ -26,6 +26,9 @@ fn confined(root: &Path) {
     profile.tree(&at("share"), true);
     profile.tree(&at("share-ro"), false);
     profile.socket(&at("network"));
+    for program in ["/bin/cat", "/usr/bin/open", "/usr/bin/pbpaste"] {
+        profile.program(program);
+    }
     // A socket is bound before, as the machine's are.
     let held = fs::File::options().write(true).open(at("open-before")).unwrap();
     profile.apply().unwrap();
@@ -130,6 +133,9 @@ const GRANTED: &str = "NOTVM_SANDBOX_TEST_GRANTED";
 fn granted(root: &Path) {
     let mut profile = Profile::default();
     profile.pasteboard();
+    for program in ["/usr/bin/pbpaste", "/usr/bin/lpstat"] {
+        profile.program(program);
+    }
     profile.socket(Path::new("/private/var/run/cupsd"));
     profile.tree(&root.join("prints"), true);
     profile.apply().unwrap();
@@ -179,6 +185,7 @@ const NAMED_DOMAIN: &str = "com.notvm.sandbox-test.named";
 fn settings(allowed: &str) {
     let mut profile = Profile::default();
     profile.preferences(allowed);
+    profile.program("/usr/bin/defaults");
     profile.apply().unwrap();
     let read = |domain: &str, key: &str| {
         let out = Command::new("/usr/bin/defaults").args(["read", domain, key]).output().unwrap();
