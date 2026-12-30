@@ -242,7 +242,7 @@ impl Inner {
     /// Take the next complete transfer off an endpoint's ring, if there is one.
     fn next_job(&mut self, slot: usize, dci: usize) -> Option<Job> {
         let s = &self.slots[slot];
-        if !s.enabled || self.usbcmd & 1 == 0 || self.frozen {
+        if !s.enabled || self.usbcmd & 1 == 0 || self.frozen || self.halted {
             return None;
         }
         let mut ring = s.eps[dci];

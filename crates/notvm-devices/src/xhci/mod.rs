@@ -5,7 +5,7 @@
 pub mod host;
 pub mod usb;
 
-use crate::pci::{PciConfig, PciFunction};
+use crate::pci::{BusMaster, PciConfig, PciFunction, Turn};
 use host::{HostDevice, Speed, Worker};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{damaged, Reader, Writer};
@@ -100,6 +100,8 @@ struct Inner {
     ram: Arc<GuestRam>,
     /// The machine is being saved: input waits in the devices' queues, out of the guest's sight.
     frozen: bool,
+    /// Bus Master has been cleared (see [`BusMaster`]): no ring is read, and nothing is written to the guest's memory.
+    halted: bool,
     irq: Box<dyn Fn(bool) + Send>,
     line: bool,
     usbcmd: u32,
@@ -159,6 +161,7 @@ impl Inner {
         let mut s = Inner {
             ram,
             frozen: false,
+            halted: false,
             irq,
             line: false,
             usbcmd: 0,
@@ -535,7 +538,11 @@ impl Inner {
         self.update_irq();
     }
 
+    /// Not while halted: the port keeps its change bits, by which the guest hears of it in [`Inner::go_on`].
     fn port_event(&mut self, n: usize) {
+        if self.halted {
+            return;
+        }
         self.usbsts |= 1 << 4;
         self.post_event(((n as u64) + 1) << 24, CC_SUCCESS << 24, EV_PORT << 10);
     }
@@ -773,7 +780,31 @@ impl Inner {
         );
     }
 
+    /// Take up the rings again, which were left as they were.
+    fn go_on(&mut self) {
+        self.halted = false;
+        if self.usbcmd & 1 == 0 {
+            return;
+        }
+        for n in 0..NPORTS {
+            if self.ports[n].csc || self.ports[n].prc {
+                self.port_event(n);
+            }
+        }
+        self.doorbell(0, 0);
+        for slot in 1..=NSLOTS {
+            for dci in 1..self.slots[slot].eps.len() {
+                if self.slots[slot].eps[dci].valid {
+                    self.doorbell(slot, dci);
+                }
+            }
+        }
+    }
+
     fn doorbell(&mut self, slot: usize, dci: usize) {
+        if self.halted {
+            return;
+        }
         if slot == 0 {
             self.run_commands();
         } else if slot <= NSLOTS && self.slots[slot].enabled && self.usbcmd & 1 != 0 {
@@ -952,7 +983,7 @@ impl Inner {
     }
 
     fn poll_port(&mut self, port: usize) {
-        if self.frozen {
+        if self.frozen || self.halted {
             return;
         }
         for s in 1..=NSLOTS {
@@ -1261,6 +1292,7 @@ pub struct Xhci {
     inner: Arc<Mutex<Inner>>,
     /// Whether the PCI Express capability has been added (see [`Xhci::set_hardware`]).
     pcie: bool,
+    bus: BusMaster,
 }
 
 impl Xhci {
@@ -1288,7 +1320,7 @@ impl Xhci {
         cfg.add_bar64(0, 0x10000);
         let inner = Arc::new(Mutex::new(Inner::new(ram, irq)));
         inner.lock().unwrap().me = Arc::downgrade(&inner);
-        (Xhci { cfg, inner: inner.clone(), pcie: false }, XhciInput(inner))
+        (Xhci { cfg, inner: inner.clone(), pcie: false, bus: BusMaster::default() }, XhciInput(inner))
     }
 }
 
@@ -1363,6 +1395,14 @@ impl Xhci {
         true
     }
 
+    /// Stop all use of the guest's memory. What the devices have in hand and finish soon is finished first; the rest,
+    /// which waits for something to happen, is given up, and made again later.
+    fn halt(&mut self) {
+        self.inner.lock().unwrap().halted = true;
+        self.settle(Duration::from_millis(300));
+        self.inner.lock().unwrap().cancel_all();
+    }
+
     /// Plug a host device into a free port of the right kind, before the guest starts. False if there is none.
     pub fn attach(&mut self, device: Arc<dyn HostDevice>) -> bool {
         let mut s = self.inner.lock().unwrap();
@@ -1403,11 +1443,24 @@ impl PciFunction for Xhci {
     }
 
     fn save(&mut self, w: &mut Writer) -> Result<(), String> {
-        self.inner.lock().unwrap().save(w)
+        self.inner.lock().unwrap().save(w)?;
+        self.bus.save(w);
+        Ok(())
     }
 
     fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
-        self.inner.lock().unwrap().restore(r)
+        let mut inner = self.inner.lock().unwrap();
+        inner.restore(r)?;
+        inner.halted = self.bus.restore(r, &self.cfg)?;
+        Ok(())
+    }
+
+    fn config_written(&mut self) {
+        match self.bus.written(&self.cfg) {
+            Turn::Halt => self.halt(),
+            Turn::GoOn => self.inner.lock().unwrap().go_on(),
+            Turn::Same => {}
+        }
     }
 
     fn bar_read(&mut self, _bar: usize, off: u64, size: usize) -> u64 {
@@ -1424,13 +1477,20 @@ impl PciFunction for Xhci {
 
     fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
         let mut s = self.inner.lock().unwrap();
+        if (DB..DB + 4 * (NSLOTS as u64 + 1)).contains(&off) && self.bus.rung() {
+            s.go_on();
+        }
+        let reset = off == OP && val & 2 != 0;
         match size {
             8 => {
                 s.reg_write(off, val as u32);
                 s.reg_write(off + 4, (val >> 32) as u32);
             }
             4 => s.reg_write(off, val as u32),
-            _ => {}
+            _ => return,
+        }
+        if reset {
+            s.halted = self.bus.reset(&self.cfg);
         }
     }
 }
@@ -1735,6 +1795,188 @@ mod tests {
         x.bar_write(0, DB + 4, 4, 1);
         assert_eq!(event(ep0 + 32), (CC_SUCCESS, 0));
         assert_eq!(get(&ram, buf + 64), 0x0100_0680);
+    }
+
+    /// Takes its time over a transfer until it is let go or given up, and then has bytes for the guest.
+    #[derive(Default)]
+    struct Slow {
+        go: std::sync::atomic::AtomicBool,
+        started: std::sync::atomic::AtomicUsize,
+    }
+
+    impl HostDevice for Slow {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+
+        fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+            Outcome::Stall
+        }
+
+        fn transfer(&self, _: u8, _: bool, data: &mut [u8], cancelled: &dyn Fn() -> bool) -> Outcome {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.started.fetch_add(1, SeqCst);
+            while !self.go.load(SeqCst) && !cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            data.fill(7);
+            Outcome::Done(data.len())
+        }
+    }
+
+    /// With Bus Master cleared the controller takes nothing off a ring and reports nothing, and what was put in its
+    /// rings waits.
+    #[test]
+    fn stops_when_the_guest_clears_bus_master() {
+        use crate::pci::driver::{bus_master, measure_bars};
+        use std::sync::atomic::Ordering::SeqCst;
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let at = |n: u64| BASE + 0x1000 * n;
+        let (dcbaa, cmd, ev, erst, inp, out, ep0) = (at(1), at(2), at(3), at(4), at(5), at(6), at(7));
+        let (keys, report, slow_ring, slow_data) = (at(8), at(9), at(10), at(11));
+        let moment = || std::thread::sleep(Duration::from_millis(100));
+        let memory = || {
+            let mut all = vec![0; 1 << 20];
+            ram.read(BASE, &mut all);
+            all
+        };
+        // How many events of this kind have been written.
+        let events = |kind: u32| {
+            (0..64)
+                .map(|i| ev + 16 * i + 12)
+                .filter(|&a| get(&ram, a) & 1 == 1 && get(&ram, a) >> 10 & 63 == kind)
+                .count()
+        };
+        let slow = Arc::new(Slow::default());
+        let make = || {
+            let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+            assert!(x.attach(slow.clone()));
+            (x, input)
+        };
+        let start = |x: &mut Xhci| {
+            x.bar_write(0, OP + 0x30, 8, dcbaa);
+            x.bar_write(0, OP + 0x18, 8, cmd | 1);
+            put(&ram, erst, &[ev as u32, (ev >> 32) as u32, 64, 0]);
+            x.bar_write(0, 0x2028, 4, 1);
+            x.bar_write(0, 0x2038, 8, ev);
+            x.bar_write(0, 0x2030, 8, erst);
+            x.bar_write(0, OP, 4, 1 | 4);
+        };
+        // A No Op command, the `n`th of the ring.
+        let no_op = |x: &mut Xhci, n: u64| {
+            put(&ram, cmd + 16 * n, &[0, 0, 0, 23 << 10 | 1]);
+            x.bar_write(0, DB, 4, 0);
+        };
+        // A buffer for the keyboard's `n`th report, and one for the slow device's `n`th transfer.
+        let buffer = |x: &mut Xhci, n: u64| {
+            put(&ram, keys + 16 * n, &[(report + 8 * n) as u32, 0, 8, 1 << 10 | 1 << 5 | 1]);
+            x.bar_write(0, DB + 4, 4, 3);
+        };
+        let ask = |x: &mut Xhci, n: u64| {
+            put(&ram, slow_ring + 16 * n, &[(slow_data + 8 * n) as u32, 0, 8, 1 << 10 | 1 << 5 | 1]);
+            x.bar_write(0, DB + 8, 4, 3);
+        };
+
+        let (mut x, input) = make();
+        bus_master(&mut x, true);
+        start(&mut x);
+        // Slot 1 is the keyboard, with its interrupt endpoint.
+        put(&ram, cmd, &[0, 0, 0, 9 << 10 | 1]);
+        put(&ram, dcbaa + 8, &[out as u32, 0]);
+        put(&ram, inp, &[0, 3]);
+        put(&ram, inp + 0x24, &[1 << 16]);
+        put(&ram, inp + 0x40, &[0, 4 << 3 | 64 << 16, ep0 as u32 | 1, 0]);
+        put(&ram, cmd + 16, &[inp as u32, 0, 0, 11 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        put(&ram, inp + 0x100, &[0, 1 | 1 << 3]);
+        put(&ram, inp + 0x100 + 0x20 * 4, &[0, 3 << 3 | 7 << 3, keys as u32 | 1, 0]);
+        put(&ram, cmd + 32, &[(inp + 0x100) as u32, 0, 0, 12 << 10 | 1 << 24 | 1]);
+        x.bar_write(0, DB, 4, 0);
+        // Slot 2 is the slow device, on the port it was given.
+        {
+            let mut s = x.inner.lock().unwrap();
+            s.slots[2] = Slot { enabled: true, port: 2, ..Default::default() };
+            s.slots[2].eps[3] = Ring { deq: slow_ring, cycle: true, valid: true };
+        }
+        let waits_for = |n: usize| {
+            for _ in 0..2000 {
+                if slow.started.load(SeqCst) == n {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("the transfer was not begun");
+        };
+
+        // A transfer the device has in hand is given up, not reported.
+        ask(&mut x, 0);
+        waits_for(1);
+        bus_master(&mut x, false);
+        let then = memory();
+        slow.go.store(true, SeqCst);
+        moment();
+        assert!(memory() == then, "memory was written after Bus Master was cleared");
+
+        // What is put in while the bit is off waits, and so do a key and a device plugged in.
+        no_op(&mut x, 3);
+        buffer(&mut x, 0);
+        input.key(0x04, true);
+        x.inner.lock().unwrap().tell(0);
+        let then = memory();
+        moment();
+        assert!(memory() == then, "served with Bus Master cleared");
+        let (commands, transfers) = (events(EV_CMD), events(EV_TRANSFER));
+        bus_master(&mut x, true);
+        waits_for(2);
+        moment();
+        assert_eq!(get(&ram, report + 2) & 0xff, 4, "the key");
+        assert_eq!(events(EV_CMD), commands + 1);
+        assert_eq!(events(EV_TRANSFER), transfers + 2, "the key and the transfer that was given up");
+        assert_eq!(get(&ram, slow_data), 0x0707_0707);
+
+        // It is so in a machine that is suspended then, and in the one that wakes.
+        bus_master(&mut x, false);
+        no_op(&mut x, 4);
+        x.freeze();
+        let mut w = Writer::default();
+        x.save(&mut w).unwrap();
+        let then = memory();
+        let (mut x, _input) = make();
+        bus_master(&mut x, false);
+        let mut r = Reader::new(&w.0);
+        x.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        x.thaw();
+        moment();
+        assert!(memory() == then, "served with Bus Master cleared, after waking");
+        let commands = events(EV_CMD);
+        bus_master(&mut x, true);
+        assert_eq!(events(EV_CMD), commands + 1);
+
+        // Another system (kexec) sets the bit before it resets the controller: the rings of the one before are left
+        // alone, until the reset or a doorbell.
+        bus_master(&mut x, false);
+        no_op(&mut x, 5);
+        measure_bars(&mut x);
+        let then = memory();
+        bus_master(&mut x, true);
+        moment();
+        assert!(memory() == then, "the rings of the system before were taken up again");
+        let commands = events(EV_CMD);
+        x.bar_write(0, DB, 4, 0);
+        assert_eq!(events(EV_CMD), commands + 1);
+
+        // Reset with the bit off, it waits for the bit all the same.
+        bus_master(&mut x, false);
+        x.bar_write(0, OP, 4, 2);
+        ram.write(ev, &[0; 16 * 64]);
+        ram.write(cmd, &[0; 0x1000]);
+        start(&mut x);
+        no_op(&mut x, 0);
+        moment();
+        assert_eq!(events(EV_CMD), 0, "a command was run with Bus Master cleared, after a reset");
+        bus_master(&mut x, true);
+        assert_eq!(events(EV_CMD), 1);
     }
 
     #[test]
