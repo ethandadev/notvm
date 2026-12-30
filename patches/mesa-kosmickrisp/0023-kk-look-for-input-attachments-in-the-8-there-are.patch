@@ -1,0 +1,50 @@
+kk: look for input attachments in the 8 there are
+
+A fragment shader that reads an input attachment is compiled with a search
+through the map of colour attachments to indices, which has 8 of them, up to
+the count of the pipeline. That count is 255 when the application gave none,
+as most do not, so an index that is not in the map was looked for in the
+memory behind it, and what was found there named the attachment to read from.
+A count from the application in VkRenderingInputAttachmentIndexInfo was kept
+as it is, too.
+
+The search now ends with the map. A pipeline with more than 8 is refused, as
+the command that sets the same state is since the patch for colour
+attachments.
+
+diff --git a/src/kosmickrisp/compiler/msl_nir_lower_input_attachments.c b/src/kosmickrisp/compiler/msl_nir_lower_input_attachments.c
+index 5cba8d2..93df336 100644
+--- a/src/kosmickrisp/compiler/msl_nir_lower_input_attachments.c
++++ b/src/kosmickrisp/compiler/msl_nir_lower_input_attachments.c
+@@ -33,7 +33,10 @@ lower_ia(nir_builder *b, nir_intrinsic_instr *intrin,
+       if (ial->depth_att != ia_index && ial->stencil_att != ia_index) {
+          uint32_t location = FRAG_RESULT_DATA0;
+          bool found = false;
+-         for (uint32_t i = 0u; i < ial->color_attachment_count; ++i) {
++         /* The count is 255 when the application gave none */
++         const uint32_t count =
++            MIN2(ial->color_attachment_count, ARRAY_SIZE(ial->color_map));
++         for (uint32_t i = 0u; i < count; ++i) {
+             if (ial->color_map[i] == ia_index) {
+                uint8_t slot = state->cal ? state->cal->color_map[i] : i;
+                if (slot != MESA_VK_ATTACHMENT_UNUSED) {
+diff --git a/src/vulkan/runtime/vk_graphics_state.c b/src/vulkan/runtime/vk_graphics_state.c
+index 46a8198..39b46c7 100644
+--- a/src/vulkan/runtime/vk_graphics_state.c
++++ b/src/vulkan/runtime/vk_graphics_state.c
+@@ -1624,6 +1624,15 @@ static_state_ok(const struct vk_device *device,
+          return false;
+    }
+ 
++   const VkRenderingInputAttachmentIndexInfoKHR *ial =
++      vk_find_struct_const(info->pNext,
++                           RENDERING_INPUT_ATTACHMENT_INDEX_INFO_KHR);
++   if ((needs & MESA_VK_GRAPHICS_STATE_INPUT_ATTACHMENT_MAP_BIT) &&
++       info->renderPass == VK_NULL_HANDLE &&
++       !IS_DYNAMIC(INPUT_ATTACHMENT_MAP) && ial != NULL &&
++       ial->colorAttachmentCount > MESA_VK_MAX_COLOR_ATTACHMENTS)
++      return false;
++
+    return true;
+ }
+ 
