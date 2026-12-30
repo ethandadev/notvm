@@ -57,7 +57,7 @@ guide('debian-on-mac', 'Debian on a Mac', 'Debian 13 for ARM, downloaded from in
        ('Start your Debian machine', 'When the installation finishes, start the machine again. Close it later and it can be suspended with everything still open.')],
       ['Debian 13.8\u2019s network installer was run to the end, installed to the disk, and the installed system booted, had a network and a disk, and rebooted. ' + SHARED_TESTED,
        'Debian 13 is the system notvm\u2019s own test machine runs (<a href="' + GH + '/blob/main/docs/lab-vm.md" rel="noopener">the lab machine</a>), so most of what the project has checked was checked in Debian first: suspend, snapshots, forking a running machine, the touchpad and USB drives among them.',
-       'Programs tried in Debian 13 on 18 December 2026 with notvm 0.8.0 and a checkout of 0.9.0: LibreOffice converting a file to PDF, GIMP scripted from the command line, Inkscape, ImageMagick, ffmpeg, Python with NumPy, gcc and make, Rust and Cargo, Podman running a hello-world container, and headless Firefox ESR and Chromium taking a screenshot of a web page. These were short single runs, not benchmarks (<a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">apps and games tried</a>).'],
+       'Programs tried in Debian 13 on 18 December 2026 with notvm 0.8.0 and a checkout of 0.9.0: LibreOffice converting a file to PDF, GIMP scripted from the command line, Inkscape, ImageMagick, ffmpeg, Python with NumPy, gcc and make, Rust and Cargo, Podman running a hello-world container, and headless Firefox ESR and Chromium taking a screenshot of a web page. These were short single runs, not benchmarks (<a href="/compatibility/">what works</a>).'],
       ['The recorded Debian install was answered by a preseed file that left out recommended packages, so the power button did nothing there (<code>poweroff</code> worked). An install with the usual answers was not tried.',
        'The recorded runs were headless, so a Debian desktop is not among the results. A KDE Plasma desktop was run on Arch Linux ARM (<a href="/arch-linux-arm-on-mac/">see that guide</a>).',
        'Debian here is ARM only. Intel (x86) Debian does not run, though x86-64 programs can run slowly through <a href="/x86-programs-on-arm-linux/">box64</a>.'],
@@ -224,7 +224,7 @@ PAGES['3d-graphics'] = dict(
                                                    ['GPU memory copy', '124 GB/s', '118 GB/s', '95%'],
                                                    ['GPU round trips, empty work', '12,300 /s', '5,600 /s', '46%']]) +
     '<p>Full tables and caveats: <a href="' + GH + '/blob/main/docs/benchmarks.md" rel="noopener">benchmarks.md</a> and <a href="' + GH + '#speed" rel="noopener">the README\u2019s speed section</a>.</p>'
-    '<h2>Apps tried</h2><p>On 18 December 2026, with 0.8.0 and a checkout of 0.9.0 in a Debian 13 guest: glmark2 ran its scenes off screen, and Firefox drew a WebGL 2 page on the guest\u2019s display. On 19 December, with builds of the code that became 1.0.0, SuperTuxKart ran its benchmark at 114 to 118 frames a second, 0 A.D. a recorded replay at 57.5, and Godot 4.8 its editor and a small project. More games were only started, to their menus. These were short single runs; see <a href="' + GH + '/blob/main/docs/compatibility.md" rel="noopener">apps and games tried</a>.</p>',
+    '<h2>Apps tried</h2><p>On 18 December 2026, with 0.8.0 and a checkout of 0.9.0 in a Debian 13 guest: glmark2 ran its scenes off screen, and Firefox drew a WebGL 2 page on the guest\u2019s display. On 19 December, with builds of the code that became 1.0.0, SuperTuxKart ran its benchmark at 114 to 118 frames a second, 0 A.D. a recorded replay at 57.5, and Godot 4.8 its editor and a small project. More games were only started, to their menus. These were short single runs; see <a href="/compatibility/">what works</a>.</p>',
     related=['realistic-hardware', 'arch-linux-arm-on-mac', 'windows-11-arm-on-mac', 'compare/parallels'])
 
 PAGES['snapshots-and-suspend'] = dict(
@@ -546,6 +546,16 @@ PAGES['changelog'] = dict(
     lead='The release notes for every published version of notvm, newest first. The latest release is ' + VERSION + '.',
     crumb='Changelog', blurb='Release notes for every version.', kind='web', body='', related=['install', 'docs'])
 
+# ---------------------------------------------------------------- what works
+# The list itself is made by scripts/gen-compat.py from docs/compat/ and docs/compatibility.md.
+PAGES['compatibility'] = dict(
+    title='What works in notvm: systems, programs and games tried | notvm',
+    desc='Which systems, programs and games work in a notvm virtual machine on a Mac, which have issues or do not work, the version each was tried with, and what was not tried.',
+    h1='What works in notvm',
+    lead='The systems, programs and games that were tried, how each went, and with which version. What isn\u2019t listed wasn\u2019t tried.',
+    crumb='What works', blurb='Systems, programs and games tried, with the result of each.', kind='web', body='', script='compat.js',
+    published='2026-12-30', related=['install', 'debian-on-mac', '3d-graphics', 'docs'])
+
 # ---------------------------------------------------------------- the film
 # From the film itself. site/film.mp4 is an H.264 copy, since not every browser plays the app's HEVC one:
 #   ffmpeg -i notvm-film.mp4 -c:v libx264 -preset veryslow -crf 26 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart film.mp4
@@ -587,5 +597,5 @@ def GROUPS(rel=''):
                           ('x86 programs', '/x86-programs-on-arm-linux/'), ('Networking', '/networking/'), ('Command line', '/command-line/')]),
         ('Compare', [('All comparisons', '/compare/'), ('notvm and UTM', '/compare/utm/'), ('notvm and Parallels', '/compare/parallels/'), ('notvm and VMware Fusion', '/compare/vmware-fusion/'),
                      ('notvm and Apple\u2019s framework', '/compare/apple-virtualization-framework/')]),
-        ('Project', [('Install', '/install/'), ('The film', '/film.html'), ('Docs', '/docs/'), ('Changelog', '/changelog/'), ('Release feed', '/feed.xml'), ('Source on GitHub', GH), ('Releases', GH + '/releases')]),
+        ('Project', [('Install', '/install/'), ('What works', '/compatibility/'), ('The film', '/film.html'), ('Docs', '/docs/'), ('Changelog', '/changelog/'), ('Release feed', '/feed.xml'), ('Source on GitHub', GH), ('Releases', GH + '/releases')]),
     ]

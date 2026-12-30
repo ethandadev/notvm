@@ -8,7 +8,7 @@ The facts on every page come from README.md and docs/. The release notes for the
 read from scripts/site-data/releases.json. Its top entry is the version the whole site names;
 scripts/site-release.py adds one from docs/releases/.
 """
-import hashlib, html, json, os, re, sys
+import hashlib, html, importlib, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, 'site')
@@ -18,6 +18,7 @@ PUBLISHED = '2026-12-21'  # when the inner pages first went up
 EDITED = '2026-12-26'  # when their words last changed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from site_content import PAGES, FAQ, DOCS, GROUPS, RELEASES, VERSION, RELEASED, OLDEST  # noqa: E402
+compat = importlib.import_module('gen-compat')
 
 # A release changes the pages too, so it counts as an edit.
 TODAY = max(EDITED, RELEASED)
@@ -158,8 +159,9 @@ def render(page):
               nav_html() +
               '<a href="' + GH + '" rel="noopener">GitHub</a><a class="star" href="' + GH + '" rel="noopener" aria-label="Star notvm on GitHub">' + STAR +
               '<span>Star on GitHub</span></a></nav></header>')
+    script = '<script src="/%s" defer></script>\n' % versioned(page['script']) if page.get('script') else ''
     out = (head(page, jsonld) + '<body class="inner">\n' + header + '\n<main id="main" class="doc wrap' + page.get('cls', '') + '">\n' + crumbs + '\n<article>\n<h1>' + page['h1'] + '</h1>\n<p class="lead">' +
-           page['lead'] + '</p>\n' + body + '\n</article>\n' + related + cta + '\n</main>\n' + footer_html() + '\n</body>\n</html>\n')
+           page['lead'] + '</p>\n' + body + '\n</article>\n' + related + cta + '\n</main>\n' + footer_html() + '\n' + script + '</body>\n</html>\n')
     if page['slug'] == 'film':
         with open(os.path.join(SITE, 'film.html'), 'w') as f:
             f.write(out)
@@ -229,6 +231,9 @@ def docs_body():
 
 PAGES['docs']['body'] = docs_body()
 
+PAGES['compatibility']['body'] = compat.LIST_START + compat.site_body() + compat.LIST_END
+PAGES['compatibility']['modified'] = max(TODAY, PAGES['compatibility']['published'], compat.site_date())
+
 # ---- write the pages ----
 for slug, page in PAGES.items():
     page['slug'] = slug
@@ -259,7 +264,7 @@ section = ('<section id="guides" class="wrap more"><h2 class="reveal">Run what y
            '<ul class="cards reveal">' + guides + '</ul>'
            '<h3>How it works</h3><ul class="cards reveal">' + learn + '</ul>'
            '<h3>Next to other virtual machines</h3><ul class="cards reveal">' + comp + '</ul>'
-           '<p class="fine"><a href="/install/">Install notvm</a> &middot; <a href="/docs/">All the docs</a> &middot; <a href="/changelog/">What changed in each release</a></p></section>')
+           '<p class="fine"><a href="/install/">Install notvm</a> &middot; <a href="/compatibility/">What works</a> &middot; <a href="/docs/">All the docs</a> &middot; <a href="/changelog/">What changed in each release</a></p></section>')
 faq_html = ('<section id="faq" class="wrap faq"><h2 class="reveal">Questions people ask.</h2>' +
             ''.join('<div class="reveal"><h3>%s</h3><p>%s</p></div>' % (esc(q), a) for q, a in FAQ) + '</section>')
 home = replace_between(home, '<!--guides-start-->', '<!--guides-end-->', section + '\n' + faq_html, anchor='  <section class="finale">')
@@ -319,6 +324,7 @@ lines += ['', '## Comparisons (written from the project\'s own facts, limits inc
 for s in ['compare', 'compare/utm', 'compare/parallels', 'compare/vmware-fusion', 'compare/apple-virtualization-framework']:
     lines.append('- [%s](%s/%s/): %s' % (PAGES[s]['h1'], BASE, s, PAGES[s]['desc']))
 lines += ['', '## Reference', '- [Docs index](%s/docs/): every page of the project\'s documentation, with a summary' % BASE,
+          '- [What works](%s/compatibility/): systems, programs and games tried, with the result and the version of each' % BASE,
           '- [Changelog](%s/changelog/): release notes, %s to %s' % (BASE, OLDEST, VERSION), '- [Release feed](%s/feed.xml): Atom' % BASE, '- [Sitemap](%s/sitemap.xml)' % BASE,
           '', '## Optional', '- [Source code and README](%s)' % GH, '- [Releases](%s/releases)' % GH, '']
 open(os.path.join(SITE, 'llms.txt'), 'w').write('\n'.join(lines))
