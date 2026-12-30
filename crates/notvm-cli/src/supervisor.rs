@@ -153,7 +153,10 @@ fn disposable_copy(disk: &Path) -> io::Result<File> {
     // Not while a machine writes to it: the copy would have a part of that, and macOS can show old data of the drive
     // in the places that are being written.
     let source = File::open(disk)?;
-    source.try_lock_shared().map_err(|_| io::Error::other("it is in use by a machine"))?;
+    // Where files cannot be locked, nobody can tell.
+    if let Err(std::fs::TryLockError::WouldBlock) = source.try_lock_shared() {
+        return Err(io::Error::other("it is in use by a machine"));
+    }
     let mut name = disk.as_os_str().to_owned();
     name.push(format!(".disposable-{}", std::process::id()));
     if let Err(e) = image::copy_file(disk, name.as_ref()) {
