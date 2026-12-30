@@ -15,7 +15,7 @@ SITE = os.path.join(ROOT, 'site')
 BASE = 'https://notvm.ethandadev.com'
 GH = 'https://github.com/ethandadev/notvm'
 PUBLISHED = '2026-12-21'  # when the inner pages first went up
-EDITED = '2026-12-26'  # when their words last changed
+EDITED = '2026-12-30'  # when their words last changed
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from site_content import PAGES, FAQ, DOCS, GROUPS, RELEASES, VERSION, RELEASED, OLDEST  # noqa: E402
 compat = importlib.import_module('gen-compat')
