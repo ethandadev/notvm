@@ -504,6 +504,17 @@ impl HostDevice for UsbDisk {
             _ => return Err(damaged()),
         };
         r.finish()?;
+        // What is still to be read or written of the image lies inside it. Of what the host sends, the residue is
+        // beyond the command's blocks.
+        let span = match &phase {
+            Phase::In { data: Data::Image(at), left } => Some((*at, *left)),
+            Phase::Out { data: Data::Image(at), left } => Some((*at, left.saturating_sub(residue as u64))),
+            _ => None,
+        };
+        let size = self.blocks * self.block_size;
+        if span.is_some_and(|(at, length)| at.checked_add(length).is_none_or(|end| end > size)) {
+            return Err(damaged());
+        }
         *self.state.lock().unwrap() = State { phase, tag, residue, failed, sense };
         Ok(())
     }
@@ -573,6 +584,25 @@ mod tests {
             all.extend(bytes);
         }
         crate::pci::saved::pinned("a USB drive", &all, (285, 0x1f85_1f70_6771_31d7));
+    }
+
+    #[test]
+    fn a_saved_state_that_reaches_past_the_image_is_refused() {
+        let path = std::env::temp_dir().join(format!("notvm-usb-disk-past-{}", std::process::id()));
+        std::fs::write(&path, [0; 4096]).unwrap();
+        let disk = UsbDisk::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        // Only the state is restored: nothing is read or written.
+        let restored = |phase, residue| {
+            *disk.state.lock().unwrap() = State { phase, tag: 0, residue, failed: false, sense: NO_SENSE };
+            let bytes = disk.save().unwrap();
+            disk.restore(&bytes)
+        };
+        assert!(restored(Phase::In { data: Data::Image(3584), left: 512 }, 0).is_ok());
+        assert!(restored(Phase::Out { data: Data::Image(3584), left: 1024 }, 512).is_ok());
+        assert!(restored(Phase::Out { data: Data::Image(3584), left: 1024 }, 0).is_err());
+        assert!(restored(Phase::In { data: Data::Image(4096), left: 1 }, 0).is_err());
+        assert!(restored(Phase::Out { data: Data::Image(u64::MAX), left: 512 }, 0).is_err());
     }
 
     /// Send a command and run its phases: what came in, and the status byte.
