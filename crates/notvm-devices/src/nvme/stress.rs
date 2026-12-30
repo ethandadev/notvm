@@ -273,6 +273,38 @@ impl History {
         self.ops.iter().filter(|o| o.kind == Kind::Write).map(|o| o.id).chain([0, FIRST]).collect()
     }
 
+    /// A block that the guest was changing to zeros can hold one last word of its write, and of that a part: then the
+    /// number read from it is not whole. Such a block is taken for zeros, which the write allows as it was changed. Any
+    /// other number stays as it was read.
+    fn take_torn_for_zeros(&mut self) {
+        let mut changed: Vec<Vec<u32>> = vec![Vec::new(); LIVE_BLOCKS];
+        let mut written: Vec<HashSet<u32>> = vec![HashSet::from([0, FIRST, FOREIGN]); LIVE_BLOCKS];
+        for op in self.ops.iter().filter(|o| o.kind == Kind::Write) {
+            for at in (op.lba..op.lba + op.n).map(live) {
+                written[at].insert(op.id);
+                if op.changed {
+                    changed[at].push(op.id);
+                }
+            }
+        }
+        let part_of =
+            |part: u32, id: u32| part.to_le_bytes().iter().zip(id.to_le_bytes()).all(|(&p, b)| p == 0 || p == b);
+        let mut torn = HashSet::new();
+        let mut look = |at: usize, id: &mut u32| {
+            if !written[at].contains(id) && changed[at].iter().any(|&whole| part_of(*id, whole)) {
+                torn.insert(*id);
+                *id = 0;
+            }
+        };
+        for op in &mut self.ops {
+            (op.lba..).zip(&mut op.seen).for_each(|(lba, id)| look(live(lba), id));
+        }
+        for crash in &mut self.crashes {
+            crash.seen.iter_mut().enumerate().for_each(|(at, id)| look(at, id));
+        }
+        self.changed.retain(|(id, _)| !torn.contains(id));
+    }
+
     /// Hold everything that was seen against everything that was asked for. `first` says which blocks were written
     /// before it all.
     fn judge(&self, first: &[bool]) -> Result<(), String> {
@@ -1422,6 +1454,7 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
         assert!(std::fs::read(path).unwrap() == *before, "the image underneath was written to");
     }
     all.shows_old_places = load.full && format != Format::Encrypted;
+    all.take_torn_for_zeros();
     all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
     let known = all.numbers();
     let made = |what| all.crashes.iter().filter(move |c| c.what == what);
@@ -1568,6 +1601,22 @@ fn what_cannot_be_is_told_from_what_can() {
     torn[..22].fill(0);
     assert_eq!(decode(66292, &torn), Ok((0x0200_027e, true)), "a part of its number");
     assert!(decode(66293, &torn).is_err(), "of another block");
+    // All of it changed to zeros but for one byte: the number is not whole.
+    let mut last = [0; 512];
+    last[7] = whole[7];
+    assert_eq!(decode(66292, &last), Ok((0x0200_0000, true)));
+    let torn_read = |changed, id| {
+        let mut history = History {
+            ops: vec![Op { changed, ..write(0x0200_027e, 1, 2) }, read(id, 3, 4)],
+            changed: vec![(id, "a read")],
+            ..History::default()
+        };
+        history.take_torn_for_zeros();
+        history.judge(&[false; LIVE_BLOCKS]).is_ok()
+    };
+    assert!(torn_read(true, 0x0200_0000));
+    assert!(!torn_read(false, 0x0200_0000), "its memory was not changed");
+    assert!(!torn_read(true, 0x0400_0000), "of another write");
     torn[..24].copy_from_slice(&whole[..24]);
     torn[25] ^= 1;
     assert!(decode(66292, &torn).is_err(), "what neither of the two was");
