@@ -1,0 +1,13 @@
+#!/bin/sh
+# EDK2's GenFw, called from the folder of the file it converts. It writes the path it is given into the firmware, which
+# would name whoever built it, and make the same source another file, and another TPM measurement, in another folder.
+# (`GenFw --zero` drops the path too, but with it what says that the code has branch targets, BTI.)
+# scripts/build-firmware.sh puts this folder first in PATH, where the build finds its tools.
+for word in "$@"; do
+    shift
+    case $word in
+        /*.dll) cd "${word%/*}" && word=${word##*/} ;;
+    esac
+    set -- "$@" "$word"
+done
+exec "$EDK_TOOLS_PATH/Source/C/bin/GenFw" "$@"
