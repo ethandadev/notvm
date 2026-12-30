@@ -1,0 +1,80 @@
+kk: let views change between all forms of a compression
+
+The patch that refuses views Metal does not have let a view of a compressed
+image change only between a format and its sRGB form. Vulkan also has BC4, BC5,
+BC6H and the R11 and RG11 of EAC with and without a sign in one class each,
+and ASTC with floats, and Metal makes these views.
+
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
+index 0525af4..5da2647 100644
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -79,13 +79,53 @@ is_view_info_valid(const struct kk_image *image,
+    return true;
+ }
+ 
+-/* Metal's two forms of the same block compression, with and without sRGB, are
+- * all it lets a view of a compressed texture change between. */
+-static enum pipe_format
+-compressed_view_class(enum pipe_format format)
++/* Metal lets a view of a compressed texture change between the forms of the
++ * same block compression: with and without sRGB, with and without a sign, and
++ * for ASTC also with floats. */
++static bool
++is_same_compression(enum pipe_format a, enum pipe_format b)
+ {
+-   format = util_format_linear(format);
+-   return format == PIPE_FORMAT_DXT1_RGB ? PIPE_FORMAT_DXT1_RGBA : format;
++   const struct util_format_description *a_desc = util_format_description(a);
++   const struct util_format_description *b_desc = util_format_description(b);
++
++   if (a_desc->layout != b_desc->layout ||
++       a_desc->block.width != b_desc->block.width ||
++       a_desc->block.height != b_desc->block.height ||
++       a_desc->block.bits != b_desc->block.bits)
++      return false;
++
++   switch (a_desc->layout) {
++   case UTIL_FORMAT_LAYOUT_ASTC:
++      return true;
++   case UTIL_FORMAT_LAYOUT_RGTC:
++      /* One and two channels differ in the size of a block */
++      return true;
++   case UTIL_FORMAT_LAYOUT_BPTC: {
++      const bool a_float = a == PIPE_FORMAT_BPTC_RGB_FLOAT ||
++                           a == PIPE_FORMAT_BPTC_RGB_UFLOAT;
++      const bool b_float = b == PIPE_FORMAT_BPTC_RGB_FLOAT ||
++                           b == PIPE_FORMAT_BPTC_RGB_UFLOAT;
++      return a_float == b_float;
++   }
++   case UTIL_FORMAT_LAYOUT_ETC: {
++      if (a == PIPE_FORMAT_ETC2_R11_SNORM)
++         a = PIPE_FORMAT_ETC2_R11_UNORM;
++      if (b == PIPE_FORMAT_ETC2_R11_SNORM)
++         b = PIPE_FORMAT_ETC2_R11_UNORM;
++      if (a == PIPE_FORMAT_ETC2_RG11_SNORM)
++         a = PIPE_FORMAT_ETC2_RG11_UNORM;
++      if (b == PIPE_FORMAT_ETC2_RG11_SNORM)
++         b = PIPE_FORMAT_ETC2_RG11_UNORM;
++      break;
++   }
++   default:
++      break;
++   }
++
++   a = util_format_linear(a);
++   b = util_format_linear(b);
++   return (a == PIPE_FORMAT_DXT1_RGB ? PIPE_FORMAT_DXT1_RGBA : a) ==
++          (b == PIPE_FORMAT_DXT1_RGB ? PIPE_FORMAT_DXT1_RGBA : b);
+ }
+ 
+ static bool
+@@ -105,7 +145,7 @@ can_view_format(enum pipe_format texture, enum pipe_format view)
+              view == PIPE_FORMAT_X32_S8X24_UINT;
+ 
+    if (util_format_is_compressed(texture) || util_format_is_compressed(view))
+-      return compressed_view_class(texture) == compressed_view_class(view);
++      return is_same_compression(texture, view);
+ 
+    return texture_format->bit_widths == view_format->bit_widths;
+ }

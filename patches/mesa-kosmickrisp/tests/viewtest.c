@@ -78,7 +78,13 @@ static const struct {
     {"stencil of depth and stencil", 1, {D2, D32S8, 0, SAMPLED | DEPTH_TARGET, 1, 1}, {V2, D32S8, STENCIL, 0, 1, 0, 1}},
     {"depth and stencil", 1, {D2, D32S8, 0, DEPTH_TARGET, 1, 1}, {V2, D32S8, DEPTH | STENCIL, 0, 1, 0, 1}},
     {"BC1 as sRGB", 1, {D2, BC1, MUTABLE, SAMPLED, 1, 1}, {V2, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, COLOR, 0, 1, 0, 1}},
+    {"BC4 with a sign", 1, {D2, VK_FORMAT_BC4_UNORM_BLOCK, MUTABLE, SAMPLED, 1, 1}, {V2, VK_FORMAT_BC4_SNORM_BLOCK, COLOR, 0, 1, 0, 1}},
+    {"BC6H without a sign", 1, {D2, VK_FORMAT_BC6H_SFLOAT_BLOCK, MUTABLE, SAMPLED, 1, 1}, {V2, VK_FORMAT_BC6H_UFLOAT_BLOCK, COLOR, 0, 1, 0, 1}},
+    {"ASTC with floats", 1, {D2, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, MUTABLE, SAMPLED, 1, 1}, {V2, VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK, COLOR, 0, 1, 0, 1}},
     {"the blocks of BC1", 1, {D2, BC1, BLOCKS, SAMPLED, 1, 1}, {V2, VK_FORMAT_R32G32_UINT, COLOR, 1, 1, 0, 1}},
+    {"all that is left of the layers", 1, {D2, RGBA8, 0, SAMPLED, 4, 1}, {V2A, RGBA8, COLOR, 0, 1, 1, VK_REMAINING_ARRAY_LAYERS}},
+    {"slices of 3D as an array", 1, {D3, RGBA8, SLICES, TARGET, 1, 1}, {V2A, RGBA8, COLOR, 0, 1, 2, 5}},
+    {"the 8 slices of a smaller level", 1, {D3, RGBA8, SLICES, TARGET, 1, 1}, {V2A, RGBA8, COLOR, 1, 1, 0, VK_REMAINING_ARRAY_LAYERS}},
 
     // The first is the one that DXVK makes.
     {"depth and stencil as colour", 0, {D2, D32S8, MUTABLE, SAMPLED | DEPTH_TARGET, 1, 1}, {V2, VK_FORMAT_R32G32_UINT, COLOR, 0, 1, 0, 1}},
@@ -89,6 +95,9 @@ static const struct {
     {"BC1 as BC7", 0, {D2, BC1, MUTABLE, SAMPLED, 1, 1}, {V2, BC7, COLOR, 0, 1, 0, 1}},
     {"colour as BC7", 0, {D2, VK_FORMAT_R32G32B32A32_UINT, MUTABLE, SAMPLED, 1, 1}, {V2, BC7, COLOR, 0, 1, 0, 1}},
     {"the blocks of BC1 as larger ones", 0, {D2, BC1, BLOCKS, SAMPLED, 1, 1}, {V2, VK_FORMAT_R32G32B32A32_UINT, COLOR, 0, 1, 0, 1}},
+    {"the blocks of more levels than there are", 0, {D2, BC1, BLOCKS, SAMPLED, 1, 1}, {V2, VK_FORMAT_R32G32_UINT, COLOR, 2, 2, 0, 1}},
+    {"the blocks of more layers than there are", 0, {D2, BC1, BLOCKS, SAMPLED, 2, 1}, {V2A, VK_FORMAT_R32G32_UINT, COLOR, 0, 1, 1, 2}},
+    {"more slices than a level has", 0, {D3, RGBA8, SLICES, TARGET, 1, 1}, {V2A, RGBA8, COLOR, 1, 1, 4, 8}},
     {"a format the driver does not have", 0, {D2, RGBA8, MUTABLE, SAMPLED, 1, 1}, {V2, VK_FORMAT_R64_SFLOAT, COLOR, 0, 1, 0, 1}},
     {"2D as 3D", 0, {D2, RGBA8, 0, SAMPLED, 1, 1}, {V3, RGBA8, COLOR, 0, 1, 0, 1}},
     {"4 samples as a cube", 0, {D2, RGBA8, 0, SAMPLED | TARGET, 6, 4}, {VC, RGBA8, COLOR, 0, 1, 0, 6}},
@@ -187,10 +196,17 @@ static int one(unsigned which) {
 }
 
 // What a child process that runs one case, or only starts, ends with.
+static const char *self;
 static int in_a_child(int which) {
     fflush(stdout);
     pid_t child = fork();
-    if (child == 0) _exit(which < 0 ? (start() || !answers() ? NO_DEVICE : MADE) : one(which));
+    if (child == 0) {
+        // Started anew: Metal's compiler cannot be reached from a process that has only been forked.
+        char number[12];
+        snprintf(number, sizeof number, "%d", which);
+        execl(self, self, "child", number, NULL);
+        _exit(NO_DEVICE);
+    }
     int status = 0;
     if (child < 0 || waitpid(child, &status, 0) != child) return NO_DEVICE;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 100 + WTERMSIG(status);
@@ -202,7 +218,7 @@ static int run_table(int guest) {
         int got = in_a_child(i);
         int right = got == NO_IMAGE || got == (table[i].made ? MADE : REFUSED) || (guest && !table[i].made);
         wrong += !right;
-        printf("%-5s %-36s ", right ? "ok" : "WRONG", table[i].name);
+        printf("%-5s %-42s ", right ? "ok" : "WRONG", table[i].name);
         if (got >= 100) printf("died of signal %d\n", got - 100);
         else printf("%s\n", got <= SILENT ? words[got] : "?");
     }
@@ -290,6 +306,11 @@ static int run_all(void) {
 }
 
 int main(int count, char **words_given) {
+    self = words_given[0];
+    if (count > 2 && !strcmp(words_given[1], "child")) {
+        int which = atoi(words_given[2]);
+        _exit(which < 0 ? (start() || !answers() ? NO_DEVICE : MADE) : one(which));
+    }
     if (count > 1 && !strcmp(words_given[1], "all")) return run_all();
     return run_table(count > 1 && !strcmp(words_given[1], "guest"));
 }

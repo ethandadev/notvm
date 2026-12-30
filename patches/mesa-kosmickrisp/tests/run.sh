@@ -7,6 +7,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=$(mktemp -d)
+FAILED=
 cd "$W"
 for f in vert vert_adj frag gs_tri gs_dyn gs_adj gs_inst gs_outline; do
   case $f in vert*) s=vert;; frag) s=frag;; *) s=geom;; esac
@@ -24,9 +25,9 @@ echo "== border colours, as colour and shadow: opaque black 0.0 1 1, custom 0.1 
 echo "== an image of an unsupported format: size 0 align 1"
 ./imgtest
 echo "== image views, among them ones that Metal does not have: every line ok"
-./viewtest || true
+./viewtest || FAILED="$FAILED viewtest"
 echo "== counts, offsets and indices at the driver's limits and past them: every line ok, 0 wrong"
-./boundstest || true
+./boundstest || FAILED="$FAILED boundstest"
 while read -r t; do
   echo "== $t"
   ./gstest $t 2>&1 | tail -3 | cut -c1-200
@@ -53,3 +54,4 @@ WIRE=1 ./gstest vert.spv - tri draw
 echo "== instanced, dynamic count"
 INST=3 ./gstest vert.spv gs_dyn.spv tri inst
 rm -rf "$W"
+[ -z "$FAILED" ] || { echo "error: wrong lines above, in:$FAILED" >&2; exit 1; }
