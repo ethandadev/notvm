@@ -1,4 +1,4 @@
-//! The ACPI tables: RSDP, XSDT, FADT, FACS, MADT and DSDT, after the ACPI specification, 6.4. The DSDT
+//! The ACPI tables: RSDP, XSDT, FADT, FACS, MADT, MCFG and DSDT, after the ACPI specification, 6.4. The DSDT
 //! comes from `acpi/dsdt.asl`.
 //!
 //! The PC has full ACPI hardware: fixed registers at [`map::POWER`], with a power button among them. It
@@ -49,7 +49,8 @@ pub fn write(ram: &mut [u8]) -> u64 {
     let facs = put(&facs(), 64);
     let fadt = put(&fadt(facs as u32, dsdt), 16);
     let madt = put(&madt(), 16);
-    let entries: Vec<u8> = [fadt, madt].iter().flat_map(|at| at.to_le_bytes()).collect();
+    let mcfg = put(&mcfg(), 16);
+    let entries: Vec<u8> = [fadt, madt, mcfg].iter().flat_map(|at| at.to_le_bytes()).collect();
     let xsdt = put(&table(b"XSDT", 1, &entries), 16);
     space[..RSDP_SIZE].copy_from_slice(&rsdp(xsdt));
     map::TABLES
@@ -154,4 +155,12 @@ fn madt() -> Vec<u8> {
     body.extend_from_slice(&u32::from(map::SCI_LINE).to_le_bytes());
     body.extend_from_slice(&0x000du16.to_le_bytes());
     table(b"APIC", 5, &body)
+}
+
+/// Where the PCI bus's configuration space is: one segment with one bus.
+fn mcfg() -> Vec<u8> {
+    let mut body = vec![0; 8];
+    body.extend_from_slice(&map::ECAM.to_le_bytes());
+    body.extend_from_slice(&[0; 8]); // Segment 0, from bus 0 to bus 0.
+    table(b"MCFG", 1, &body)
 }

@@ -4,8 +4,9 @@
 
 Tried on 26 and 27 December 2026 on an M3 Max, without a window on the Mac. Only ARM (arm64) systems run.
 
-"notvm" is the version it was tried with. **1.1 test build** is the code almost five hours before 1.1.0 was finished
-(commit `c25ff013`), not 1.1.0 itself. 3D means OpenGL on the Mac's graphics card (virgl), where nothing else is said.
+"notvm" is the version it was tried with. A **test build** is a build of notvm's main branch made before the release
+it is named for, not that release itself; the **1.1 test build** is the code almost five hours before 1.1.0 was
+finished (commit `c25ff013`). 3D means OpenGL on the Mac's graphics card (virgl), where nothing else is said.
 A machine's clock is behind after a suspend, by about the time it was suspended, until the system asks a time server.
 
 <!-- compat:systems -->
@@ -55,7 +56,7 @@ taken only as far as they go without. The internet line was slow, so anything ov
 <!-- compat:problems -->
 | Program | notvm | Result | Whose fault | What was done | What is wrong |
 | --- | --- | --- | --- | --- | --- |
-| **Blender** 4.3.2 | 1.0.0 | **works, with issues** | notvm's | On the virtual graphics card it only says that it needs OpenGL 4.3. With the guest's software drawing (LIBGL_ALWAYS_SOFTWARE=1): modelling, X-ray and a small Cycles render worked, sculpting crashed it | The virtual graphics card offers OpenGL 4.1, as the Mac does; Blender 4 asks for 4.3. Sculpting fails without a display too, so that part is not notvm's. The slower way through Zink is described further down |
+| **Blender** 4.3.2 | 1.0.0 | **works, with issues** | notvm's | On the virtual graphics card it only says that it needs OpenGL 4.3. With the guest's software drawing (LIBGL_ALWAYS_SOFTWARE=1): modelling, X-ray and a small Cycles render worked, sculpting crashed it | The virtual graphics card offers OpenGL 4.1, as the Mac does; Blender 4 asks for 4.3. Sculpting fails without a display too, so that part is not notvm's. The slower way through Zink is described in [gl-on-angle.md](gl-on-angle.md) |
 | **Dolphin emulator** 2503 (Debian) with homebrew Swiss r2191 and FCEUltra GX 4.1.0 | 1.1 test build | **does not work** | not known | Two homebrew programs start, but the window stayed black for 40 to 60 s | Black with the guest's software drawing too, so not the virtual graphics card. Whose fault it is was not found; no real game was tried |
 | **KeePassXC** 2.7.10 | 1.1 test build, 1.1.0 | **works, with issues** | the program's | Opened a database with a key file, added an entry with a generated password, saved, reopened: entry there | Crashes at start (every time, in the check with 1.1.0 too) when it is given a key file and a database on the command line. The crash is in its own window code and also happens with no display. Started plainly it runs |
 | **WebGPU page** Chromium 156.0.8078.159 | 1.0.0, 1.1 test build | **works, with issues** | the program's | With --enable-unsafe-webgpu a sample cube is drawn and a computation of a million values is right | Draws and computes right, but in software: Chromium is offered no graphics card for WebGPU. Forcing Vulkan with flags ends its GPU process (6 of 6). It was traced to Chromium and the guest's Vulkan driver |

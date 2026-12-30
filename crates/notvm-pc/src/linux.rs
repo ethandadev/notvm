@@ -184,9 +184,13 @@ pub fn load_with_seed(
     put(ram, zero + 0x228, &(COMMAND_LINE as u32).to_le_bytes());
     put(ram, zero + 0x250, &SEED.to_le_bytes());
     put(ram, zero + 0x070, &rsdp.to_le_bytes());
-    let memory = [(0, LOW_END, E820_RAM), (map::TABLES, map::TABLES_END - map::TABLES, E820_RESERVED), {
-        (HIGH, size - HIGH, E820_RAM)
-    }];
+    let memory = [
+        (0, LOW_END, E820_RAM),
+        (map::TABLES, map::TABLES_END - map::TABLES, E820_RESERVED),
+        (HIGH, size - HIGH, E820_RAM),
+        // Linux uses the bus's configuration space in memory only if the map keeps it free.
+        (map::ECAM, map::ECAM_SIZE, E820_RESERVED),
+    ];
     put(ram, zero + 0x1e8, &[memory.len() as u8]);
     for (n, &(at, length, kind)) in memory.iter().enumerate() {
         let entry = zero + 0x2d0 + 20 * n as u64;

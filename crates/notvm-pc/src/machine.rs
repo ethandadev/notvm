@@ -1,13 +1,18 @@
 //! The machine: a processor, its memory and chips, and the loop that runs them.
 
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use notvm_core::mem::GuestRam;
+use notvm_devices::image::Image;
 use notvm_x86::engine::interruptible;
 use notvm_x86::{deliver, Cpu, Engine, Event, Exit, Mmu, Op, Signals, Stop};
 
 use crate::board::Board;
 use crate::bus::{PcMemory, PcPorts};
+use crate::dma::Dma;
 use crate::map;
+use crate::pci::Pci;
 use crate::power::Request;
 
 /// Why [`Machine::run`] came back.
@@ -40,13 +45,37 @@ impl Machine {
     /// firmware has set up, and `started` the time of day in seconds since 1970.
     pub fn new(ram: usize, engine: Box<dyn Engine<PcMemory> + Send>, started: u64) -> Machine {
         let signals = Arc::new(Signals::default());
-        let board = Arc::new(Mutex::new(Board::new(signals.clone(), started)));
+        let (ram, dma) = (Arc::new(GuestRam::new(0, ram)), Arc::new(Dma::default()));
+        let pci = Pci::new(ram.clone(), dma.clone());
+        let board = Arc::new(Mutex::new(Board::new(signals.clone(), started, pci)));
         let mut cpu = Cpu::real16();
         // On, and this is the processor that starts the others.
         cpu.sys.apic_base = map::LAPIC | 1 << 11 | 1 << 8;
         cpu.sys.pat = 0x0007_0406_0007_0406;
-        let memory = Mmu::new(PcMemory::new(ram, board.clone()));
+        let memory = Mmu::new(PcMemory::new(ram, dma, board.clone()));
         Machine { cpu, memory, ports: PcPorts(board), engine, signals, halted: false, slept: 0 }
+    }
+
+    /// Put a disk in the next free slot, an NVMe drive with this serial number. Before the processor runs.
+    pub fn attach_disk(&mut self, disk: impl Into<Image>, serial: &str) -> std::io::Result<()> {
+        self.board().pci.add_disk(disk.into(), serial)
+    }
+
+    /// Put a network card with this address in the next free slot, on a network of its own that leads out through
+    /// the Mac. Before the processor runs. What it sends goes out at once; what it receives, see
+    /// [`Machine::listen`].
+    pub fn attach_network(&mut self, mac: [u8; 6]) {
+        self.board().pci.add_network(mac);
+    }
+
+    /// Wait so long in real time, or until something has come from the network, which arrives only here: while
+    /// [`Machine::run`] runs a machine does the same at every start. Answers whether anything came. Whoever runs
+    /// a machine with a network does this between two runs, also for a moment when the guest does not sleep.
+    pub fn listen(&mut self, time: Duration) -> bool {
+        let mut board = self.board();
+        let heard = board.pci.listen(time);
+        board.settle();
+        heard
     }
 
     pub fn board(&self) -> MutexGuard<'_, Board> {
@@ -93,10 +122,12 @@ impl Machine {
                 board.settle();
                 (board.lapic.next(), board.power.request())
             };
-            match request {
-                Some(Request::Off) => return Stopped::Off,
-                Some(Request::Reset) => return Stopped::Reset,
-                None => {}
+            if let Some(request) = request {
+                self.board().pci.power_down();
+                return match request {
+                    Request::Off => Stopped::Off,
+                    Request::Reset => Stopped::Reset,
+                };
             }
             if interruptible(&self.cpu) {
                 let vector = self.board().lapic.take();

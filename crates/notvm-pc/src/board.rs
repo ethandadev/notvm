@@ -8,6 +8,7 @@ use crate::cmos::Cmos;
 use crate::ioapic::IoApic;
 use crate::lapic::Lapic;
 use crate::map;
+use crate::pci::Pci;
 use crate::power::Power;
 use crate::uart::Uart;
 
@@ -19,18 +20,20 @@ pub struct Board {
     pub uart: Uart,
     pub cmos: Cmos,
     pub power: Power,
+    pub pci: Pci,
     signals: Arc<Signals>,
 }
 
 impl Board {
     /// `started` is the time of day at time 0, in seconds since 1970.
-    pub fn new(signals: Arc<Signals>, started: u64) -> Board {
+    pub fn new(signals: Arc<Signals>, started: u64, pci: Pci) -> Board {
         Board {
             lapic: Lapic::new(0),
             ioapic: IoApic::new(),
             uart: Uart::new(),
             cmos: Cmos::new(started),
             power: Power::new(),
+            pci,
             signals,
         }
     }
@@ -40,6 +43,13 @@ impl Board {
     pub fn settle(&mut self) {
         self.ioapic.set(map::COM1_LINE, self.uart.line(), &mut self.lapic);
         self.ioapic.set(map::SCI_LINE, self.power.line(), &mut self.lapic);
+        for slot in 0..map::PCI_SLOTS {
+            // The wire is up when nobody pulls it down.
+            self.ioapic.set(map::PCI_LINE + slot, !self.pci.line(slot + 1), &mut self.lapic);
+        }
+        for (address, data) in self.pci.messages() {
+            self.lapic.message(address, data);
+        }
         if self.lapic.pending().is_some() {
             self.signals.raise(Signals::INTERRUPT);
         } else {
@@ -60,10 +70,16 @@ impl Board {
 
     /// Whether a chip is at a physical address.
     pub fn holds(at: u64) -> bool {
-        [map::IOAPIC, map::LAPIC].iter().any(|&base| (base..base + map::CHIP_SIZE).contains(&at))
+        [map::IOAPIC, map::LAPIC].iter().any(|&base| (base..base + map::CHIP_SIZE).contains(&at)) || on_bus(at)
     }
 
-    pub fn read(&mut self, at: u64, _size: u8) -> u64 {
+    pub fn read(&mut self, at: u64, size: u8) -> u64 {
+        if on_bus(at) {
+            let value = self.pci.read(at, size);
+            // Reading the cause of an interrupt ends it.
+            self.settle();
+            return value;
+        }
         let (offset, now) = ((at % map::CHIP_SIZE) as u16, self.signals.time());
         let value = if at >= map::LAPIC { self.lapic.read(offset, now) } else { self.ioapic.read(offset) };
         // A read of a register that is not there raises the error interrupt.
@@ -71,7 +87,10 @@ impl Board {
         value.into()
     }
 
-    pub fn write(&mut self, at: u64, _size: u8, value: u64) {
+    pub fn write(&mut self, at: u64, size: u8, value: u64) {
+        if on_bus(at) {
+            return self.change(|b, _| b.pci.write(at, size, value));
+        }
         let (offset, value) = ((at % map::CHIP_SIZE) as u16, value as u32);
         self.change(|b, now| {
             if at < map::LAPIC {
@@ -91,6 +110,8 @@ impl Board {
             self.cmos.read(which as u8, now).into()
         } else if let Some(offset) = within(port, map::POWER, map::POWER_SIZE) {
             self.power.read(offset, size, now)
+        } else if let Some(value) = self.pci.input(port, size) {
+            value
         } else {
             return !0;
         };
@@ -107,6 +128,8 @@ impl Board {
                 b.cmos.write(which as u8, value as u8, now);
             } else if let Some(offset) = within(port, map::POWER, map::POWER_SIZE) {
                 b.power.write(offset, size, value, now);
+            } else {
+                b.pci.output(port, size, value);
             }
         });
     }
@@ -129,6 +152,11 @@ impl Board {
         }
         number == TSC_DEADLINE
     }
+}
+
+/// Whether the PCI bus answers for a physical address.
+fn on_bus(at: u64) -> bool {
+    (map::PCI..map::PCI + map::PCI_SIZE).contains(&at) || (map::ECAM..map::ECAM + map::ECAM_SIZE).contains(&at)
 }
 
 fn within(port: u16, base: u16, size: u16) -> Option<u16> {

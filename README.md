@@ -101,9 +101,9 @@ USB passthrough.
 | **macOS** | Not proven: no installation finished in a test yet |
 | **Systems for Intel PCs** | Don't run |
 
-Only ARM (arm64) systems run. The Linux and BSD systems were tried with 1.1.0 or a test build of it, except Arch. Of 98
-programs in Debian, most of them tried with that test build and the rest with 1.0.0, 70 worked, 7 had a problem, 1 did
-not work, and 20 were only started or not tried. Three of the problems were in notvm's 3D and are fixed in 1.2. [The details](docs/compatibility.md)
+Only ARM (arm64) systems run. The Linux and BSD systems were tried with 1.1.0 or a test build of it, except Arch. Of 99
+programs and games, nearly all in Debian and most of them tried with that test build or 1.0.0, 74 worked, 4 had a
+problem, 1 did not work, and 20 were only started or not tried. Three earlier problems in notvm's 3D are fixed in 1.2. [The details](docs/compatibility.md)
 
 ## What you can do with it
 

@@ -1,0 +1,59 @@
+// The start of the kernels written in C, which drive devices: 64-bit mode by long.inc, gates for the vectors of
+// devices.h, then `run`. (Not named .S, as it is no kernel by itself.)
+
+#include "long.inc"
+
+// Vectors 0x40 to 0x47: count in COUNTS, read what CAUSE_AT + 8 * n points at, if it does, into CAUSES, write
+// 1 where MASK_AT + 8 * n points, if it does, and end the interrupt.
+#define COUNTS 0x6000
+#define CAUSE_AT 0x6040
+#define CAUSES 0x6080
+#define MASK_AT 0x60c0
+#define VECTORS 8
+
+main:
+    xorl %ebx, %ebx
+1:  leal 0x40(%rbx), %edi
+    movl %ebx, %esi
+    shll $4, %esi
+    addl $A(Linterrupts), %esi
+    movb $0x8e, %dl
+    call Lgate
+    movq $0, COUNTS(, %rbx, 8)
+    movq $0, CAUSE_AT(, %rbx, 8)
+    movq $0, CAUSES(, %rbx, 8)
+    movq $0, MASK_AT(, %rbx, 8)
+    incl %ebx
+    cmpl $VECTORS, %ebx
+    jne 1b
+    call _run
+    jmp Ldone
+
+    .balign 16
+Linterrupts:
+.irp number, 0, 1, 2, 3, 4, 5, 6, 7
+    .balign 16
+    pushq $\number
+    jmp Linterrupt
+.endr
+
+Linterrupt:
+    pushq %rax
+    pushq %rcx
+    movq 16(%rsp), %rax
+    incq COUNTS(, %rax, 8)
+    movq CAUSE_AT(, %rax, 8), %rcx
+    testq %rcx, %rcx
+    jz 1f
+    movl (%rcx), %ecx
+    orq %rcx, CAUSES(, %rax, 8)
+1:  movq MASK_AT(, %rax, 8), %rcx
+    testq %rcx, %rcx
+    jz 1f
+    movl $1, (%rcx)
+1:  movl $0xfee000b0, %ecx
+    movl $0, (%rcx)
+    popq %rcx
+    popq %rax
+    addq $8, %rsp
+    iretq

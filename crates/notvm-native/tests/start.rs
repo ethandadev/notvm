@@ -21,12 +21,18 @@
 //! nanoseconds between comparisons of RAM, 100000000) and `NOTVM_X86_FROM` (the guest time to start
 //! comparing from, 0).
 //!
+//! `NOTVM_X86_DISK` gives the machines an NVMe drive: a raw disk image, of which each gets a copy, for a kernel
+//! and an initramfs that have a driver and a `NOTVM_X86_CMDLINE` that names the root. The copies of two engines
+//! are compared at the end. With `NOTVM_X86_NETWORK` set they have a network card too, on a network where nobody
+//! answers, as an answer would come at another time in each.
+//!
 //! What is not compared: the chips, but for what they show the processor and the console, and the TLB. A
 //! difference that is gone again by the next comparison is not seen.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 use std::fmt::Debug;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -482,8 +488,14 @@ fn number(name: &str, or: u64) -> u64 {
     setting(name, &or.to_string()).parse().unwrap_or_else(|_| panic!("{name}: a number"))
 }
 
-/// The kernel and the initramfs.
-fn files() -> (Vec<u8>, Vec<u8>) {
+/// What a machine starts from.
+struct Files {
+    kernel: Vec<u8>,
+    initramfs: Vec<u8>,
+    disk: Option<PathBuf>,
+}
+
+fn files() -> Files {
     let directory = std::env::var_os("NOTVM_X86_LINUX").map_or_else(
         || PathBuf::from(std::env::var_os("HOME").expect("HOME")).join("notvm-lab/x86-linux"),
         PathBuf::from,
@@ -493,16 +505,37 @@ fn files() -> (Vec<u8>, Vec<u8>) {
             panic!("{}: {e}; scripts/fetch-x86-linux.sh fetches it", directory.join(name).display())
         })
     };
-    (read("vmlinuz"), read("initramfs"))
+    let (kernel, initramfs) = (read("vmlinuz"), read("initramfs"));
+    Files { kernel, initramfs, disk: std::env::var_os("NOTVM_X86_DISK").map(PathBuf::from) }
 }
 
-/// A machine with `engine` and the kernel, the same each time.
-fn linux((kernel, initramfs): &(Vec<u8>, Vec<u8>), engine: Boxed) -> Machine {
+/// Where the machine in this place has its copy of the disk.
+fn copy_of_disk(place: usize) -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("start-{place}.disk"))
+}
+
+/// A machine with `engine` and the kernel, the same each time. Its copy of the disk goes by its engine's place.
+fn linux(files: &Files, engine: Boxed, place: usize) -> Machine {
     let ram = number("NOTVM_X86_RAM", 256) as usize * MIB;
     let command_line = setting("NOTVM_X86_CMDLINE", "console=ttyS0 earlycon=uart8250,io,0x3f8 nokaslr");
     let mut machine = Machine::new(ram, engine, 1_798_000_000);
-    load_with_seed(&mut machine, kernel, initramfs, &command_line, &[0x42; 32]).unwrap();
+    if let Some(disk) = &files.disk {
+        let copy = copy_of_disk(place);
+        let _ = std::fs::remove_file(&copy);
+        std::fs::copy(disk, &copy).unwrap_or_else(|e| panic!("{}: {e}", disk.display()));
+        let copy = std::fs::File::options().read(true).write(true).open(copy).unwrap();
+        machine.attach_disk(copy, "PC1").unwrap();
+    }
+    if std::env::var_os("NOTVM_X86_NETWORK").is_some() {
+        machine.attach_network([2, 0, 0, 0, 0, 1]);
+    }
+    load_with_seed(&mut machine, &files.kernel, &files.initramfs, &command_line, &[0x42; 32]).unwrap();
     machine
+}
+
+/// Whether two files are the same.
+fn same(a: &Path, b: &Path) -> bool {
+    Command::new("cmp").arg("-s").args([a, b]).status().expect("cmp").success()
 }
 
 /// A `Native` whose counts can be read after the machine has taken it.
@@ -535,14 +568,19 @@ fn how_long_the_login_takes() {
             "native" => Box::new(Counted(Native::new(), counts.clone())),
             other => engine(other),
         };
-        let mut machine = linux(&files, engine);
+        let mut machine = linux(&files, engine, 0);
         let limit = Duration::from_secs(number("NOTVM_X86_SECONDS", 3600));
         let (started, mut console) = (Instant::now(), Vec::new());
         while !String::from_utf8_lossy(&console).contains("login:") {
             let stopped = machine.run(machine.time() + 1_000_000);
             console.extend(machine.printed());
             assert_eq!(stopped, Stopped::Time, "{name}: {}", String::from_utf8_lossy(&console));
-            assert!(started.elapsed() < limit, "{name}: time is up at {} of guest time", machine.time());
+            assert!(
+                started.elapsed() < limit,
+                "{name}: time is up at {} of guest time: {}",
+                machine.time(),
+                String::from_utf8_lossy(&console)
+            );
         }
         let real = started.elapsed().as_secs_f64();
         let ran = machine.time() - machine.slept();
@@ -557,7 +595,7 @@ fn two_engines_start_linux_the_same() {
     let files = files();
     let names = setting("NOTVM_X86_ENGINES", "stepper,blocks");
     let (first, second) = names.split_once(',').expect("NOTVM_X86_ENGINES: two names with a comma between");
-    let boot = || Pair::new([first, second].map(|name| linux(&files, engine(name))));
+    let boot = || Pair::new([(first, 0), (second, 1)].map(|(name, place)| linux(&files, engine(name), place)));
     let settings = Settings {
         slice: number("NOTVM_X86_SLICE", 1_000_000).max(1),
         ram_every: number("NOTVM_X86_RAM_EVERY", 100_000_000),
@@ -572,6 +610,9 @@ fn two_engines_start_linux_the_same() {
     let console = String::from_utf8_lossy(&pair.consoles[0]);
     assert!(console.contains("Power down"), "stopped before the end: {:?}", pair.stops[0]);
     assert_eq!(pair.stops[0], Stopped::Off);
+    if files.disk.is_some() {
+        assert!(same(&copy_of_disk(0), &copy_of_disk(1)), "the disks differ");
+    }
 }
 
 // The proof that the above finds what it should: an engine that does one thing wrong.
