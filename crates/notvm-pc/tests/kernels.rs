@@ -1,6 +1,9 @@
 //! The small kernels of tests/x86/kernels, each run on `Stepper` and on `Blocks`: both must print the
 //! same, and leave the same processor, memory and time. `sh tests/x86/kernels/build.sh` assembles them.
 
+use std::path::PathBuf;
+use std::time::Duration;
+
 use notvm_pc::board::Board;
 use notvm_pc::{Machine, Stopped};
 use notvm_x86::{Blocks, Cpu, Engine, Stepper};
@@ -17,15 +20,20 @@ struct Run {
     stops: Vec<Stopped>,
 }
 
+/// What a machine has besides its processor and chips.
+type Fitting<'a> = &'a dyn Fn(&mut Machine);
+
 /// Run a kernel to its end. Each time it stops, `outside` may do something from outside and answer true
 /// to go on. It is given how often it has done so, and `slice` is how far the machine runs at a time.
 fn run_with(
     kernel: &[u8],
     engine: Box<dyn Engine<notvm_pc::PcMemory> + Send>,
     slice: u64,
+    fit: Fitting,
     outside: &dyn Fn(&mut Machine, usize) -> bool,
 ) -> (Machine, Run) {
     let mut m = Machine::new(RAM, engine, 0);
+    fit(&mut m);
     m.ram_mut()[BASE as usize..BASE as usize + kernel.len()].copy_from_slice(kernel);
     let sys = m.cpu.sys.clone();
     m.cpu = Cpu { rip: BASE, sys, ..Cpu::prot32() };
@@ -48,9 +56,13 @@ fn run_with(
 
 /// On both engines, and on one of them in small slices too.
 fn kernel(kernel: &[u8], outside: &dyn Fn(&mut Machine, usize) -> bool) -> Run {
-    let (mut stepper, run) = run_with(kernel, Box::new(Stepper), LONG, outside);
+    fitted(kernel, &|_| {}, outside)
+}
+
+fn fitted(kernel: &[u8], fit: Fitting, outside: &dyn Fn(&mut Machine, usize) -> bool) -> Run {
+    let (mut stepper, run) = run_with(kernel, Box::new(Stepper), LONG, fit, outside);
     for (engine, slice) in [(Box::new(Blocks::new()) as Box<_>, LONG), (Box::new(Blocks::new()) as Box<_>, 7)] {
-        let (mut other, again) = run_with(kernel, engine, slice, outside);
+        let (mut other, again) = run_with(kernel, engine, slice, fit, outside);
         assert_eq!(run, again);
         assert_eq!(stepper.cpu, other.cpu);
         assert_eq!((stepper.time(), stepper.slept()), (other.time(), other.slept()));
@@ -144,4 +156,49 @@ fn lines_through_the_io_apic() {
                     edge-wakes ok\nactive-low ok\ndone\n";
     assert_eq!(run.printed, expected);
     assert_eq!(run.stops, [Stopped::Idle; 5]);
+}
+
+/// The disk that tests/x86/kernels/disk.c expects, new.
+fn disk(name: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let mut blocks: Vec<u8> = (0..1024 * 128u32).flat_map(|n| (n / 128 * 65536 + n % 128).to_le_bytes()).collect();
+    for (block, answer) in [(8, 1), (16, 2)] {
+        // mov eax, answer; ret
+        blocks[512 * block..][..6].copy_from_slice(&[0xb8, answer, 0, 0, 0, 0xc3]);
+    }
+    std::fs::write(&path, blocks).unwrap();
+    path
+}
+
+#[test]
+fn the_disk_reads_writes_and_interrupts() {
+    let fit = |m: &mut Machine| {
+        let file = std::fs::File::options().read(true).write(true).open(disk("kernels-disk")).unwrap();
+        m.attach_disk(file, "PC1").unwrap();
+    };
+    let run = fitted(include_bytes!("../../../tests/x86/kernels/disk.bin"), &fit, &alone);
+    println!("{}", run.printed);
+    assert!(run.printed.ends_with("done\n") && !run.printed.contains("FAIL"), "{}", run.printed);
+    assert_eq!(run.printed.lines().count(), 30);
+    // What was written is in the file: block 900, and nothing else.
+    let mut expected = std::fs::read(disk("kernels-disk-again")).unwrap();
+    let written: Vec<u8> = (0..128u32).flat_map(|n| (901 << 16 | n).to_le_bytes()).collect();
+    expected[900 * 512..901 * 512].copy_from_slice(&written);
+    assert!(std::fs::read(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("kernels-disk")).unwrap() == expected);
+}
+
+#[test]
+fn the_network_card_sends_and_receives() {
+    let fit = |m: &mut Machine| m.attach_network([2, 0, 0, 0, 0, 1]);
+    // Each time the kernel sleeps all that is on its way comes in, until it is quiet.
+    let answer = |m: &mut Machine, _: usize| {
+        let mut heard = false;
+        while m.listen(Duration::from_millis(if heard { 50 } else { 300 })) {
+            heard = true;
+        }
+        heard
+    };
+    let run = fitted(include_bytes!("../../../tests/x86/kernels/network.bin"), &fit, &answer);
+    println!("{}", run.printed);
+    assert!(run.printed.ends_with("done\n") && !run.printed.contains("FAIL"), "{}", run.printed);
 }

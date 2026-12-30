@@ -1,6 +1,6 @@
 //! The machine without its chips, code that runs from RAM, prints and stops; and the two APICs by themselves.
 
-use notvm_pc::{Machine, Stopped};
+use notvm_pc::{map, Machine, Stopped};
 use notvm_x86::{Blocks, Cpu, Physical};
 
 fn machine(code: &[u8]) -> Machine {
@@ -112,6 +112,39 @@ fn a_write_to_a_watched_page_is_told_once() {
     assert_eq!((memory.read(0xf000_0000, 4), memory.ram(0x10_0000)), (0xffff_ffff, None));
 }
 
+#[test]
+fn nothing_a_driver_writes_to_the_network_card_ends_the_machine() {
+    let mut m = machine(b"\xeb\xfe");
+    m.attach_network([2, 0, 0, 0, 0, 1]);
+    let at = map::PCI;
+    // xorshift
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    };
+    // Descriptors that all say they are done.
+    m.ram_mut()[0x4000..0x8000].fill(0x11);
+    for _ in 0..3000 {
+        let register = [0, 0xc8, 0xd0, 0xd8, 0x100, 0x2800, 0x2804, 0x2808, 0x2810, 0x2818, 0x3808, 0x3810, 0x3818]
+            [random(13) as usize];
+        let value = match (register, random(4)) {
+            (0x2804, 0..3) => 0,
+            (_, 0) => random(1 << 32),
+            (0x2808 | 0x3808, _) => random(8) * 128,
+            (0x2800, _) => 0x4000 + random(16) * 16,
+            _ => random(64),
+        };
+        m.board().write(at + register, 4, value);
+        if random(8) == 0 {
+            m.listen(std::time::Duration::ZERO);
+        }
+    }
+    assert_eq!(m.run(100), Stopped::Time);
+}
+
 mod chips {
     use notvm_pc::ioapic::IoApic;
     use notvm_pc::lapic::Lapic;
@@ -218,6 +251,29 @@ mod chips {
         assert!(!sent(&mut a, 0x31 << 24, 0x840));
         // INIT goes nowhere here.
         assert!(!sent(&mut a, 0, 0x4_4540));
+    }
+
+    #[test]
+    fn messages_from_devices() {
+        let mut a = on();
+        a.write(LDR, 0x2100_0000, 0);
+        let mut got = |address, data| {
+            a.message(address, data);
+            let vector = a.take();
+            a.write(EOI, 0, 0);
+            vector
+        };
+        // This processor, all of them, another one.
+        assert_eq!(got(0xfee0_3000, 0x40), Some(0x40));
+        assert_eq!(got(0xfeef_f000, 0x40), Some(0x40));
+        assert_eq!(got(0xfee0_1000, 0x40), None);
+        // Logical, also for the lowest priority of a set, as Linux sends to it.
+        assert_eq!(got(0xfee0_1004, 0x41), Some(0x41));
+        assert_eq!(got(0xfee2_100c, 0x141), Some(0x41));
+        assert_eq!(got(0xfee0_2004, 0x41), None);
+        // An NMI has nowhere to go, and an address elsewhere is memory's.
+        assert_eq!(got(0xfee0_3000, 0x440), None);
+        assert_eq!((got(0xfed0_3000, 0x40), got(0x1_fee0_3000, 0x40)), (None, None));
     }
 
     #[test]

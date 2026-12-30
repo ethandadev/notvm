@@ -637,6 +637,8 @@ name = "notvm-pc"
 version = "1.4.0"
 dependencies = [
  "libc",
+ "notvm-core",
+ "notvm-devices",
  "notvm-x86",
 ]
 

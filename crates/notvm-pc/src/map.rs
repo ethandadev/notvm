@@ -8,6 +8,21 @@ pub const TABLES_END: u64 = 0x10_0000;
 
 pub const IOAPIC: u64 = 0xfec0_0000;
 pub const LAPIC: u64 = 0xfee0_0000;
+/// The bus's configuration space, 4 KiB for each function of bus 0: [`crate::tables`]' MCFG and the memory map
+/// say so.
+pub const ECAM: u64 = 0xe000_0000;
+pub const ECAM_SIZE: u64 = 0x10_0000;
+/// Where the functions' registers go, in memory and among the ports.
+pub const PCI: u64 = 0xc000_0000;
+pub const PCI_SIZE: u64 = 0x2000_0000;
+pub const PCI_PORTS: u16 = 0x1000;
+/// The older way to configuration space: an address, then the data.
+pub const PCI_CONFIG: u16 = 0xcf8;
+/// The line of the function in slot 1; the next slot has the next, up to [`PCI_SLOTS`]. Level-triggered and
+/// active low, as PCI has it.
+pub const PCI_LINE: u8 = 16;
+pub const PCI_SLOTS: u8 = 8;
+
 /// Each of the two fills a page.
 pub const CHIP_SIZE: u64 = 0x1000;
 

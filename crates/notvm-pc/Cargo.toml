@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+notvm-core.workspace = true
+notvm-devices.workspace = true
 notvm-x86.workspace = true
 
 [dev-dependencies]
