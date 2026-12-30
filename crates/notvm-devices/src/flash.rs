@@ -20,6 +20,8 @@ extern "C" {
 }
 
 pub const BLOCK_SIZE: u64 = 0x1_0000;
+/// The most words one buffered write holds: its count is the low half of a command, and one more.
+const MOST_BUFFERED: usize = 1 << 16;
 
 const STATUS_READY: u32 = 0x0080_0080;
 const STATUS_PROGRAM_ERROR: u32 = 0x0010_0010;
@@ -141,7 +143,7 @@ impl Flash {
     }
 
     fn program(&mut self, off: u64, value: u32) {
-        if off + 4 > self.mem.size as u64 {
+        if off.checked_add(4).is_none_or(|end| end > self.mem.size as u64) {
             self.status |= STATUS_PROGRAM_ERROR;
             return;
         }
@@ -241,6 +243,15 @@ impl Device for Flash {
         };
         self.status = r.u32()?;
         self.buffer = (0..r.u32()?).map(|_| Ok((r.u64()?, r.u32()?))).collect::<Result<_, String>>()?;
+        // Each was written inside the flash, and the buffered ones with those still to come are no more than one
+        // command takes.
+        let coming = if let Mode::BufferData(left) = mode { left } else { 0 };
+        if self.buffer.iter().any(|&(at, _)| at >= self.mem.size as u64)
+            || mode == Mode::BufferData(0)
+            || self.buffer.len().saturating_add(coming) > MOST_BUFFERED
+        {
+            return Err(damaged());
+        }
         // Maps or unmaps the array, as the mode asks.
         self.enter(mode);
         Ok(())
@@ -320,6 +331,22 @@ mod tests {
     fn array(f: &mut Flash, off: u64) -> u32 {
         cmd(f, 0, 0xff);
         f.read(off, 4) as u32
+    }
+
+    #[test]
+    fn a_saved_state_with_writes_outside_is_refused() {
+        let restored = |mode, buffer| {
+            let (mut f, _) = flash(None);
+            (f.mode, f.buffer) = (mode, buffer);
+            let mut w = Writer::default();
+            f.save(&mut w).unwrap();
+            flash(None).0.restore(&mut Reader::new(&w.0))
+        };
+        assert!(restored(Mode::BufferConfirm, vec![(SIZE as u64 - 1, 0)]).is_ok());
+        assert!(restored(Mode::BufferConfirm, vec![(SIZE as u64, 0)]).is_err());
+        assert!(restored(Mode::BufferData(1), vec![(u64::MAX, 0)]).is_err());
+        assert!(restored(Mode::BufferData(0), Vec::new()).is_err());
+        assert!(restored(Mode::BufferData(MOST_BUFFERED + 1), Vec::new()).is_err());
     }
 
     #[test]
