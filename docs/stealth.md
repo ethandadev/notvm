@@ -87,7 +87,7 @@ brightness and microphone mute; the ACPI tables are unchanged. A machine of revi
 by 1.4 or earlier, which say the same and leave the file for the version that wrote it.
 
 Revision 7, which a machine made by 1.6 gets, starts with [another firmware](firmware.md#two-firmwares) and changes
-nothing else. Where that file is missing the machine is not started, rather than with the older one. A machine of revision 7 that was suspended is not resumed by 1.5 or earlier, which say the same and leave
+nothing else. Where that file is missing the machine is not started, rather than with the older one. A machine of any revision that was suspended by 1.6 is not resumed by 1.5 or earlier, which say the same and leave
 the file for the version that wrote it. Once it is shut down they do start it, with the older firmware: a system that
 sealed a key to its firmware (BitLocker) may then ask for its recovery key.
 

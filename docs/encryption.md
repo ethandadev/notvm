@@ -93,9 +93,9 @@ the ciphertext. Nothing is used before its HMAC has been checked, and a file cut
 | `.tpm` | `NOTVMSLD`, then the salt and chunks; written beside and renamed over |
 | `.nvram` | the same with a write counter before the 1 MiB of flash, kept twice (at 0 and at 1088 KiB) and written in turn: a write that is cut off leaves the one before |
 | `.fingerprint` | `NOTVMSLD`, then the salt and chunks, with keys of its own; written beside and renamed over. One that 1.5 or older left in the clear is read, and sealed at the next start |
-| `.suspend` | `notvmsus`, version 8, then the salt and chunks around what an unencrypted disk's file holds, the number of monitors, and a digest of the variables and of the TPM's state; written beside and renamed over |
+| `.suspend` | `notvmsus`, version 8 (with 0x100, 0x200 or 0x400 added for newer hardware, and 0x800 by 1.6), then the salt and chunks around what an unencrypted disk's file holds, the number of monitors, and a digest of the variables and of the TPM's state; written beside and renamed over |
 
-A disk that is not encrypted suspends to versions 4 to 7 as before. Those and the older ones are still read, and are
+A disk that is not encrypted suspends to versions 4 to 7, with the same additions. Those and the older ones are still read, and are
 refused beside an encrypted disk.
 
 ## A second disk

@@ -20,7 +20,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"notvmsus";
-/// Raised whenever what is written changes.
+/// The layout of the file. What the devices and processors put in it is told by [`WRITTEN_BY_1_6`].
 const VERSION: u32 = 4;
 /// The same layout, for a machine shown [`V1_1`] or later: 1.0.0 does not have that hardware, and has to
 /// refuse the file instead of running the guest on without it.
@@ -43,6 +43,13 @@ const HARDWARE_1_5: u32 = 0x200;
 /// Set in place of the two above for a machine shown [`V1_6`] or later. The guest running on is the same without it, but
 /// a notvm that lacks the hardware would start it with another firmware the next time it restarts.
 const HARDWARE_1_6: u32 = 0x400;
+/// Set in every number this release writes, beside the one for the hardware: the layout of the file is the same, and
+/// what two of the devices keep is not (a shared folder has a number for each file, and a device whose Bus Master bit
+/// is off says so). 1.5.1 and older would take that for damage, or for other devices.
+///
+/// Whoever changes what a device or a processor saves takes the next bit in place of this one, so that the releases
+/// before say who wrote the file. The tests named `what_is_saved_is_pinned` fail until that is done.
+const WRITTEN_BY_1_6: u32 = 0x800;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
@@ -248,7 +255,7 @@ fn write_with(
             V1_4.. => HARDWARE_1_4,
             _ => 0,
         };
-        file.write_all(&(version | newest).to_le_bytes())?;
+        file.write_all(&(version | newest | WRITTEN_BY_1_6).to_le_bytes())?;
         let body = |out: &mut dyn Write| -> io::Result<()> {
             for data in [&header.0, &cpus.0, &devices.0] {
                 part(out, data)?;
@@ -275,9 +282,10 @@ fn write_with(
     })
 }
 
-/// The layout a number says, without what it adds for the hardware. A number with two additions is none of ours, and
-/// stays one that nothing knows.
+/// The layout a number says, without what it adds for the hardware and for the release that wrote it. A number with the
+/// additions of two revisions is none of ours, and stays one that nothing knows.
 fn layout(number: u32) -> u32 {
+    let number = number & !WRITTEN_BY_1_6;
     match number & (HARDWARE_1_4 | HARDWARE_1_5 | HARDWARE_1_6) {
         added @ (HARDWARE_1_4 | HARDWARE_1_5 | HARDWARE_1_6) => number & !added,
         _ => number,
@@ -336,9 +344,13 @@ fn open_with(key: Option<&Sealer>, disk: &Path, shape: &Shape) -> Result<Option<
     rest.read_exact(&mut start).map_err(|_| refuse("it is cut short"))?;
     let number = u32::from_le_bytes(start[8..].try_into().unwrap());
     let version = layout(number);
-    // Only the numbers this release writes are ever written with the addition.
     let versions = [SEALED, WITH_MONITORS, WITH_HARDWARE_1_2, WITH_HARDWARE_1_1, VERSION, WITHOUT_SECOND, OLDER];
-    let known = if number == version { &versions[..] } else { &versions[..3] };
+    let known = match number & !version {
+        0 => &versions[..],
+        // The two oldest are written no more, and the hardware of an addition is newer than what 4 and 5 are for.
+        WRITTEN_BY_1_6 => &versions[..5],
+        _ => &versions[..3],
+    };
     if start[..8] != MAGIC[..] || !known.contains(&version) {
         return Err(refuse("another version of notvm wrote it"));
     }
@@ -550,7 +562,7 @@ mod tests {
         let save = || write_with(Some(&key), &disk, &shape, V1_2, &processors, &Bus::default(), &[&memory], || Ok(()));
         save().unwrap();
         let whole = fs::read(file_of(&disk)).unwrap();
-        assert_eq!(whole[8..12], SEALED.to_le_bytes());
+        assert_eq!(whole[8..12], 0x808u32.to_le_bytes());
         assert!(!whole.windows(8).any(|w| w == b"a secret"));
 
         // None, if the file does not give the machine back whole.
@@ -563,6 +575,15 @@ mod tests {
         assert!(resume(Some(&key)).unwrap() == memory);
         assert_eq!(low_memory_with(Some(&key), &disk), Some(256));
         assert!(resume(None).is_none() && low_memory_with(None, &disk).is_none());
+        // 1.5.1 and older wrote the number without the mark of this release, and it is read as before.
+        for number in [8u32, 0x108, 0x208] {
+            let mut older = whole.clone();
+            older[8..12].copy_from_slice(&number.to_le_bytes());
+            fs::write(file_of(&disk), older).unwrap();
+            assert!(resume(Some(&key)).unwrap() == memory, "{number:#x}");
+            assert_eq!(low_memory_with(Some(&key), &disk), Some(256));
+        }
+        fs::write(file_of(&disk), &whole).unwrap();
         assert!(resume(Some(&Sealer::new(&[4; 64]))).is_none());
         // The same state sealed again is the same TPM; another is not.
         fs::write(&tpm, key.seal(Purpose::Tpm, b"one").unwrap()).unwrap();
@@ -670,7 +691,7 @@ mod tests {
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
         for hardware in [V0_9, V1_0, V1_1, V1_2] {
             write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
-            assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], 7u32.to_le_bytes());
+            assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], 0x807u32.to_le_bytes());
             assert_eq!(low_memory(&disk), Some(256));
             assert!(open(&disk, &shape).unwrap().is_some());
         }
@@ -698,14 +719,29 @@ mod tests {
             second: None,
         };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
-        // 1.0.0 reads versions 4, 3 and 2, and 1.1.0 version 5 as well.
-        let written = [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106), (V1_5, 0x206), (V1_6, 0x406)];
+        // 1.0.0 reads versions 4, 3 and 2, 1.1.0 version 5 as well, and 1.5.1 all up to 8, with 0x100 and 0x200.
+        let written = [
+            (V0_9, 0x804u32),
+            (V1_0, 0x804),
+            (V1_1, 0x805),
+            (V1_2, 0x806),
+            (V1_4, 0x906),
+            (V1_5, 0xa06),
+            (V1_6, 0xc06),
+        ];
         for (hardware, version) in written {
             write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
             assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], version.to_le_bytes(), "hardware {hardware}");
             assert_eq!(low_memory(&disk), Some(256));
             let saved = open(&disk, &shape).unwrap().unwrap();
             let mut back = vec![0; 1 << 20];
+            assert_eq!(saved.restore(&Bus::default(), &mut [&mut back]).unwrap(), processors);
+            // As those releases wrote it, without the mark of this one: read as before.
+            let mut bytes = fs::read(file_of(&disk)).unwrap();
+            bytes[8..12].copy_from_slice(&(version & !0x800).to_le_bytes());
+            fs::write(file_of(&disk), bytes).unwrap();
+            assert_eq!(low_memory(&disk), Some(256));
+            let saved = open(&disk, &shape).unwrap().unwrap();
             assert_eq!(saved.restore(&Bus::default(), &mut [&mut back]).unwrap(), processors);
         }
         fs::remove_dir_all(dir).unwrap();
@@ -740,24 +776,38 @@ mod tests {
         header.extend([0; 17]);
         let low = 256u64.to_le_bytes();
         let refused = |shape: &Shape| open(&disk, shape).err().expect("refused");
-        let written = [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106), (V1_5, 0x206), (V1_6, 0x406)];
+        let written = [
+            (V0_9, 0x804u32),
+            (V1_0, 0x804),
+            (V1_1, 0x805),
+            (V1_2, 0x806),
+            (V1_4, 0x906),
+            (V1_5, 0xa06),
+            (V1_6, 0xc06),
+        ];
         for (hardware, of_one) in written {
             for monitors in 1..=4 {
                 let shape = Shape { monitors, ..one.clone() };
                 write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
                 let bytes = fs::read(file_of(&disk)).unwrap();
-                // Several monitors are 7 whatever the hardware; 1.1.0 reads nothing above 5.
+                // Several monitors are 7 whatever the hardware.
                 let several = of_one & !0xff | 7;
                 let version = if monitors > 1 { several } else { of_one };
                 let count = if monitors > 1 { monitors.to_le_bytes().to_vec() } else { Vec::new() };
                 let told = [&header[..], &count, &low].concat();
                 let start = [&MAGIC[..], &version.to_le_bytes(), &(told.len() as u64).to_le_bytes(), &told].concat();
                 assert_eq!(bytes[..start.len()], start, "hardware {hardware}, {monitors} monitors");
-                assert_eq!(low_memory(&disk), Some(256));
-                let mut back = vec![0; 1 << 20];
-                let saved = open(&disk, &shape).unwrap().unwrap();
-                assert_eq!(saved.restore(&Bus::default(), &mut [&mut back]).unwrap(), processors);
-                assert!(back.iter().all(|&b| b == 7));
+                // And as 1.5.1 and older wrote it, without the mark of this release.
+                for number in [version, version & !0x800] {
+                    let mut bytes = bytes.clone();
+                    bytes[8..12].copy_from_slice(&number.to_le_bytes());
+                    fs::write(file_of(&disk), bytes).unwrap();
+                    assert_eq!(low_memory(&disk), Some(256));
+                    let mut back = vec![0; 1 << 20];
+                    let saved = open(&disk, &shape).unwrap().unwrap();
+                    assert_eq!(saved.restore(&Bus::default(), &mut [&mut back]).unwrap(), processors);
+                    assert!(back.iter().all(|&b| b == 7));
+                }
                 for other in (1..=4).filter(|&m| m != monitors) {
                     let why = refused(&Shape { monitors: other, ..one.clone() });
                     assert!(why.contains(&format!("--monitors {monitors}")), "{why}");
@@ -772,11 +822,14 @@ mod tests {
             bytes[8..12].copy_from_slice(&number.to_le_bytes());
             fs::write(file_of(&disk), &bytes).unwrap();
             refused(&shape);
-            bytes[8..12].copy_from_slice(&9u32.to_le_bytes());
-            fs::write(file_of(&disk), &bytes).unwrap();
-            assert!(refused(&shape).contains("another version"));
+            // Nor are one after ours, and the two oldest, which this release does not write.
+            for unknown in [9u32, 0x809, 0x803, 0x802, 0x103, 0x204, 0xc05] {
+                bytes[8..12].copy_from_slice(&unknown.to_le_bytes());
+                fs::write(file_of(&disk), &bytes).unwrap();
+                assert!(refused(&shape).contains("another version"), "{unknown:#x}");
+            }
             // Nor is a number with the additions of two revisions, or with one that comes after ours.
-            for added in [0x300u32, 0x500, 0x600, 0x700, 0x800] {
+            for added in [0x300u32, 0x500, 0x600, 0x700, 0xb00, 0xd00, 0xf00, 0x1000, 0x1800] {
                 bytes[8..12].copy_from_slice(&(number | added).to_le_bytes());
                 fs::write(file_of(&disk), &bytes).unwrap();
                 assert!(refused(&shape).contains("another version"), "{added:#x}");
