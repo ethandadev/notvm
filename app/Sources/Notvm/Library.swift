@@ -677,8 +677,13 @@ final class Library {
         // What the setup screen of the machine was told goes with it, which `notvm snapshot` does not know of.
         let setup = machine.disk + ".setup"
         if machine.system != .macos, FileManager.default.fileExists(atPath: setup) {
+            let copy = twin.disk + ".setup"
             do {
-                try FileManager.default.copyItem(atPath: setup, toPath: twin.disk + ".setup")
+                try await offTheCooperativePool {
+                    try FileManager.default.copyItem(atPath: setup, toPath: copy)
+                    try putOnTheDrive(copy)
+                    try putOnTheDrive((copy as NSString).deletingLastPathComponent)
+                }
             } catch {
                 problem = error.localizedDescription
                 undo()
@@ -692,20 +697,29 @@ final class Library {
 
     /// Copy a disk and what belongs to it to `to`, where there is nothing yet. False, with the problem said, if not.
     private func copyDisk(_ from: String, to: String, of system: Machine.System) async -> Bool {
-        guard system == .macos else { return await snapshotTool([from, "duplicate", to]) != nil }
-        let failed: String? = await Task.detached {
-            do {
+        let macos = system == .macos
+        if !macos, await snapshotTool([from, "duplicate", to]) == nil { return false }
+        let kept = [".nvram", ".tpm", ".identity", ".fingerprint"] + Self.macFiles
+        do {
+            try await offTheCooperativePool {
                 // Copies on an APFS volume share their room until one is written to.
-                for suffix in [""] + Self.macFiles where FileManager.default.fileExists(atPath: from + suffix) {
-                    try FileManager.default.copyItem(atPath: from + suffix, toPath: to + suffix)
+                if macos {
+                    for suffix in [""] + Self.macFiles where FileManager.default.fileExists(atPath: from + suffix) {
+                        try FileManager.default.copyItem(atPath: from + suffix, toPath: to + suffix)
+                    }
                 }
-                return nil
-            } catch {
-                return error.localizedDescription
+                // The machine is listed once this returns, so what it is listed with has to outlast a loss of power:
+                // what is in each file, and then their names.
+                for suffix in [""] + kept where FileManager.default.fileExists(atPath: to + suffix) {
+                    try putOnTheDrive(to + suffix)
+                }
+                try putOnTheDrive((to as NSString).deletingLastPathComponent)
             }
-        }.value
-        if let failed { problem = failed }
-        return failed == nil
+        } catch {
+            problem = error.localizedDescription
+            return false
+        }
+        return true
     }
 
     /// Take a machine off the list. Its disk stays where it is, unless the app made it and `trash` is asked for.
