@@ -17,7 +17,7 @@ use notvm_devices::{image, sealed};
 use notvm_display::CommandKey;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::Command;
@@ -92,8 +92,7 @@ pub fn inherited_keys(sealed: [bool; 2]) -> io::Result<[Option<DataKey>; 2]> {
     if sealed == [false; 2] {
         return Ok([None, None]);
     }
-    let fd = std::env::var(KEY_ENV).ok().and_then(|v| v.parse().ok());
-    let fd = fd.ok_or_else(|| io::Error::other("the disk's key was not passed on"))?;
+    let fd = left_open(KEY_ENV).ok_or_else(|| io::Error::other("the disk's key was not passed on"))?;
     // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
     read_keys(unsafe { OwnedFd::from_raw_fd(fd) }, sealed)
 }
@@ -211,10 +210,24 @@ fn inheritable(file: File) -> io::Result<File> {
     Ok(file)
 }
 
+/// The descriptor that the supervisor left open for this process and named in the variable `name`.
+fn left_open(name: &str) -> Option<RawFd> {
+    std::env::var(name).ok()?.parse().ok()
+}
+
+/// What the supervisor left open is for this process alone, not for the programs it starts in turn. The renderer of
+/// the guest's Vulkan commands is one of those: it confines itself, but a sandbox does not close what is open, and with
+/// the disk's descriptor whoever took that process over could write to the whole disk of the machine.
+fn keep_from_children() {
+    for fd in [DISK_ENV, KEY_ENV, VOLUME_ENV, COMMAND_KEY_ENV].into_iter().filter_map(left_open) {
+        // SAFETY: changes a flag of a descriptor, or fails if there is none.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+}
+
 /// The disk the supervisor prepared for this process.
 pub fn inherited_disk() -> io::Result<File> {
-    let fd = std::env::var(DISK_ENV).ok().and_then(|v| v.parse().ok());
-    let fd = fd.ok_or_else(|| io::Error::other("the disk was not passed on"))?;
+    let fd = left_open(DISK_ENV).ok_or_else(|| io::Error::other("the disk was not passed on"))?;
     // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
@@ -228,16 +241,17 @@ pub fn inherited_disk() -> io::Result<File> {
 pub fn enter(disk: Option<&Path>, disposable: bool, sealing: Option<Sealing>, sandboxed: Option<&str>) {
     let parent = unsafe { libc::getppid() };
     if std::env::var(VMM_ENV).ok().and_then(|v| v.parse().ok()) == Some(parent) {
+        keep_from_children();
         exit_with(parent);
         if let Ok(level) = std::env::var(DEBUG_ENV) {
             notvm_core::log::set_debug(level == "debug");
         }
         notvm_core::sound::set_muted(std::env::var_os(MUTED_ENV).is_some());
-        if let Some(fd) = std::env::var(VOLUME_ENV).ok().and_then(|v| v.parse().ok()) {
+        if let Some(fd) = left_open(VOLUME_ENV) {
             // SAFETY: the supervisor left this descriptor open for us, and nothing else here takes it.
             notvm_core::sound::keep_volume_in(unsafe { File::from_raw_fd(fd) });
         }
-        if let Some(fd) = std::env::var(COMMAND_KEY_ENV).ok().and_then(|v| v.parse().ok()) {
+        if let Some(fd) = left_open(COMMAND_KEY_ENV) {
             // SAFETY: as above.
             let _ = COMMAND_KEY.set(unsafe { File::from_raw_fd(fd) });
         }
@@ -415,6 +429,49 @@ mod tests {
         let [first, second] = read_keys(key_pipe(&other).unwrap(), [false, true]).unwrap();
         assert_eq!((first.is_none(), &*second.unwrap()), (true, &other[..]));
         assert!(read_keys(key_pipe(b"short").unwrap(), [true, false]).is_err());
+    }
+
+    /// Whether a program that this process starts now holds the descriptor `fd` of this process.
+    fn child_holds(fd: RawFd) -> bool {
+        // SAFETY: only asks whether the descriptor is open here; if not, the child says nothing about it.
+        assert!(unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0, "{fd} is not open");
+        Command::new("/bin/test").arg("-e").arg(format!("/dev/fd/{fd}")).status().unwrap().success()
+    }
+
+    /// Not a test of its own: the VMM's part in the next one.
+    #[test]
+    #[ignore = "is run by what_the_supervisor_hands_over_goes_no_further"]
+    fn take_over() {
+        assert!(is_vmm(), "not started by the test it belongs to");
+        let names = [DISK_ENV, KEY_ENV, VOLUME_ENV, COMMAND_KEY_ENV];
+        let before = names.map(|name| child_holds(left_open(name).unwrap()));
+        enter(None, false, None, None);
+        let after = names.map(|name| child_holds(left_open(name).unwrap()));
+        assert_eq!((before, after), ([true; 4], [false; 4]));
+        // It is still this process's to use.
+        let mut said = String::new();
+        inherited_disk().unwrap().read_to_string(&mut said).unwrap();
+        assert_eq!(said, "the disk");
+        println!("taken over");
+    }
+
+    #[test]
+    fn what_the_supervisor_hands_over_goes_no_further() {
+        let (disk, volume) = (nameless_file("disk-test").unwrap(), nameless_file("volume-test").unwrap());
+        let (command_key, key) = (nameless_file("command-key-over-test").unwrap(), key_pipe(b"key").unwrap());
+        disk.write_all_at(b"the disk", 0).unwrap();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "supervisor::tests::take_over", "--ignored", "--nocapture"])
+            .env(VMM_ENV, std::process::id().to_string())
+            .env(DISK_ENV, disk.as_raw_fd().to_string())
+            .env(KEY_ENV, key.as_raw_fd().to_string())
+            .env(VOLUME_ENV, volume.as_raw_fd().to_string())
+            .env(COMMAND_KEY_ENV, command_key.as_raw_fd().to_string())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // Without the word no test was run at all, which is a success too.
+        assert!(out.status.success() && said.contains("taken over"), "{said}{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]

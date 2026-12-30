@@ -1,0 +1,72 @@
+kk: push descriptors only to a set that the layout has
+
+vkCmdPushDescriptorSet, its second form and the two with a template took the
+layout of a set, and the place in the command buffer for its descriptors, from
+arrays of 32 with the application's number for the set, which only an
+assertion looked at. A number past 31 read a layout from the memory behind,
+and wrote a pointer and then descriptors through it. A set that the pipeline
+layout leaves out has no layout at all.
+
+kk_cmd_push_set_layout() is where all of them now get the layout. When there
+is none the command is left out and the command buffer has an error.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 6d29742..9d290dd 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -575,6 +575,22 @@ kk_CmdBindDescriptorSets2KHR(
+    }
+ }
+ 
++/* The layout of a set that the application numbers, or NULL and an error in
++ * the command buffer when the pipeline layout has no such set */
++static struct kk_descriptor_set_layout *
++kk_cmd_push_set_layout(struct kk_cmd_buffer *cmd, VkPipelineLayout _layout,
++                       uint32_t set)
++{
++   VK_FROM_HANDLE(vk_pipeline_layout, pipeline_layout, _layout);
++
++   if (set >= KK_MAX_SETS || pipeline_layout->set_layouts[set] == NULL) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return NULL;
++   }
++
++   return vk_to_kk_descriptor_set_layout(pipeline_layout->set_layouts[set]);
++}
++
+ static struct kk_push_descriptor_set *
+ kk_cmd_push_descriptors(struct kk_cmd_buffer *cmd,
+                         struct kk_descriptor_state *desc,
+@@ -605,10 +621,10 @@ kk_push_descriptor_set(struct kk_cmd_buffer *cmd,
+                        struct kk_descriptor_state *desc,
+                        const VkPushDescriptorSetInfoKHR *info)
+ {
+-   VK_FROM_HANDLE(vk_pipeline_layout, pipeline_layout, info->layout);
+-
+    struct kk_descriptor_set_layout *set_layout =
+-      vk_to_kk_descriptor_set_layout(pipeline_layout->set_layouts[info->set]);
++      kk_cmd_push_set_layout(cmd, info->layout, info->set);
++   if (set_layout == NULL)
++      return;
+ 
+    struct kk_push_descriptor_set *push_set =
+       kk_cmd_push_descriptors(cmd, desc, set_layout, info->set);
+@@ -879,13 +895,14 @@ kk_CmdPushDescriptorSetWithTemplate2KHR(
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(vk_descriptor_update_template, template,
+                   pPushDescriptorSetWithTemplateInfo->descriptorUpdateTemplate);
+-   VK_FROM_HANDLE(vk_pipeline_layout, pipeline_layout,
+-                  pPushDescriptorSetWithTemplateInfo->layout);
+ 
+    struct kk_descriptor_state *desc =
+       kk_get_descriptors_state(cmd, template->bind_point);
+-   struct kk_descriptor_set_layout *set_layout = vk_to_kk_descriptor_set_layout(
+-      pipeline_layout->set_layouts[pPushDescriptorSetWithTemplateInfo->set]);
++   struct kk_descriptor_set_layout *set_layout =
++      kk_cmd_push_set_layout(cmd, pPushDescriptorSetWithTemplateInfo->layout,
++                             pPushDescriptorSetWithTemplateInfo->set);
++   if (set_layout == NULL)
++      return;
+    struct kk_push_descriptor_set *push_set = kk_cmd_push_descriptors(
+       cmd, desc, set_layout, pPushDescriptorSetWithTemplateInfo->set);
+    if (unlikely(push_set == NULL))

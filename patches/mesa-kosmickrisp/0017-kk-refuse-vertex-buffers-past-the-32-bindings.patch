@@ -1,0 +1,28 @@
+kk: refuse vertex buffers past the 32 bindings
+
+vkCmdBindVertexBuffers and its two later forms wrote the address, the size and
+the stride of each buffer at the number of its binding, in arrays of 32 in the
+command buffer, without a look at the number. All three come to
+kk_CmdBindVertexBuffers3KHR(), which now leaves the command out and gives the
+command buffer an error when the bindings are not all among the 32 that the
+driver reports.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 8e9fb42..9365bfd 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -737,6 +737,14 @@ kk_CmdBindVertexBuffers3KHR(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+ 
++   /* The other two vkCmdBindVertexBuffers come here as well */
++   STATIC_ASSERT(KK_MAX_VBUFS <= MESA_VK_MAX_VERTEX_BINDINGS);
++   if (firstBinding > KK_MAX_VBUFS ||
++       bindingCount > KK_MAX_VBUFS - firstBinding) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    vk_cmd_set_vertex_binding_strides2(&cmd->vk, firstBinding, bindingCount,
+                                       pBindingInfos);
+ 

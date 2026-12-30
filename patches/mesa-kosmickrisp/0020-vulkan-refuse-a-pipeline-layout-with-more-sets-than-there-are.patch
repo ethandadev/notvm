@@ -1,0 +1,37 @@
+vulkan: refuse a pipeline layout with more sets than there are
+
+vkCreatePipelineLayout copied the layouts of the sets and the ranges of push
+constants into arrays of 32 and 14, by the application's counts, which only
+assertions looked at. More of them went past the end of the object.
+
+It now returns VK_ERROR_UNKNOWN for them. 32 sets is what the driver reports,
+and there cannot be more than 14 ranges, as each shader stage may be in one
+only; the assertion that said fewer than 14 was wrong by one.
+
+diff --git a/src/vulkan/runtime/vk_pipeline_layout.c b/src/vulkan/runtime/vk_pipeline_layout.c
+index 49d0cc0..907e8dd 100644
+--- a/src/vulkan/runtime/vk_pipeline_layout.c
++++ b/src/vulkan/runtime/vk_pipeline_layout.c
+@@ -66,7 +66,7 @@ vk_pipeline_layout_init(struct vk_device *device,
+       }
+    }
+ 
+-   assert(pCreateInfo->pushConstantRangeCount <
++   assert(pCreateInfo->pushConstantRangeCount <=
+           MESA_VK_MAX_PUSH_CONSTANT_RANGES);
+    layout->push_range_count = pCreateInfo->pushConstantRangeCount;
+    for (uint32_t r = 0; r < pCreateInfo->pushConstantRangeCount; r++)
+@@ -114,6 +114,13 @@ vk_common_CreatePipelineLayout(VkDevice _device,
+ {
+    VK_FROM_HANDLE(vk_device, device, _device);
+ 
++   /* Neither is a limit an application can come to: no driver here reports
++    * more sets, and each shader stage may be in only one range.
++    */
++   if (pCreateInfo->setLayoutCount > MESA_VK_MAX_DESCRIPTOR_SETS ||
++       pCreateInfo->pushConstantRangeCount > MESA_VK_MAX_PUSH_CONSTANT_RANGES)
++      return vk_error(device, VK_ERROR_UNKNOWN);
++
+    struct vk_pipeline_layout *layout =
+       vk_pipeline_layout_zalloc(device, sizeof(struct vk_pipeline_layout),
+                                 pCreateInfo);

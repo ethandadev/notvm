@@ -1,0 +1,396 @@
+kk: refuse more than 8 colour attachments
+
+The driver reports maxColorAttachments = 8 and has arrays of that size
+in the rendering state, in the pipeline state, in the subpass of a
+render pass and in vk_meta. The counts and the indices were only looked
+at by assertions, which a release build does not have, so a larger one
+wrote or read past these arrays.
+
+Look at them where they come in:
+
+- vkCmdBeginRendering: sets the error of the command buffer and goes on
+  without colour attachments, so that the commands up to
+  vkCmdEndRendering still have a render pass.
+- vkCreateRenderPass2: returns VK_ERROR_UNKNOWN.
+- vkCreateGraphicsPipelines: the counts of the rendering, the custom
+  resolve and the sample count info. They are judged only where they are
+  read; a library without the fragment output state may have anything
+  there. vk_get_graphics_pipeline_compile_info() hands the error on.
+- vkCmdClearAttachments: the index of a colour attachment.
+- vkCmdSetRenderingAttachmentLocations and the same info of a pipeline:
+  count and locations, which are used as indices.
+- vkCmdSetRenderingInputAttachmentIndices: the count. The indices are
+  those of input attachments and may be larger.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 6660000..8e9fb42 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -258,6 +258,16 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ 
+    struct kk_rendering_state *render = &cmd->state.gfx.render;
+ 
++   /* There is room for KK_MAX_RTS colour attachments. With more, render
++    * without any: the commands up to vkCmdEndRendering need a render pass, and
++    * the command buffer cannot be submitted.
++    */
++   uint32_t color_att_count = pRenderingInfo->colorAttachmentCount;
++   if (color_att_count > KK_MAX_RTS) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      color_att_count = 0;
++   }
++
+    memset(render, 0, sizeof(*render));
+ 
+    render->flags = pRenderingInfo->flags;
+@@ -265,7 +275,7 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+    render->view_mask = pRenderingInfo->viewMask;
+    render->layer_count = pRenderingInfo->layerCount;
+    render->samples = 0;
+-   render->color_att_count = pRenderingInfo->colorAttachmentCount;
++   render->color_att_count = color_att_count;
+ 
+    const uint32_t layer_count = render->view_mask
+                                    ? util_last_bit(render->view_mask)
+@@ -273,7 +283,7 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ 
+    VkExtent2D framebuffer_extent = {.width = 0u, .height = 0u};
+    bool does_any_attachment_clear = false;
+-   for (uint32_t i = 0; i < render->color_att_count; i++) {
++   for (uint32_t i = 0; i < color_att_count; i++) {
+       kk_attachment_init(&render->color_att[i],
+                          &pRenderingInfo->pColorAttachments[i]);
+       kk_merge_render_iview(&framebuffer_extent, render->color_att[i].iview);
+@@ -308,7 +318,7 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ 
+    const VkRenderingAttachmentLocationInfoKHR ral_info = {
+       .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_LOCATION_INFO_KHR,
+-      .colorAttachmentCount = pRenderingInfo->colorAttachmentCount,
++      .colorAttachmentCount = color_att_count,
+    };
+    vk_cmd_set_rendering_attachment_locations(&cmd->vk, &ral_info);
+ 
+@@ -478,7 +488,7 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ 
+    uint32_t clear_count = 0;
+    VkClearAttachment clear_att[KK_MAX_RTS + 1];
+-   for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount; i++) {
++   for (uint32_t i = 0; i < color_att_count; i++) {
+       const VkRenderingAttachmentInfo *att_info =
+          &pRenderingInfo->pColorAttachments[i];
+       if (att_info->imageView == VK_NULL_HANDLE ||
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+index f5bbfed..412e765 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -290,6 +290,16 @@ kk_CmdClearAttachments(VkCommandBuffer commandBuffer, uint32_t attachmentCount,
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
++   /* vk_meta looks the attachment up in arrays of KK_MAX_RTS */
++   for (uint32_t i = 0; i < attachmentCount; i++) {
++      if ((pAttachments[i].aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) &&
++          pAttachments[i].colorAttachment != VK_ATTACHMENT_UNUSED &&
++          pAttachments[i].colorAttachment >= KK_MAX_RTS) {
++         vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++         return;
++      }
++   }
++
+    struct vk_meta_rendering_info render_info;
+    kk_meta_init_render(cmd, &render_info);
+ 
+diff --git a/src/vulkan/runtime/vk_graphics_state.c b/src/vulkan/runtime/vk_graphics_state.c
+index f772d43..c8d3da9 100644
+--- a/src/vulkan/runtime/vk_graphics_state.c
++++ b/src/vulkan/runtime/vk_graphics_state.c
+@@ -1137,6 +1137,25 @@ vk_input_attachment_location_state_init(struct vk_input_attachment_location_stat
+       map_ds_input_attachment_index(ial_info->pStencilInputAttachmentIndex);
+ }
+ 
++/* The locations are indices of colour attachments themselves */
++static bool
++color_attachment_locations_ok(const VkRenderingAttachmentLocationInfoKHR *info)
++{
++   if (info->colorAttachmentCount > MESA_VK_MAX_COLOR_ATTACHMENTS)
++      return false;
++
++   if (info->pColorAttachmentLocations == NULL)
++      return true;
++
++   for (uint32_t a = 0; a < info->colorAttachmentCount; a++) {
++      if (info->pColorAttachmentLocations[a] != VK_ATTACHMENT_UNUSED &&
++          info->pColorAttachmentLocations[a] >= MESA_VK_MAX_COLOR_ATTACHMENTS)
++         return false;
++   }
++
++   return true;
++}
++
+ static void
+ vk_color_attachment_location_state_init(struct vk_color_attachment_location_state *cal,
+                                         const BITSET_WORD *dynamic,
+@@ -1280,7 +1299,10 @@ vk_multiview_state_init(struct vk_multiview_state *mv,
+    mv->view_mask = r_info != NULL ? r_info->viewMask : 0;
+ }
+ 
+-static void
++/* Returns false if there are more colour attachments than there is room for.
++ * Counts that are not looked at in this pipeline are not judged.
++ */
++static bool
+ vk_render_pass_state_init(struct vk_render_pass_state *rp,
+                           const struct vk_render_pass_state *old_rp,
+                           const struct vk_render_pass_state *driver_rp,
+@@ -1293,7 +1315,7 @@ vk_render_pass_state_init(struct vk_render_pass_state *rp,
+     */
+    if (old_rp != NULL && vk_render_pass_state_has_attachment_info(old_rp)) {
+       *rp = *old_rp;
+-      return;
++      return true;
+    }
+ 
+    *rp = (struct vk_render_pass_state) {
+@@ -1304,14 +1326,14 @@ vk_render_pass_state_init(struct vk_render_pass_state *rp,
+ 
+    if (info->renderPass != VK_NULL_HANDLE && driver_rp != NULL) {
+       *rp = *driver_rp;
+-      return;
++      return true;
+    }
+ 
+    const VkPipelineRenderingCreateInfo *r_info =
+       vk_get_pipeline_rendering_create_info(info);
+ 
+    if (r_info == NULL)
+-      return;
++      return true;
+ 
+    const VkCustomResolveCreateInfoEXT *crc_info =
+       vk_find_struct_const(info->pNext, CUSTOM_RESOLVE_CREATE_INFO_EXT);
+@@ -1335,7 +1357,7 @@ vk_render_pass_state_init(struct vk_render_pass_state *rp,
+     */
+    if (info->renderPass == VK_NULL_HANDLE &&
+        !(lib & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT)) {
+-      return;
++      return true;
+    }
+ 
+    /* Perform the EFR check after verifying the fragment output interface
+@@ -1351,11 +1373,13 @@ vk_render_pass_state_init(struct vk_render_pass_state *rp,
+          &local_color_format);
+    }
+ 
+-   assert(r_info->colorAttachmentCount <= MESA_VK_MAX_COLOR_ATTACHMENTS);
++   if (r_info->colorAttachmentCount > MESA_VK_MAX_COLOR_ATTACHMENTS)
++      return false;
+    rp->color_attachment_count = r_info->colorAttachmentCount;
+ 
+    if (rp->custom_resolve) {
+-      assert(crc_info->colorAttachmentCount == r_info->colorAttachmentCount);
++      if (crc_info->colorAttachmentCount != r_info->colorAttachmentCount)
++         return false;
+ 
+       for (uint32_t i = 0; i < crc_info->colorAttachmentCount; i++)
+          rp->color_attachment_formats[i] = crc_info->pColorAttachmentFormats[i];
+@@ -1373,7 +1397,8 @@ vk_render_pass_state_init(struct vk_render_pass_state *rp,
+    const VkAttachmentSampleCountInfoAMD *asc_info =
+       vk_get_pipeline_sample_count_info_amd(info);
+    if (asc_info != NULL) {
+-      assert(asc_info->colorAttachmentCount == rp->color_attachment_count);
++      if (asc_info->colorAttachmentCount > MESA_VK_MAX_COLOR_ATTACHMENTS)
++         return false;
+       for (uint32_t i = 0; i < asc_info->colorAttachmentCount; i++) {
+          rp->color_attachment_samples[i] = asc_info->pColorAttachmentSamples[i];
+       }
+@@ -1392,6 +1417,8 @@ vk_render_pass_state_init(struct vk_render_pass_state *rp,
+ 
+    if (rp->stencil_attachment_format != VK_FORMAT_UNDEFINED)
+       rp->attachments |= MESA_VK_RP_ATTACHMENT_STENCIL_BIT;
++
++   return true;
+ }
+ 
+ static void
+@@ -1633,7 +1660,8 @@ vk_graphics_pipeline_state_fill(const struct vk_device *device,
+    if (lib & (VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+               VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT |
+               VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT)) {
+-      vk_render_pass_state_init(&rp, state->rp, driver_rp, info, lib);
++      if (!vk_render_pass_state_init(&rp, state->rp, driver_rp, info, lib))
++         return vk_error(device, VK_ERROR_UNKNOWN);
+ 
+       needs |= MESA_VK_GRAPHICS_STATE_RENDER_PASS_BIT;
+ 
+@@ -1761,6 +1789,12 @@ vk_graphics_pipeline_state_fill(const struct vk_device *device,
+    if (needs == 0)
+       return VK_SUCCESS;
+ 
++   const VkRenderingAttachmentLocationInfoKHR *cal_info =
++      vk_find_struct_const(info->pNext, RENDERING_ATTACHMENT_LOCATION_INFO_KHR);
++   if ((needs & MESA_VK_GRAPHICS_STATE_COLOR_ATTACHMENT_MAP_BIT) &&
++       cal_info != NULL && !color_attachment_locations_ok(cal_info))
++      return vk_error(device, VK_ERROR_UNKNOWN);
++
+    /*
+     * Now, ensure that we have space for each of the states we're going to
+     * fill.  If all != NULL, we'll pull from that.  Otherwise, we need to
+@@ -1844,9 +1878,6 @@ vk_graphics_pipeline_state_fill(const struct vk_device *device,
+                                 info->pNext, RENDERING_INPUT_ATTACHMENT_INDEX_INFO_KHR);
+    }
+ 
+-   const VkRenderingAttachmentLocationInfoKHR *cal_info =
+-      vk_find_struct_const(info->pNext, RENDERING_ATTACHMENT_LOCATION_INFO_KHR);
+-
+    VkPipelineDepthStencilStateCreateInfo custom_ds_info;
+    /* With VK_EXT_dynamic_rendering_unused_attachments, we must explicitly
+     * disable depth and stencil if pDepthStencilState may not be a valid
+@@ -3382,7 +3413,11 @@ vk_cmd_set_rendering_attachment_locations(struct vk_command_buffer *cmd,
+ {
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
+-   assert(info->colorAttachmentCount <= MESA_VK_MAX_COLOR_ATTACHMENTS);
++   if (!color_attachment_locations_ok(info)) {
++      vk_command_buffer_set_error(cmd, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    for (uint32_t i = 0; i < info->colorAttachmentCount; i++) {
+       const uint8_t val =
+          info->pColorAttachmentLocations == NULL ? i :
+@@ -3410,7 +3445,11 @@ vk_common_CmdSetRenderingInputAttachmentIndicesKHR(
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
+-   assert(pLocationInfo->colorAttachmentCount <= MESA_VK_MAX_COLOR_ATTACHMENTS);
++   if (pLocationInfo->colorAttachmentCount > MESA_VK_MAX_COLOR_ATTACHMENTS) {
++      vk_command_buffer_set_error(cmd, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    for (uint32_t i = 0; i < pLocationInfo->colorAttachmentCount; i++) {
+       uint8_t val;
+ 
+diff --git a/src/vulkan/runtime/vk_pipeline.c b/src/vulkan/runtime/vk_pipeline.c
+index 57fa829..9134446 100644
+--- a/src/vulkan/runtime/vk_pipeline.c
++++ b/src/vulkan/runtime/vk_pipeline.c
+@@ -1322,8 +1322,10 @@ struct vk_graphics_pipeline_compile_info {
+ 
+ /* Compute all the state necessary for compilation, this includes precomp
+  * shader hashes, final shader hashes and all the state necessary.
++ *
++ * What is in info must be released on failure, too.
+  */
+-static void
++static VkResult
+ vk_get_graphics_pipeline_compile_info(struct vk_graphics_pipeline_compile_info *info,
+                                       struct vk_device *device,
+                                       struct vk_graphics_pipeline_state *state,
+@@ -1403,7 +1405,10 @@ vk_get_graphics_pipeline_compile_info(struct vk_graphics_pipeline_compile_info *
+       }
+    }
+ 
+-   ASSERTED VkResult result = vk_graphics_pipeline_state_fill(device,
++   /* We provide a all_state so there is no allocation that could fail, but the
++    * state itself can be refused.
++    */
++   VkResult result = vk_graphics_pipeline_state_fill(device,
+                                                      info->state,
+                                                      pCreateInfo,
+                                                      NULL /* driver_mv */,
+@@ -1411,8 +1416,8 @@ vk_get_graphics_pipeline_compile_info(struct vk_graphics_pipeline_compile_info *
+                                                      0 /* driver_rp_flags */,
+                                                      all_state,
+                                                      NULL, 0, NULL);
+-   /* We provide a all_state so there should not be any allocation, hence no failure.*/
+-   assert(result == VK_SUCCESS);
++   if (result != VK_SUCCESS)
++      return result;
+ 
+    for (uint32_t i = 0; i < pCreateInfo->stageCount; i++) {
+       const VkPipelineShaderStageCreateInfo *stage_info =
+@@ -1609,6 +1614,8 @@ vk_get_graphics_pipeline_compile_info(struct vk_graphics_pipeline_compile_info *
+          _mesa_blake3_final(&blake3_ctx, stage->shader_key);
+       }
+    }
++
++   return VK_SUCCESS;
+ }
+ 
+ static void
+@@ -2058,11 +2065,13 @@ vk_create_graphics_pipeline(struct vk_device *device,
+       memset(&state_tmp, 0, sizeof(state_tmp));
+ 
+    struct vk_graphics_pipeline_compile_info compile_info;
+-   vk_get_graphics_pipeline_compile_info(
++   result = vk_get_graphics_pipeline_compile_info(
+       &compile_info, device,
+       is_library ? &pipeline->lib.state : &state_tmp,
+       is_library ? &pipeline->lib.all_state : &all_state_tmp,
+       pCreateInfo);
++   if (result != VK_SUCCESS)
++      goto fail_stages;
+ 
+    /* For pipeline libraries, the state is stored in the pipeline */
+    if (!(pipeline->base.flags & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR)) {
+@@ -4214,9 +4223,14 @@ vk_common_CreatePipelineBinariesKHR(
+          struct vk_graphics_pipeline_all_state all_state_tmp;
+          memset(&state_tmp, 0, sizeof(state_tmp));
+          struct vk_graphics_pipeline_compile_info info;
+-         vk_get_graphics_pipeline_compile_info(
++         VkResult info_result = vk_get_graphics_pipeline_compile_info(
+             &info, device, &state_tmp, &all_state_tmp,
+             pCreateInfo->pPipelineCreateInfo->pNext);
++         if (info_result != VK_SUCCESS) {
++            vk_release_graphics_pipeline_compile_info(&info, device, pAllocator);
++            pBinaries->pipelineBinaryCount = 0;
++            return info_result;
++         }
+ 
+          for (uint32_t i = 0; i < info.stage_count; i++) {
+             if (info.stages[i].imported)
+@@ -4494,9 +4508,14 @@ vk_common_GetPipelineKeyKHR(
+       struct vk_graphics_pipeline_all_state all_state_tmp;
+       memset(&state_tmp, 0, sizeof(state_tmp));
+       struct vk_graphics_pipeline_compile_info info;
+-      vk_get_graphics_pipeline_compile_info(&info, device,
+-                                            &state_tmp, &all_state_tmp,
+-                                            pPipelineCreateInfo->pNext);
++      VkResult result =
++         vk_get_graphics_pipeline_compile_info(&info, device,
++                                               &state_tmp, &all_state_tmp,
++                                               pPipelineCreateInfo->pNext);
++      if (result != VK_SUCCESS) {
++         vk_release_graphics_pipeline_compile_info(&info, device, NULL);
++         return result;
++      }
+       for (uint32_t i = 0; i < info.stage_count; i++) {
+          _mesa_blake3_update(&blake3_ctx, &info.stages[i].shader_key,
+                              sizeof(info.stages[i].shader_key));
+diff --git a/src/vulkan/runtime/vk_render_pass.c b/src/vulkan/runtime/vk_render_pass.c
+index e63faa8..f721c76 100644
+--- a/src/vulkan/runtime/vk_render_pass.c
++++ b/src/vulkan/runtime/vk_render_pass.c
+@@ -31,6 +31,7 @@
+ #include "vk_format.h"
+ #include "vk_framebuffer.h"
+ #include "vk_image.h"
++#include "vk_log.h"
+ #include "vk_util.h"
+ #include "vk_android.h"
+ 
+@@ -483,6 +484,13 @@ vk_common_CreateRenderPass2(VkDevice _device,
+    uint32_t subpass_attachment_count = 0;
+    uint32_t subpass_color_attachment_count = 0;
+    for (uint32_t i = 0; i < pCreateInfo->subpassCount; i++) {
++      /* Everything that takes the attachments of a subpass has arrays of this
++       * size.
++       */
++      if (pCreateInfo->pSubpasses[i].colorAttachmentCount >
++          MESA_VK_MAX_COLOR_ATTACHMENTS)
++         return vk_error(device, VK_ERROR_UNKNOWN);
++
+       subpass_attachment_count +=
+          num_subpass_attachments2(&pCreateInfo->pSubpasses[i]);
+       subpass_color_attachment_count +=

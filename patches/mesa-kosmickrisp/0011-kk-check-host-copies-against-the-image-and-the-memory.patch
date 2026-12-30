@@ -1,0 +1,337 @@
+kk: check host copies against the image and the memory
+
+vkCopyImageToMemory and vkCopyMemoryToImage gave Metal the region as it came.
+Metal checks nothing here without its validation layer: a region outside the
+image reads or writes past the texture. And the memory on the other side is a
+pointer without a size. For the render server it is the guest's memory, whose
+size only virglrenderer knows; its patch 0047 passes it on in the pNext chain
+(VkMemoryToImageCopyMESA).
+
+Work out in 64 bits what a region needs, look whether it lies in the image and
+whether the memory is enough, and return VK_ERROR_UNKNOWN if not. What a copy
+needs ends with the last byte of its last row, as in Vulkan and as Venus
+counts it.
+
+vkCopyImageToImage goes through a buffer, which had the size of the source
+image and not of the copies. Give it the size they need. For that the two
+halves had to be told apart where they are not the same: the depth of a 3D
+image is the number of layers of an array, and an extent in a compressed image
+is one in blocks for an uncompressed one. Such copies came out wrong before.
+
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index 3be7776..ad0b564 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -1030,6 +1030,102 @@ vk_image_to_memory_copy_to_mtl_texture_memory_copy(
+    return copy;
+ }
+ 
++/* The start of VkMemoryToImageCopyMESA, which virglrenderer puts behind each
++ * region to say how much memory there is at pHostPointer. Venus has it, and it
++ * is in no Vulkan header. */
++#define KK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY_MESA                            \
++   ((VkStructureType)1000384009)
++struct kk_host_copy_size {
++   VkStructureType sType;
++   const void *pNext;
++   size_t dataSize;
++};
++
++/* Whether the region is in the image, which Metal does not look at, and how
++ * much memory it takes from the host pointer on. */
++static bool
++kk_host_copy_need(const struct kk_image *image,
++                  const struct kk_image_plane *plane,
++                  const VkImageToMemoryCopy *region, uint64_t *need_B)
++{
++   const struct kk_image_layout *layout = &plane->layout;
++   const VkImageSubresourceLayers *subres = &region->imageSubresource;
++   const VkOffset3D *offset = &region->imageOffset;
++   const VkExtent3D *extent = &region->imageExtent;
++
++   if (subres->mipLevel >= layout->levels ||
++       subres->baseArrayLayer >= layout->layers)
++      return false;
++   const uint32_t layers = vk_image_subresource_layer_count(&image->vk, subres);
++   if (layers > layout->layers - subres->baseArrayLayer)
++      return false;
++
++   enum pipe_format format = layout->format.pipe;
++   if (subres->aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT)
++      format = util_format_get_depth_only(format);
++   else if (subres->aspectMask == VK_IMAGE_ASPECT_STENCIL_BIT)
++      format = PIPE_FORMAT_S8_UINT;
++   const uint64_t block_w = util_format_get_blockwidth(format);
++   const uint64_t block_h = util_format_get_blockheight(format);
++   const uint64_t block_B = util_format_get_blocksize(format);
++
++   /* The last block of a level may be only partly in it. */
++   const uint32_t level_w = u_minify(layout->width_px, subres->mipLevel);
++   const uint32_t level_h = u_minify(layout->height_px, subres->mipLevel);
++   const uint32_t level_d = u_minify(layout->depth_px, subres->mipLevel);
++   if (offset->x < 0 || offset->y < 0 || offset->z < 0 ||
++       (uint64_t)offset->x + extent->width >
++          DIV_ROUND_UP(level_w, block_w) * block_w ||
++       (uint64_t)offset->y + extent->height >
++          DIV_ROUND_UP(level_h, block_h) * block_h ||
++       (uint64_t)offset->z + extent->depth > level_d)
++      return false;
++
++   *need_B = 0;
++   if (!extent->width || !extent->height || !extent->depth || !layers)
++      return true;
++
++   const uint64_t buffer_w =
++      region->memoryRowLength ? region->memoryRowLength : extent->width;
++   const uint64_t buffer_h =
++      region->memoryImageHeight ? region->memoryImageHeight : extent->height;
++   const uint64_t row_B = DIV_ROUND_UP(extent->width, block_w) * block_B;
++   const uint64_t rows = DIV_ROUND_UP(extent->height, block_h);
++   const uint64_t stride_B = DIV_ROUND_UP(buffer_w, block_w) * block_B;
++   const uint64_t slices = (uint64_t)layers * extent->depth;
++
++   /* The strides are handed to Metal in 32 bits. */
++   if (stride_B < row_B || stride_B > UINT32_MAX)
++      return false;
++   const uint64_t slice_B = DIV_ROUND_UP(buffer_h, block_h) * stride_B;
++   if (slices > 1 && slice_B > UINT32_MAX)
++      return false;
++
++   /* Up to the last byte of the last row, and not to the end of its stride:
++    * Vulkan asks for no more. */
++   *need_B =
++      (slices > 1 ? (slices - 1) * slice_B : 0) + (rows - 1) * stride_B + row_B;
++   return true;
++}
++
++/* The same, and whether the caller has that much memory, if it said so. Both
++ * functions below come here before they copy a region. */
++static bool
++kk_host_copy_fits(const struct kk_image *image,
++                  const struct kk_image_plane *plane,
++                  const VkImageToMemoryCopy *region)
++{
++   uint64_t need_B;
++   if (!kk_host_copy_need(image, plane, region, &need_B))
++      return false;
++
++   vk_foreach_struct_const(sType, s, region->pNext) {
++      if (sType == KK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY_MESA)
++         return need_B <= ((const struct kk_host_copy_size *)s)->dataSize;
++   }
++   return true;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_CopyImageToMemory(UNUSED VkDevice device,
+                      const VkCopyImageToMemoryInfo *pCopyImageToMemoryInfo)
+@@ -1043,6 +1139,10 @@ kk_CopyImageToMemory(UNUSED VkDevice device,
+          image, region->imageSubresource.aspectMask);
+       struct kk_image_plane *plane = &image->planes[plane_index];
+ 
++      if (!kk_host_copy_fits(image, plane, region))
++         return vk_errorf(image, VK_ERROR_UNKNOWN,
++                          "a copy past the end of the image or the memory");
++
+       struct kk_host_copy_info info =
+          vk_image_to_memory_copy_to_mtl_texture_memory_copy(region, plane);
+ 
+@@ -1058,19 +1158,20 @@ kk_CopyImageToMemory(UNUSED VkDevice device,
+    return VK_SUCCESS;
+ }
+ 
+-static struct kk_host_copy_info
+-vk_memory_to_image_copy_to_mtl_texture_memory_copy(
+-   const VkMemoryToImageCopy *region, const struct kk_image_plane *plane)
++/* Prevent code duplication by mapping between structures */
++static VkImageToMemoryCopy
++vk_memory_to_image_copy_to_image_to_memory_copy(
++   const VkMemoryToImageCopy *region)
+ {
+-   /* Prevent code duplication by mapping between structures */
+-   const VkImageToMemoryCopy mapped = {
++   return (VkImageToMemoryCopy){
++      .sType = VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY,
++      .pNext = region->pNext,
+       .memoryRowLength = region->memoryRowLength,
+       .memoryImageHeight = region->memoryImageHeight,
+       .imageSubresource = region->imageSubresource,
+       .imageOffset = region->imageOffset,
+       .imageExtent = region->imageExtent,
+    };
+-   return vk_image_to_memory_copy_to_mtl_texture_memory_copy(&mapped, plane);
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+@@ -1086,8 +1187,14 @@ kk_CopyMemoryToImage(UNUSED VkDevice device,
+          image, region->imageSubresource.aspectMask);
+       struct kk_image_plane *plane = &image->planes[plane_index];
+ 
++      const VkImageToMemoryCopy mapped =
++         vk_memory_to_image_copy_to_image_to_memory_copy(region);
++      if (!kk_host_copy_fits(image, plane, &mapped))
++         return vk_errorf(image, VK_ERROR_UNKNOWN,
++                          "a copy past the end of the image or the memory");
++
+       struct kk_host_copy_info info =
+-         vk_memory_to_image_copy_to_mtl_texture_memory_copy(region, plane);
++         vk_image_to_memory_copy_to_mtl_texture_memory_copy(&mapped, plane);
+ 
+       const uint8_t *host_ptr = region->pHostPointer;
+       kk_foreach_slice(slice, image, imageSubresource)
+@@ -1102,22 +1209,107 @@ kk_CopyMemoryToImage(UNUSED VkDevice device,
+    return VK_SUCCESS;
+ }
+ 
++/* A copy between two images by way of memory: the two halves, and the memory
++ * they need. False if a half does not fit its image, or if the second would
++ * read what the first has not written. */
++static bool
++kk_split_image_copy(const struct kk_image *src, const struct kk_image *dst,
++                    const VkImageCopy2 *region, VkImageToMemoryCopy *from,
++                    VkMemoryToImageCopy *to, uint64_t *size_B)
++{
++   const struct kk_image_plane *src_plane = &src->planes[
++      kk_image_aspects_to_plane(src, region->srcSubresource.aspectMask)];
++   const struct kk_image_plane *dst_plane = &dst->planes[
++      kk_image_aspects_to_plane(dst, region->dstSubresource.aspectMask)];
++
++   *from = (VkImageToMemoryCopy){
++      .sType = VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY,
++      .imageSubresource = region->srcSubresource,
++      .imageOffset = region->srcOffset,
++      .imageExtent = region->extent,
++   };
++   *to = (VkMemoryToImageCopy){
++      .sType = VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY,
++      .imageSubresource = region->dstSubresource,
++      .imageOffset = region->dstOffset,
++      .imageExtent = region->extent,
++   };
++
++   /* Between a 3D image and an array, the depth is also that of the array,
++    * whose layers are counted already. */
++   if (src->vk.image_type != VK_IMAGE_TYPE_3D)
++      from->imageExtent.depth = 1;
++   if (dst->vk.image_type != VK_IMAGE_TYPE_3D)
++      to->imageExtent.depth = 1;
++
++   if (!kk_host_copy_need(src, src_plane, from, size_B))
++      return false;
++
++   /* The extent is in texels of the source. Between a compressed image and
++    * another a texel stands for a block. */
++   const enum pipe_format src_format = src_plane->layout.format.pipe;
++   const enum pipe_format dst_format = dst_plane->layout.format.pipe;
++   const uint32_t level = region->dstSubresource.mipLevel;
++   if (level >= dst_plane->layout.levels)
++      return false;
++   if (util_format_get_blockwidth(src_format) !=
++          util_format_get_blockwidth(dst_format) ||
++       util_format_get_blockheight(src_format) !=
++          util_format_get_blockheight(dst_format)) {
++      const int64_t left_w =
++         (int64_t)u_minify(dst_plane->layout.width_px, level) -
++         region->dstOffset.x;
++      const int64_t left_h =
++         (int64_t)u_minify(dst_plane->layout.height_px, level) -
++         region->dstOffset.y;
++      if (left_w <= 0 || left_h <= 0)
++         return false;
++      const uint32_t width =
++         util_format_get_nblocksx(src_format, region->extent.width) *
++         util_format_get_blockwidth(dst_format);
++      const uint32_t height =
++         util_format_get_nblocksy(src_format, region->extent.height) *
++         util_format_get_blockheight(dst_format);
++      /* A last block that is only partly in the level is given as far as it
++       * is; more than that is found out below. */
++      to->imageExtent.width =
++         width - left_w < util_format_get_blockwidth(dst_format) &&
++               width > left_w
++            ? left_w
++            : width;
++      to->imageExtent.height =
++         height - left_h < util_format_get_blockheight(dst_format) &&
++               height > left_h
++            ? left_h
++            : height;
++   }
++
++   const VkImageToMemoryCopy mapped =
++      vk_memory_to_image_copy_to_image_to_memory_copy(to);
++   uint64_t dst_size_B;
++   return kk_host_copy_need(dst, dst_plane, &mapped, &dst_size_B) &&
++          dst_size_B <= *size_B;
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_CopyImageToImage(VkDevice device,
+                     const VkCopyImageToImageInfo *pCopyImageToImageInfo)
+ {
+    VK_FROM_HANDLE(kk_image, src, pCopyImageToImageInfo->srcImage);
++   VK_FROM_HANDLE(kk_image, dst, pCopyImageToImageInfo->dstImage);
++
++   VkImageToMemoryCopy src_copy;
++   VkMemoryToImageCopy dst_copy;
+ 
+    /* Determine the buffer size required to satisfy all copies */
+    uint64_t buffer_size = 0;
+    for (uint32_t i = 0u; i < pCopyImageToImageInfo->regionCount; i++) {
+-      const VkImageCopy2 *region = &pCopyImageToImageInfo->pRegions[i];
+-
+-      uint8_t src_index =
+-         kk_image_aspects_to_plane(src, region->srcSubresource.aspectMask);
+-      struct kk_image_plane *src_plane = &src->planes[src_index];
+-
+-      buffer_size = MAX2(buffer_size, src_plane->layout.size_B);
++      uint64_t size_B;
++      if (!kk_split_image_copy(src, dst, &pCopyImageToImageInfo->pRegions[i],
++                               &src_copy, &dst_copy, &size_B))
++         return vk_errorf(src, VK_ERROR_UNKNOWN,
++                          "a copy past the end of an image");
++      buffer_size = MAX2(buffer_size, size_B);
+    }
+ 
+    /* Metal does not provide a direct image-to-image host copy, so we implement
+@@ -1129,18 +1321,11 @@ kk_CopyImageToImage(VkDevice device,
+    VkResult result = VK_SUCCESS;
+ 
+    for (uint32_t i = 0u; i < pCopyImageToImageInfo->regionCount; ++i) {
+-      const VkImageCopy2 *region = &pCopyImageToImageInfo->pRegions[i];
++      uint64_t size_B;
++      kk_split_image_copy(src, dst, &pCopyImageToImageInfo->pRegions[i],
++                          &src_copy, &dst_copy, &size_B);
+ 
+-      VkImageToMemoryCopy src_copy = {
+-         .sType = VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY,
+-         .pNext = NULL,
+-         .pHostPointer = temp,
+-         .memoryRowLength = 0,
+-         .memoryImageHeight = 0,
+-         .imageSubresource = region->srcSubresource,
+-         .imageOffset = region->srcOffset,
+-         .imageExtent = region->extent,
+-      };
++      src_copy.pHostPointer = temp;
+       VkCopyImageToMemoryInfo src_copy_info = {
+          .sType = VK_STRUCTURE_TYPE_COPY_IMAGE_TO_MEMORY_INFO,
+          .pNext = NULL,
+@@ -1154,16 +1339,7 @@ kk_CopyImageToImage(VkDevice device,
+       if (result != VK_SUCCESS)
+          break;
+ 
+-      VkMemoryToImageCopy dst_copy = {
+-         .sType = VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY,
+-         .pNext = NULL,
+-         .pHostPointer = temp,
+-         .memoryRowLength = 0,
+-         .memoryImageHeight = 0,
+-         .imageSubresource = region->dstSubresource,
+-         .imageOffset = region->dstOffset,
+-         .imageExtent = region->extent,
+-      };
++      dst_copy.pHostPointer = temp;
+       VkCopyMemoryToImageInfo dst_copy_info = {
+          .sType = VK_STRUCTURE_TYPE_COPY_MEMORY_TO_IMAGE_INFO,
+          .pNext = NULL,

@@ -1,0 +1,335 @@
+kk: keep graphics state inside its arrays
+
+The state that vkCmdSet* and the create info of a graphics pipeline give has
+room for 16 viewports and scissors, 32 vertex bindings and attributes, 8
+colour attachments, 8 discard rectangles and 32 sample locations. The counts
+and indices were only looked at by assertions, which a release build does not
+have, so larger ones wrote past the arrays, with the application's data, in
+the command buffer and on the stack.
+
+dyn_range_ok() looks at a range for all the vkCmdSet* that have one: a command
+that does not fit is left out and the command buffer has its error.
+static_state_ok() does so for a pipeline, just before its state is copied, and
+only for what is copied: state that is dynamic or not needed is ignored, as
+Vulkan says, and may be anything. vkCreateGraphicsPipelines then returns
+VK_ERROR_UNKNOWN.
+
+Sample locations are held to the counts and the grid the driver reports, as
+the driver keeps room for no more. The same goes for the sample count of a
+pipeline, which picks a table of standard locations.
+
+diff --git a/src/vulkan/runtime/vk_graphics_state.c b/src/vulkan/runtime/vk_graphics_state.c
+index c8d3da9..46a8198 100644
+--- a/src/vulkan/runtime/vk_graphics_state.c
++++ b/src/vulkan/runtime/vk_graphics_state.c
+@@ -6,6 +6,7 @@
+ #include "vk_common_entrypoints.h"
+ #include "vk_device.h"
+ #include "vk_log.h"
++#include "vk_physical_device.h"
+ #include "vk_pipeline.h"
+ #include "vk_render_pass.h"
+ #include "vk_standard_sample_locations.h"
+@@ -1514,6 +1515,118 @@ vk_graphics_pipeline_state_validate(const struct vk_graphics_pipeline_state *sta
+ #endif
+ }
+ 
++static bool
++sample_locations_ok(const struct vk_physical_device *pdev,
++                    const VkSampleLocationsInfoEXT *info)
++{
++   const struct vk_properties *props = &pdev->properties;
++   const VkExtent2D grid = info->sampleLocationGridSize;
++
++   if (!util_is_power_of_two_or_zero(info->sampleLocationsPerPixel) ||
++       (uint32_t)info->sampleLocationsPerPixel >
++          props->sampleLocationSampleCounts ||
++       grid.width > props->maxSampleLocationGridSize.width ||
++       grid.height > props->maxSampleLocationGridSize.height)
++      return false;
++
++   const uint64_t count =
++      (uint64_t)info->sampleLocationsPerPixel * grid.width * grid.height;
++
++   return info->sampleLocationsCount == count &&
++          count <= MESA_VK_MAX_SAMPLE_LOCATIONS;
++}
++
++/* The counts and indices of the state of a pipeline that is going to be
++ * copied into arrays of a fixed size.  Vulkan has the application leave
++ * anything in state that is ignored, so look only at what is needed and not
++ * dynamic.
++ */
++static bool
++static_state_ok(const struct vk_device *device,
++                enum mesa_vk_graphics_state_groups needs,
++                const BITSET_WORD *dynamic,
++                const VkGraphicsPipelineCreateInfo *info,
++                const VkPipelineSampleLocationsStateCreateInfoEXT *sl_info)
++{
++   const VkPipelineVertexInputStateCreateInfo *vi = info->pVertexInputState;
++   if ((needs & MESA_VK_GRAPHICS_STATE_VERTEX_INPUT_BIT) && vi != NULL) {
++      for (uint32_t i = 0; i < vi->vertexBindingDescriptionCount; i++) {
++         if (vi->pVertexBindingDescriptions[i].binding >=
++             MESA_VK_MAX_VERTEX_BINDINGS)
++            return false;
++      }
++
++      for (uint32_t i = 0; i < vi->vertexAttributeDescriptionCount; i++) {
++         const VkVertexInputAttributeDescription *desc =
++            &vi->pVertexAttributeDescriptions[i];
++         if (desc->location >= MESA_VK_MAX_VERTEX_ATTRIBUTES ||
++             desc->binding >= MESA_VK_MAX_VERTEX_BINDINGS)
++            return false;
++      }
++
++      const VkPipelineVertexInputDivisorStateCreateInfoKHR *div =
++         vk_find_struct_const(vi->pNext,
++                              PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_KHR);
++      for (uint32_t i = 0; div && i < div->vertexBindingDivisorCount; i++) {
++         if (div->pVertexBindingDivisors[i].binding >=
++             MESA_VK_MAX_VERTEX_BINDINGS)
++            return false;
++      }
++   }
++
++   const VkPipelineViewportStateCreateInfo *vp = info->pViewportState;
++   if ((needs & MESA_VK_GRAPHICS_STATE_VIEWPORT_BIT) && vp != NULL) {
++      if (!IS_DYNAMIC(VP_VIEWPORT_COUNT) &&
++          vp->viewportCount > MESA_VK_MAX_VIEWPORTS)
++         return false;
++      if (!IS_DYNAMIC(VP_SCISSOR_COUNT) &&
++          vp->scissorCount > MESA_VK_MAX_SCISSORS)
++         return false;
++   }
++
++   const VkPipelineDiscardRectangleStateCreateInfoEXT *dr =
++      vk_find_struct_const(info->pNext,
++                           PIPELINE_DISCARD_RECTANGLE_STATE_CREATE_INFO_EXT);
++   if ((needs & MESA_VK_GRAPHICS_STATE_DISCARD_RECTANGLES_BIT) && dr != NULL &&
++       dr->discardRectangleCount > MESA_VK_MAX_DISCARD_RECTANGLES)
++      return false;
++
++   const VkPipelineMultisampleStateCreateInfo *ms = info->pMultisampleState;
++   if ((needs & MESA_VK_GRAPHICS_STATE_MULTISAMPLE_BIT) && ms != NULL &&
++       !IS_DYNAMIC(MS_RASTERIZATION_SAMPLES)) {
++      /* This one picks the standard sample locations */
++      const struct vk_properties *props = &device->physical->properties;
++      const VkSampleCountFlags supported =
++         props->framebufferColorSampleCounts |
++         props->framebufferDepthSampleCounts |
++         props->framebufferStencilSampleCounts |
++         props->framebufferNoAttachmentsSampleCounts;
++      if (!util_is_power_of_two_nonzero(ms->rasterizationSamples) ||
++          !(ms->rasterizationSamples & supported))
++         return false;
++   }
++
++   if ((needs & MESA_VK_GRAPHICS_STATE_MULTISAMPLE_BIT) && sl_info != NULL &&
++       needs_sample_locations_state(dynamic, sl_info) &&
++       !sample_locations_ok(device->physical, &sl_info->sampleLocationsInfo))
++      return false;
++
++   const VkPipelineColorBlendStateCreateInfo *cb = info->pColorBlendState;
++   if ((needs & MESA_VK_GRAPHICS_STATE_COLOR_BLEND_BIT) && cb != NULL) {
++      if (!IS_DYNAMIC(CB_ATTACHMENT_COUNT) &&
++          cb->attachmentCount > MESA_VK_MAX_COLOR_ATTACHMENTS)
++         return false;
++
++      const VkPipelineColorWriteCreateInfoEXT *cw =
++         vk_find_struct_const(cb->pNext, PIPELINE_COLOR_WRITE_CREATE_INFO_EXT);
++      if (!IS_DYNAMIC(CB_COLOR_WRITE_ENABLES) && cw != NULL &&
++          cw->attachmentCount > MESA_VK_MAX_COLOR_ATTACHMENTS)
++         return false;
++   }
++
++   return true;
++}
++
+ static bool
+ may_have_rasterization(const struct vk_graphics_pipeline_state *state,
+                        const BITSET_WORD *dynamic,
+@@ -1836,6 +1949,9 @@ vk_graphics_pipeline_state_fill(const struct vk_device *device,
+       }
+    }
+ 
++   if (!static_state_ok(device, needs, dynamic, info, sl_info))
++      return vk_error(device, VK_ERROR_UNKNOWN);
++
+    /*
+     * Allocate memory, if needed
+     */
+@@ -2475,6 +2591,20 @@ vk_cmd_set_dynamic_graphics_state(struct vk_command_buffer *cmd,
+    vk_dynamic_graphics_state_copy(&cmd->dynamic_graphics_state, state);
+ }
+ 
++/* Whether count elements from first on are in an array of max elements.  If
++ * not, the command is to be skipped and the command buffer has its error.
++ */
++static bool
++dyn_range_ok(struct vk_command_buffer *cmd,
++             uint32_t first, uint32_t count, uint32_t max)
++{
++   if (first <= max && count <= max - first)
++      return true;
++
++   vk_command_buffer_set_error(cmd, VK_ERROR_UNKNOWN);
++   return false;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ vk_common_CmdSetVertexInputEXT(VkCommandBuffer commandBuffer,
+    uint32_t vertexBindingDescriptionCount,
+@@ -2485,6 +2615,20 @@ vk_common_CmdSetVertexInputEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   for (uint32_t i = 0; i < vertexBindingDescriptionCount; i++) {
++      if (!dyn_range_ok(cmd, pVertexBindingDescriptions[i].binding, 1,
++                        MESA_VK_MAX_VERTEX_BINDINGS))
++         return;
++   }
++
++   for (uint32_t i = 0; i < vertexAttributeDescriptionCount; i++) {
++      if (!dyn_range_ok(cmd, pVertexAttributeDescriptions[i].location, 1,
++                        MESA_VK_MAX_VERTEX_ATTRIBUTES) ||
++          !dyn_range_ok(cmd, pVertexAttributeDescriptions[i].binding, 1,
++                        MESA_VK_MAX_VERTEX_BINDINGS))
++         return;
++   }
++
+    uint32_t bindings_valid = 0;
+    for (uint32_t i = 0; i < vertexBindingDescriptionCount; i++) {
+       const VkVertexInputBindingDescription2EXT *desc =
+@@ -2638,6 +2782,9 @@ vk_common_CmdSetViewport(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, firstViewport, viewportCount, MESA_VK_MAX_VIEWPORTS))
++      return;
++
+    SET_DYN_ARRAY(dyn, VP_VIEWPORTS, vp.viewports,
+                  firstViewport, viewportCount, pViewports);
+ }
+@@ -2650,6 +2797,9 @@ vk_common_CmdSetViewportWithCount(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, 0, viewportCount, MESA_VK_MAX_VIEWPORTS))
++      return;
++
+    SET_DYN_VALUE(dyn, VP_VIEWPORT_COUNT, vp.viewport_count, viewportCount);
+    SET_DYN_ARRAY(dyn, VP_VIEWPORTS, vp.viewports, 0, viewportCount, pViewports);
+ }
+@@ -2663,6 +2813,9 @@ vk_common_CmdSetScissor(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, firstScissor, scissorCount, MESA_VK_MAX_SCISSORS))
++      return;
++
+    SET_DYN_ARRAY(dyn, VP_SCISSORS, vp.scissors,
+                  firstScissor, scissorCount, pScissors);
+ }
+@@ -2675,6 +2828,9 @@ vk_common_CmdSetScissorWithCount(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, 0, scissorCount, MESA_VK_MAX_SCISSORS))
++      return;
++
+    SET_DYN_VALUE(dyn, VP_SCISSOR_COUNT, vp.scissor_count, scissorCount);
+    SET_DYN_ARRAY(dyn, VP_SCISSORS, vp.scissors, 0, scissorCount, pScissors);
+ }
+@@ -2699,6 +2855,10 @@ vk_common_CmdSetDiscardRectangleEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, firstDiscardRectangle, discardRectangleCount,
++                     MESA_VK_MAX_DISCARD_RECTANGLES))
++      return;
++
+    SET_DYN_VALUE(dyn, DR_RECTANGLES, dr.rectangle_count, discardRectangleCount);
+    SET_DYN_ARRAY(dyn, DR_RECTANGLES, dr.rectangles, firstDiscardRectangle,
+                  discardRectangleCount, pDiscardRectangles);
+@@ -2972,6 +3132,11 @@ vk_common_CmdSetSampleLocationsEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!sample_locations_ok(cmd->base.device->physical, pSampleLocationsInfo)) {
++      vk_command_buffer_set_error(cmd, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    SET_DYN_VALUE(dyn, MS_SAMPLE_LOCATIONS,
+                  ms.sample_locations->per_pixel,
+                  pSampleLocationsInfo->sampleLocationsPerPixel);
+@@ -2982,14 +3147,6 @@ vk_common_CmdSetSampleLocationsEXT(VkCommandBuffer commandBuffer,
+                  ms.sample_locations->grid_size.height,
+                  pSampleLocationsInfo->sampleLocationGridSize.height);
+ 
+-   assert(pSampleLocationsInfo->sampleLocationsCount ==
+-          pSampleLocationsInfo->sampleLocationsPerPixel *
+-          pSampleLocationsInfo->sampleLocationGridSize.width *
+-          pSampleLocationsInfo->sampleLocationGridSize.height);
+-
+-   assert(pSampleLocationsInfo->sampleLocationsCount <=
+-          MESA_VK_MAX_SAMPLE_LOCATIONS);
+-
+    SET_DYN_ARRAY(dyn, MS_SAMPLE_LOCATIONS,
+                  ms.sample_locations->locations,
+                  0, pSampleLocationsInfo->sampleLocationsCount,
+@@ -3193,7 +3350,8 @@ vk_common_CmdSetColorWriteEnableEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
+-   assert(attachmentCount <= MESA_VK_MAX_COLOR_ATTACHMENTS);
++   if (!dyn_range_ok(cmd, 0, attachmentCount, MESA_VK_MAX_COLOR_ATTACHMENTS))
++      return;
+ 
+    uint8_t color_write_enables = 0;
+    for (uint32_t a = 0; a < attachmentCount; a++) {
+@@ -3214,6 +3372,10 @@ vk_common_CmdSetColorBlendEnableEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, firstAttachment, attachmentCount,
++                     MESA_VK_MAX_COLOR_ATTACHMENTS))
++      return;
++
+    for (uint32_t i = 0; i < attachmentCount; i++) {
+       uint32_t a = firstAttachment + i;
+       assert(a < ARRAY_SIZE(dyn->cb.attachments));
+@@ -3232,6 +3394,10 @@ vk_common_CmdSetColorBlendEquationEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, firstAttachment, attachmentCount,
++                     MESA_VK_MAX_COLOR_ATTACHMENTS))
++      return;
++
+    for (uint32_t i = 0; i < attachmentCount; i++) {
+       uint32_t a = firstAttachment + i;
+       assert(a < ARRAY_SIZE(dyn->cb.attachments));
+@@ -3271,6 +3437,10 @@ vk_common_CmdSetColorWriteMaskEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, firstAttachment, attachmentCount,
++                     MESA_VK_MAX_COLOR_ATTACHMENTS))
++      return;
++
+    for (uint32_t i = 0; i < attachmentCount; i++) {
+       uint32_t a = firstAttachment + i;
+       assert(a < ARRAY_SIZE(dyn->cb.attachments));
+@@ -3300,6 +3470,10 @@ vk_common_CmdSetColorBlendAdvancedEXT(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(vk_command_buffer, cmd, commandBuffer);
+    struct vk_dynamic_graphics_state *dyn = &cmd->dynamic_graphics_state;
+ 
++   if (!dyn_range_ok(cmd, firstAttachment, attachmentCount,
++                     MESA_VK_MAX_COLOR_ATTACHMENTS))
++      return;
++
+    for (uint32_t i = 0; i < attachmentCount; i++) {
+       uint32_t a = firstAttachment + i;
+       assert(a < ARRAY_SIZE(dyn->cb.attachments));

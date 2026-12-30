@@ -1,0 +1,35 @@
+kk: take only an aspect that the image has in host copies
+
+kk_host_copy_need() of the patch before for host copies works out the memory a
+region needs from the aspect it names: one byte for a texel of stencil. Metal
+is not told the aspect and copies whole texels of the texture. Nothing looked
+whether the image has that aspect, so a region that names the stencil of an
+image with 16 bytes to a texel was let through with a 16th of the memory that
+Metal then wrote. The memory between the two halves of a copy from image to
+image was as much too small.
+
+The aspect now has to be a single one of the image. An image with both depth
+and stencil is refused too: Metal has no such copy, and the driver does not
+offer it for these formats.
+
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index ad0b564..dbf957b 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -1053,6 +1053,16 @@ kk_host_copy_need(const struct kk_image *image,
+    const VkOffset3D *offset = &region->imageOffset;
+    const VkExtent3D *extent = &region->imageExtent;
+ 
++   /* The aspect says how large a texel is, below and for the strides, but Metal
++    * copies whole texels of the texture, whatever we take them for. So it has
++    * to be one that the image has, and the only one of its plane: no format
++    * with both depth and stencil has VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER.
++    */
++   if (util_bitcount(subres->aspectMask) != 1 ||
++       (subres->aspectMask & ~image->vk.aspects) ||
++       util_format_is_depth_and_stencil(layout->format.pipe))
++      return false;
++
+    if (subres->mipLevel >= layout->levels ||
+        subres->baseArrayLayer >= layout->layers)
+       return false;

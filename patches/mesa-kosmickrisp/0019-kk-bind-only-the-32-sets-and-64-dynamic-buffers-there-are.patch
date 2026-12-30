@@ -1,0 +1,76 @@
+kk: bind only the 32 sets and 64 dynamic buffers there are
+
+vkCmdBindDescriptorSets and its second form wrote the address, the size and
+the pointer of each set at its number, in arrays of 32 in the command buffer,
+and for each dynamic buffer of the pipeline layout an address in one of 64.
+Neither the numbers of the sets nor the sum of the dynamic buffers was looked
+at but by an assertion after the writes. The dynamic buffers were also read
+from the set by the count of the pipeline layout, which is past the end of the
+set when that has fewer, and the offsets for them without a look at how many
+were given.
+
+kk_can_bind_descriptor_sets() counts first, and once for both bind points. When
+something does not fit the command is left out and the command buffer has an
+error. A set whose dynamic buffers are not those of the layout was never one
+that may be bound there.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 9d290dd..d42516f 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -487,6 +487,43 @@ kk_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+    }
+ }
+ 
++/* Whether the sets are among the 32 there are, and their dynamic buffers have
++ * an offset each and a place among the 64. Counts the way that
++ * kk_bind_descriptor_sets() below does. */
++static bool
++kk_can_bind_descriptor_sets(const VkBindDescriptorSetsInfoKHR *info)
++{
++   VK_FROM_HANDLE(vk_pipeline_layout, pipeline_layout, info->layout);
++
++   if (info->firstSet >= KK_MAX_SETS ||
++       info->descriptorSetCount > KK_MAX_SETS - info->firstSet)
++      return false;
++
++   uint32_t dyn_buffer_start =
++      pipeline_layout->dynamic_descriptor_offset[info->firstSet];
++   uint32_t next_dyn_offset = 0;
++   for (uint32_t i = 0; i < info->descriptorSetCount; ++i) {
++      const struct vk_descriptor_set_layout *set_layout =
++         pipeline_layout->set_layouts[info->firstSet + i];
++      VK_FROM_HANDLE(kk_descriptor_set, set, info->pDescriptorSets[i]);
++
++      if (set_layout == NULL)
++         continue;
++
++      /* At most 64 for each of 32 sets, so none of the sums can wrap */
++      const uint32_t count = set_layout->dynamic_descriptor_count;
++      if (set != NULL && count > 0) {
++         if (set->dynamic_buffer_count != count)
++            return false;
++         next_dyn_offset += count;
++      }
++      dyn_buffer_start += count;
++   }
++
++   return dyn_buffer_start <= KK_MAX_DYNAMIC_BUFFERS &&
++          next_dyn_offset <= info->dynamicOffsetCount;
++}
++
+ static void
+ kk_bind_descriptor_sets(struct kk_descriptor_state *desc,
+                         const VkBindDescriptorSetsInfoKHR *info)
+@@ -564,6 +601,11 @@ kk_CmdBindDescriptorSets2KHR(
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+ 
++   if (!kk_can_bind_descriptor_sets(pBindDescriptorSetsInfo)) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    if (pBindDescriptorSetsInfo->stageFlags & VK_SHADER_STAGE_ALL_GRAPHICS) {
+       kk_bind_descriptor_sets(&cmd->state.gfx.descriptors,
+                               pBindDescriptorSetsInfo);

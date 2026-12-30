@@ -1,0 +1,68 @@
+vkr: tell the driver the size of a host copy
+
+A guest that copies between an image and its own memory names the size of that memory, and the server checked that it has
+so much, but not that the copy needs no more: a guest could name 4 bytes for a whole image, and the driver read or wrote
+on past them. The driver cannot see it either, since Vulkan gives it a pointer without a size.
+
+Pass the size on in the pNext chain, in VkMemoryToImageCopyMESA, whose dataSize means just that. Needs KosmicKrisp with
+its patch 0011, which looks for it and refuses the copy; without that patch nothing changes.
+
+diff --git a/src/venus/vkr_host_copy.c b/src/venus/vkr_host_copy.c
+index cd5a317..a94d4ec 100644
+--- a/src/venus/vkr_host_copy.c
++++ b/src/venus/vkr_host_copy.c
+@@ -10,6 +10,20 @@
+ #include "vkr_context.h"
+ #include "vkr_device.h"
+ 
++/* The Vulkan structures have a pointer to the memory but not how much of it there is, and how
++ * much the copy needs depends on the format of the image, which only the driver knows. So the
++ * driver is told, with the structure that carries the size here anyway; ours refuses a copy that
++ * needs more (kk_host_copy_fits), and one that does not know the structure ignores it.
++ */
++static inline VkMemoryToImageCopyMESA
++vkr_host_copy_size(size_t size)
++{
++   return (VkMemoryToImageCopyMESA){
++      .sType = VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY_MESA,
++      .dataSize = size,
++   };
++}
++
+ static void
+ vkr_dispatch_vkCopyImageToImage(UNUSED struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkCopyImageToImage *args)
+@@ -43,8 +57,11 @@ vkr_dispatch_vkCopyImageToMemoryMESA(UNUSED struct vn_dispatch_context *dispatch
+    vn_replace_vkCopyImageToMemoryMESA_args_handle(args);
+ 
+    const VkCopyImageToMemoryInfoMESA *info = args->pCopyImageToMemoryInfo;
++   const VkMemoryToImageCopyMESA local_size =
++      vkr_host_copy_size(args->pData ? args->dataSize : 0);
+    const VkImageToMemoryCopy local_region = {
+       .sType = VK_STRUCTURE_TYPE_IMAGE_TO_MEMORY_COPY,
++      .pNext = &local_size,
+       .pHostPointer = args->pData,
+       .memoryRowLength = info->memoryRowLength,
+       .memoryImageHeight = info->memoryImageHeight,
+@@ -76,10 +93,13 @@ vkr_dispatch_vkCopyMemoryToImageMESA(UNUSED struct vn_dispatch_context *dispatch
+    const VkMemoryToImageCopyMESA *regions = info->pRegions;
+ 
+    STACK_ARRAY(VkMemoryToImageCopy, local_regions, info->regionCount);
++   STACK_ARRAY(VkMemoryToImageCopyMESA, local_sizes, info->regionCount);
+ 
+    for (uint32_t i = 0; i < info->regionCount; i++) {
++      local_sizes[i] = vkr_host_copy_size(regions[i].pData ? regions[i].dataSize : 0);
+       local_regions[i] = (VkMemoryToImageCopy){
+          .sType = VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY,
++         .pNext = &local_sizes[i],
+          .pHostPointer = regions[i].pData,
+          .memoryRowLength = regions[i].memoryRowLength,
+          .memoryImageHeight = regions[i].memoryImageHeight,
+@@ -99,6 +119,7 @@ vkr_dispatch_vkCopyMemoryToImageMESA(UNUSED struct vn_dispatch_context *dispatch
+    };
+    args->ret = vk->CopyMemoryToImage(args->device, &local_info);
+ 
++   STACK_ARRAY_FINISH(local_sizes);
+    STACK_ARRAY_FINISH(local_regions);
+ }
+ 

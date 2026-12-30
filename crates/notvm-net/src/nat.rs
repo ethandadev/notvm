@@ -2081,10 +2081,8 @@ fn own6(ip: Ipv6Addr) -> bool {
 /// Send one ICMPv6 echo through an unprivileged datagram socket; true if its reply arrived.
 fn host_ping6(dst: Ipv6Addr, req: &[u8]) -> bool {
     unsafe {
-        let fd = libc::socket(libc::AF_INET6, libc::SOCK_DGRAM, libc::IPPROTO_ICMPV6);
-        if fd < 0 {
-            return false;
-        }
+        let Ok(socket) = crate::socket(libc::AF_INET6, libc::SOCK_DGRAM, libc::IPPROTO_ICMPV6) else { return false };
+        let fd = socket.as_raw_fd();
         let tv = libc::timeval { tv_sec: 1, tv_usec: 0 };
         libc::setsockopt(
             fd,
@@ -2122,7 +2120,6 @@ fn host_ping6(dst: Ipv6Addr, req: &[u8]) -> bool {
             let m = if m[0] >> 4 == 6 && m.len() >= 40 { &m[40..] } else { m };
             ok = m.len() >= 8 && m[0] == 129 && m[4..8] == req[4..8];
         }
-        libc::close(fd);
         ok
     }
 }
@@ -2130,10 +2127,8 @@ fn host_ping6(dst: Ipv6Addr, req: &[u8]) -> bool {
 /// Send one ICMP echo through an unprivileged datagram socket; true if a reply arrived.
 fn host_ping(dst: Ipv4Addr, req: &[u8]) -> bool {
     unsafe {
-        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_ICMP);
-        if fd < 0 {
-            return false;
-        }
+        let Ok(socket) = crate::socket(libc::AF_INET, libc::SOCK_DGRAM, libc::IPPROTO_ICMP) else { return false };
+        let fd = socket.as_raw_fd();
         let tv = libc::timeval { tv_sec: 3, tv_usec: 0 };
         libc::setsockopt(
             fd,
@@ -2164,7 +2159,6 @@ fn host_ping(dst: Ipv4Addr, req: &[u8]) -> bool {
                 ok = m.len() > off && m[off] == 0;
             }
         }
-        libc::close(fd);
         ok
     }
 }
