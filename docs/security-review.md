@@ -241,11 +241,13 @@ disk open, with the right to write, together with two small files of notvm's: it
 
 How sure this is: the places were found by reading, by one reader and then a second who looked for what the first had
 missed. `patches/mesa-kosmickrisp/tests` tries them on the driver directly: 86 of 156 cases go wrong with the driver of
-1.4.0, and none with that of 1.5.0. Nobody tried to take over the render server from a machine.
+1.4.0, and none with that of 1.5.0. A Debian
+machine sent the same calls through Venus: one render server outlived them all, and held no disk. Nobody tried to take
+it over from a machine.
 
 **Still open:**
 
-- The driver was not read in full, and Venus has not been fuzzed. There are places left where a machine can end the
+- The driver was not read in full, Venus has not been fuzzed, and more faults of this kind are likely. There are places left where a machine can end the
   render server, which stops 3D for all of that machine's programs.
 - With Vulkan, notvm's own process is not in the sandbox (finding 1).
 - All Vulkan programs of one machine share one render server, and can perhaps reach each other's graphics memory.
