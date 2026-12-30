@@ -23,7 +23,8 @@
 //!
 //! `NOTVM_X86_DISK` gives the machines an NVMe drive: a raw disk image, of which each gets a copy, for a kernel
 //! and an initramfs that have a driver and a `NOTVM_X86_CMDLINE` that names the root. The copies of two engines
-//! are compared at the end.
+//! are compared at the end. With `NOTVM_X86_NETWORK` set they have a network card too, on a network where nobody
+//! answers, as an answer would come at another time in each.
 //!
 //! What is not compared: the chips, but for what they show the processor and the console, and the TLB. A
 //! difference that is gone again by the next comparison is not seen.
@@ -524,6 +525,9 @@ fn linux(files: &Files, engine: Boxed, place: usize) -> Machine {
         std::fs::copy(disk, &copy).unwrap_or_else(|e| panic!("{}: {e}", disk.display()));
         let copy = std::fs::File::options().read(true).write(true).open(copy).unwrap();
         machine.attach_disk(copy, "PC1").unwrap();
+    }
+    if std::env::var_os("NOTVM_X86_NETWORK").is_some() {
+        machine.attach_network([2, 0, 0, 0, 0, 1]);
     }
     load_with_seed(&mut machine, &files.kernel, &files.initramfs, &command_line, &[0x42; 32]).unwrap();
     machine
