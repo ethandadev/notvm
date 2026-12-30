@@ -1,0 +1,195 @@
+kk: keep queries inside the pool and the memory
+
+vkGetQueryPoolResults wrote the result of query i at i * stride, and only an
+assertion, which a release build does not have, looked whether that is in the
+memory the application gave. With a large stride the second result went as far
+behind it as the application liked, with 8 bytes that it knows. The first
+query and the number of them were not looked at either, here and in the
+commands that begin, end, reset, copy and write a query, so they read and
+wrote past the pool.
+
+kk_has_queries() looks at a range of queries, without a sum that wraps, and
+kk_query_results_fit() at the memory: the last result has to end in it, and
+the stride only counts when there are two. A command that does not fit is left
+out and the command buffer has its error, vkGetQueryPoolResults returns
+VK_ERROR_UNKNOWN, and vkResetQueryPool, which cannot tell, does nothing. The
+same for a query of the wrong type, as the two have different parts of a pool.
+
+The sizes of a pool are 32 bits and wrapped for more than 2^28 queries, which
+made its buffer too small for them. Such a pool is refused as one that there
+is no memory for. When there was none, the driver looked into the buffer it
+had not got; it no longer does.
+
+diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_query_pool.c
+index 8c78cf5..717ec5a 100644
+--- a/src/kosmickrisp/vulkan/kk_query_pool.c
++++ b/src/kosmickrisp/vulkan/kk_query_pool.c
+@@ -69,6 +69,14 @@ kk_pool_is_ts(struct kk_query_pool *pool)
+    return pool->vk.query_type == VK_QUERY_TYPE_TIMESTAMP;
+ }
+ 
++/* Whether the pool has all of these queries */
++static bool
++kk_has_queries(const struct kk_query_pool *pool, uint32_t first, uint32_t count)
++{
++   return first <= pool->vk.query_count &&
++          count <= pool->vk.query_count - first;
++}
++
+ static uint64_t
+ kk_query_report_addr(struct kk_device *dev, struct kk_query_pool *pool,
+                      uint32_t query)
+@@ -136,6 +144,10 @@ kk_CreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
+    struct kk_query_pool *pool;
+    VkResult result = VK_SUCCESS;
+ 
++   /* A query takes at most 8 bytes, and all the sizes below are 32 bits */
++   if (pCreateInfo->queryCount > UINT32_MAX / 16)
++      return vk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++
+    pool =
+       vk_query_pool_create(&dev->vk, pCreateInfo, pAllocator, sizeof(*pool));
+    if (!pool)
+@@ -172,7 +184,8 @@ kk_CreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
+ 
+    result = kk_alloc_bo(dev, &dev->vk.base, bo_size, 8, &pool->bo);
+    if (result != VK_SUCCESS) {
+-      kk_DestroyQueryPool(device, kk_query_pool_to_handle(pool), pAllocator);
++      /* Not kk_DestroyQueryPool(), which looks into the buffer */
++      vk_query_pool_destroy(&dev->vk, pAllocator, &pool->vk);
+       return vk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    }
+ 
+@@ -246,6 +259,9 @@ kk_ResetQueryPool(VkDevice device, VkQueryPool queryPool, uint32_t firstQuery,
+    VK_FROM_HANDLE(kk_device, dev, device);
+    VK_FROM_HANDLE(kk_query_pool, pool, queryPool);
+ 
++   if (!kk_has_queries(pool, firstQuery, queryCount))
++      return;
++
+    host_zero_queries(dev, pool, firstQuery, queryCount, false);
+ }
+ 
+@@ -284,6 +300,11 @@ kk_CmdResetQueryPool(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(kk_query_pool, pool, queryPool);
+ 
++   if (!kk_has_queries(pool, firstQuery, queryCount)) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    assert(cmd->metal.render == NULL);
+ 
+    /* A prior timestamp write may have a resolve still pending. Land it before
+@@ -358,9 +379,14 @@ kk_CmdWriteTimestamp2(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(kk_query_pool, pool, queryPool);
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+-   assert(kk_pool_is_ts(pool) && pool->ts.heap);
+-
+    uint32_t count = kk_mv_query_count(cmd);
++
++   if (!kk_pool_is_ts(pool) || !kk_has_queries(pool, query, count)) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++   assert(pool->ts.heap);
++
+    enum mtl_render_stages mtl_stage =
+       kk_pipeline_stages_to_mtl_render_stage(stage);
+ 
+@@ -420,6 +446,12 @@ kk_CmdBeginQuery(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(kk_query_pool, pool, queryPool);
++
++   if (!kk_pool_is_oq(pool) || !kk_has_queries(pool, query, 1)) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    cmd->state.gfx.occlusion.mode = flags & VK_QUERY_CONTROL_PRECISE_BIT
+                                       ? MTL_VISIBILITY_RESULT_MODE_COUNTING
+                                       : MTL_VISIBILITY_RESULT_MODE_BOOLEAN;
+@@ -434,6 +466,13 @@ kk_CmdEndQuery(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    VK_FROM_HANDLE(kk_query_pool, pool, queryPool);
++   const uint32_t count = kk_mv_query_count(cmd);
++
++   if (!kk_pool_is_oq(pool) || !kk_has_queries(pool, query, count)) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    cmd->state.gfx.occlusion.mode = MTL_VISIBILITY_RESULT_MODE_DISABLED;
+    cmd->state.gfx.dirty |= KK_DIRTY_OCCLUSION;
+ 
+@@ -449,7 +488,6 @@ kk_CmdEndQuery(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+     * they must begin and end in the same subpass.
+     */
+    uint64_t addr = kk_query_available_addr(pool, query);
+-   uint32_t count = kk_mv_query_count(cmd);
+    for (uint32_t i = 0; i < count; i++) {
+       kk_cmd_write(cmd, (struct libkk_imm_write){addr, true});
+       addr += sizeof(uint32_t);
+@@ -505,6 +543,27 @@ cpu_write_query_result(void *dst, uint32_t idx, VkQueryResultFlags flags,
+    }
+ }
+ 
++/* Whether the results of so many queries fit in the memory. The stride counts
++ * only between two of them, and may be anything for one. */
++static bool
++kk_query_results_fit(struct kk_query_pool *pool, uint32_t count,
++                     size_t size_B, VkDeviceSize stride_B,
++                     VkQueryResultFlags flags)
++{
++   if (count == 0)
++      return true;
++
++   const uint32_t values =
++      kk_reports_per_query(pool) +
++      ((flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) ? 1 : 0);
++   const size_t last_B = values * ((flags & VK_QUERY_RESULT_64_BIT)
++                                      ? sizeof(uint64_t)
++                                      : sizeof(uint32_t));
++
++   return last_B <= size_B &&
++          (count == 1 || stride_B <= (size_B - last_B) / (count - 1));
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_GetQueryPoolResults(VkDevice device, VkQueryPool queryPool,
+                        uint32_t firstQuery, uint32_t queryCount,
+@@ -517,6 +576,10 @@ kk_GetQueryPoolResults(VkDevice device, VkQueryPool queryPool,
+    if (vk_device_is_lost(&dev->vk))
+       return VK_ERROR_DEVICE_LOST;
+ 
++   if (!kk_has_queries(pool, firstQuery, queryCount) ||
++       !kk_query_results_fit(pool, queryCount, dataSize, stride, flags))
++      return vk_error(dev, VK_ERROR_UNKNOWN);
++
+    VkResult status = VK_SUCCESS;
+    for (uint32_t i = 0; i < queryCount; i++) {
+       const uint32_t query = firstQuery + i;
+@@ -534,7 +597,6 @@ kk_GetQueryPoolResults(VkDevice device, VkQueryPool queryPool,
+       bool write_results = available || (flags & VK_QUERY_RESULT_PARTIAL_BIT);
+ 
+       const struct kk_query_report *src = kk_query_report_map(dev, pool, query);
+-      assert(i * stride < dataSize);
+       void *dst = (char *)pData + i * stride;
+ 
+       uint32_t reports = kk_reports_per_query(pool);
+@@ -564,6 +626,11 @@ kk_CmdCopyQueryPoolResultsToMemoryKHR(
+    VK_FROM_HANDLE(kk_query_pool, pool, queryPool);
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
++   if (!kk_has_queries(pool, firstQuery, queryCount)) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    /* Timestamp results are resolved into the pool BO on a deferred command
+     * buffer; make sure any pending resolve lands before this copy reads it.
+     * This also gives VK_QUERY_RESULT_WAIT_BIT its meaning for timestamps. */
