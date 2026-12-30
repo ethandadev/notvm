@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-cli"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libc",
  "notvm-core",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-core"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libc",
  "notvm-hv",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-devices"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "block2 0.6.2",
  "libc",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-display"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "notvm-core",
  "objc2 0.6.5",
@@ -608,14 +608,14 @@ dependencies = [
 
 [[package]]
 name = "notvm-hv"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "notvm-native"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libc",
  "notvm-pc",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-net"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libc",
  "notvm-core",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "notvm-pc"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libc",
  "notvm-core",
@@ -644,15 +644,15 @@ dependencies = [
 
 [[package]]
 name = "notvm-venus"
-version = "1.5.0"
+version = "1.5.1"
 
 [[package]]
 name = "notvm-x86"
-version = "1.5.0"
+version = "1.5.1"
 
 [[package]]
 name = "notvm-xlate"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "libc",
  "notvm-x86",
