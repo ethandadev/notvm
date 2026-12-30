@@ -857,6 +857,11 @@ The guest cannot reach anything outside the folder. Symbolic links it makes are 
 careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
 names that differ only in case (Linux source trees have some) cannot both exist in the folder.
 
+The guest can make no symbolic link there that is absolute or has `..` in it ("Operation not permitted"): whatever follows
+one on the Mac could be led out of the folder. So `npm install` fails there, as in earlier versions, when a package brings
+a program of its own, which npm links to from `node_modules/.bin`. `npm install --no-bin-links` does without those links,
+or install on the guest's own disk.
+
 **When the Mac and the guest use the folder at the same time:**
 
 - What you move out of the folder on the Mac is no longer shared, also when the guest has it open: reading and writing
@@ -867,6 +872,9 @@ names that differ only in case (Linux source trees have some) cannot both exist 
   again. The second: a program on the Mac goes on writing to the file after it is deleted. The third: a program on the
   Mac saves by exchanging the file for a temporary one outside the folder. Opening the file by its name again helps where
   there is one.
+- The guest keeps the old contents of an open file that you delete or replace on the Mac until it closes it, and a suspend
+  has to save them: with more than 256 MB of them it is refused ("close the large deleted files the guest has open in the
+  shared folder") until those are closed.
 - The guest makes no hard links in the folder (`ln` without `-s` says "Operation not permitted"): with a second name for
   a file it would keep the file when you move it out. Programs that need them fail there: `cp -a` and `tar` with files
   that are hard links of each other, `git clone --local`, and `dpkg` installing into the folder. Do those on the guest's
