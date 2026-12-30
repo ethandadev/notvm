@@ -87,8 +87,8 @@ fn profile(args: &Args) -> std::io::Result<Profile> {
 fn profile_for(args: &Args, has_3d: bool) -> std::io::Result<Profile> {
     let mut p = Profile::default();
     let home = environment("HOME");
-    // What 1.5 did not refuse has not been tried with the GPU.
-    if has_3d {
+    // What 1.5 did not refuse has not been tried with the GPU, which draws a window too.
+    if has_3d || args.window {
         p.as_in_1_5();
     }
 
@@ -212,8 +212,6 @@ fn profile_for(args: &Args, has_3d: bool) -> std::io::Result<Profile> {
         // settings of accessibility, of the keyboard and of drawing. Measured by running a client of the window server
         // with every other preference refused (`docs/sandbox.md`).
         p.pasteboard();
-        p.program("/usr/bin/pbpaste");
-        p.program("/usr/bin/osascript");
         for domain in WINDOW_PREFERENCES {
             p.preferences(domain);
         }
@@ -301,7 +299,6 @@ mod tests {
         };
         let always = ["/usr/bin/pmset", "/usr/sbin/ioreg", "/usr/sbin/sysctl"];
         assert_eq!(started(&["--gpu"]), always);
-        assert_eq!(started(&["--window"])[3..], ["/usr/bin/pbpaste", "/usr/bin/osascript"]);
         assert_eq!(started(&["--helper"])[3..], ["/usr/bin/osascript", "/usr/bin/ditto"]);
         assert_eq!(started(&["--printing", "--print-on", "x"])[3..], ["/usr/bin/lp", "/usr/bin/lpstat"]);
     }
@@ -362,7 +359,7 @@ mod tests {
         }
     }
 
-    /// The process of a machine without 3D cannot reach what the machine was not given. Everything is tried without the
+    /// The process of a machine without a window and without 3D cannot reach what the machine was not given. Everything is tried without the
     /// profile too, where it works: otherwise the refusals would prove nothing.
     #[test]
     fn a_process_confined_as_a_machine_without_3d_cannot_get_out() {
@@ -419,12 +416,11 @@ mod tests {
         }
     }
 
-    /// The graphics of a machine with 3D run in its process, and nothing stricter than 1.5.1's profile has run with them.
-    /// So this is that profile, word for word, whatever options would refuse more to a machine without 3D.
+    /// A window and 3D are drawn with the Mac's GPU from the machine's process, and nothing stricter than 1.5.1's profile
+    /// has run with that. So this is that profile, word for word, whatever options would refuse more to another machine.
     #[test]
-    fn a_machine_with_3d_has_the_profile_of_1_5_1() {
+    fn a_machine_with_a_window_or_3d_has_the_profile_of_1_5_1() {
         let options = ["--gpu", "--window", "--no-net", "--disk", "/nonexistent/d.img", "--share", "/nonexistent/s"];
-        let mut source = profile_for(&args(&options), true).unwrap().source().unwrap();
         // What differs from one Mac to the next, the longest first, as one can be inside another.
         let program = std::env::current_exe().unwrap().canonicalize().unwrap();
         let mut places = [
@@ -434,15 +430,21 @@ mod tests {
             (environment("HOME").unwrap().canonicalize().unwrap(), "{home}"),
         ];
         places.sort_by_key(|(path, _)| std::cmp::Reverse(path.as_os_str().len()));
-        for (path, name) in places {
-            source = source.replace(path.to_str().unwrap(), name);
+        for has_3d in [false, true] {
+            let mut source = profile_for(&args(&options), has_3d).unwrap().source().unwrap();
+            for (path, name) in &places {
+                source = source.replace(path.to_str().unwrap(), name);
+            }
+            assert_eq!(source, include_str!("confine/profile-1.5.1.sb"), "3D: {has_3d}");
         }
-        assert_eq!(source, include_str!("confine/profile-1.5.1.sb"));
-        // Nor does any other option add a refusal.
+        // Nor does any other option add a refusal, to one with either.
         for options in [&["--helper"][..], &["--camera", "--sandbox"], &["--microphone", "--sandbox"], &["--stealth"]] {
-            let source = profile_for(&args(options), true).unwrap().source().unwrap();
-            for refused in ["process-exec", "device-", "com.apple.cmio", "(deny network-outbound)\n"] {
-                assert!(!source.contains(refused), "{options:?}: {refused}");
+            let window = [options, &["--window", "--no-net"]].concat();
+            for (options, has_3d) in [(options, true), (&window, false)] {
+                let source = profile_for(&args(options), has_3d).unwrap().source().unwrap();
+                for refused in ["process-exec", "device-", "com.apple.cmio", "(deny network-outbound)\n"] {
+                    assert!(!source.contains(refused), "{options:?}: {refused}");
+                }
             }
         }
     }

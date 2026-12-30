@@ -5,7 +5,7 @@
 //! are the ways of having another program do something unconfined (Apple events, Launch Services, launchd jobs,
 //! other programs' Unix sockets, preferences, the keychain's services, Spotlight), the camera and the microphone, starting
 //! any program but the few that are named, and making the tokens that widen the sandbox, which a process may otherwise
-//! make for itself. A machine with 3D is refused less for now ([`Profile::as_in_1_5`]). See `docs/sandbox.md` for what that leaves
+//! make for itself. A machine with a window or 3D is refused less for now ([`Profile::as_in_1_5`]). See `docs/sandbox.md` for what that leaves
 //! open.
 //!
 //! `sandbox_init` with a profile of one's own is deprecated but what Chromium and others use; there is no supported
@@ -114,7 +114,7 @@ impl Profile {
     }
 
     /// Refuse no more than 1.5 did, whatever else is asked for: any program may be started, and the camera, the microphone,
-    /// the network and others' libraries are not refused. For a machine with 3D, whose graphics run in its process, until
+    /// the network and others' libraries are not refused. For a machine with a window or 3D, which draws with the Mac's GPU from its process, until
     /// the rest has been tried with the Mac's GPU.
     pub fn as_in_1_5(&mut self) {
         self.as_in_1_5 = true;

@@ -15,8 +15,9 @@ section 1a with the commit for each. Where each stands on the main branch after 
 - **Partly fixed:**
   - 1 and 7: the sandbox now covers windows and 3D, but machines with the camera, microphone, `--bridge`, Touch ID as
     the fingerprint reader or Vulkan are left out, the profile still allows everything it does not deny, and the window
-    path has not been run in a window. 1.6 refuses more to a machine without 3D: starting other programs, the camera,
-    the microphone, and the network where it is turned off. A machine with 3D has the sandbox of 1.5.
+    path has not been run in a window. 1.6 refuses more to a machine without a window and without 3D: starting other
+    programs, the camera, the microphone, and the network where it is turned off. A machine with either, and so every
+    machine of the app, has the sandbox of 1.5.
   - 13: the share quota, on `--web-share` too, and the file and download limits are in; the app passes no quota.
   - 16: the downloads are pinned or checked. The app checks signatures over the lists of checksums of Debian, Ubuntu,
     Fedora 45, Archboot, FreeBSD 15.2 and OpenBSD 8.0, and over Alpine's image (not in 1.0.0). Apple restore images
