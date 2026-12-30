@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 /// How long the table has to be left alone before it is read: a VPN adds its routes one by one.
@@ -158,13 +158,7 @@ fn follow(
 
 /// Call `changed` whenever the Mac's ways out change, from a thread of its own, for as long as the process runs.
 pub fn on_change(changed: impl Fn() + Send + 'static) -> io::Result<()> {
-    // SAFETY: makes a socket.
-    let fd = unsafe { libc::socket(libc::PF_ROUTE, libc::SOCK_RAW, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a descriptor just made, owned by nothing else.
-    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    let socket = crate::socket(libc::PF_ROUTE, libc::SOCK_RAW, 0)?;
     // Read once the socket is there, so that no change falls between.
     let before = table()?;
     let news = move || {
