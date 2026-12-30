@@ -15,7 +15,7 @@ pub use sink::{document_kind, open_documents_with, show_in_preview, Choice, Save
 use crate::dav::{line, Body};
 use crate::limit;
 use ipp::{Answer, Request, Value, JOB, PRINTER};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -35,6 +35,41 @@ const IDLE: Duration = Duration::from_secs(120);
 /// The most connections served at once, and the most jobs remembered.
 const CONNECTIONS: usize = 16;
 const REMEMBERED: usize = 100;
+/// The most jobs taken in any minute, and in one run: every one is paper, or a file, on the Mac.
+const JOBS_A_MINUTE: usize = 30;
+const JOBS_A_RUN: u32 = 500;
+
+/// What a run has printed.
+#[derive(Default)]
+struct Allowance {
+    /// When the jobs of the last minute were taken.
+    lately: VecDeque<Instant>,
+    taken: u32,
+    /// The log has been told that jobs are refused, and none has been taken since.
+    told: bool,
+}
+
+impl Allowance {
+    /// Count one more job at `now`. Or the status it is refused with, and whether that is news for the log.
+    fn take(&mut self, now: Instant) -> Result<(), (u16, bool)> {
+        while self.lately.front().is_some_and(|&at| now.saturating_duration_since(at) >= Duration::from_secs(60)) {
+            self.lately.pop_front();
+        }
+        let status = if self.taken >= JOBS_A_RUN {
+            // Not accepting jobs.
+            0x0506
+        } else if self.lately.len() >= JOBS_A_MINUTE {
+            // Busy: a client tries again later.
+            0x0507
+        } else {
+            self.lately.push_back(now);
+            self.taken += 1;
+            self.told = false;
+            return Ok(());
+        };
+        Err((status, !std::mem::replace(&mut self.told, true)))
+    }
+}
 
 /// The paper offered, as the standard names it, and its size in hundredths of a millimetre.
 const PAPER: [(&str, i32, i32); 6] = [
@@ -140,6 +175,7 @@ struct Served {
     ours: Mutex<HashSet<u16>>,
     jobs: Mutex<Vec<Job>>,
     next_job: AtomicU32,
+    allowance: Mutex<Allowance>,
     connections: AtomicUsize,
     started: Instant,
 }
@@ -161,6 +197,7 @@ impl Printing {
             ours: Mutex::default(),
             jobs: Mutex::default(),
             next_job: AtomicU32::new(1),
+            allowance: Mutex::default(),
             connections: AtomicUsize::new(0),
             started: Instant::now(),
         });
@@ -430,6 +467,17 @@ impl Served {
 
     /// Take the document of `job` and hand it to the Mac.
     fn print(&self, request: &Request, job: Job, document: &mut impl Read) -> io::Result<Vec<u8>> {
+        let allowed = self.allowance.lock().unwrap().take(Instant::now());
+        if let Err((status, news)) = allowed {
+            if news {
+                eprintln!(
+                    "[notvm] the machine is printing too much: jobs are refused (at most {JOBS_A_MINUTE} a minute and \
+                     {JOBS_A_RUN} in a run)"
+                );
+            }
+            self.set_state(job.id, 8);
+            return Ok(self.job_answer(request, status, &Job { state: 8, ..job }));
+        }
         self.set_state(job.id, 5);
         let result = self.hand_over(&job.ticket, document);
         let (status, state) = match result {

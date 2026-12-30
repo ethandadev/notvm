@@ -825,7 +825,8 @@ Add-Printer -IppURL http://10.0.2.2:631/ipp/print
 or in Settings, **Printers & scanners**, **Add device**, **Add manually**: pick the choice to add by IP address or
 host name, choose the IPP device type, and give the same address.
 
-With `--printing`, anything in the guest can print, as often as it likes; web pages in the guest cannot. The printer
+With `--printing`, anything in the guest can print, up to 30 jobs a minute and 500 in one run (past that they are
+refused, and the Mac's log says so); web pages in the guest cannot. The printer
 takes PDF, JPEG, PNG and PWG raster, and nothing else of the Mac's print system is at that port. Whatever it takes is
 checked by its first bytes (`%PDF-`, a JPEG's or a PNG's) before it is saved or reaches `lp`; anything else is refused.
 The only words of the guest's on the `lp` command line are the job title (cut down to plain characters, as the value

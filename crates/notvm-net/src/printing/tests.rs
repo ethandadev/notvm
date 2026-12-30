@@ -320,3 +320,32 @@ fn a_printer_that_saves_pdfs_is_what_the_guest_gets_by_default() {
     assert_eq!(status(&answer), 0x0406);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_guest_prints_only_so_many_jobs() {
+    let (printing, printed) = server(false);
+    let job = post("/ipp/print", HEAD, &ipp(2, &[], b"%PDF-1.4 again"));
+    for _ in 0..JOBS_A_MINUTE {
+        assert_eq!(status(&send(&printing, true, &job)), 0);
+    }
+    assert_eq!(status(&send(&printing, true, &job)), 0x0507, "too many at once: come back");
+    assert_eq!(printed.lock().unwrap().len(), JOBS_A_MINUTE);
+
+    let start = Instant::now();
+    let minute = Duration::from_secs(60);
+    let mut jobs = Allowance::default();
+    for _ in 0..JOBS_A_MINUTE {
+        assert_eq!(jobs.take(start), Ok(()));
+    }
+    // Said in the log once, however often it is asked.
+    assert_eq!(jobs.take(start + minute / 2), Err((0x0507, true)));
+    assert_eq!(jobs.take(start + minute / 2), Err((0x0507, false)));
+    assert_eq!(jobs.take(start + minute), Ok(()));
+    let mut now = start;
+    for _ in jobs.taken..JOBS_A_RUN {
+        now += minute;
+        assert_eq!(jobs.take(now), Ok(()));
+    }
+    assert_eq!(jobs.take(now + minute), Err((0x0506, true)), "and no more in this run, however long it waits");
+    assert_eq!(jobs.take(now + minute * 100), Err((0x0506, false)));
+}
