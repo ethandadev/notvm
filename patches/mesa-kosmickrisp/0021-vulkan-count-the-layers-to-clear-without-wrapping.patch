@@ -1,0 +1,104 @@
+vulkan: count the layers to clear without wrapping
+
+vkCmdClearAttachments draws a rectangle for each layer of each VkClearRect. It
+added up their counts of layers in 32 bits, got memory for so many, and then
+wrote one after the other: counts of 0xffffffff and 2 are 1 together, which is
+a place on the stack, and four thousand million rectangles.
+
+count_clear_rects() adds them up in 64 bits before anything is recorded, and
+takes no layer past the 2048 that a framebuffer may have by the driver's
+limits, so that one count alone cannot be that large either. When they do not
+fit, or there is no memory for so many rectangles, nothing is cleared and the
+command buffer has an error.
+
+diff --git a/src/vulkan/runtime/vk_meta_clear.c b/src/vulkan/runtime/vk_meta_clear.c
+index 8a7910f..7b48678 100644
+--- a/src/vulkan/runtime/vk_meta_clear.c
++++ b/src/vulkan/runtime/vk_meta_clear.c
+@@ -27,6 +27,7 @@
+ #include "vk_device.h"
+ #include "vk_format.h"
+ #include "vk_image.h"
++#include "vk_physical_device.h"
+ #include "vk_pipeline.h"
+ #include "vk_util.h"
+ 
+@@ -194,6 +195,33 @@ vk_meta_rect_cmp_layer(const void *_a, const void *_b)
+    return a->layer - b->layer;
+ }
+ 
++/* How many rectangles to draw for these: one for each of their layers, or of
++ * the views. False if there are more than can be counted, or if a layer is not
++ * one that a framebuffer can have.
++ */
++static bool
++count_clear_rects(const struct vk_device *device, uint32_t view_mask,
++                  uint32_t clear_rect_count, const VkClearRect *clear_rects,
++                  uint32_t *count_out)
++{
++   const uint32_t max_layers =
++      device->physical->properties.maxFramebufferLayers;
++
++   uint64_t count = 0;
++   for (uint32_t r = 0; r < clear_rect_count; r++) {
++      if (clear_rects[r].baseArrayLayer > max_layers ||
++          clear_rects[r].layerCount >
++             max_layers - clear_rects[r].baseArrayLayer)
++         return false;
++
++      count += view_mask ? util_bitcount(view_mask)
++                         : clear_rects[r].layerCount;
++   }
++
++   *count_out = count;
++   return count <= UINT32_MAX;
++}
++
+ void
+ vk_meta_clear_attachments(struct vk_command_buffer *cmd,
+                           struct vk_meta_device *meta,
+@@ -207,6 +235,13 @@ vk_meta_clear_attachments(struct vk_command_buffer *cmd,
+    const struct vk_device_dispatch_table *disp = &device->dispatch_table;
+    VkResult result;
+ 
++   uint32_t max_rect_count;
++   if (!count_clear_rects(device, render->view_mask, clear_rect_count,
++                          clear_rects, &max_rect_count)) {
++      vk_command_buffer_set_error(cmd, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    struct vk_meta_clear_key key;
+    memset(&key, 0, sizeof(key));
+    key.key_type = VK_META_OBJECT_KEY_CLEAR;
+@@ -281,11 +316,11 @@ vk_meta_clear_attachments(struct vk_command_buffer *cmd,
+ 
+          meta->cmd_draw_volume(cmd, meta, &rect, clear_rects[0].layerCount);
+       } else {
+-         uint32_t max_rect_count = 0;
+-         for (uint32_t r = 0; r < clear_rect_count; r++)
+-            max_rect_count += clear_rects[r].layerCount;
+-
+          STACK_ARRAY(struct vk_meta_rect, rects, max_rect_count);
++         if (rects == NULL) {
++            vk_command_buffer_set_error(cmd, VK_ERROR_OUT_OF_HOST_MEMORY);
++            return;
++         }
+ 
+          uint32_t rect_count = 0;
+          for (uint32_t r = 0; r < clear_rect_count; r++) {
+@@ -316,9 +351,12 @@ vk_meta_clear_attachments(struct vk_command_buffer *cmd,
+          STACK_ARRAY_FINISH(rects);
+       }
+    } else {
+-      const uint32_t rect_count = clear_rect_count *
+-                                  util_bitcount(render->view_mask);
++      const uint32_t rect_count = max_rect_count;
+       STACK_ARRAY(struct vk_meta_rect, rects, rect_count);
++      if (rects == NULL) {
++         vk_command_buffer_set_error(cmd, VK_ERROR_OUT_OF_HOST_MEMORY);
++         return;
++      }
+ 
+       uint32_t rect_idx = 0;
+       u_foreach_bit(v, render->view_mask) {
