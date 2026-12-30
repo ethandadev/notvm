@@ -1,0 +1,27 @@
+kk: refuse push constants past the 256 bytes
+
+vkCmdPushConstants copied what it was given to the offset it was given, into
+an array of 256 bytes in the command buffer. Offset and size come from the
+application, and in the render server that is a guest: it could write its own
+bytes over what follows the array, up to 4 GB further on.
+
+Skip the command when it does not fit maxPushConstantsSize, and set the error
+of the command buffer, which vkEndCommandBuffer returns.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index ff11536..ac26ef5 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -653,6 +653,12 @@ kk_CmdPushConstants2KHR(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+ 
++   if (pPushConstantsInfo->offset > KK_MAX_PUSH_SIZE ||
++       pPushConstantsInfo->size > KK_MAX_PUSH_SIZE - pPushConstantsInfo->offset) {
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++      return;
++   }
++
+    if (pPushConstantsInfo->stageFlags & VK_SHADER_STAGE_ALL_GRAPHICS)
+       kk_push_constants(cmd, &cmd->state.gfx.descriptors, pPushConstantsInfo);
+ 
