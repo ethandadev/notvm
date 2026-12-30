@@ -35,6 +35,10 @@ const GUEST_ID: u32 = 1000;
 /// How long the guest may go on believing what it was told, in seconds. The Mac changes files too.
 const VALID: u64 = 1;
 
+/// A file that the guest wants longer by no more than this has zeros added. Setting its length would cut off what the
+/// Mac adds between that and the look at the length before; for more it is done all the same, as zeros take room.
+const ADDED_AS_ZEROS: u64 = 1 << 20;
+
 // Linux error numbers, where macOS's differ.
 const LINUX_EAGAIN: i32 = 11;
 const LINUX_ENAMETOOLONG: i32 = 36;
@@ -615,7 +619,11 @@ impl Server {
                 let old = file.metadata()?.len();
                 if old < end {
                     self.allow(old, end)?;
-                    file.set_len(end)?;
+                    if end - old <= ADDED_AS_ZEROS {
+                        append(&file, &vec![0; (end - old) as usize])?;
+                    } else {
+                        file.set_len(end)?;
+                    }
                     self.changed(handle);
                     self.resized(old, file.metadata()?.len());
                 }

@@ -303,3 +303,25 @@ fn a_name_the_macs_disk_cannot_hold_is_said_to_be_that() {
     assert_eq!(ask(&mut s, 35, ROOT, &body).0, -84);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_file_the_guest_makes_longer_loses_nothing_the_mac_adds_meanwhile() {
+    const LINES: usize = 100_000;
+    let dir = scratch("allocate");
+    let mut s = share(&dir);
+    let file = create(&mut s, "log");
+    let path = dir.join("share/log");
+    let mac = std::thread::spawn(move || {
+        let mut log = std::fs::File::options().append(true).open(path).unwrap();
+        (0..LINES).for_each(|_| std::io::Write::write_all(&mut log, b"mac\n").unwrap());
+    });
+    while !mac.is_finished() {
+        let (_, _, length) = attributes(&mut s, file, true);
+        assert_eq!(allocate(&mut s, file, length, 1), 0);
+        assert!(attributes(&mut s, file, true).2 > length);
+    }
+    mac.join().unwrap();
+    let found = std::fs::read(dir.join("share/log")).unwrap().windows(4).filter(|w| w == b"mac\n").count();
+    assert_eq!(found, LINES);
+    std::fs::remove_dir_all(dir).unwrap();
+}
