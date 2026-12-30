@@ -1,6 +1,6 @@
 //! A folder that is used from the Mac and from the guest at the same time: what each does is seen by the other, and
 //! neither spoils what the other wrote.
-use super::server::tests::{ask, create, limited, named, scratch, write};
+use super::server::tests::{allocate, ask, create, limited, named, scratch, truncate, write};
 use super::server::{le32, le64, Bytes, Server, FILE_MAX, ROOT};
 use std::path::Path;
 
@@ -71,6 +71,47 @@ fn an_append_counts_from_the_true_end() {
     assert_eq!(append(&mut s, file, 0, &[2; 6], false), -libc::EFBIG);
     assert_eq!(append(&mut s, file, 1 << 45, &[2; 5], false), 0);
     assert_eq!(std::fs::metadata(dir.join("share/log")).unwrap().len(), 50);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn what_was_moved_out_of_the_folder_is_out_of_reach() {
+    let dir = scratch("moved-out");
+    std::fs::create_dir(dir.join("share/sub")).unwrap();
+    std::fs::write(dir.join("share/sub/f"), "shared").unwrap();
+    let mut s = share(&dir);
+    let sub = lookup(&mut s, ROOT, "sub").1;
+    let node = lookup(&mut s, sub, "f").1;
+    let handle = le64(&ask(&mut s, 14, node, &Bytes::default().u32(2).u32(0).0).1, 0);
+    let file = (node, handle);
+    assert_eq!(read(&mut s, file), (0, b"shared".to_vec()));
+
+    let refused = |s: &mut Server, at: &Path| {
+        std::fs::write(at, "private").unwrap();
+        assert_eq!(read(s, file), (-LINUX_ESTALE, Vec::new()));
+        assert_eq!(write(s, file, 0, b"x"), -LINUX_ESTALE);
+        assert_eq!(append(s, file, 0, b"x", false), -LINUX_ESTALE);
+        assert_eq!(truncate(s, file, 0), -LINUX_ESTALE);
+        assert_eq!(allocate(s, file, 0, 100), -LINUX_ESTALE);
+        assert!(attributes(s, file, true).0 < 0 && attributes(s, file, false).0 < 0);
+        assert!(set_mode_and_time(s, node, 0o777, 1) < 0);
+        assert!(ask(s, 14, node, &Bytes::default().u32(0).u32(0).0).0 < 0);
+        assert_eq!(std::fs::read(at).unwrap(), b"private");
+    };
+    // The file by itself, then with the folder it is in.
+    std::fs::rename(dir.join("share/sub/f"), dir.join("f")).unwrap();
+    refused(&mut s, &dir.join("f"));
+    std::fs::rename(dir.join("f"), dir.join("share/sub/f")).unwrap();
+    assert_eq!(read(&mut s, file).0, 0, "it is back");
+    std::fs::rename(dir.join("share/sub"), dir.join("sub")).unwrap();
+    refused(&mut s, &dir.join("sub/f"));
+    // Also once something else has its name.
+    std::fs::create_dir(dir.join("share/sub")).unwrap();
+    std::fs::write(dir.join("share/sub/f"), "another").unwrap();
+    lookup(&mut s, sub, "f");
+    assert_eq!(read(&mut s, file), (-LINUX_ESTALE, Vec::new()));
+    // It can be closed all the same.
+    assert_eq!(ask(&mut s, 18, node, &Bytes::default().u64(handle).0).0, 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -191,6 +232,8 @@ fn only_ordinary_files_are_opened_by_a_create() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Without it Linux goes on showing what it read before, for as long as the file is open or mapped, when the Mac
+/// changes a file and its length stays the same.
 #[test]
 fn the_guest_is_asked_to_read_again_what_has_changed() {
     let dir = scratch("init");
