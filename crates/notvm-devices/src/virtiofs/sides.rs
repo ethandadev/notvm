@@ -1,7 +1,7 @@
 //! A folder that is used from the Mac and from the guest at the same time: what each does is seen by the other, and
 //! neither spoils what the other wrote.
 use super::server::tests::{ask, create, limited, scratch, write};
-use super::server::{Bytes, Server};
+use super::server::{Bytes, Server, FILE_MAX, ROOT};
 use std::path::Path;
 
 const L_APPEND: u32 = 0o2000;
@@ -49,5 +49,35 @@ fn an_append_counts_from_the_true_end() {
     assert_eq!(append(&mut s, file, 0, &[2; 6], false), -libc::EFBIG);
     assert_eq!(append(&mut s, file, 1 << 45, &[2; 5], false), 0);
     assert_eq!(std::fs::metadata(dir.join("share/log")).unwrap().len(), 50);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn renaming_a_file_to_itself_gives_back_no_room() {
+    let dir = scratch("quota-rename");
+    let mut s = limited(&dir, Some(100), FILE_MAX);
+    let file = create(&mut s, "a");
+    assert_eq!(write(&mut s, file, 0, &[1; 100]), 0);
+    // To the same name, and to one that differs in capitals: on a Mac's usual disk the same file.
+    for names in [b"a\0a\0", b"a\0A\0", b"A\0a\0"] {
+        let mut rename = Bytes::default().u64(ROOT).0;
+        rename.extend_from_slice(names);
+        ask(&mut s, 12, ROOT, &rename);
+        let other = create(&mut s, "b");
+        assert_eq!(write(&mut s, other, 0, b"x"), -libc::ENOSPC);
+        assert_eq!(ask(&mut s, 10, ROOT, b"b\0").0, 0);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_quota_counts_the_folder_wherever_it_was_moved() {
+    let dir = scratch("quota-moved");
+    std::fs::write(dir.join("share/a"), [1; 100]).unwrap();
+    let mut s = limited(&dir, Some(100), FILE_MAX);
+    std::fs::rename(dir.join("share"), dir.join("elsewhere")).unwrap();
+    s.reset();
+    let file = create(&mut s, "b");
+    assert_eq!(write(&mut s, file, 0, b"x"), -libc::ENOSPC);
     std::fs::remove_dir_all(dir).unwrap();
 }

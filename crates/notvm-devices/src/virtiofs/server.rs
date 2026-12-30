@@ -5,10 +5,11 @@
 //! `..` or holds a `/`.
 use crate::image::reach;
 use std::collections::HashMap;
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::fs::File;
 use std::io::{Error, Result, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
@@ -144,6 +145,15 @@ fn stat_at(dir: RawFd, name: &CString) -> std::result::Result<libc::stat, Errno>
     Ok(s)
 }
 
+/// Where the open `file` is now.
+fn path_of(file: &impl AsRawFd) -> std::result::Result<Vec<u8>, Errno> {
+    let mut path = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: the descriptor is open, and the buffer as long as this request wants it.
+    check(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH_NOFIRMLINK, path.as_mut_ptr()) })?;
+    path.truncate(path.iter().position(|&c| c == 0).unwrap_or(0));
+    Ok(path)
+}
+
 fn stat_file(file: &File) -> std::result::Result<libc::stat, Errno> {
     // SAFETY: as in `stat_at`.
     let mut s: libc::stat = unsafe { std::mem::zeroed() };
@@ -276,7 +286,9 @@ impl Server {
         if self.limits.quota.is_none() {
             return;
         }
-        let (mut total, mut seen, mut pending) = (0u64, 0usize, vec![self.path.clone()]);
+        // Where the folder is now: it may have been moved, and something else be in its old place.
+        let path = path_of(&self.root).map_or_else(|_| self.path.clone(), |p| OsString::from_vec(p).into());
+        let (mut total, mut seen, mut pending) = (0u64, 0usize, vec![path]);
         while let Some(dir) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else { continue };
             for entry in entries.flatten() {
@@ -684,8 +696,15 @@ impl Server {
             2 => libc::RENAME_SWAP,
             _ => return Err(EINVAL),
         };
+        // Two names of one file stay two when one is renamed to the other, and a file renamed to its own name, or to
+        // one that differs in capitals only, is there as before.
+        let replaces = flags == 0
+            && match (stat_at(from_dir.as_raw_fd(), &old_c), stat_at(to_dir.as_raw_fd(), &new_c)) {
+                (Ok(a), Ok(b)) => (a.st_dev, a.st_ino) != (b.st_dev, b.st_ino),
+                _ => false,
+            };
         // A file that is replaced is given back.
-        let freed = if flags == 0 { self.freed_by_removing(to_dir.as_raw_fd(), &new_c) } else { 0 };
+        let freed = if replaces { self.freed_by_removing(to_dir.as_raw_fd(), &new_c) } else { 0 };
         // SAFETY: as above.
         check(unsafe {
             libc::renameatx_np(from_dir.as_raw_fd(), old_c.as_ptr(), to_dir.as_raw_fd(), new_c.as_ptr(), host)
