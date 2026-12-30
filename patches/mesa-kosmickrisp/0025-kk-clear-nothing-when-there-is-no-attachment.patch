@@ -1,0 +1,30 @@
+kk: clear nothing when there is no attachment
+
+vkCmdClearAttachments in a rendering whose attachments are all unused has
+nothing to do, and Vulkan allows it. The driver began the render pass for it,
+which without attachments has to wait for the first pipeline to know how many
+samples it has: the pass had 0 of them, and Metal ended the process over it.
+
+Return before that. A rendering that was refused for having more than 8 colour
+attachments goes on without any, so a clear in it came here as well.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+index 412e765..6639636 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -300,6 +300,15 @@ kk_CmdClearAttachments(VkCommandBuffer commandBuffer, uint32_t attachmentCount,
+       }
+    }
+ 
++   /* Nothing to clear without an attachment. The pass has not begun then: it
++    * waits for a pipeline to know its samples, and there may be none yet. */
++   const struct kk_rendering_state *render = &cmd->state.gfx.render;
++   bool has_attachment = render->depth_att.iview || render->stencil_att.iview;
++   for (uint32_t i = 0; i < render->color_att_count; i++)
++      has_attachment |= render->color_att[i].iview != NULL;
++   if (!has_attachment)
++      return;
++
+    struct vk_meta_rendering_info render_info;
+    kk_meta_init_render(cmd, &render_info);
+ 
