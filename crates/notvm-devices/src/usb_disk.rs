@@ -491,9 +491,6 @@ impl HostDevice for UsbDisk {
                 2 => Data::Nowhere,
                 _ => return Err(damaged()),
             };
-            if matches!(&data, Data::Bytes(b) if (b.len() as u64) < left) {
-                return Err(damaged());
-            }
             Ok((data, left))
         };
         let phase = match r.u8()? {
@@ -504,6 +501,11 @@ impl HostDevice for UsbDisk {
             _ => return Err(damaged()),
         };
         r.finish()?;
+        // Bytes of ours that the host is still to be given are all there. What it sends instead is never read from
+        // them, and may be longer.
+        if matches!(&phase, Phase::In { data: Data::Bytes(b), left } if (b.len() as u64) < *left) {
+            return Err(damaged());
+        }
         // What is still to be read or written of the image lies inside it. Of what the host sends, the residue is
         // beyond the command's blocks.
         let span = match &phase {
@@ -603,6 +605,31 @@ mod tests {
         assert!(restored(Phase::Out { data: Data::Image(3584), left: 1024 }, 0).is_err());
         assert!(restored(Phase::In { data: Data::Image(4096), left: 1 }, 0).is_err());
         assert!(restored(Phase::Out { data: Data::Image(u64::MAX), left: 512 }, 0).is_err());
+    }
+
+    #[test]
+    fn resumes_in_a_command_that_sends_where_it_is_answered() {
+        let path = std::env::temp_dir().join(format!("notvm-usb-disk-resume-{}", std::process::id()));
+        std::fs::write(&path, [0; 4096]).unwrap();
+        let before = UsbDisk::open(&path).unwrap();
+        // INQUIRY answers 36 bytes; the host says it will send 100, and has sent 40 of them.
+        let mut cbw = b"USBC".to_vec();
+        cbw.extend_from_slice(&7u32.to_le_bytes());
+        cbw.extend_from_slice(&100u32.to_le_bytes());
+        cbw.extend_from_slice(&[0, 0, 6, 0x12, 0, 0, 0, 36, 0]);
+        cbw.resize(CBW_LEN, 0);
+        let never = || false;
+        assert_eq!(before.transfer(EP_OUT, false, &mut cbw, &never), Outcome::Done(CBW_LEN));
+        assert_eq!(before.transfer(EP_OUT, false, &mut [0; 40], &never), Outcome::Done(40));
+        let saved = before.save().unwrap();
+        drop(before);
+        let after = UsbDisk::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        after.restore(&saved).unwrap();
+        assert_eq!(after.transfer(EP_OUT, false, &mut [0; 60], &never), Outcome::Done(60));
+        let mut status = [0; CSW_LEN];
+        assert_eq!(after.transfer(EP_IN, false, &mut status, &never), Outcome::Done(CSW_LEN));
+        assert_eq!(&status[..8], b"USBS\x07\0\0\0");
     }
 
     /// Send a command and run its phases: what came in, and the status byte.
