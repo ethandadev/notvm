@@ -18,6 +18,9 @@ struct UnattendedSheet: View {
 
     /// What keeps the button from being pressed, said under the fields once there is something to say it of.
     private var missing: String? {
+        if diskTooSmall {
+            return String(localized: "New disks here are too small for a desktop. Choose \(Self.smallestDisk) GB or more in Settings.")
+        }
         if !userName.isEmpty && !Account.canBeUser(userName) {
             return String(localized: "A user name is lower-case letters and digits, starts with a letter, and is not one the system has already.")
         }
@@ -25,7 +28,17 @@ struct UnattendedSheet: View {
         return nil
     }
 
-    private var complete: Bool { Account.canBeUser(userName) && !password.isEmpty && password == again }
+    /// Under this a desktop does not fit with room to use it.
+    static let smallestDisk = 16
+
+    /// The disk the machine will be made with, as a download makes it.
+    private var diskTooSmall: Bool {
+        !library.diskVolume.sparse && library.newDiskGigabytes < Self.smallestDisk
+    }
+
+    private var complete: Bool {
+        Account.canBeUser(userName) && !password.isEmpty && password == again && !diskTooSmall
+    }
 
     var body: some View {
         Form {

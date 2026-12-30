@@ -54,7 +54,7 @@ struct DebianAnswers: Equatable, Sendable {
         var title: String { self == .xfce ? "Xfce" : "GNOME" }
         var task: String { "\(rawValue)-desktop" }
 
-        /// The ones the sheet lists. An untouched run to the login screen is still owed: see `installsItself`.
+        /// The ones the sheet lists: those whose whole installation has been seen.
         static let verified: [Desktop] = [.xfce]
     }
 
@@ -70,6 +70,18 @@ struct DebianAnswers: Equatable, Sendable {
             case .fr: String(localized: "French")
             case .es: String(localized: "Spanish")
             case .jp: String(localized: "Japanese")
+            }
+        }
+
+        /// What the installed system calls its plain layout, asked for again while the desktop is installed.
+        var variant: String {
+            switch self {
+            case .us: "English (US)"
+            case .gb: "English (UK)"
+            case .de: "German"
+            case .fr: "French"
+            case .es: "Spanish"
+            case .jp: "Japanese"
             }
         }
 
@@ -105,19 +117,83 @@ struct DebianAnswers: Equatable, Sendable {
     static let patience = "f=/usr/lib/pre-pkgsel.d/05notvm; mkdir -p /usr/lib/pre-pkgsel.d; echo '#!/bin/sh' >$f; "
         + "echo \"echo 'Acquire::Retries 10;' >/target/etc/apt/apt.conf.d/99notvm\" >>$f; chmod +x $f"
 
-    /// Run last of all: say on the drive that the end was reached. The drive is the one with both its label and its
+    /// Write `word` into the last sector of the drive the answers are on. The drive is the one with both its label and its
     /// size, so that nothing is written into another.
-    static let finished = "rm -f /target/etc/apt/apt.conf.d/99notvm; "
-        + "for d in $(list-devices disk; list-devices usb-partition); do "
-        + "[ \"$(block-attr --label $d 2>/dev/null)\" = \(label) ] "
-        + "&& [ \"$(cat /sys/block/${d##*/}/size 2>/dev/null)\" = \(AnswerDrive.size / 512) ] "
-        + "&& printf \(done) | dd of=$d bs=512 seek=\(doneSector) conv=notrunc; done; true"
+    /// No backslash in here: the installer reads one in an answer as its own, and `\n` becomes the end of a line.
+    private static func mark(_ word: String) -> String {
+        "for d in $(list-devices disk; list-devices usb-partition); do "
+            + "[ \"$(block-attr --label $d 2>/dev/null)\" = \(label) ] "
+            + "&& [ \"$(cat /sys/block/${d##*/}/size 2>/dev/null)\" = \(AnswerDrive.size / 512) ] "
+            + "&& echo \"\(word)\" | dd of=$d bs=512 seek=\(doneSector) conv=notrunc; done"
+    }
+
+    /// Run last of all: say on the drive that the end was reached.
+    static let finished = "rm -f /target/etc/apt/apt.conf.d/99notvm; \(mark(done)); true"
+
+    /// What the watcher writes, with a reason after it, when it gives an installation up.
+    static let failed = "NOTVM-FAILED"
+    /// Why it was given up.
+    enum Trouble: String, CaseIterable, Sendable {
+        case network, disk, question
+    }
+
+    /// A program that runs beside the installer and ends an installation that nothing else would: every failure of the
+    /// installer is a question it waits at for ever. One that has neither written to the disk nor received from the
+    /// network for ten minutes is at such a question, or five where its log already says what went wrong. It then says
+    /// why on the drive and turns the machine off.
+    static let watch = """
+        #!/bin/sh
+        every=${NOTVM_EVERY:-30}
+        mark=0
+        still=0
+        while sleep $every; do
+            now=$(( $(awk '$3 == "nvme0n1" { s = $10 } END { print s + 0 }' ${NOTVM_DISKSTATS:-/proc/diskstats}) * 512 \\
+                + $(awk 'NR > 2 && $1 !~ /^lo:/ { sub(/^[^:]*:/, ""); s += $1 } END { printf "%d", s }' ${NOTVM_NETDEV:-/proc/net/dev}) ))
+            # A counter that starts again, as when a driver is loaded anew, is movement too.
+            if [ $now -lt $mark ] || [ $(( now - mark )) -ge 262144 ]; then
+                mark=$now
+                still=0
+                continue
+            fi
+            still=$(( still + every ))
+            why=question
+            limit=${NOTVM_STILL:-600}
+            # With no card, or no way out of the local network, the screen says so and the log does not.
+            routes=$(awk '$2 == "00000000"' ${NOTVM_ROUTE:-/proc/net/route}
+                awk '$1 ~ /^0+$/ && $2 == "00" && $NF != "lo"' ${NOTVM_ROUTE6:-/proc/net/ipv6_route})
+            log=${NOTVM_SYSLOG:-/var/log/syslog}
+            # That the disk could not be partitioned is not in the log, but a disk this small (under 8 GB) is why.
+            size=$(cat /sys/block/nvme0n1/size 2>/dev/null)
+            if grep -qiE 'no space left|too small|not enough space|unable to satisfy|no root file system' $log; then
+                why=disk
+                limit=${NOTVM_STILL_KNOWN:-300}
+            elif [ -z "$routes" ] || grep -qiE 'bad archive mirror|bad mirror|mirror does not support|could not resolve|failure resolving|unable to resolve|bad address|failed to fetch|network is unreachable|network autoconfiguration failed|no network interfaces' $log; then
+                why=network
+                limit=${NOTVM_STILL_KNOWN:-300}
+            elif [ ${size:-0} -gt 0 ] && [ $size -lt 15625000 ]; then
+                why=disk
+                limit=${NOTVM_STILL_KNOWN:-300}
+            fi
+            [ $still -ge $limit ] && break
+        done
+        \(mark("\(failed) $why"))
+        sync
+        ${NOTVM_OFF:-poweroff -f}
+
+        """
+
+    /// Start it, away from the installer's own channels, which it would otherwise hold open.
+    static let watching = "sh /notvm-watch.sh </dev/null >/dev/null 2>&1 3>&- &"
 
     var preseed: String {
         let answers: [(owner: String, question: String, kind: String, value: String)] = [
-            ("d-i", "preseed/early_command", "string", Self.patience),
+            ("d-i", "preseed/early_command", "string", "\(Self.patience); \(Self.watching)"),
             ("d-i", "debian-installer/locale", "string", "en_US.UTF-8"),
             ("d-i", "keyboard-configuration/xkb-keymap", "select", keyboard.rawValue),
+            // The package of the installed system asks on its own, whatever the installer was told above, and the
+            // installation stands at its question until a person answers it.
+            ("keyboard-configuration", "keyboard-configuration/layoutcode", "string", keyboard.rawValue),
+            ("keyboard-configuration", "keyboard-configuration/variant", "select", keyboard.variant),
             ("d-i", "netcfg/choose_interface", "select", "auto"),
             ("d-i", "netcfg/get_hostname", "string", "debian"),
             ("d-i", "netcfg/get_domain", "string", ""),
@@ -162,7 +238,7 @@ struct DebianAnswers: Equatable, Sendable {
         set timeout=0
         search --no-floppy --file --set=media /.disk/id/\(media)
         linux ($media)/install.a64/vmlinuz auto=true priority=critical --- quiet
-        initrd ($media)/install.a64/gtk/initrd.gz newc:preseed.cfg:($root)/preseed.cfg
+        initrd ($media)/install.a64/gtk/initrd.gz newc:preseed.cfg:($root)/preseed.cfg newc:notvm-watch.sh:($root)/watch.sh
         boot
 
         """
@@ -175,6 +251,7 @@ struct DebianAnswers: Equatable, Sendable {
             ("EFI/boot/grubaa64.efi", grub),
             ("EFI/debian/grub.cfg", Data(Self.menu(media: media).utf8)),
             ("preseed.cfg", Data(preseed.utf8)),
+            ("watch.sh", Data(Self.watch.utf8)),
         ])
     }
 }

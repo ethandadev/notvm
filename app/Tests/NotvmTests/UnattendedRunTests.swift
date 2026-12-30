@@ -34,6 +34,20 @@ private func installing(_ name: String, done: Bool) throws -> (keep: Keep, machi
     #expect(!keep.library.finishInstall(machine.id))
 }
 
+/// Said in a sentence that stays until it is read, and the installer stays in the machine.
+@MainActor @Test func anInstallTheWatcherGaveUpSaysWhy() throws {
+    let (keep, machine, drive) = try installing("given-up", done: false)
+    var bytes = try Data(contentsOf: drive)
+    let at = DebianAnswers.doneSector * 512
+    let words = Data("\(DebianAnswers.failed) disk\n".utf8)
+    bytes.replaceSubrange(at..<at + words.count, with: words)
+    try bytes.write(to: drive)
+    #expect(keep.library.finishInstall(machine.id))
+    #expect(keep.library.problem == Unattended.words(of: .disk, for: machine.name))
+    #expect(!FileManager.default.fileExists(atPath: drive.path))
+    #expect(keep.listed(machine)?.installer == machine.installer)
+}
+
 /// It wakes with the drive plugged in, so the drive stays for it.
 @MainActor @Test func aSuspendedInstallKeepsItsDrive() throws {
     let (keep, machine, drive) = try installing("asleep", done: false)

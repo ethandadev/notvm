@@ -20,11 +20,43 @@ enum Unattended {
 
     /// Whether the installer said on the drive that it reached its end.
     static func finished(_ drive: URL) -> Bool {
-        guard let file = try? FileHandle(forReadingFrom: drive) else { return false }
+        said(on: drive).starts(with: DebianAnswers.done)
+    }
+
+    /// Why the installation was given up, if the watcher beside the installer said so on the drive.
+    static func trouble(_ drive: URL) -> DebianAnswers.Trouble? {
+        let words = said(on: drive).split(whereSeparator: { !$0.isLetter && $0 != "-" })
+        guard words.first == Substring(DebianAnswers.failed), words.count > 1 else { return nil }
+        return DebianAnswers.Trouble(rawValue: String(words[1]))
+    }
+
+    private static func said(on drive: URL) -> String {
+        guard let file = try? FileHandle(forReadingFrom: drive) else { return "" }
         defer { try? file.close() }
         guard (try? file.seek(toOffset: UInt64(DebianAnswers.doneSector * 512))) != nil,
-              let sector = try? file.read(upToCount: 512) else { return false }
-        return sector.starts(with: Data(DebianAnswers.done.utf8))
+              let sector = try? file.read(upToCount: 512) else { return "" }
+        return String(decoding: sector.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    /// What the person is told of an installation of `name` that was given up.
+    static func words(of trouble: DebianAnswers.Trouble, for name: String) -> String {
+        switch trouble {
+        case .network:
+            String(localized: """
+                “\(name)” was not set up: the installer could not download from Debian. Check the Mac’s internet \
+                connection, then delete this machine and set up a new one.
+                """)
+        case .disk:
+            String(localized: """
+                “\(name)” was not set up: its disk is too small for the system. Delete this machine and set up one with \
+                a larger disk.
+                """)
+        case .question:
+            String(localized: """
+                “\(name)” was not set up: the installer stopped at a question. Delete this machine and set up a new one, \
+                or start it and answer the installer’s questions yourself.
+                """)
+        }
     }
 
     enum Failure: LocalizedError {
@@ -69,9 +101,8 @@ enum Unattended {
 }
 
 extension Installer {
-    /// Offered only for one seen to install itself from the click to its login screen, untouched. None has been yet:
-    /// Debian's one run needed a hand, and was before the last changes to its answers.
-    var installsItself: Bool { false }
+    /// Offered only for one seen to install itself from the click to its login screen, untouched.
+    var installsItself: Bool { name.hasPrefix("Debian") }
 }
 
 extension Library {
@@ -97,6 +128,7 @@ extension Library {
         if let machine, machine.disposable != true,
            FileManager.default.fileExists(atPath: Self.savedState(of: machine.disk)) { return false }
         let done = Unattended.finished(drive)
+        let trouble = Unattended.trouble(drive)
         do {
             try FileManager.default.removeItem(at: drive)
         } catch {
@@ -108,6 +140,11 @@ extension Library {
         }
         Unattended.prepared.remove(id)
         guard var machine else { return true }
+        if let trouble {
+            // A question of its own, which stays until it is read.
+            problem = Unattended.words(of: trouble, for: machine.name)
+            return true
+        }
         guard done, let index = machines.firstIndex(where: { $0.id == id }) else {
             Notices.shared.post(String(localized: """
                 “\(machine.name)” was not set up to the end. Starting it again opens the installer, where you answer its \
