@@ -85,11 +85,17 @@ impl UsbDisk {
         UsbDisk::open_checked(path, crate::import::refuse_packed)
     }
 
-    /// The same for the image a machine is started with, whose first disk is `main`: see
+    /// The same for the image a machine is started with, whose first disk is `main`, with its variables in
+    /// `nvram` if not beside it: see
     /// [`crate::import::refuse_at_start`].
-    pub fn open_at_start(path: &Path, main: Option<&Path>, keeps_nothing: bool) -> io::Result<UsbDisk> {
+    pub fn open_at_start(
+        path: &Path,
+        main: Option<&Path>,
+        nvram: Option<&Path>,
+        keeps_nothing: bool,
+    ) -> io::Result<UsbDisk> {
         UsbDisk::open_checked(path, |path| {
-            if let Some(line) = crate::import::refuse_at_start(path, main, keeps_nothing)? {
+            if let Some(line) = crate::import::refuse_at_start(path, main, nvram, keeps_nothing)? {
                 eprintln!("{line}");
             }
             Ok(())

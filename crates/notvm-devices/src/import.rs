@@ -94,15 +94,22 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
 /// The same for a disk that a machine is started with. One that has been run from goes on as it did in 1.5.0 and
 /// before, which took a disk as raw unless its first bytes said otherwise: refusing it now would stop a machine that
 /// works. `main` is the machine's first disk, by which a second one and a USB drive go, as nothing is kept beside
-/// those. `keeps_nothing`: this start would leave nothing beside the disk that shows a run, so it cannot be told
+/// those. `nvram` is where that keeps its variables if not beside it (`--nvram`): a file there is of a run too.
+/// `keeps_nothing`: this start would leave nothing beside the disk that shows a run, so it cannot be told
 /// whether it has had one. The line to print, where the disk is let through and that is to be said.
-pub fn refuse_at_start(path: &Path, main: Option<&Path>, keeps_nothing: bool) -> io::Result<Option<String>> {
+pub fn refuse_at_start(
+    path: &Path,
+    main: Option<&Path>,
+    nvram: Option<&Path>,
+    keeps_nothing: bool,
+) -> io::Result<Option<String>> {
     refuse(path, false)?;
     let Err(e) = refuse(path, true) else { return Ok(None) };
-    if has_run(path) {
+    let ran = |disk: &Path| has_run(disk) || main == Some(disk) && nvram.is_some_and(|file| file.exists());
+    if ran(path) {
         return Ok(None);
     }
-    if keeps_nothing || main.is_some_and(|main| main != path && has_run(main)) {
+    if keeps_nothing || main.is_some_and(|main| main != path && ran(main)) {
         return Ok(Some(format!(
             "[notvm] {} ends like a fixed VHD or is named as another program's image; it is used as a raw disk",
             path.display()

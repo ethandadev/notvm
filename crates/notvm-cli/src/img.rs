@@ -37,7 +37,7 @@ fn our_own(disk: &Path) -> io::Result<()> {
     }
     if !import::named(disk) {
         // Called a raw disk, but it may hold another program's image.
-        return if image::is_cow(disk) { Ok(()) } else { import::refuse_at_start(disk, None, false).map(|_| ()) };
+        return if image::is_cow(disk) { Ok(()) } else { import::refuse_at_start(disk, None, None, false).map(|_| ()) };
     }
     Err(io::Error::other(format!(
         "{} is not a raw or .ndisk disk; make one of it first with `notvm img import`",

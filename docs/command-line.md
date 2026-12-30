@@ -602,8 +602,8 @@ formatted as one of these is turned down too.
 
 A fixed VHD is the disk followed by a footer of 512 bytes, so it is known by that footer: its mark, its checksum, the
 kind "fixed", and a size that is exactly that of the file before it. `notvm` turns it down as a raw disk only if no
-machine has run from it: one that has variables, a TPM state, snapshots or a suspended state beside it starts as it
-did before. An `.identity` alone does not count, as a new disk has one before it has run. A `--second-disk` and a
+machine has run from it: one that has variables, a TPM state, snapshots or a suspended state beside it, or variables
+in the file that `--nvram` names, starts as it did before. An `.identity` alone does not count, as a new disk has one before it has run. A `--second-disk` and a
 `--usb-image` have nothing of their own beside them, so they go by the first disk: once that has run, one that ends
 like a fixed VHD is used as a raw disk, and a line says so. Without `--firmware`, and for the first disk with
 `--disposable`, nothing would be left to show a run, so the line is printed and the machine starts.

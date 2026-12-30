@@ -624,7 +624,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         for path in &args.usb_images {
             let main = args.disk.as_deref().map(std::path::Path::new);
-            let drive = notvm_devices::usb_disk::UsbDisk::open_at_start(path.as_ref(), main, args.firmware.is_none())
+            let nvram = args.nvram.as_deref().map(std::path::Path::new);
+            let bare = args.firmware.is_none();
+            let drive = notvm_devices::usb_disk::UsbDisk::open_at_start(path.as_ref(), main, nvram, bare)
                 .map_err(|e| format!("{path}: {e}"))?;
             if !xhci.attach(Arc::new(drive)) {
                 return Err("no free USB port for another device".into());

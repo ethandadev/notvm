@@ -845,7 +845,7 @@ fn a_footer_is_a_fixed_vhds_only_with_its_kind_and_the_size_of_the_file() {
 fn a_disk_that_a_machine_has_run_from_starts_as_it_did() {
     let dir = Dir::new("vhd-ran");
     let disk = made_disk();
-    let start = |path: &Path, main: Option<&Path>| refuse_at_start(path, main, false);
+    let start = |path: &Path, main: Option<&Path>| refuse_at_start(path, main, None, false);
     for name in ["a.img", "b.vhd", "c-flat.vmdk"] {
         let path = dir.file(name, &vhd_fixed(&disk));
         start(&path, None).expect_err(name);
@@ -865,10 +865,18 @@ fn a_disk_that_a_machine_has_run_from_starts_as_it_did() {
         assert_eq!(start(&path, Some(&path)).unwrap(), None);
         std::fs::remove_file(beside).unwrap();
     }
+    // Variables kept elsewhere show a run of the first disk, once they are there, and so let a second one through.
+    let (path, other) = (dir.file("n.img", &vhd_fixed(&disk)), dir.file("other.img", &disk));
+    let nvram = dir.file("variables.fd", b"x");
+    assert_eq!(refuse_at_start(&path, Some(&path), Some(&nvram), false).unwrap(), None);
+    assert!(refuse_at_start(&path, Some(&other), Some(&nvram), false).unwrap().unwrap().contains("n.img"));
+    std::fs::remove_file(&nvram).unwrap();
+    refuse_at_start(&path, Some(&path), Some(&nvram), false).expect_err("no variables yet");
+    refuse_at_start(&path, Some(&other), Some(&nvram), false).expect_err("no variables yet");
     // What was refused before is refused still.
     let qcow = dir.file("q.img", b"QFI\xfb0000");
     dir.file("q.img.nvram", b"x");
-    refuse_at_start(&qcow, None, true).expect_err("a qcow2 image");
+    refuse_at_start(&qcow, None, None, true).expect_err("a qcow2 image");
 }
 
 #[test]
@@ -876,13 +884,13 @@ fn a_start_that_leaves_nothing_beside_the_disk_only_says_that_it_ends_like_a_vhd
     let dir = Dir::new("vhd-nothing-beside");
     let path = dir.file("a.img", &vhd_fixed(&made_disk()));
     // Without firmware, and with a disk that is thrown away, nothing would ever show that the machine has run.
-    let line = refuse_at_start(&path, Some(&path), true).unwrap().unwrap();
+    let line = refuse_at_start(&path, Some(&path), None, true).unwrap().unwrap();
     assert!(line.contains("a.img") && !line.starts_with("notvm: "), "{line}");
     // What the app knows the refusal of a first disk by, to say what to do there.
-    let first = refuse_at_start(&path, Some(&path), false).unwrap_err().to_string();
+    let first = refuse_at_start(&path, Some(&path), None, false).unwrap_err().to_string();
     assert!(first.ends_with("<new disk.img>`, and start from that copy"), "{first}");
     let other = dir.file("main.img", &[0; 4096]);
-    let second = refuse_at_start(&path, Some(&other), false).unwrap_err().to_string();
+    let second = refuse_at_start(&path, Some(&other), None, false).unwrap_err().to_string();
     assert!(!second.contains("start from"), "{second}");
 }
 

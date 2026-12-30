@@ -300,6 +300,7 @@ fn percent_encode(text: &str) -> String {
 fn check_disks(args: &Args) -> std::io::Result<()> {
     // A `.ndisk` or `.nenc` is read by its own header, which turns down anything else.
     let main = args.disk.as_deref().map(std::path::Path::new);
+    let nvram = args.nvram.as_deref().map(std::path::Path::new);
     let first = args.disk.iter().map(|disk| (true, disk));
     for (first, disk) in first.chain(args.second_disk.iter().map(|disk| (false, disk))) {
         let disk = std::path::Path::new(disk);
@@ -308,7 +309,7 @@ fn check_disks(args: &Args) -> std::io::Result<()> {
         }
         // Without firmware there are no variables, and a disk that is thrown away leaves nothing: neither shows a run.
         let keeps_nothing = args.firmware.is_none() || first && args.disposable;
-        if let Some(line) = notvm_devices::import::refuse_at_start(disk, main, keeps_nothing)? {
+        if let Some(line) = notvm_devices::import::refuse_at_start(disk, main, nvram, keeps_nothing)? {
             eprintln!("{line}");
         }
     }
@@ -317,7 +318,7 @@ fn check_disks(args: &Args) -> std::io::Result<()> {
     for image in args.usb_images.iter().filter(|_| args.usb) {
         let image = std::path::Path::new(image);
         if !notvm_devices::image::is_cow(image) && !encrypted::is_encrypted(image) {
-            notvm_devices::import::refuse_at_start(image, main, args.firmware.is_none())?;
+            notvm_devices::import::refuse_at_start(image, main, nvram, args.firmware.is_none())?;
         }
     }
     Ok(())
@@ -985,8 +986,26 @@ mod tests {
         std::fs::write(dir.join("d.img.nvram"), b"x").unwrap();
         assert!(check_disks(&parse_args(line)).is_ok());
         // What the drive prints as it is opened.
-        let said = notvm_devices::import::refuse_at_start(&usb, Some(&disk), false).unwrap();
+        let said = notvm_devices::import::refuse_at_start(&usb, Some(&disk), None, false).unwrap();
         assert!(said.unwrap().contains("u.img"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Its variables lie elsewhere (`--nvram`), and nothing is beside the disk.
+    #[test]
+    fn a_fixed_vhd_in_use_goes_on_with_its_variables_elsewhere() {
+        let (dir, disk, usb, vhd, line) = usb_vhd("elsewhere");
+        std::fs::write(&disk, &vhd).unwrap();
+        let nvram = dir.join("variables.fd");
+        let line = [line, vec!["--nvram".into(), nvram.to_str().unwrap().into()]].concat();
+        // Not made yet: neither disk has run.
+        let said = check_disks(&parse_args(line.clone())).unwrap_err().to_string();
+        assert!(said.contains("d.img") && said.contains("start from that copy"), "{said}");
+        std::fs::write(&nvram, b"x").unwrap();
+        assert!(check_disks(&parse_args(line)).is_ok());
+        for path in [&disk, &usb] {
+            assert_eq!(std::fs::read(path).unwrap(), vhd);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
