@@ -878,8 +878,8 @@ or install on the guest's own disk.
 - The guest makes no hard links in the folder (`ln` without `-s` says "Operation not permitted"): with a second name for
   a file it would keep the file when you move it out. Programs that need them fail there: `cp -a` and `tar` with files
   that are hard links of each other, `git clone --local`, and `dpkg` installing into the folder. Do those on the guest's
-  own disk. `cargo build` works, but copies the finished program again each time, even if nothing has changed; set
-  `CARGO_TARGET_DIR` to a folder on the guest's own disk to avoid it. Hard links you make on the Mac work.
+  own disk. `cargo build` works, but copies the finished program again each time, even if nothing has changed.
+  Hard links you make on the Mac work.
 - Locks do not reach the other side. A program in the guest that locks a file (`flock`, `fcntl`) keeps out other
   programs in that guest, not those on the Mac, and the other way around. So do not open one database, mailbox or
   document on both sides at once.
