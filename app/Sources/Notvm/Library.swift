@@ -850,6 +850,8 @@ final class Library {
             let copy = URL(fileURLWithPath: installer)
             // A stick can be written to, so that of a machine that was kept may hold work.
             if trial { try? FileManager.default.removeItem(at: copy) } else { try? moveToTrash(copy) }
+            // The empty file that says it has run, where `tryOut` made one.
+            try? FileManager.default.removeItem(atPath: copy.path + ".nvram")
         }
         if page == .machine(id) { page = machines.first.map { .machine($0.id) } }
         save()
@@ -962,7 +964,7 @@ final class Library {
             return nil
         }
         if image.pathExtension.lowercased() != "iso" {
-            guard !Self.isPacked(image) else {
+            guard !Self.isPacked(image), image.pathExtension.lowercased() != "vhd" else {
                 problem = String(localized: "\(image.lastPathComponent) is a packed disk image, not an installer.")
                 return nil
             }
@@ -975,6 +977,9 @@ final class Library {
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     try FileManager.default.copyItem(at: image, to: copy)
+                    // A fixed VHD that reaches here has run, or `isPacked` would have refused it. notvm tells that by
+                    // what is beside the drive it is given, so the copy is given an empty file of variables.
+                    if Self.endsAsFixedVHD(image) { try Data().write(to: URL(fileURLWithPath: copy.path + ".nvram")) }
                     return nil
                 } catch {
                     try? FileManager.default.removeItem(at: copy)
@@ -994,7 +999,10 @@ final class Library {
         let name = String(localized: "Trying \(image.deletingPathExtension().lastPathComponent)")
         guard let id = create(name: name, system: system, gigabytes: gigabytes, installer: drive),
               let index = machines.firstIndex(where: { $0.id == id }) else {
-            if drive != image { try? FileManager.default.removeItem(at: drive) }
+            if drive != image {
+                try? FileManager.default.removeItem(at: drive)
+                try? FileManager.default.removeItem(atPath: drive.path + ".nvram")
+            }
             return nil
         }
         // Marked as still being made: the app may end before the disk is there, when it takes room already.
@@ -1435,6 +1443,27 @@ final class Library {
     @ObservationIgnored var confirmImport: @MainActor (String) -> Bool = { name in
         NSApp?.activate()
         return Library.importAlert(name).runModal() == .alertFirstButtonReturn
+    }
+
+    /// Asks whether to read the other files an image names; tests answer for themselves.
+    @ObservationIgnored var confirmFollow: @MainActor (FollowQuestion) -> Bool = { question in
+        guard let app = NSApp else { return false }
+        app.activate()
+        let alert = NSAlert()
+        alert.messageText = question.title
+        alert.informativeText = question.text
+        if let all = question.all {
+            let list = NSTextView.scrollableTextView()
+            list.frame = NSRect(x: 0, y: 0, width: 320, height: 160)
+            if let text = list.documentView as? NSTextView {
+                text.string = all
+                text.isEditable = false
+            }
+            alert.accessoryView = list
+        }
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.addButton(withTitle: String(localized: "Use"))
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     /// Whether links may do things without being asked about, which the settings say. Tests say it themselves.

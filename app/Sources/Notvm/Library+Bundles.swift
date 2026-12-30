@@ -94,7 +94,7 @@ extension Library {
                 return false
             }
         case .image(let image):
-            return await tool(["img", "import", image.path, place.path]) != nil
+            return await imported(image, to: place)
         case .parallels(let parallels):
             let volume = diskVolume
             let needed = volume.sparse ? parallels.held : parallels.size
@@ -124,7 +124,7 @@ extension Library {
         if Self.isForeign(source) || Self.isPacked(source) {
             let raw = disks.appendingPathComponent(".variables-\(UUID().uuidString).img")
             staging = raw
-            guard await tool(["img", "import", source.path, raw.path], quietly: { _ in }) != nil else { return false }
+            guard await imported(source, to: raw, quietly: { _ in }) else { return false }
             file = raw
         }
         guard let handle = try? FileHandle(forReadingFrom: file),

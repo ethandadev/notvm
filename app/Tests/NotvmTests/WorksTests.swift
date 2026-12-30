@@ -155,7 +155,7 @@ private func temporaryFolder() -> URL {
     let (library, _) = try library(in: folder)
     // In the place of `notvm img import <image> <disk>`, slow enough that both are being copied at once.
     let tool = folder.appendingPathComponent("import")
-    try Data("#!/bin/sh\nsleep 0.3\ncp \"$3\" \"$4\"\n".utf8).write(to: tool)
+    try Data("#!/bin/sh\n[ \"$2\" = needs ] && exit 0\nsleep 0.3\ncp \"$3\" \"$4\"\n".utf8).write(to: tool)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
     library.binaryOverride = tool
     let images = ["Win11_a.vhdx", "Win11_b.vhdx"].map { folder.appendingPathComponent($0) }

@@ -399,6 +399,12 @@ extension Library {
         }
         return sentence(line.dropFirst("notvm: ".count)
             .replacingOccurrences(of: "--discard-state starts the machine afresh",
-                                  with: String(localized: "To start afresh, use Discard Saved State on the machine’s page")))
+                                  with: String(localized: "To start afresh, use Discard Saved State on the machine’s page"))
+            .replacingOccurrences(of: """
+                copy the disk out of it into one of notvm's with `notvm img import <image> <new disk.img>`, and start \
+                from that copy
+                """, with: String(localized: """
+                remove this machine from the list, then drop the file on notvm, which makes a new one with a copy of it
+                """)))
     }
 }

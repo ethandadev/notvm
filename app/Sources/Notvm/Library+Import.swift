@@ -1,6 +1,12 @@
 import Foundation
 
 /// Taking in a disk that was made elsewhere, and a machine as one file, out and in.
+/// What is asked before an image's other files are read: `all` is the whole list, where `text` cannot hold it.
+struct FollowQuestion: Equatable {
+    let title: String, text: String
+    let all: String?
+}
+
 extension Library {
     nonisolated static let diskEndings = ["img", "raw", "ndisk", "nenc"]
 
@@ -22,7 +28,25 @@ extension Library {
         let ending = disk.pathExtension.lowercased()
         if ["qcow2", "qcow", "vmdk", "vhd", "vhdx", "vdi"].contains(ending) { return true }
         guard ["img", "raw"].contains(ending) else { return false }
-        return holds(["QFI\u{FB}", "KDMV", "conectix", "vhdxfile"], disk)
+        return holds(["QFI\u{FB}", "KDMV", "conectix", "vhdxfile"], disk) || isUnrunFixedVHD(disk)
+    }
+
+    /// Whether the file is a fixed VHD, whatever it is called: it ends in a VHD's footer, sound by its mark and its
+    /// sum, of a fixed disk as long as all that comes before it. Such a disk begins with its first sector, so this is all
+    /// that tells it from a raw one.
+    nonisolated static func endsAsFixedVHD(_ disk: URL) -> Bool {
+        var found = stat()
+        // Only a file: a pipe would be waited on for ever.
+        guard stat(disk.path, &found) == 0, found.st_mode & S_IFMT == S_IFREG, found.st_size >= 512,
+              let file = try? FileHandle(forReadingFrom: disk) else { return false }
+        defer { try? file.close() }
+        let end = UInt64(found.st_size - 512)
+        guard (try? file.seek(toOffset: end)) != nil, let footer = try? file.read(upToCount: 512), footer.count == 512,
+              footer.starts(with: Array("conectix".utf8)) else { return false }
+        let bytes = [UInt8](footer)
+        let number = { (field: Range<Int>) in bytes[field].reduce(UInt64(0)) { $0 << 8 | UInt64($1) } }
+        let sum = bytes.enumerated().reduce(UInt32(0)) { (64..<68).contains($1.offset) ? $0 : $0 + UInt32($1.element) }
+        return number(64..<68) == UInt64(~sum) && number(60..<64) == 2 && number(48..<56) == end
     }
 
     /// Whether the file begins as one of `magics` does, or as a VDI, whose sign comes after 64 bytes of words.
@@ -44,6 +68,84 @@ extension Library {
         let path = image.path + ": "
         let reason = why.hasPrefix(path) ? sentence(String(why.dropFirst(path.count))) : why
         return String(localized: "Could not copy “\(name)”. \(reason)")
+    }
+
+    /// Copy the disk in `image` to `place` with `notvm img import`, once the person has agreed to the other files that
+    /// the image names itself: what it sits on, its parts. None is followed for a disk that a machine lists or the
+    /// library keeps, as what is in one was written by its machine. False, too, if the person did not agree.
+    func imported(_ image: URL, to place: URL, quietly: ((String) -> Void)? = nil) async -> Bool {
+        let copy = ["img", "import", image.path, place.path]
+        if isKept(image) {
+            return await tool(["img", "import", "--alone"] + copy.dropFirst(2), quietly: quietly) != nil
+        }
+        guard let said = await tool(["img", "needs", image.path], quietly: quietly) else { return false }
+        // A NUL ends each name, as a name may hold anything else.
+        let others = said.split(separator: "\0").map(String.init)
+        if !others.isEmpty {
+            if let kept = others.first(where: { isKept(URL(fileURLWithPath: $0)) }) {
+                problem = String(localized: """
+                    “\(Self.shown(image.lastPathComponent))” names a machine’s disk, \
+                    “\(Self.shown((kept as NSString).lastPathComponent))”. It was not copied.
+                    """)
+                return false
+            }
+            guard confirmFollow(Self.followQuestion(image, others)) else { return false }
+        }
+        return await tool(copy, quietly: quietly) != nil
+    }
+
+    /// A name from a file as it is shown: what would turn the text around, break its line or not be seen is written out.
+    nonisolated static func shown(_ name: String) -> String {
+        name.unicodeScalars.reduce(into: "") { out, scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator:
+                out += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
+    }
+
+    /// The question before the other files `image` names are read. Every one is in it, by where it is from the image's
+    /// folder.
+    nonisolated static func followQuestion(_ image: URL, _ others: [String]) -> FollowQuestion {
+        let folder = image.deletingLastPathComponent().path + "/"
+        let names = others.map { shown($0.hasPrefix(folder) ? String($0.dropFirst(folder.count)) : $0) }
+        let name = shown(image.lastPathComponent)
+        if names.count == 1 {
+            return FollowQuestion(title: String(localized: "“\(name)” needs “\(names[0])”. Use both?"), text: "", all: nil)
+        }
+        let few = 8
+        return FollowQuestion(
+            title: String(localized: "“\(name)” needs \(names.count) other files. Use them all?"),
+            text: names.prefix(few).joined(separator: "\n") + (names.count > few ? "\n…" : ""),
+            all: names.count > few ? names.joined(separator: "\n") : nil)
+    }
+
+    /// Whether `file` is a machine's disk, or lies in the folder the library keeps disks in. Told by what the file is,
+    /// as one file has many names.
+    func isKept(_ file: URL) -> Bool {
+        func identity(_ url: URL) -> [UInt64]? {
+            var found = stat()
+            guard stat(url.path, &found) == 0 else { return nil }
+            return [UInt64(truncatingIfNeeded: found.st_dev), UInt64(found.st_ino)]
+        }
+        guard let found = identity(file) else { return false }
+        let listed = machines.flatMap { [$0.disk, $0.secondDisk].compactMap { $0 } }
+        if listed.contains(where: { identity(URL(fileURLWithPath: $0)) == found }) { return true }
+        guard let own = identity(disks) else { return false }
+        var folder = file.resolvingSymlinksInPath()
+        while folder.path != "/", !folder.path.isEmpty {
+            folder.deleteLastPathComponent()
+            if identity(folder) == own { return true }
+        }
+        return false
+    }
+
+    /// Whether it is a fixed VHD that no machine has run from, which is then not taken for a raw disk. One with what a
+    /// run leaves beside it goes on as it did in 1.5.0 and before.
+    nonisolated static func isUnrunFixedVHD(_ disk: URL) -> Bool {
+        endsAsFixedVHD(disk)
+            && !["nvram", "tpm", "suspend", "snapshots"].contains { FileManager.default.fileExists(atPath: disk.path + "." + $0) }
     }
 
     /// A machine for a disk the user chose: the file itself if it is a raw one or notvm's own, and a copy if it is
@@ -91,7 +193,7 @@ extension Library {
             return nil
         }
         let failure = { (why: String) in self.problem = Self.importFailure(why, image) }
-        guard await tool(["img", "import", image.path, disk.path], quietly: failure) != nil else {
+        guard await imported(image, to: disk, quietly: failure) else {
             // What there was room for of a copy that did not finish.
             try? FileManager.default.removeItem(at: disk)
             return nil
@@ -347,7 +449,8 @@ extension Library {
         if let name = decoded.secondDisk {
             let second = staging.appendingPathComponent(name)
             // The machine writes to it as a raw disk, which would destroy another program's image.
-            guard !Self.isForeign(second), !Self.isPacked(second) else {
+            // Not asked of a fixed VHD: a machine that runs from one comes over as it did before.
+            guard !Self.isForeign(second) && !Self.isPacked(second) || Self.endsAsFixedVHD(second) else {
                 problem = refused
                 return nil
             }

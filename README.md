@@ -58,9 +58,9 @@ on Apple's `Hypervisor.framework`, without QEMU.
 **Have an installer already?** Drop it on the window. notvm offers a throwaway machine, which is deleted, disk and all,
 when it powers off.
 
-**Have a disk from another program?** Drop a qcow2, VMDK or raw image on the window, and notvm copies it into a disk of
-its own. Images written by QEMU's `qemu-img` came across byte for byte; none from VMware has been tried.
-VirtualBox's VDI, and VHD and VHDX, are read on the command line only, by `notvm img import`.
+**Have a disk from another program?** Drop a qcow2, VMDK, VDI, VHD, VHDX or raw image on the window, and notvm copies
+it into a disk of its own. Images written by QEMU's `qemu-img` came across byte for byte; none from VMware has been
+tried.
 [What is read](docs/command-line.md#disks-from-other-programs)
 
 **Have a machine in UTM or Parallels?** Drop its `.utm` or `.pvm` on the window. This was tried only with bundles made by

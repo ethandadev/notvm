@@ -27,6 +27,20 @@ extension Library {
     /// Whether the file is another program's kind of disk, whatever it is called: qcow2, VMDK, VDI, VHD or VHDX.
     nonisolated static func isPacked(_ disk: URL) -> Bool {
         holds(["QFI\u{FB}", "KDMV", "# Disk DescriptorFile", "COWD", "conectix", "vhdxfile"], disk)
+            || isUnrunFixedVHD(disk)
+    }
+
+    /// Give `machine` the file the user chose as its USB drive, or say why not: a fixed VHD would be written to as a
+    /// raw disk. One it has already is not asked about.
+    func installer(_ file: URL, for machine: inout Machine) {
+        guard file.pathExtension.lowercased() != "vhd", !Self.endsAsFixedVHD(file) else {
+            problem = String(localized: """
+                \(file.lastPathComponent) cannot be attached as it is. Copy the disk out of it first, with \
+                “notvm img import”.
+                """)
+            return
+        }
+        machine.installer = file.path
     }
 
     /// A machine with an empty disk of `gigabytes`, which takes up space only as it is written to. It passes for

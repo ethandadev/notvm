@@ -105,7 +105,7 @@ private func length(_ path: String) throws -> UInt64 {
 
 @MainActor @Test func aDiskBroughtInIsAsLargeAsPickedOrAsItIs() async throws {
     let keep = try Keep("size-import")
-    let tool = try keep.file("import", "#!/bin/sh\ncp \"$3\" \"$4\"\n")
+    let tool = try keep.file("import", "#!/bin/sh\n[ \"$2\" = needs ] && exit 0\ncp \"$3\" \"$4\"\n")
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
     keep.library.binaryOverride = tool
     let image = try keep.file("cloud.qcow2")
@@ -120,7 +120,7 @@ private func length(_ path: String) throws -> UInt64 {
     let large = try FileHandle(forWritingTo: image)
     try large.truncate(atOffset: 40 << 30)
     try large.close()
-    try Data("#!/bin/sh\ntruncate -s 40g \"$4\"\n".utf8).write(to: tool)
+    try Data("#!/bin/sh\n[ \"$2\" = needs ] && exit 0\ntruncate -s 40g \"$4\"\n".utf8).write(to: tool)
     let id = try #require(await keep.library.importDisk(image, gigabytes: 16, model: nil))
     let kept = try #require(keep.library.machines.first { $0.id == id })
     #expect(kept.diskBytes == nil && kept.hardwareProfile?.contains("disk_bytes") != true)

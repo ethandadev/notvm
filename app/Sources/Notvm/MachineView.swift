@@ -200,7 +200,7 @@ struct MachineView: View {
             case .share: machine.share = url.path
             case .profile: machine.advanced.profile = url.path
             case .secondDisk: library.secondDisk(url, for: &machine)
-            default: machine.installer = url.path
+            default: library.installer(url, for: &machine)
             }
         }
         // The window is still named for the machine, but the name is not written twice: the header has it, large.

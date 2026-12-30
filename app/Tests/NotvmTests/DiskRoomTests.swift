@@ -41,7 +41,7 @@ private func stick(free gigabytes: Int64) -> DiskVolume {
     let keep = try Keep("room-default")
     onStick(keep)
     keep.library.launch = { _, _ in true }
-    let tool = try keep.file("import", "#!/bin/sh\ncp \"$3\" \"$4\"\n")
+    let tool = try keep.file("import", "#!/bin/sh\n[ \"$2\" = needs ] && exit 0\ncp \"$3\" \"$4\"\n")
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
     keep.library.binaryOverride = tool
     // Whatever this Mac's settings say, it fits or gives way to 64 GB.
@@ -274,7 +274,7 @@ private func whileBeingMade(_ checks: @MainActor () throws -> Void) rethrows {
 @MainActor @Test func anImportedDiskIsMadeLongerAwayFromTheMainThread() async throws {
     let keep = try Keep("room-import")
     onStick(keep)
-    let tool = try keep.file("import", "#!/bin/sh\ncp \"$3\" \"$4\"\n")
+    let tool = try keep.file("import", "#!/bin/sh\n[ \"$2\" = needs ] && exit 0\ncp \"$3\" \"$4\"\n")
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
     keep.library.binaryOverride = tool
     keep.library.lengthenDisk = { url, bytes, sparse in
@@ -296,7 +296,7 @@ private func whileBeingMade(_ checks: @MainActor () throws -> Void) rethrows {
 @MainActor @Test func aSmallImageIsImportedWithoutRoomForTheSmallestNewDisk() async throws {
     let keep = try Keep("room-small")
     onStick(keep, free: 6)
-    let tool = try keep.file("import", "#!/bin/sh\ncp \"$3\" \"$4\"\n")
+    let tool = try keep.file("import", "#!/bin/sh\n[ \"$2\" = needs ] && exit 0\ncp \"$3\" \"$4\"\n")
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
     keep.library.binaryOverride = tool
     keep.library.lengthenDisk = { _, _, _ in Issue.record("made longer without room") }
@@ -306,7 +306,7 @@ private func whileBeingMade(_ checks: @MainActor () throws -> Void) rethrows {
     #expect(keep.library.problem == nil)
 
     // One that does not fit after all leaves nothing of it behind.
-    try Data("#!/bin/sh\necho part > \"$4\"\necho 'notvm: no space left' >&2\nexit 1\n".utf8).write(to: tool)
+    try Data("#!/bin/sh\n[ \"$2\" = needs ] && exit 0\necho part > \"$4\"\necho 'notvm: no space left' >&2\nexit 1\n".utf8).write(to: tool)
     #expect(await keep.library.importDisk(try keep.file("d.qcow2"), model: nil) == nil)
     #expect(keep.library.problem != nil && keep.inDisks.count == 1)
 }
