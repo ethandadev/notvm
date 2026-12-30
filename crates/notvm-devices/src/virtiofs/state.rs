@@ -1,6 +1,7 @@
 //! Suspending a shared folder: which files the guest knows by which number, and which it has open. The files stay on
 //! the Mac and are opened again; one that was renamed or removed there meanwhile is gone for the guest too. Files the
-//! guest itself deleted and still has open exist nowhere else, so their contents go along.
+//! guest itself deleted and still has open exist nowhere else, so their contents go along. One that something else was
+//! put in the place of is told by its number on the disk.
 
 use super::server::{stat_open, Entry, Handle, Marks, Node, Server};
 use crate::virtio::Persist;
@@ -11,6 +12,10 @@ use std::os::unix::fs::FileExt;
 
 /// Most that deleted files still open may hold between them.
 const MOST_DELETED: u64 = 256 << 20;
+
+/// Set in the first number, which counts what the guest has looked up and never gets near it, by a version that also
+/// saves the numbers of the files. An older one's state is without them, and its files are taken by their names.
+const NUMBERED: u64 = 1 << 63;
 
 /// A file with no name, holding `contents`: what a deleted file that is still open is.
 fn nameless(contents: &[u8]) -> std::io::Result<File> {
@@ -51,7 +56,8 @@ impl Server {
 
 impl Persist for Server {
     fn save(&self, w: &mut Writer) -> Result<(), String> {
-        w.u64(self.next_node);
+        w.u64(self.next_node | NUMBERED);
+        w.u64(self.number());
         w.u64(self.next_handle);
         w.u32(self.nodes.len() as u32);
         let mut deleted = 0;
@@ -59,6 +65,7 @@ impl Persist for Server {
             [id, node.parent, node.lookups, node.children].iter().for_each(|&v| w.u64(v));
             w.bytes(&node.name);
             w.bool(node.deleted);
+            w.u64(node.file.map_or(0, |(_, number)| number));
             // One that the Mac moved out of the folder is not the guest's any more.
             let kept = node.kept.as_ref().filter(|file| self.still_shared(file, id).is_ok());
             w.bool(kept.is_some());
@@ -99,7 +106,11 @@ impl Persist for Server {
 
     fn restore(&mut self, r: &mut Reader) -> Result<(), String> {
         self.reset();
-        (self.next_node, self.next_handle) = (r.u64()?, r.u64()?);
+        let next = r.u64()?;
+        let numbered = next & NUMBERED != 0;
+        // In a copy of the folder, or on another disk, the numbers are others.
+        let same_folder = numbered && r.u64()? == self.number();
+        (self.next_node, self.next_handle) = (next & !NUMBERED, r.u64()?);
         for _ in 0..r.u32()? {
             let (id, parent, lookups, children) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?);
             let name = r.bytes()?.to_vec();
@@ -107,12 +118,16 @@ impl Persist for Server {
                 return Err(damaged());
             }
             let deleted = r.bool()?;
+            let number = if numbered { r.u64()? } else { 0 };
             let kept = if r.bool()? { Some(nameless(r.bytes()?).map_err(|e| e.to_string())?) } else { None };
             let marks = kept.as_ref().and_then(|file| stat_open(file).ok()).map(|s| Marks::own(&s)).unwrap_or_default();
             if !deleted {
                 self.names.insert((parent, name.clone()), id);
             }
             self.nodes.insert(id, Node { parent, name, lookups, children, deleted, kept, file: None, marks });
+            if !deleted && same_folder {
+                self.set_file(id, self.numbered(number));
+            }
         }
         self.check_nodes()?;
         let handles = r.u32()?;

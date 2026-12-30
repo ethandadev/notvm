@@ -1051,8 +1051,17 @@ impl Server {
         }
     }
 
+    /// The folder's own number on its disk, and the file `number` there as it is told apart from others.
+    pub(super) fn number(&self) -> u64 {
+        stat_open(&self.root).map_or(0, |s| s.st_ino)
+    }
+
+    pub(super) fn numbered(&self, number: u64) -> Option<Identity> {
+        self.disk.filter(|_| number != 0).map(|disk| (disk, number))
+    }
+
     /// Node `id` is `file`, with what is remembered of that.
-    fn set_file(&mut self, id: u64, file: Option<Identity>) {
+    pub(super) fn set_file(&mut self, id: u64, file: Option<Identity>) {
         if self.nodes.get(&id).is_none_or(|n| n.file == file) {
             return;
         }

@@ -952,6 +952,65 @@ fn a_way_that_is_too_long_is_refused() {
     });
 }
 
+fn suspended(s: &Server) -> Vec<u8> {
+    let mut w = Writer::default();
+    s.save(&mut w).unwrap();
+    w.0
+}
+
+#[test]
+fn a_file_put_in_place_of_another_during_a_suspend_is_another() {
+    both_ways("suspend-replaced", |dir, mut s| {
+        let (kept, replaced) = (create(&mut s, "kept"), create(&mut s, "replaced"));
+        let state = suspended(&s);
+        fs::write(dir.join("share/new"), "another").unwrap();
+        fs::rename(dir.join("share/new"), dir.join("share/replaced")).unwrap();
+        fs::write(dir.join("share/kept"), "changed").unwrap();
+        let mut after = share(dir);
+        after.one_call = s.one_call;
+        after.restore(&mut Reader::new(&state)).unwrap();
+        assert_eq!(read(&mut after, kept), (0, b"changed".to_vec()));
+        assert_ne!(read(&mut after, replaced).0, 0);
+        assert_eq!(open(&mut after, replaced.0, 0).0, -LINUX_ESTALE);
+        assert_ne!(lookup(&mut after, ROOT, "replaced").1, replaced.0);
+        assert_eq!(fs::read(dir.join("share/replaced")).unwrap(), b"another");
+        // In a copy of the folder every file is another by its number, and the same by its name.
+        fs::remove_dir_all(dir.join("copy")).ok();
+        fs::create_dir_all(dir.join("copy/share")).unwrap();
+        fs::write(dir.join("copy/share/kept"), "copied").unwrap();
+        let mut copy = share(&dir.join("copy"));
+        copy.restore(&mut Reader::new(&state)).unwrap();
+        assert_eq!(read(&mut copy, kept), (0, b"copied".to_vec()));
+    });
+}
+
+/// As versions up to 1.5 wrote it: without the numbers of files.
+#[test]
+fn the_state_of_an_older_version_is_taken_by_the_names() {
+    both_ways("suspend-old", |dir, mut s| {
+        fs::write(dir.join("share/f"), "shared").unwrap();
+        let mut w = Writer::default();
+        // The next node and handle; one node: its number, parent, lookups, children, name, whether it was deleted, and
+        // whether its contents are here; one handle: its number, a file, its node, the guest's flags.
+        [3u64, 2].iter().for_each(|&v| w.u64(v));
+        w.u32(1);
+        [2u64, ROOT, 1, 0].iter().for_each(|&v| w.u64(v));
+        w.bytes(b"f");
+        w.bool(false);
+        w.bool(false);
+        w.u32(1);
+        w.u64(1);
+        w.u8(0);
+        w.u64(2);
+        w.u32(2);
+        let mut r = Reader::new(&w.0);
+        s.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        assert_eq!(read(&mut s, (2, 1)), (0, b"shared".to_vec()));
+        assert_eq!(lookup(&mut s, ROOT, "f"), (0, 2));
+    });
+}
+
 /// What was added counts, also when macOS stops halfway. A limit on the length of files makes it do that; it is one of
 /// the whole process, so this goes on in a process of its own.
 #[test]
