@@ -1,6 +1,7 @@
 //! `notvm img`: make, convert, import and describe disk images.
 use crate::password;
 use crate::snapshot;
+use crate::suspend;
 use notvm_core::boot::NVRAM_SIZE;
 use notvm_core::smbios::HardwareProfile;
 use notvm_devices::encrypted::{self, is_encrypted};
@@ -326,7 +327,7 @@ fn grow(disk: &Path, gigabytes: &str, passwords: &Passwords) -> io::Result<()> {
     file.set_len(size)
 }
 
-/// `disk`, open for writing and held by nobody else.
+/// `disk`, open for writing, held by nobody else and with no machine suspended on it.
 fn writable(disk: &Path) -> io::Result<File> {
     let file = File::options()
         .read(true)
@@ -334,6 +335,13 @@ fn writable(disk: &Path) -> io::Result<File> {
         .open(disk)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", disk.display())))?;
     file.try_lock().map_err(|_| io::Error::other(format!("{} is in use by a machine", disk.display())))?;
+    // A machine does not resume on a disk that has changed, and what was not saved in it would be lost.
+    if fs::symlink_metadata(suspend::file_of(disk)).is_ok() {
+        return Err(io::Error::other(format!(
+            "the machine on {} is suspended, and would not resume after this: start it and shut it down first",
+            disk.display()
+        )));
+    }
     Ok(file)
 }
 
@@ -527,6 +535,30 @@ mod tests {
         let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         left.sort();
         assert_eq!(left, ["a.img", "a.img.identity", "a.img.nvram", "a.img.tpm"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_disk_that_a_machine_is_suspended_on_is_left_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-suspended-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let passwords = Passwords { from: password::From::Given(b"a password".to_vec()), rounds: Some(1000) };
+        let (plain, sealed) = (dir.join("a.img"), dir.join("b.nenc"));
+        fs::write(&plain, [7; 4096]).unwrap();
+        create_encrypted(&sealed, Some(1 << 20), &passwords).unwrap();
+        for disk in [&plain, &sealed] {
+            let before = fs::read(disk).unwrap();
+            fs::write(suspend::file_of(disk), b"a state").unwrap();
+            let said = grow(disk, "1", &passwords).unwrap_err().to_string();
+            assert!(said.contains("is suspended"), "{said}");
+            assert!(fs::read(disk).unwrap() == before);
+        }
+        let before = fs::read(&sealed).unwrap();
+        assert!(change_password(&sealed, &passwords).unwrap_err().to_string().contains("is suspended"));
+        assert!(fs::read(&sealed).unwrap() == before);
+        // Resumed and shut down.
+        fs::remove_file(suspend::file_of(&sealed)).unwrap();
+        change_password(&sealed, &passwords).unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 

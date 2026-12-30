@@ -555,8 +555,8 @@ is a further hurdle, not a protection.
 serial number, as a laptop with two M.2 slots has. Its size is the image's (make one with `img create … --size <GB>`),
 and it is always written to, so it cannot go with `--disposable`.
 
-`img grow <disk> <GB>` makes a raw or `.ndisk` disk bigger while no machine uses it (the app's machine settings do the
-same). Then let the system inside use the room, for example with `growpart` and `resize2fs` on Linux, or Disk
+`img grow <disk> <GB>` makes a raw or `.ndisk` disk bigger while no machine uses it or is suspended on it (the app's
+machine settings do the same). Then let the system inside use the room, for example with `growpart` and `resize2fs` on Linux, or Disk
 Management on Windows.
 
 ### Flushes
