@@ -247,7 +247,8 @@ it over from a machine.
 
 **Still open:**
 
-- The driver was not read in full, Venus has not been fuzzed, and more faults of this kind are likely. There are places left where a machine can end the
+- More faults of this kind were found by reading while 1.5.0 was being built, and are not corrected in it. The driver was
+  not read in full, and Venus has not been fuzzed. There are places left where a machine can end the
   render server, which stops 3D for all of that machine's programs.
 - With Vulkan, notvm's own process is not in the sandbox (finding 1).
 - All Vulkan programs of one machine share one render server, and can perhaps reach each other's graphics memory.
