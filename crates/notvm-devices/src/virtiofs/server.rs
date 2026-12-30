@@ -7,7 +7,7 @@ use crate::image::reach;
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::File;
-use std::io::{Error, Result};
+use std::io::{Error, Result, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
@@ -47,6 +47,7 @@ const LINUX_EDQUOT: i32 = 122;
 const L_ACCESS: u32 = 3;
 const L_EXCL: u32 = 0o200;
 pub(super) const L_TRUNC: u32 = 0o1000;
+const L_APPEND: u32 = 0o2000;
 
 /// An error as the guest knows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,24 +92,24 @@ fn check(result: i32) -> std::result::Result<i32, Errno> {
     }
 }
 
-fn le32(b: &[u8], at: usize) -> u32 {
+pub(super) fn le32(b: &[u8], at: usize) -> u32 {
     b.get(at..at + 4).map_or(0, |s| u32::from_le_bytes(s.try_into().unwrap()))
 }
 
-fn le64(b: &[u8], at: usize) -> u64 {
+pub(super) fn le64(b: &[u8], at: usize) -> u64 {
     b.get(at..at + 8).map_or(0, |s| u64::from_le_bytes(s.try_into().unwrap()))
 }
 
 #[derive(Default)]
-struct Bytes(Vec<u8>);
+pub(super) struct Bytes(pub(super) Vec<u8>);
 
 impl Bytes {
-    fn u32(mut self, v: u32) -> Bytes {
+    pub(super) fn u32(mut self, v: u32) -> Bytes {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
 
-    fn u64(mut self, v: u64) -> Bytes {
+    pub(super) fn u64(mut self, v: u64) -> Bytes {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
     }
@@ -463,16 +464,26 @@ impl Server {
                 let (offset, size) = (le64(body, 8), le32(body, 16) as usize);
                 let data = body.get(40..).and_then(|d| d.get(..size)).ok_or(EINVAL)?;
                 let handle = le64(body, 0);
-                let end = offset.checked_add(size as u64).ok_or(EFBIG)?;
+                // An append comes with the end as the guest knows it, and the Mac may have moved that since. What the
+                // guest changed in memory it mapped (FUSE_WRITE_CACHE) has its place in any case.
+                let appends = le32(body, 32) & L_APPEND != 0 && le32(body, 20) & 1 == 0;
+                let start = if appends { self.file(handle)?.metadata()?.len() } else { offset };
+                let end = start.checked_add(size as u64).ok_or(EFBIG)?;
                 // The length now is asked for only where it is compared with something.
-                let old = if self.limits.quota.is_some() || end > self.limits.file_max {
+                let old = if appends {
+                    start
+                } else if self.limits.quota.is_some() || end > self.limits.file_max {
                     self.file(handle)?.metadata()?.len()
                 } else {
                     0
                 };
                 self.allow(old, end)?;
                 let file = self.file(handle)?;
-                let written = reach(file, offset, size as u64).and_then(|()| file.write_all_at(data, offset));
+                let written = if appends {
+                    append(file, data)
+                } else {
+                    reach(file, offset, size as u64).and_then(|()| file.write_all_at(data, offset))
+                };
                 // Also after a write that failed, which may have made the file longer.
                 if self.limits.quota.is_some() {
                     let now = self.file(handle)?.metadata()?.len();
@@ -958,6 +969,26 @@ impl Server {
     }
 }
 
+/// Write `data` at the end of `file`, wherever that is by then: the Mac may be adding to the file at the same time.
+fn append(mut file: &File, data: &[u8]) -> Result<()> {
+    let set = |flags: i32| {
+        // SAFETY: the descriptor is open.
+        match unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags) } {
+            -1 => Err(Error::last_os_error()),
+            _ => Ok(()),
+        }
+    };
+    // SAFETY: as above.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0 {
+        return Err(Error::last_os_error());
+    }
+    set(flags | libc::O_APPEND)?;
+    let written = file.write_all(data);
+    set(flags)?;
+    written
+}
+
 /// The Mac's usual limit of 256 open files is the guest's to use up in no time.
 fn raise_file_limit() {
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
@@ -1000,11 +1031,11 @@ fn host_flags(linux: u32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A request, and the error and data of its answer.
-    fn ask(server: &mut Server, opcode: u32, node: u64, body: &[u8]) -> (i32, Vec<u8>) {
+    pub fn ask(server: &mut Server, opcode: u32, node: u64, body: &[u8]) -> (i32, Vec<u8>) {
         let mut request = Bytes::default().u32(40 + body.len() as u32).u32(opcode).u64(7).u64(node).0;
         request.resize(40, 0);
         request.extend_from_slice(body);
@@ -1014,7 +1045,7 @@ mod tests {
         (le32(&reply, 4) as i32, reply[16..].to_vec())
     }
 
-    fn named(prefix: Bytes, name: &str) -> Vec<u8> {
+    pub fn named(prefix: Bytes, name: &str) -> Vec<u8> {
         let mut b = prefix.0;
         b.extend_from_slice(name.as_bytes());
         b.push(0);
@@ -1022,7 +1053,7 @@ mod tests {
     }
 
     /// A scratch directory holding `share/` to be shared, and `secret` beside it.
-    fn scratch(test: &str) -> std::path::PathBuf {
+    pub fn scratch(test: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("notvm-virtiofs-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("share")).unwrap();
@@ -1326,29 +1357,29 @@ mod tests {
     }
 
     /// CREATE a file for reading and writing in the root: its node and handle.
-    fn create(s: &mut Server, name: &str) -> (u64, u64) {
+    pub fn create(s: &mut Server, name: &str) -> (u64, u64) {
         let (error, made) = ask(s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), name));
         assert_eq!(error, 0, "{name}");
         (le64(&made, 0), le64(&made, 128))
     }
 
-    fn write(s: &mut Server, file: (u64, u64), offset: u64, data: &[u8]) -> i32 {
+    pub fn write(s: &mut Server, file: (u64, u64), offset: u64, data: &[u8]) -> i32 {
         let mut body = Bytes::default().u64(file.1).u64(offset).u32(data.len() as u32).u32(0).u64(0).u64(0).0;
         body.extend_from_slice(data);
         ask(s, 16, file.0, &body).0
     }
 
-    fn truncate(s: &mut Server, file: (u64, u64), length: u64) -> i32 {
+    pub fn truncate(s: &mut Server, file: (u64, u64), length: u64) -> i32 {
         // FATTR_SIZE | FATTR_FH
         let body = Bytes::default().u32(8 | 64).u32(0).u64(file.1).u64(length).0;
         ask(s, 4, file.0, &body).0
     }
 
-    fn allocate(s: &mut Server, file: (u64, u64), offset: u64, length: u64) -> i32 {
+    pub fn allocate(s: &mut Server, file: (u64, u64), offset: u64, length: u64) -> i32 {
         ask(s, 43, file.0, &Bytes::default().u64(file.1).u64(offset).u64(length).u32(0).u32(0).0).0
     }
 
-    fn limited(dir: &std::path::Path, quota: Option<u64>, file_max: u64) -> Server {
+    pub fn limited(dir: &std::path::Path, quota: Option<u64>, file_max: u64) -> Server {
         Server::with_limits(&dir.join("share"), false, Limits { quota, file_max }).unwrap()
     }
 

@@ -3,6 +3,8 @@
 //!
 //! virtio is recognisably virtual hardware, so this device exists only when a folder is shared (`--share`).
 mod server;
+#[cfg(test)]
+mod sides;
 mod state;
 
 pub use server::{Limits, FILE_MAX};

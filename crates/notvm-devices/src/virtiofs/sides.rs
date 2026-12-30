@@ -1,0 +1,53 @@
+//! A folder that is used from the Mac and from the guest at the same time: what each does is seen by the other, and
+//! neither spoils what the other wrote.
+use super::server::tests::{ask, create, limited, scratch, write};
+use super::server::{Bytes, Server};
+use std::path::Path;
+
+const L_APPEND: u32 = 0o2000;
+
+fn share(dir: &Path) -> Server {
+    Server::new(&dir.join("share"), false).unwrap()
+}
+
+fn append(s: &mut Server, file: (u64, u64), believed_end: u64, data: &[u8], from_memory: bool) -> i32 {
+    let body = Bytes::default().u64(file.1).u64(believed_end).u32(data.len() as u32).u32(from_memory.into());
+    let mut body = body.u64(0).u32(L_APPEND).u32(0).0;
+    body.extend_from_slice(data);
+    ask(s, 16, file.0, &body).0
+}
+
+#[test]
+fn an_append_goes_behind_what_the_mac_has_added() {
+    let dir = scratch("append");
+    let log = dir.join("share/log");
+    let mut s = share(&dir);
+    let file = create(&mut s, "log");
+    assert_eq!(append(&mut s, file, 0, b"guest 1\n", false), 0);
+    // The guest still believes that the file ends after its own line.
+    std::io::Write::write_all(&mut std::fs::File::options().append(true).open(&log).unwrap(), b"mac 1\n").unwrap();
+    assert_eq!(append(&mut s, file, 8, b"guest 2\n", false), 0);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "guest 1\nmac 1\nguest 2\n");
+    // A log that was emptied on the Mac gets no hole at its start.
+    std::fs::write(&log, "").unwrap();
+    assert_eq!(append(&mut s, file, 22, b"guest 3\n", false), 0);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "guest 3\n");
+    // What the guest changed in memory it mapped goes where it was, also through a file open for appending; and so
+    // does an ordinary write after an append.
+    assert_eq!(append(&mut s, file, 0, b"GUEST", true), 0);
+    assert_eq!(write(&mut s, file, 6, b"4"), 0);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "GUEST 4\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_append_counts_from_the_true_end() {
+    let dir = scratch("append-limit");
+    let mut s = limited(&dir, Some(100), 50);
+    let file = create(&mut s, "log");
+    std::fs::write(dir.join("share/log"), [1; 45]).unwrap();
+    assert_eq!(append(&mut s, file, 0, &[2; 6], false), -libc::EFBIG);
+    assert_eq!(append(&mut s, file, 1 << 45, &[2; 5], false), 0);
+    assert_eq!(std::fs::metadata(dir.join("share/log")).unwrap().len(), 50);
+    std::fs::remove_dir_all(dir).unwrap();
+}
