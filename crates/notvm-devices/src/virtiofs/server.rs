@@ -4,7 +4,6 @@
 //! without following symbolic links (the guest resolves those itself, inside its own view), and a name is never
 //! `..` or holds a `/`.
 use crate::image::reach;
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{CString, OsString};
 use std::fs::File;
@@ -13,6 +12,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, Weak};
 
 /// The most a single WRITE carries.
 pub const MAX_WRITE: usize = 1 << 20;
@@ -38,6 +39,17 @@ const VALID: u64 = 1;
 /// A file that the guest wants longer by no more than this has zeros added. Setting its length would cut off what the
 /// Mac adds between that and the look at the length before; for more it is done all the same, as zeros take room.
 const ADDED_AS_ZEROS: u64 = 1 << 20;
+
+// macOS's flags for the calls that take a path below an open directory: no symbolic link anywhere on the way, and
+// nothing outside that directory (`sys/fcntl.h`, `sys/stdio.h`).
+const AT_SYMLINK_NOFOLLOW_ANY: i32 = 0x800;
+const AT_RESOLVE_BENEATH: i32 = 0x2000;
+const O_RESOLVE_BENEATH: i32 = 0x1000;
+const RENAME_NOFOLLOW_ANY: u32 = 0x10;
+const RENAME_RESOLVE_BENEATH: u32 = 0x20;
+const BELOW: i32 = AT_SYMLINK_NOFOLLOW_ANY | AT_RESOLVE_BENEATH;
+/// macOS's error for a path that leads out of the directory.
+const ENOTCAPABLE: i32 = 107;
 
 // Linux error numbers, where macOS's differ.
 const LINUX_EAGAIN: i32 = 11;
@@ -75,6 +87,7 @@ impl From<Error> for Errno {
             libc::EILSEQ => LINUX_EILSEQ,
             libc::ESTALE => LINUX_ESTALE,
             libc::EDQUOT => LINUX_EDQUOT,
+            ENOTCAPABLE => libc::ENOENT,
             // The rest of the common ones are numbered alike.
             n @ 1..=34 => n,
             _ => libc::EIO,
@@ -91,6 +104,7 @@ const ENOSPC: Errno = Errno(libc::ENOSPC);
 const ENOENT: Errno = Errno(libc::ENOENT);
 const EBADF: Errno = Errno(libc::EBADF);
 const ESTALE: Errno = Errno(LINUX_ESTALE);
+const EEXIST: Errno = Errno(libc::EEXIST);
 const EINVAL: Errno = Errno(libc::EINVAL);
 
 type Reply = std::result::Result<Vec<u8>, Errno>;
@@ -131,7 +145,8 @@ impl Bytes {
 fn name(b: &[u8]) -> std::result::Result<(&[u8], &[u8]), Errno> {
     let end = b.iter().position(|&c| c == 0).ok_or(EINVAL)?;
     let name = &b[..end];
-    if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') {
+    // The last leads to what macOS keeps beside a file's contents.
+    if name.is_empty() || name == b"." || name == b".." || name.contains(&b'/') || name == b"..namedfork" {
         return Err(EINVAL);
     }
     Ok((name, &b[end + 1..]))
@@ -148,11 +163,11 @@ fn open_at(dir: RawFd, name: &CString, flags: i32, mode: u32) -> std::result::Re
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-fn stat_at(dir: RawFd, name: &CString) -> std::result::Result<libc::stat, Errno> {
+fn stat_at(dir: RawFd, name: &CString, flags: i32) -> std::result::Result<libc::stat, Errno> {
     // SAFETY: a zeroed `stat` is a valid one for the call to fill.
     let mut s: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: as in `open_at`, and `s` is writable.
-    check(unsafe { libc::fstatat(dir, name.as_ptr(), &mut s, libc::AT_SYMLINK_NOFOLLOW) })?;
+    check(unsafe { libc::fstatat(dir, name.as_ptr(), &mut s, flags) })?;
     Ok(s)
 }
 
@@ -213,6 +228,42 @@ fn attr_out(s: &libc::stat) -> Vec<u8> {
 /// What tells a file from every other there was or will be on its disk: the disk, and the file's number there.
 type Identity = (libc::dev_t, u64);
 
+fn same_file(a: &libc::stat, b: &libc::stat) -> bool {
+    (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+}
+
+/// What is remembered of one file, for all the names and handles the guest has of it ([`Server::still_shared`]).
+#[derive(Default)]
+pub(super) struct Marks {
+    /// When it had been changed last, as it was seen in the folder or changed by the guest.
+    seen: Mutex<Option<(i64, i64)>>,
+    /// It was found outside the folder, and has not been looked up in it since.
+    outside: AtomicBool,
+    /// The guest itself deleted its last name.
+    deleted: AtomicBool,
+}
+
+impl Marks {
+    fn saw(&self, s: &libc::stat) {
+        *self.seen.lock().unwrap() = Some((s.st_mtime, s.st_mtime_nsec));
+    }
+
+    /// Those of a deleted file that is only the guest's.
+    pub(super) fn own(s: &libc::stat) -> Arc<Marks> {
+        let marks = Marks { deleted: true.into(), ..Marks::default() };
+        marks.saw(s);
+        marks.into()
+    }
+}
+
+/// Where one name is, for the call that does something with it.
+struct Place {
+    /// The directory it is in. Without one, `name` is the whole way from the shared folder, for macOS to go in the same
+    /// call and without following a link ([`Server::one_call`]).
+    dir: Option<OwnedFd>,
+    name: CString,
+}
+
 /// A file or directory the guest has looked up, by where it is.
 pub(super) struct Node {
     pub(super) parent: u64,
@@ -227,14 +278,13 @@ pub(super) struct Node {
     pub(super) kept: Option<File>,
     /// Which file it was when the guest was told of it, where that can be said ([`Server::identity`]).
     pub(super) file: Option<Identity>,
-    /// When it had been changed last, as it was seen in the folder or changed by the guest ([`Server::still_shared`]).
-    pub(super) seen: Cell<Option<(i64, i64)>>,
+    pub(super) marks: Arc<Marks>,
 }
 
 /// What a node is now.
 enum Now<'a> {
-    /// What has its name, in the open directory.
-    Named(OwnedFd, CString, libc::stat),
+    /// What has its name.
+    Named(Place, libc::stat),
     /// A file the guest has open, and which no longer has that name: it was deleted, or the Mac moved it or put
     /// another in its place.
     Open(&'a File),
@@ -268,20 +318,34 @@ impl Default for Limits {
     }
 }
 
+/// What a test does as a request comes to a point of its way.
+#[cfg(test)]
+pub(super) type Meanwhile = Box<dyn Fn(&str) + Send>;
+
 pub struct Server {
     root: OwnedFd,
     path: std::path::PathBuf,
     read_only: bool,
     /// The folder's disk, if it numbers its files for good.
     disk: Option<libc::dev_t>,
+    /// It keeps the times of a change finely enough for two changes to have two times.
+    pub(super) fine_times: bool,
+    /// macOS goes a whole path in the call that does something with its end, so that nothing can be moved in between.
+    /// One that cannot goes step by step, and looks before and after: what was made or renamed too late is undone, but a
+    /// file deleted in that instant is not brought back.
+    pub(super) one_call: bool,
     limits: Limits,
     /// What the files in the folder add up to in length (a sparse file counts whole), where there is a quota: counted
     /// when the share starts and at each mount, then as the guest grows, shrinks and deletes files.
-    used: u64,
+    pub(super) used: u64,
     pub(super) nodes: HashMap<u64, Node>,
     /// (parent, name) to node.
     pub(super) names: HashMap<(u64, Vec<u8>), u64>,
     pub(super) handles: HashMap<u64, Handle>,
+    marks: HashMap<Identity, Weak<Marks>>,
+    /// What the Mac does in the middle of a request: called with how far that is.
+    #[cfg(test)]
+    pub(super) meanwhile: Option<Meanwhile>,
     pub(super) next_node: u64,
     pub(super) next_handle: u64,
     max_nodes: usize,
@@ -298,17 +362,25 @@ impl Server {
     pub fn with_limits(root: &Path, read_only: bool, limits: Limits) -> Result<Server> {
         let dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(root)?;
         raise_file_limit();
-        let disk = numbers_for_good(&dir).then(|| dir.metadata().map(|m| m.dev() as libc::dev_t)).transpose()?;
+        let kind = kind_of_disk(&dir);
+        let numbers_for_good = matches!(kind.as_slice(), b"apfs" | b"hfs");
+        let disk = numbers_for_good.then(|| dir.metadata().map(|m| m.dev() as libc::dev_t)).transpose()?;
+        let one_call = goes_in_one_call(dir.as_raw_fd());
         let mut server = Server {
             root: dir.into(),
             path: root.to_path_buf(),
             read_only,
             disk,
+            fine_times: kind == b"apfs",
+            one_call,
             limits,
             used: 0,
             nodes: HashMap::new(),
             names: HashMap::new(),
             handles: HashMap::new(),
+            marks: HashMap::new(),
+            #[cfg(test)]
+            meanwhile: None,
             next_node: ROOT + 1,
             next_handle: 1,
             max_nodes: MAX_NODES,
@@ -370,13 +442,13 @@ impl Server {
         }
     }
 
-    /// The length of the ordinary file `name` in `dir`, if it has no other name; what deleting it gives back. Only asked
-    /// for where there is a quota.
-    fn freed_by_removing(&self, dir: RawFd, name: &CString) -> u64 {
+    /// The length of the ordinary file at `place`, if it has no other name; what deleting it gives back. Only asked for
+    /// where there is a quota.
+    fn freed_by_removing(&self, place: &Place) -> u64 {
         if self.limits.quota.is_none() {
             return 0;
         }
-        match stat_at(dir, name) {
+        match self.stat(place) {
             Ok(s) if s.st_mode & libc::S_IFMT == libc::S_IFREG && s.st_nlink == 1 => s.st_size.max(0) as u64,
             _ => 0,
         }
@@ -387,6 +459,7 @@ impl Server {
         self.nodes.clear();
         self.names.clear();
         self.handles.clear();
+        self.marks.clear();
         // What the Mac did to the folder meanwhile is counted too.
         self.measure();
     }
@@ -431,7 +504,7 @@ impl Server {
             return Err(Errno(libc::EROFS));
         }
         // What makes something new has the guest know one more; refused before it is made.
-        if matches!(opcode, 6 | 8 | 9 | 13 | 35) {
+        if matches!(opcode, 6 | 8 | 9 | 35) {
             self.room_for_node()?;
         }
         match opcode {
@@ -443,9 +516,10 @@ impl Server {
                 let (new, rest) = name(body)?;
                 let end = rest.iter().position(|&c| c == 0).ok_or(EINVAL)?;
                 keeps_inside(&rest[..end])?;
-                let (dir, target) = (self.directory(node)?, c_string(&rest[..end])?);
+                let (dir, target, new_c) = (self.directory(node)?, c_string(&rest[..end])?, c_string(new)?);
                 // SAFETY: both are C strings, and `dir` is open.
-                check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), c_string(new)?.as_ptr()) })?;
+                check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), new_c.as_ptr()) })?;
+                self.made_inside(&dir, node, &new_c, libc::S_IFLNK)?;
                 self.lookup(node, new)
             }
             8 => {
@@ -455,49 +529,45 @@ impl Server {
                     return Err(Errno(libc::EPERM));
                 }
                 let new = name(body.get(16..).ok_or(EINVAL)?)?.0;
-                let dir = self.directory(node)?;
-                open_at(dir.as_raw_fd(), &c_string(new)?, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, owner(mode))?;
-                self.lookup(node, new)
+                Ok(self.create(node, new, 1 | L_EXCL, mode)?.1)
             }
             9 => {
                 let new = name(body.get(8..).ok_or(EINVAL)?)?.0;
                 let dir = self.directory(node)?;
                 let mode = (le32(body, 0) & 0o777 | 0o700) as libc::mode_t;
+                let new_c = c_string(new)?;
                 // SAFETY: as above.
-                check(unsafe { libc::mkdirat(dir.as_raw_fd(), c_string(new)?.as_ptr(), mode) })?;
+                check(unsafe { libc::mkdirat(dir.as_raw_fd(), new_c.as_ptr(), mode) })?;
+                self.made_inside(&dir, node, &new_c, libc::S_IFDIR)?;
                 self.lookup(node, new)
             }
             10 | 11 => {
                 let old = name(body)?.0;
-                let dir = self.directory(node)?;
+                let place = self.child(node, old)?;
                 let flags = if opcode == 11 { libc::AT_REMOVEDIR } else { 0 };
-                let old_c = c_string(old)?;
-                let freed = self.freed_by_removing(dir.as_raw_fd(), &old_c);
+                let freed = self.freed_by_removing(&place);
                 self.last_seen(node, old);
+                self.step("ready");
+                let below = if place.dir.is_none() { BELOW } else { 0 };
                 // SAFETY: as above.
-                check(unsafe { libc::unlinkat(dir.as_raw_fd(), old_c.as_ptr(), flags) })?;
+                check(unsafe { libc::unlinkat(self.dir(&place), place.name.as_ptr(), flags | below) })?;
+                self.deleted_by_guest(node, old);
                 self.resized(freed, 0);
                 self.unname(node, old);
                 Ok(Vec::new())
             }
             12 => self.rename(node, le64(body, 0), 0, body.get(8..).ok_or(EINVAL)?),
             45 => self.rename(node, le64(body, 0), le32(body, 8), body.get(16..).ok_or(EINVAL)?),
-            13 => {
-                let new = name(body.get(8..).ok_or(EINVAL)?)?.0;
-                let Now::Named(from, old, _) = self.now(le64(body, 0))? else { return Err(ENOENT) };
-                let to = self.directory(node)?;
-                // SAFETY: as above.
-                check(unsafe {
-                    libc::linkat(from.as_raw_fd(), old.as_ptr(), to.as_raw_fd(), c_string(new)?.as_ptr(), 0)
-                })?;
-                self.lookup(node, new)
-            }
+            // LINK. With a second name of its own for a file, the guest would keep it when the Mac moves it out.
+            13 => Err(Errno(libc::EPERM)),
             14 => {
                 self.room_for_handle()?;
-                let truncated = if le32(body, 0) & L_TRUNC != 0 { self.length_of(node) } else { 0 };
-                let file = self.open(node, le32(body, 0))?;
-                self.resized(truncated, 0);
-                Ok(self.opened(Handle::File(file, node, le32(body, 0))))
+                let flags = le32(body, 0);
+                let file = self.open(node, flags)?;
+                if flags & L_TRUNC != 0 {
+                    self.empty(&file, node)?;
+                }
+                Ok(self.opened(Handle::File(file, node, flags)))
             }
             15 => {
                 let (offset, size) = (le64(body, 8), le32(body, 16) as usize);
@@ -582,24 +652,8 @@ impl Server {
                 self.room_for_handle()?;
                 let new = name(body.get(16..).ok_or(EINVAL)?)?.0;
                 let (flags, mode) = (le32(body, 0), le32(body, 4));
-                let dir = self.directory(node)?;
-                let mut host = host_flags(flags) | libc::O_CREAT;
-                if flags & L_EXCL != 0 {
-                    host |= libc::O_EXCL;
-                }
-                let new_c = c_string(new)?;
-                let truncated = if flags & L_TRUNC != 0 { self.freed_by_removing(dir.as_raw_fd(), &new_c) } else { 0 };
-                let file = File::from(open_at(dir.as_raw_fd(), &new_c, host, owner(mode))?);
-                ordinary(&file)?;
-                self.resized(truncated, 0);
-                let mut out = self.lookup(node, new)?;
+                let (file, mut out) = self.create(node, new, flags, mode)?;
                 let created = le64(&out, 0);
-                // The Mac has already put another in its place, or moved it.
-                let same = self.is_same(created, &stat_open(&file)?);
-                if !same || self.still_shared(&file, created).is_err() {
-                    self.forget(created, 1);
-                    return Err(ESTALE);
-                }
                 out.extend(self.opened(Handle::File(file, created, flags)));
                 Ok(out)
             }
@@ -619,13 +673,15 @@ impl Server {
                 let old = file.metadata()?.len();
                 if old < end {
                     self.allow(old, end)?;
-                    if end - old <= ADDED_AS_ZEROS {
-                        append(&file, &vec![0; (end - old) as usize])?;
+                    let longer = if end - old <= ADDED_AS_ZEROS {
+                        append(&file, &vec![0; (end - old) as usize])
                     } else {
-                        file.set_len(end)?;
-                    }
+                        file.set_len(end)
+                    };
                     self.changed(handle);
+                    // Also when the disk was full halfway.
                     self.resized(old, file.metadata()?.len());
+                    longer?;
                 }
                 Ok(Vec::new())
             }
@@ -634,65 +690,119 @@ impl Server {
         }
     }
 
+    /// For a test to do something at this point of a request.
+    #[cfg(test)]
+    fn step(&self, reached: &str) {
+        if let Some(meanwhile) = &self.meanwhile {
+            meanwhile(reached);
+        }
+    }
+
+    #[cfg(not(test))]
+    fn step(&self, _reached: &str) {}
+
     /// The directory node `id` names, opened; it is in the folder.
     fn directory(&self, id: u64) -> std::result::Result<OwnedFd, Errno> {
         let dir = self.walk(id)?;
+        self.step("opened");
         self.still_inside(&dir, id)?;
+        self.step("inside");
         Ok(dir)
     }
 
     /// Whether the open directory `dir`, that node `id` names, is in the folder at this moment: the Mac may move one out
     /// between any two steps. What tells the guest something asks after it has looked, too.
     fn still_inside(&self, dir: &impl AsRawFd, id: u64) -> std::result::Result<(), Errno> {
-        if id == ROOT || path_of(dir).is_ok_and(|path| self.holds(&path)) {
+        if id == ROOT {
             return Ok(());
         }
-        // A path can be too long to be told: then the way there is gone once more.
-        let (now, then) = (stat_open(&self.walk(id)?)?, stat_open(dir)?);
-        if (now.st_dev, now.st_ino) != (then.st_dev, then.st_ino) {
-            return Err(ENOENT);
-        }
-        Ok(())
+        let inside = match path_of(dir) {
+            Ok(path) => self.within(&path).is_some(),
+            // A path can be too long to be told: then the way there is gone once more.
+            Err(_) => same_file(&stat_open(&self.walk(id)?)?, &stat_open(dir)?),
+        };
+        inside.then_some(()).ok_or(ENOENT)
     }
 
-    /// Whether `path`, as the system tells it of something open, is in the folder, wherever that is now.
-    fn holds(&self, path: &[u8]) -> bool {
-        let Ok(mut root) = path_of(&self.root) else { return false };
+    /// The way from the shared folder, wherever that is now, to `path`, as the system tells it of something open; none
+    /// if that is not in the folder.
+    fn within<'a>(&self, path: &'a [u8]) -> Option<&'a [u8]> {
+        let mut root = path_of(&self.root).ok()?;
         if root.last() != Some(&b'/') {
             root.push(b'/');
         }
-        path.starts_with(&root)
+        path.strip_prefix(root.as_slice())
     }
 
-    /// Whether the open `file`, that the guest has as node `id`, is still its to use. One that the Mac moved out of the
-    /// folder is not. Of one that was deleted, or has a second name, it cannot be told where that was or is: it is the
-    /// guest's as long as nothing has been written to it, but by the guest, since it was last seen in the folder.
+    /// Whether the open `file`, that the guest has as node `id`, is still its to use: one that the Mac moved out of the
+    /// folder is not, and stays so until it is looked up in the folder again.
+    ///
+    /// Of one that was deleted it cannot be told where it was then. It is the guest's as long as nothing has been written
+    /// to it, but by the guest, since it was last seen in the folder. That goes by the time of its last change, which a
+    /// program of the Mac that writes through memory it mapped changes late: a file that was moved out, written to that
+    /// way and deleted, all while the guest had it open and asked nothing of it, is still shown. Where times are coarse
+    /// it is the guest's only if the guest itself deleted it.
+    ///
+    /// A change to an open file can follow only after this look, so one that is under way as the Mac moves the file out may
+    /// still reach it.
     pub(super) fn still_shared(&self, file: &File, id: u64) -> std::result::Result<(), Errno> {
-        // Asked first: a change after this is not taken for one that was in the folder.
-        let s = stat_open(file)?;
-        let path = path_of(file);
-        let named = || {
-            let (dir, name) = self.locate(id).ok()?;
-            stat_at(dir.as_raw_fd(), &name).ok()
-        };
-        if path.as_ref().is_ok_and(|path| self.holds(path))
-            || named().is_some_and(|n| (n.st_dev, n.st_ino) == (s.st_dev, s.st_ino))
-        {
-            self.saw(id, &s);
-            return Ok(());
+        let marks = &self.nodes.get(&id).ok_or(ESTALE)?.marks;
+        if marks.outside.load(Relaxed) {
+            return Err(ESTALE);
         }
-        let nowhere = s.st_nlink != 1 || path == Err(ENOENT);
-        let seen = self.nodes.get(&id).and_then(|n| n.seen.get());
-        if nowhere && seen == Some((s.st_mtime, s.st_mtime_nsec)) {
-            return Ok(());
+        // More than once, as the Mac may rename it within the folder between two looks.
+        for _ in 0..3 {
+            // Asked first: a change after this is not taken for one that was in the folder.
+            let s = stat_open(file)?;
+            if s.st_nlink == 0 || marks.deleted.load(Relaxed) && self.is_nowhere(file, &s) {
+                let unchanged = *marks.seen.lock().unwrap() == Some((s.st_mtime, s.st_mtime_nsec));
+                if if self.fine_times { unchanged } else { marks.deleted.load(Relaxed) } {
+                    return Ok(());
+                }
+                break;
+            }
+            if self.has_name_inside(file, &s, id) {
+                marks.saw(&s);
+                return Ok(());
+            }
         }
+        marks.outside.store(true, Relaxed);
         Err(ESTALE)
+    }
+
+    /// Whether the open `file`, which is `s`, has no name any more. ExFAT says of a deleted file, too, that it has one.
+    fn is_nowhere(&self, file: &File, s: &libc::stat) -> bool {
+        let is_there = || {
+            let told = c_string(&path_of(file).ok()?).ok()?;
+            stat_at(libc::AT_FDCWD, &told, AT_SYMLINK_NOFOLLOW_ANY).ok().filter(|there| same_file(there, s))
+        };
+        s.st_nlink == 0 || self.disk.is_none() && is_there().is_none()
+    }
+
+    /// Whether `file`, which is `s`, is found in the folder: by the name the guest has for it, by the one macOS tells,
+    /// which may be an old one or that of another file by now, or by another the guest knows.
+    fn has_name_inside(&self, file: &File, s: &libc::stat, id: u64) -> bool {
+        let is_there = |place: std::result::Result<Place, Errno>| {
+            place.and_then(|p| self.stat(&p)).is_ok_and(|found| same_file(&found, s))
+        };
+        if is_there(self.place_of(id)) {
+            return true;
+        }
+        let told = path_of(file);
+        if let Some(way) = told.as_ref().ok().and_then(|path| self.within(path)) {
+            if is_there(self.place_at(way.split(|&c| c == b'/').collect())) {
+                return true;
+            }
+        }
+        let this = self.identity(s);
+        let mut names = self.nodes.iter().filter(|(_, n)| this.is_some() && !n.deleted && n.file == this);
+        names.any(|(&other, _)| is_there(self.place_of(other)))
     }
 
     /// Node `id` was in the folder when `s` was asked for.
     pub(super) fn saw(&self, id: u64, s: &libc::stat) {
         if let Some(node) = self.nodes.get(&id) {
-            node.seen.set(Some((s.st_mtime, s.st_mtime_nsec)));
+            node.marks.saw(s);
         }
     }
 
@@ -708,43 +818,201 @@ impl Server {
     /// The guest is about to take the name `child` in `parent` away: if it has the file open, that is seen once more.
     fn last_seen(&self, parent: u64, child: &[u8]) {
         if let Some(&id) = self.names.get(&(parent, child.to_vec())) {
-            let _ = self.opened_as(id).map(|file| self.still_shared(file, id));
+            let _ = self.opened_by_any_name(id).map(|file| self.still_shared(file, id));
         }
     }
 
-    /// The directory node `id` names, opened by going there from the top.
-    fn walk(&self, id: u64) -> std::result::Result<OwnedFd, Errno> {
+    /// It has: if that was the last name of the file, nobody else gets at it any more.
+    fn deleted_by_guest(&self, parent: u64, child: &[u8]) {
+        let Some(id) = self.names.get(&(parent, child.to_vec())) else { return };
+        let Some(file) = self.opened_by_any_name(*id) else { return };
+        let gone = stat_open(file).is_ok_and(|s| self.is_nowhere(file, &s));
+        if let Some(node) = self.nodes.get(id).filter(|_| gone) {
+            node.marks.deleted.store(true, Relaxed);
+        }
+    }
+
+    /// The names from the shared folder to node `id`.
+    fn names_to(&self, id: u64) -> std::result::Result<Vec<&[u8]>, Errno> {
         let mut names = Vec::new();
         let mut at = id;
         while at != ROOT {
             let node = self.nodes.get(&at).filter(|n| !n.deleted).ok_or(ENOENT)?;
-            names.push(&node.name);
+            names.push(node.name.as_slice());
             at = node.parent;
             // A directory moved into itself would loop.
             if names.len() > 1024 {
                 return Err(Errno(LINUX_ELOOP));
             }
         }
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
+        names.reverse();
+        Ok(names)
+    }
+
+    /// The directory node `id` names, opened by going there from the top.
+    fn walk(&self, id: u64) -> std::result::Result<OwnedFd, Errno> {
+        self.go(&self.names_to(id)?)
+    }
+
+    fn go(&self, names: &[&[u8]]) -> std::result::Result<OwnedFd, Errno> {
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY;
+        if self.one_call {
+            let below = libc::O_NOFOLLOW_ANY | O_RESOLVE_BENEATH;
+            return open_at(self.root.as_raw_fd(), &path_from(names)?, flags | below, 0);
+        }
         let mut dir = open_at(self.root.as_raw_fd(), &c_string(b".")?, flags, 0)?;
-        for name in names.into_iter().rev() {
-            dir = open_at(dir.as_raw_fd(), &c_string(name)?, flags, 0)?;
+        for name in names {
+            dir = open_at(dir.as_raw_fd(), &c_string(name)?, flags | libc::O_NOFOLLOW, 0)?;
         }
         Ok(dir)
+    }
+
+    /// Where `names` lead from the shared folder.
+    fn place_at(&self, mut names: Vec<&[u8]>) -> std::result::Result<Place, Errno> {
+        let whole = path_from(&names)?;
+        if self.one_call {
+            return Ok(Place { dir: None, name: whole });
+        }
+        let name = c_string(names.pop().unwrap_or(b"."))?;
+        let dir = self.go(&names)?;
+        self.step("opened");
+        if !names.is_empty() && !path_of(&dir).is_ok_and(|path| self.within(&path).is_some()) {
+            return Err(ENOENT);
+        }
+        Ok(Place { dir: Some(dir), name })
+    }
+
+    /// Where node `id` is.
+    fn place_of(&self, id: u64) -> std::result::Result<Place, Errno> {
+        self.place_at(self.names_to(id)?)
+    }
+
+    /// Where `child` of the directory `parent` is, or would be.
+    fn child(&self, parent: u64, child: &[u8]) -> std::result::Result<Place, Errno> {
+        let mut names = self.names_to(parent)?;
+        names.push(child);
+        self.place_at(names)
+    }
+
+    /// The directory that the name of `place` counts from.
+    fn dir(&self, place: &Place) -> RawFd {
+        place.dir.as_ref().map_or(self.root.as_raw_fd(), |dir| dir.as_raw_fd())
+    }
+
+    /// The flags that have a call with `place` follow no link.
+    fn no_links(&self, place: &Place) -> i32 {
+        if place.dir.is_none() {
+            BELOW
+        } else {
+            libc::AT_SYMLINK_NOFOLLOW
+        }
+    }
+
+    /// What is at `place`, if that is in the folder.
+    fn stat(&self, place: &Place) -> std::result::Result<libc::stat, Errno> {
+        self.step("asking");
+        let s = stat_at(self.dir(place), &place.name, self.no_links(place))?;
+        self.step("asked");
+        match &place.dir {
+            Some(dir) if !path_of(dir).is_ok_and(|p| self.within(&p).is_some() || Ok(p) == path_of(&self.root)) => {
+                Err(ENOENT)
+            }
+            _ => Ok(s),
+        }
+    }
+
+    fn open_place(&self, place: &Place, flags: i32, mode: u32) -> std::result::Result<File, Errno> {
+        let below = if place.dir.is_none() { libc::O_NOFOLLOW_ANY | O_RESOLVE_BENEATH } else { libc::O_NOFOLLOW };
+        Ok(open_at(self.dir(place), &place.name, flags | below, mode)?.into())
+    }
+
+    /// Whether `dir`, in which `name` was just made for the guest, is in the folder. If the Mac moved it out at that
+    /// moment, what was made is taken away again: it is an empty folder or a link.
+    fn made_inside(
+        &self,
+        dir: &OwnedFd,
+        id: u64,
+        name: &CString,
+        kind: libc::mode_t,
+    ) -> std::result::Result<(), Errno> {
+        self.step("made");
+        self.still_inside(dir, id).inspect_err(|_| {
+            let made = stat_at(dir.as_raw_fd(), name, libc::AT_SYMLINK_NOFOLLOW);
+            if made.is_ok_and(|s| s.st_mode & libc::S_IFMT == kind) {
+                let flags = if kind == libc::S_IFDIR { libc::AT_REMOVEDIR } else { 0 };
+                // SAFETY: `name` is a C string, and `dir` open.
+                unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) };
+            }
+        })
+    }
+
+    /// Open the ordinary file `new` in `parent` with Linux `flags`, and make it if it is not there: the file, and the
+    /// answer to a lookup of it.
+    fn create(
+        &mut self,
+        parent: u64,
+        new: &[u8],
+        flags: u32,
+        mode: u32,
+    ) -> std::result::Result<(File, Vec<u8>), Errno> {
+        let place = self.child(parent, new)?;
+        self.step("ready");
+        let host = host_flags(flags);
+        // Whether it was there is known for sure only from making it.
+        let made = self.open_place(&place, host | libc::O_CREAT | libc::O_EXCL, owner(mode));
+        let (file, made) = match made {
+            Ok(file) => (file, true),
+            Err(e) if flags & L_EXCL != 0 || e != EEXIST => return Err(e),
+            Err(e) => match self.open_place(&place, host, 0) {
+                Err(ENOENT) => return Err(e),
+                file => (file?, false),
+            },
+        };
+        ordinary(&file)?;
+        self.step("created");
+        let known = self.lookup(parent, new).and_then(|out| {
+            let id = le64(&out, 0);
+            // The Mac may already have put another in its place, or moved it.
+            if self.is_same(id, &stat_open(&file)?) && self.still_shared(&file, id).is_ok() {
+                return Ok(out);
+            }
+            self.forget(id, 1);
+            Err(ESTALE)
+        });
+        if made && known.is_err() {
+            self.take_back(&file);
+        }
+        let out = known?;
+        if !made && flags & L_TRUNC != 0 {
+            self.empty(&file, le64(&out, 0))?;
+        }
+        Ok((file, out))
+    }
+
+    /// The guest made `file`, empty, just as the Mac moved the folder that it is in out: nothing of it stays there.
+    fn take_back(&self, file: &File) {
+        let Ok(path) = path_of(file) else { return };
+        let (Ok(name), Ok(s)) = (c_string(&path), stat_open(file)) else { return };
+        let there = stat_at(libc::AT_FDCWD, &name, AT_SYMLINK_NOFOLLOW_ANY);
+        if self.within(&path).is_none() && s.st_size == 0 && there.is_ok_and(|there| same_file(&there, &s)) {
+            // SAFETY: a C string.
+            unsafe { libc::unlink(name.as_ptr()) };
+        }
+    }
+
+    /// Cut the open `file`, that is node `id`, to nothing.
+    fn empty(&mut self, file: &File, id: u64) -> std::result::Result<(), Errno> {
+        let before = stat_open(file)?;
+        file.set_len(0)?;
+        self.saw(id, &stat_open(file)?);
+        let freed = if before.st_nlink == 1 { before.st_size.max(0) as u64 } else { 0 };
+        self.resized(freed, 0);
+        Ok(())
     }
 
     /// The node of the directory that node `id` is in, or was.
     fn parent(&self, id: u64) -> u64 {
         self.nodes.get(&id).map_or(ROOT, |n| n.parent)
-    }
-
-    /// The directory node `id` is in, opened, and its name there.
-    fn locate(&self, id: u64) -> std::result::Result<(OwnedFd, CString), Errno> {
-        if id == ROOT {
-            return Ok((self.directory(ROOT)?, c_string(b".")?));
-        }
-        let node = self.nodes.get(&id).filter(|n| !n.deleted).ok_or(ENOENT)?;
-        Ok((self.directory(node.parent)?, c_string(&node.name)?))
     }
 
     /// Which file `s` is of: only of ordinary files, a folder of the same name being as good as the one before, and only
@@ -760,25 +1028,42 @@ impl Server {
         was.is_none() || was == self.identity(s)
     }
 
-    /// Remember that node `id` is `file`, which was opened for it.
+    /// Remember that node `id` is `file`, which was opened for it. A deleted one stays what it is.
     pub(super) fn identify(&mut self, id: u64, file: &File) {
         let now = stat_open(file).ok().and_then(|s| self.identity(&s));
-        if let Some(node) = self.nodes.get_mut(&id) {
-            node.file = now;
+        if self.kept(id).is_none() {
+            self.set_file(id, now);
         }
+    }
+
+    /// Node `id` is `file`, with what is remembered of that.
+    fn set_file(&mut self, id: u64, file: Option<Identity>) {
+        if self.nodes.get(&id).is_none_or(|n| n.file == file) {
+            return;
+        }
+        let marks = self.marks_of(file);
+        if let Some(node) = self.nodes.get_mut(&id) {
+            (node.file, node.marks) = (file, marks);
+        }
+    }
+
+    fn marks_of(&mut self, file: Option<Identity>) -> Arc<Marks> {
+        let Some(file) = file else { return Arc::default() };
+        let known = self.marks.entry(file).or_default();
+        known.upgrade().unwrap_or_else(|| {
+            let marks = Arc::default();
+            *known = Arc::downgrade(&marks);
+            marks
+        })
     }
 
     fn now(&self, id: u64) -> std::result::Result<Now<'_>, Errno> {
         if let Some(file) = self.kept(id) {
             return self.still_shared(file, id).map(|()| Now::Open(file));
         }
-        let named = self.locate(id).and_then(|(dir, name)| {
-            let s = stat_at(dir.as_raw_fd(), &name)?;
-            self.still_inside(&dir, self.parent(id))?;
-            Ok((dir, name, s))
-        });
+        let named = self.place_of(id).and_then(|place| self.stat(&place).map(|s| (place, s)));
         let error = match named {
-            Ok((dir, name, s)) if self.is_same(id, &s) => return Ok(Now::Named(dir, name, s)),
+            Ok((place, s)) if self.is_same(id, &s) => return Ok(Now::Named(place, s)),
             // Linux then asks for the name anew.
             Ok(_) => ESTALE,
             Err(e) => e,
@@ -789,9 +1074,7 @@ impl Server {
 
     /// `struct fuse_entry_out` for `child` of `parent`, which the guest now knows.
     fn lookup(&mut self, parent: u64, child: &[u8]) -> Reply {
-        let dir = self.directory(parent)?;
-        let s = stat_at(dir.as_raw_fd(), &c_string(child)?)?;
-        self.still_inside(&dir, parent)?;
+        let s = self.stat(&self.child(parent, child)?)?;
         let key = (parent, child.to_vec());
         // The Mac has put another file in its place: the guest is told of a new one, and goes on with the old one where
         // it has that open.
@@ -814,7 +1097,7 @@ impl Server {
                     deleted: false,
                     kept: None,
                     file,
-                    seen: Cell::default(),
+                    marks: self.marks_of(file),
                 };
                 self.nodes.insert(id, node);
                 self.names.insert(key, id);
@@ -826,7 +1109,12 @@ impl Server {
         };
         if let Some(node) = self.nodes.get_mut(&id) {
             node.lookups += 1;
-            node.file = file;
+        }
+        self.set_file(id, file);
+        // Here it is, whatever was known of it.
+        if let Some(node) = self.nodes.get(&id) {
+            node.marks.outside.store(false, Relaxed);
+            node.marks.saw(&s);
         }
         let mut out = Bytes::default().u64(id).u64(0).u64(VALID).u64(VALID).u64(0).0;
         out.extend(attr(&s).0);
@@ -844,6 +1132,9 @@ impl Server {
     fn drop_unused(&mut self, mut id: u64) {
         while self.nodes.get(&id).is_some_and(|n| n.lookups == 0 && n.children == 0) {
             let Some(node) = self.nodes.remove(&id) else { return };
+            if let Some(file) = node.file.filter(|_| Arc::strong_count(&node.marks) == 1) {
+                self.marks.remove(&file);
+            }
             let key = (node.parent, node.name);
             if self.names.get(&key) == Some(&id) {
                 self.names.remove(&key);
@@ -883,6 +1174,15 @@ impl Server {
         })
     }
 
+    /// The file at node `id` as the guest has it open, be it by another name.
+    fn opened_by_any_name(&self, id: u64) -> Option<&File> {
+        let marks = &self.nodes.get(&id)?.marks;
+        self.handles.values().find_map(|h| match h {
+            Handle::File(file, n, _) if self.nodes.get(n).is_some_and(|n| Arc::ptr_eq(&n.marks, marks)) => Some(file),
+            _ => None,
+        })
+    }
+
     /// The file kept for a node whose name is gone.
     fn kept(&self, id: u64) -> Option<&File> {
         self.nodes.get(&id)?.kept.as_ref()
@@ -891,8 +1191,17 @@ impl Server {
     fn rename(&mut self, from: u64, to: u64, flags: u32, names: &[u8]) -> Reply {
         let (old, rest) = name(names)?;
         let new = name(rest)?.0;
-        let (from_dir, to_dir) = (self.directory(from)?, self.directory(to)?);
-        let (old_c, new_c) = (c_string(old)?, c_string(new)?);
+        let (from_dir, to_dir) = (self.walk(from)?, self.walk(to)?);
+        self.step("opened");
+        self.still_inside(&from_dir, from)?;
+        self.still_inside(&to_dir, to)?;
+        // The whole way in one call, or else from the two directories.
+        let place = |parent: u64, dir: &OwnedFd, child: &[u8]| match self.one_call {
+            true => self.child(parent, child),
+            false => Ok(Place { dir: Some(dir.try_clone()?), name: c_string(child)? }),
+        };
+        let (source, target) = (place(from, &from_dir, old)?, place(to, &to_dir, new)?);
+        let below = if self.one_call { RENAME_NOFOLLOW_ANY | RENAME_RESOLVE_BENEATH } else { 0 };
         // Linux's RENAME_NOREPLACE and RENAME_EXCHANGE.
         let host = match flags {
             0 => 0,
@@ -900,20 +1209,39 @@ impl Server {
             2 => libc::RENAME_SWAP,
             _ => return Err(EINVAL),
         };
+        let (moving, there) = (self.stat(&source), self.stat(&target));
         // Two names of one file stay two when one is renamed to the other, and a file renamed to its own name, or to
         // one that differs in capitals only, is there as before.
-        let replaces = flags == 0
-            && match (stat_at(from_dir.as_raw_fd(), &old_c), stat_at(to_dir.as_raw_fd(), &new_c)) {
-                (Ok(a), Ok(b)) => (a.st_dev, a.st_ino) != (b.st_dev, b.st_ino),
-                _ => false,
-            };
+        let replaces = flags == 0 && matches!((&moving, &there), (Ok(a), Ok(b)) if !same_file(a, b));
         // A file that is replaced is given back.
-        let freed = if replaces { self.freed_by_removing(to_dir.as_raw_fd(), &new_c) } else { 0 };
+        let freed = if replaces { self.freed_by_removing(&target) } else { 0 };
         self.last_seen(to, new);
-        // SAFETY: as above.
-        check(unsafe {
-            libc::renameatx_np(from_dir.as_raw_fd(), old_c.as_ptr(), to_dir.as_raw_fd(), new_c.as_ptr(), host)
-        })?;
+        self.step("ready");
+        // Step by step it could be another folder's file by now that is there.
+        let host = if flags == 0 && !self.one_call && there.is_err() { libc::RENAME_EXCL } else { host };
+        let rename = |a: RawFd, from: &CString, b: RawFd, to: &CString, flags: u32| {
+            // SAFETY: both are C strings, and both directories open.
+            check(unsafe { libc::renameatx_np(a, from.as_ptr(), b, to.as_ptr(), flags) })
+        };
+        rename(self.dir(&source), &source.name, self.dir(&target), &target.name, host | below)?;
+        self.step("renamed");
+        // The Mac moved one of the two out at that moment. What came from there goes back, before the guest can look at
+        // it; what went there comes back, if it is still what the guest had.
+        let (old_c, new_c) = (c_string(old)?, c_string(new)?);
+        let came = self.still_inside(&from_dir, from);
+        if let Err(e) = came.and_then(|()| self.still_inside(&to_dir, to)) {
+            let now = stat_at(to_dir.as_raw_fd(), &new_c, libc::AT_SYMLINK_NOFOLLOW);
+            let unchanged = matches!((moving, now), (Ok(a), Ok(b)) if same_file(&a, &b)
+                && (a.st_size, a.st_mtime, a.st_mtime_nsec) == (b.st_size, b.st_mtime, b.st_mtime_nsec));
+            if came.is_err() || unchanged {
+                let back = if flags == 2 { libc::RENAME_SWAP } else { libc::RENAME_EXCL };
+                rename(to_dir.as_raw_fd(), &new_c, from_dir.as_raw_fd(), &old_c, back)?;
+            }
+            return Err(e);
+        }
+        if replaces {
+            self.deleted_by_guest(to, new);
+        }
         self.resized(freed, 0);
         // Move what the guest knows about along with the files.
         let moved = self.names.remove(&(from, old.to_vec()));
@@ -994,16 +1322,7 @@ impl Server {
         Bytes::default().u64(id).u64(0).0
     }
 
-    /// The length of the ordinary file at node `id` if it has no other name (what truncating it gives back), where
-    /// there is a quota; 0 otherwise.
-    fn length_of(&self, id: u64) -> u64 {
-        match self.locate(id) {
-            Ok((dir, name)) => self.freed_by_removing(dir.as_raw_fd(), &name),
-            Err(_) => 0,
-        }
-    }
-
-    /// Open the ordinary file at node `id` with Linux `flags`.
+    /// Open the ordinary file at node `id` with Linux `flags`. It is not emptied yet if they say so.
     pub(super) fn open(&self, id: u64, flags: u32) -> std::result::Result<File, Errno> {
         if self.read_only && (flags & L_ACCESS != 0 || flags & L_TRUNC != 0) {
             return Err(Errno(libc::EROFS));
@@ -1012,9 +1331,9 @@ impl Server {
             self.still_shared(file, id)?;
             return Ok(file.try_clone()?);
         }
-        let (dir, name) = self.locate(id)?;
         // Non-blocking, so that a pipe put there on the Mac cannot stall us.
-        let file = File::from(open_at(dir.as_raw_fd(), &name, host_flags(flags), 0)?);
+        let file = self.open_place(&self.place_of(id)?, host_flags(flags), 0)?;
+        self.step("opened file");
         if !self.is_same(id, &ordinary(&file)?) {
             return Err(ESTALE);
         }
@@ -1033,7 +1352,7 @@ impl Server {
             }
         }
         match self.now(node)? {
-            Now::Named(_, _, s) => Ok(attr_out(&s)),
+            Now::Named(_, s) => Ok(attr_out(&s)),
             Now::Open(file) => Ok(attr_out(&stat_open(file)?)),
         }
     }
@@ -1069,16 +1388,16 @@ impl Server {
         // Owners are not the guest's to change; saying yes keeps `cp -a` and its like quiet.
         if valid & MODE != 0 {
             let kind = match &now {
-                Now::Named(_, _, s) => s.st_mode & libc::S_IFMT,
+                Now::Named(_, s) => s.st_mode & libc::S_IFMT,
                 Now::Open(_) => libc::S_IFREG,
             };
             if kind != libc::S_IFLNK {
                 let keep = if kind == libc::S_IFDIR { 0o700 } else { 0o600 };
                 let mode = (le32(body, 68) & 0o1777 | keep) as libc::mode_t;
                 check(match &now {
-                    // SAFETY: `name` is a C string, and the directory open.
-                    Now::Named(dir, name, _) => unsafe {
-                        libc::fchmodat(dir.as_raw_fd(), name.as_ptr(), mode, libc::AT_SYMLINK_NOFOLLOW)
+                    // SAFETY: the name is a C string, and the directory open.
+                    Now::Named(place, _) => unsafe {
+                        libc::fchmodat(self.dir(place), place.name.as_ptr(), mode, self.no_links(place))
                     },
                     // SAFETY: the descriptor is open.
                     Now::Open(file) => unsafe { libc::fchmod(file.as_raw_fd(), mode) },
@@ -1099,15 +1418,15 @@ impl Server {
             let times = [time(ATIME, ATIME_NOW, 32, 56), time(MTIME, MTIME_NOW, 40, 60)];
             check(match &now {
                 // SAFETY: as above, and `times` holds two entries.
-                Now::Named(dir, name, _) => unsafe {
-                    libc::utimensat(dir.as_raw_fd(), name.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW)
+                Now::Named(place, _) => unsafe {
+                    libc::utimensat(self.dir(place), place.name.as_ptr(), times.as_ptr(), self.no_links(place))
                 },
                 // SAFETY: as above.
                 Now::Open(file) => unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) },
             })?;
         }
         Ok(attr_out(&match now {
-            Now::Named(dir, name, _) => stat_at(dir.as_raw_fd(), &name)?,
+            Now::Named(place, _) => self.stat(&place)?,
             Now::Open(file) => {
                 let s = stat_open(file)?;
                 match handle {
@@ -1120,7 +1439,8 @@ impl Server {
     }
 
     fn readlink(&self, node: u64) -> Reply {
-        let (dir, name) = self.locate(node)?;
+        let name = c_string(&self.nodes.get(&node).filter(|n| !n.deleted).ok_or(ENOENT)?.name)?;
+        let dir = self.directory(self.parent(node))?;
         let mut target = vec![0u8; libc::PATH_MAX as usize];
         // SAFETY: the buffer is writable for the length given.
         let n = unsafe { libc::readlinkat(dir.as_raw_fd(), name.as_ptr(), target.as_mut_ptr().cast(), target.len()) };
@@ -1128,6 +1448,7 @@ impl Server {
             return Err(Error::last_os_error().into());
         }
         target.truncate(n as usize);
+        self.step("read");
         self.still_inside(&dir, self.parent(node))?;
         Ok(target)
     }
@@ -1161,7 +1482,7 @@ impl Server {
 
     fn entries(&self, node: u64) -> std::result::Result<Vec<Entry>, Errno> {
         let dir = self.directory(node)?;
-        let own = stat_at(dir.as_raw_fd(), &c_string(b".")?)?.st_ino;
+        let own = stat_open(&dir)?.st_ino;
         // SAFETY: `fdopendir` takes over the descriptor on success, which `into_raw_fd` has let go of.
         let stream = unsafe { libc::fdopendir(std::os::fd::IntoRawFd::into_raw_fd(dir)) };
         if stream.is_null() {
@@ -1186,6 +1507,7 @@ impl Server {
                 entries.push(Entry { name, inode, kind });
             }
         }
+        self.step("read");
         // SAFETY: the stream is open, and its descriptor is, until the next line.
         let inside = self.still_inside(&unsafe { libc::dirfd(stream) }, node);
         // SAFETY: opened above, closed once.
@@ -1240,17 +1562,43 @@ fn append(mut file: &File, data: &[u8]) -> Result<()> {
     written
 }
 
-/// Whether the disk `dir` is on gives a file a number that stays its own. On ExFAT it changes with the file's length, and
-/// what a server on the network says is not known.
-fn numbers_for_good(dir: &File) -> bool {
+/// The kind of disk `dir` is on. APFS and HFS+ give a file a number that stays its own; on ExFAT it changes with the
+/// file's length, and what a server on the network says is not known. HFS+ keeps times in whole seconds.
+fn kind_of_disk(dir: &File) -> Vec<u8> {
     // SAFETY: a zeroed `statfs` is a valid one for the call to fill.
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: the descriptor is open and `s` writable.
     if unsafe { libc::fstatfs(dir.as_raw_fd(), &mut s) } != 0 {
-        return false;
+        return Vec::new();
     }
-    let kind: Vec<u8> = s.f_fstypename.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
-    matches!(kind.as_slice(), b"apfs" | b"hfs")
+    s.f_fstypename.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect()
+}
+
+/// `names` as one path.
+fn path_from(names: &[&[u8]]) -> std::result::Result<CString, Errno> {
+    let path = if names.is_empty() { b".".to_vec() } else { names.join(&b'/') };
+    if path.len() >= libc::PATH_MAX as usize {
+        return Err(Errno(LINUX_ENAMETOOLONG));
+    }
+    c_string(&path)
+}
+
+/// Whether macOS takes the flags that have it go a whole path without leaving the directory `dir`. It was not always so,
+/// and a call that does not know one says EINVAL. Asked about a name that is too long for there to be anything.
+fn goes_in_one_call(dir: RawFd) -> bool {
+    let name = CString::new([b'x'; 300]).unwrap_or_default();
+    let known = |result: i32| result < 0 && Error::last_os_error().raw_os_error() == Some(libc::ENAMETOOLONG);
+    let omit = libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT };
+    let below = RENAME_NOFOLLOW_ANY | RENAME_RESOLVE_BENEATH;
+    // SAFETY: C strings, an open directory, and two times. Opening ignores a flag it does not know, so that is tried.
+    unsafe {
+        known(libc::unlinkat(dir, name.as_ptr(), BELOW))
+            && known(libc::fchmodat(dir, name.as_ptr(), 0o600, BELOW))
+            && known(libc::utimensat(dir, name.as_ptr(), [omit, omit].as_ptr(), BELOW))
+            && known(libc::renameatx_np(dir, name.as_ptr(), dir, name.as_ptr(), below))
+            && stat_at(dir, &name, BELOW).is_err_and(|e| e == Errno(LINUX_ENAMETOOLONG))
+            && open_at(dir, &c"..".into(), libc::O_RDONLY | libc::O_NOFOLLOW_ANY | O_RESOLVE_BENEATH, 0).is_err()
+    }
 }
 
 /// The Mac's usual limit of 256 open files is the guest's to use up in no time.
@@ -1286,12 +1634,12 @@ fn owner(mode: u32) -> u32 {
 
 fn host_flags(linux: u32) -> i32 {
     let access = match linux & L_ACCESS {
-        0 => libc::O_RDONLY,
+        // To be emptied it has to be open for writing.
+        0 if linux & L_TRUNC == 0 => libc::O_RDONLY,
         1 => libc::O_WRONLY,
         _ => libc::O_RDWR,
     };
-    let truncate = if linux & L_TRUNC != 0 { libc::O_TRUNC } else { 0 };
-    access | truncate | libc::O_NOFOLLOW | libc::O_NONBLOCK
+    access | libc::O_NONBLOCK
 }
 
 #[cfg(test)]
