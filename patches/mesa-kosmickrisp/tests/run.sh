@@ -15,6 +15,8 @@ done
 cc -O1 -I/opt/homebrew/include "$HERE/gstest.c" -o gstest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
 cc -O1 -I/opt/homebrew/include "$HERE/imgtest.c" -o imgtest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
 cc -O1 -I/opt/homebrew/include "$HERE/viewtest.c" -o viewtest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
+cc -O1 -I/opt/homebrew/include "$HERE/boundstest.c" -o boundstest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
+glslangValidator -V -S comp "$HERE/bounds.glsl" -o bounds.spv >/dev/null
 glslangValidator -V -S comp "$HERE/border.glsl" -o border.spv >/dev/null
 cc -O1 -I/opt/homebrew/include "$HERE/bordertest.c" -o bordertest -L/opt/homebrew/lib -lvulkan -Wl,-rpath,/opt/homebrew/lib
 echo "== border colours, as colour and shadow: opaque black 0.0 1 1, custom 0.1 the same but 0.1, custom 0.9 0.9 0 0"
@@ -23,6 +25,8 @@ echo "== an image of an unsupported format: size 0 align 1"
 ./imgtest
 echo "== image views, among them ones that Metal does not have: every line ok"
 ./viewtest || true
+echo "== counts, offsets and indices at the driver's limits and past them: every line ok, 0 wrong"
+./boundstest || true
 while read -r t; do
   echo "== $t"
   ./gstest $t 2>&1 | tail -3 | cut -c1-200
