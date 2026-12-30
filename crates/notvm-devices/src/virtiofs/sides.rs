@@ -1,7 +1,7 @@
 //! A folder that is used from the Mac and from the guest at the same time: what each does is seen by the other, and
 //! neither spoils what the other wrote.
 use super::server::tests::{ask, create, limited, named, scratch, write};
-use super::server::{Bytes, Server, FILE_MAX, ROOT};
+use super::server::{le32, Bytes, Server, FILE_MAX, ROOT};
 use std::path::Path;
 
 const L_APPEND: u32 = 0o2000;
@@ -91,6 +91,20 @@ fn only_ordinary_files_are_opened_by_a_create() {
     let mut s = share(&dir);
     let made = ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "pipe"));
     assert_eq!(made.0, -libc::EINVAL);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_guest_is_asked_to_read_again_what_has_changed() {
+    let dir = scratch("init");
+    let mut s = share(&dir);
+    let offered = |flags: u32, s: &mut Server| {
+        let (error, out) = ask(s, 26, 0, &Bytes::default().u32(7).u32(38).u32(1 << 17).u32(flags).0);
+        assert_eq!(error, 0);
+        le32(&out, 12)
+    };
+    assert_ne!(offered(u32::MAX, &mut s) & 1 << 12, 0, "FUSE_AUTO_INVAL_DATA");
+    assert_eq!(offered(1, &mut s), 1, "nothing the guest did not offer");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

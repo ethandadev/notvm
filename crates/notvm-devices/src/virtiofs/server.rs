@@ -530,8 +530,9 @@ impl Server {
             // Nothing is held back from the host, so there is nothing to flush.
             25 | 30 => Ok(Vec::new()),
             26 => {
-                // INIT: version 7.31, reads in the background, writes of up to a mebibyte.
-                let flags: u32 = 1 << 0 | 1 << 3 | 1 << 5 | 1 << 22;
+                // INIT: version 7.31, reads in the background, writes of up to a mebibyte; and what the guest has read
+                // of a file is read again once its time has changed (FUSE_AUTO_INVAL_DATA), as the Mac writes too.
+                let flags: u32 = 1 << 0 | 1 << 3 | 1 << 5 | 1 << 12 | 1 << 22;
                 self.reset();
                 let out = Bytes::default().u32(7).u32(31).u32(le32(body, 8)).u32(flags & le32(body, 12));
                 // 64 requests in the background, congested at 48.
