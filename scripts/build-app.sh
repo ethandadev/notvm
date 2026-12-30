@@ -247,10 +247,28 @@ done
 sign app/QuickLook/QuickLook.entitlements app/QuickLook/QuickLook.entitlements "$APPEX"
 sign "" app/App.entitlements "$APP"
 echo "built $APP"
+# send_to_apple <file>: on a slow line the upload breaks off now and then, which says nothing about the file, so it is begun
+# again, every second time without Amazon's faster route. Any other answer, such as Apple refusing the file, counts at once.
+send_to_apple() {
+    local answer route code
+    answer=$(mktemp)
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        route=--s3-acceleration
+        [ $((attempt % 2)) = 0 ] && route=--no-s3-acceleration
+        code=0
+        xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait "$route" > "$answer" 2>&1 || code=$?
+        [ "$code" != 0 ] && grep -qE "abortedUpload|deadlineExceeded|HTTPClientError|NSURLErrorDomain" "$answer" || break
+        echo "the upload to Apple broke off (try $attempt)"
+        sleep 5
+    done
+    cat "$answer"
+    rm -f "$answer"
+    return "$code"
+}
 # notarize <file to send> <what to staple>: Apple's ticket is put on the thing itself, so that a Mac without a network can
 # tell that it was notarized. A ticket can take a moment to be there after Apple has accepted, so it is asked for again.
 notarize() {
-    xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
+    send_to_apple "$1"
     # Fails unless Apple accepted it.
     for attempt in 1 2 3 4; do
         xcrun stapler staple "$2" && return 0
