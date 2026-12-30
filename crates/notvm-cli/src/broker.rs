@@ -485,6 +485,7 @@ mod tests {
             paused: Box::new(|| false),
             ports: Box::new(Vec::new),
             helper: Box::new(|| None),
+            memory: Box::new(|| None),
         };
         serve(childs, &dir.join("disk"), actions).unwrap();
         let child = Mutex::new(Some(Child { channel, pid: std::process::id() }));
@@ -509,6 +510,7 @@ mod tests {
             paused: Box::new(|| false),
             ports: Box::new(Vec::new),
             helper: Box::new(|| None),
+            memory: Box::new(|| None),
         };
         serve(childs, &dir.join("disk"), actions).unwrap();
         let child = Arc::new(Mutex::new(Some(Child { channel, pid: std::process::id() })));

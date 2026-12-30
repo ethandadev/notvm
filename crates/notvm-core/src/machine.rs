@@ -112,6 +112,11 @@ impl Machine {
         (self.on_exit)();
     }
 
+    /// What the machine takes of the Mac's memory (see [`crate::footprint`]).
+    pub fn taken(&self) -> Option<crate::footprint::Taken> {
+        crate::footprint::taken(&self.ram)
+    }
+
     pub fn new(bus: Bus, ram: Arc<GuestRam>, on_exit: Box<dyn Fn() + Send + Sync>) -> Machine {
         Machine {
             watchdog: std::sync::atomic::AtomicBool::new(false),

@@ -311,6 +311,7 @@ mod tests {
             "address".to_string(),
             "ports".to_string(),
             "helper".to_string(),
+            "memory".to_string(),
             "mute".to_string(),
             "volume".to_string(),
         ];

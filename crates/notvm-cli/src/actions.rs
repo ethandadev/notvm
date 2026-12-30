@@ -131,6 +131,7 @@ pub(crate) fn actions(
     let opened = opened_as(&drives);
     use control::Request;
     let paused = machine.clone();
+    let measured = machine.clone();
     let machine = machine.clone();
     let listed = nat.clone();
     let helping = helper.clone();
@@ -312,6 +313,7 @@ pub(crate) fn actions(
         paused: Box::new(move || paused.paused()),
         ports: Box::new(move || listed.as_ref().map(Nat::forwards).unwrap_or_default()),
         helper: Box::new(move || helping.as_ref().map(Helper::answering)),
+        memory: Box::new(move || measured.taken()),
     }
 }
 

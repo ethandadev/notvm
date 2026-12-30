@@ -10,6 +10,7 @@ pub mod debug;
 pub mod emulate;
 pub mod fb;
 pub mod fdt;
+pub mod footprint;
 pub mod hardware;
 pub mod laptops;
 pub mod log;

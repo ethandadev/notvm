@@ -228,6 +228,7 @@ notvm ctl disk.img fork twin.img          # a second machine from this moment (s
 notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
+notvm ctl disk.img memory                 # what it takes of the Mac's memory, in bytes, and what macOS counts twice
 notvm ctl disk.img front-monitor          # the monitor whose window was last in front, counted from 0
 notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
 notvm ctl disk.img on-top on              # keep its window above all other windows, and off
@@ -659,6 +660,11 @@ drivers.
 With `--balloon`, memory that Linux frees goes back to the Mac a couple of seconds later (in a test, a machine that
 had freed 1.9 GB went from 2.5 GB of the Mac's memory to 0.6 GB). Windows has no driver for this. It is a virtio
 device, so software in the machine can tell; leave it off if that matters.
+
+Activity Monitor can show up to twice the machine's memory, because macOS counts a page once for the guest and once more
+for notvm when both have used it, as with what is read from a disk; the app and `notvm ctl disk.img memory` count it once.
+What the guest has used stays taken until the machine is shut down, unless "Give unused memory back to the Mac" (`--balloon`,
+off by default) is on: then what Linux frees goes back, but not what it keeps as its file cache.
 
 ## Sound, microphone and camera
 

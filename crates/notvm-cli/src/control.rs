@@ -1,6 +1,7 @@
 //! A running machine listens on a Unix socket, so that it can be asked about and stopped from outside the terminal
 //! it runs in: `notvm ps`, `notvm ctl`, and the app. The socket is named for the disk, in a directory only this user
 //! can enter. A request is one line, and so is the answer.
+use notvm_core::footprint::Taken;
 use notvm_devices::xhci::usb::{pad, PadState};
 use notvm_net::nat::{Lease, Reach};
 use std::fs::{self, DirBuilder};
@@ -187,15 +188,18 @@ pub struct Actions {
     pub ports: Box<dyn Fn() -> Vec<(u16, u16)> + Send + Sync>,
     /// Whether the script of `--helper` in the guest is asking for work; None for a machine without the helper.
     pub helper: Box<dyn Fn() -> Option<bool> + Send + Sync>,
+    /// What the machine takes of the Mac's memory, if macOS says.
+    pub memory: Box<dyn Fn() -> Option<Taken> + Send + Sync>,
 }
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 39] = [
+pub const VERBS: [&str; 40] = [
     "status",
     "address",
     "ports",
     "helper",
+    "memory",
     "front-monitor",
     "mute",
     "volume",
@@ -518,6 +522,9 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
         };
         return writeln!(out, "helper {state}");
     }
+    if line == "memory" {
+        return writeln!(out, "{}", memory_line((actions.memory)()));
+    }
     if let Some(reply) = sound(line, notvm_core::sound::can_mute()) {
         return writeln!(out, "{reply}");
     }
@@ -617,6 +624,13 @@ fn address_line(lease: Option<Option<Lease>>) -> String {
     format!("address {address} {reach}{joined}")
 }
 
+/// The answer to `memory`: `memory <bytes> twice=<bytes>`, what the machine takes and what macOS counts beyond that. The
+/// app shows the first.
+fn memory_line(taken: Option<Taken>) -> String {
+    let Some(Taken { memory, twice }) = taken else { return "this Mac does not say".into() };
+    format!("memory {memory} twice={twice}")
+}
+
 /// The answer to `unplugged` on its own, which asks how things are: the app has a button for a machine that says.
 fn adapter(line: &str, battery: bool, pretending: bool) -> Option<&'static str> {
     (line == "unplugged").then_some(match (battery, pretending) {
@@ -633,6 +647,7 @@ fn is_answer(said: &str) -> bool {
         "paused ",
         "address ",
         "helper ",
+        "memory ",
         "muted ",
         "volume ",
         "unplugged ",
@@ -743,6 +758,8 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
                             given (see --monitors); x and y are then places on that monitor
        notvm ctl <disk> record <file.mp4> [<seconds>] [--sound] | record stop
                                                              (one recording at a time, of one monitor)
+       notvm ctl <disk> memory                               (what it takes of the Mac's, in bytes, and what
+                                                             macOS counts twice)
        notvm ctl <disk> front-monitor                        (the monitor whose window was last in front)
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
@@ -818,10 +835,11 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper" | "live-screen" | "front-monitor")
-        || sound(&line, false).is_some()
-        || adapter(&line, false, false).is_some()
-        || unplugged(&line).is_some();
+    let known =
+        matches!(line.as_str(), "status" | "address" | "ports" | "helper" | "memory" | "live-screen" | "front-monitor")
+            || sound(&line, false).is_some()
+            || adapter(&line, false, false).is_some()
+            || unplugged(&line).is_some();
     let known = known || parse(&line).is_some();
     (known && !line.contains('\n') && (line.len() as u64) < LONGEST).then_some(line)
 }
@@ -1125,12 +1143,14 @@ mod tests {
             paused: Box::new(move || paused.lock().unwrap().contains(&Request::Pause)),
             ports: Box::new(|| vec![(2222, 22), (8080, 80)]),
             helper: Box::new(|| Some(false)),
+            memory: Box::new(|| Some(Taken { memory: 2000, twice: 48 })),
         };
         listen(&disk, actions, true).unwrap();
         let socket = socket_of(&disk).unwrap();
         assert!(ask(&socket, "status").unwrap().starts_with(&format!("running {} ", std::process::id())));
         assert_eq!(ask(&socket, "ports").unwrap(), "ports 2222:22 8080:80");
         assert_eq!(ask(&socket, "helper").unwrap(), "helper quiet");
+        assert_eq!(ask(&socket, "memory").unwrap(), "memory 2000 twice=48");
         // No sound card here, but the fan of --fan-noise is heard. Only asked: the flag is another test's to set.
         notvm_core::sound::fan_present();
         assert!(ask(&socket, "mute").unwrap().starts_with("muted "));
