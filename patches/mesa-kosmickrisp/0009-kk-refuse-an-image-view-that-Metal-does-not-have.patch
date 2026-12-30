@@ -1,0 +1,345 @@
+kk: refuse an image view that Metal does not have
+
+Metal ends the process when newTextureViewWithPixelFormat is asked for a view
+that does not fit its texture, also without the validation layer, and the
+driver asks for whatever an application gives it. In the render server that is
+every 3D program of the machine at once: a guest did it with an R32G32_UINT
+view of a D32_SFLOAT_S8_UINT image, which DXVK makes to copy between the two.
+
+Look at what Metal looks at (format, texture type, samples, levels, layers)
+before each such call, and return VK_ERROR_UNKNOWN, which any command may
+return for input that is not valid. The check is made of what Metal is about
+to be given and not of the rules of Vulkan, so that an application which
+breaks a rule that Metal does not mind keeps working. The exception is an
+uncompressed view of a compressed image: its texels must be the size of the
+blocks, since the new texture could reach past the memory of the image.
+
+Two more places read or wrote past a table with such input: a view format the
+driver has no entry for, and more aspects than a view has planes. Clearing an
+image uses a view too, and drops the clear when there is none.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_clear.c b/src/kosmickrisp/vulkan/kk_cmd_clear.c
+index 3d47aec..f32b709 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_clear.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_clear.c
+@@ -41,7 +41,7 @@ clear_image(struct kk_cmd_buffer *cmd, struct kk_image *image,
+             const VkImageSubresourceRange *ranges)
+ {
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+-   ASSERTED VkResult result;
++   VkResult result;
+ 
+    for (uint32_t r = 0; r < range_count; r++) {
+       const uint32_t level_count =
+@@ -90,7 +90,10 @@ clear_image(struct kk_cmd_buffer *cmd, struct kk_image *image,
+          VkImageView view;
+          result =
+             vk_meta_create_image_view(&cmd->vk, &dev->meta, &view_info, &view);
+-         assert(result == VK_SUCCESS);
++         if (result != VK_SUCCESS) {
++            vk_command_buffer_set_error(&cmd->vk, result);
++            return;
++         }
+ 
+          VkRenderingInfo render = {
+             .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+diff --git a/src/kosmickrisp/vulkan/kk_image_view.c b/src/kosmickrisp/vulkan/kk_image_view.c
+index 90eb6f6..4f48155 100644
+--- a/src/kosmickrisp/vulkan/kk_image_view.c
++++ b/src/kosmickrisp/vulkan/kk_image_view.c
+@@ -49,6 +49,183 @@ remove_1d_view_types(enum VkImageViewType type)
+    return type;
+ }
+ 
++/* Whether the enums and masks the application gave are ones the code below and
++ * the runtime can take: both index tables with them and count on every case of
++ * a switch being known. */
++static bool
++is_view_info_valid(const struct kk_image *image,
++                   const struct kk_image_view *view,
++                   const VkImageViewCreateInfo *info)
++{
++   if ((uint32_t)info->viewType > VK_IMAGE_VIEW_TYPE_CUBE_ARRAY ||
++       (uint32_t)info->components.r > VK_COMPONENT_SWIZZLE_A ||
++       (uint32_t)info->components.g > VK_COMPONENT_SWIZZLE_A ||
++       (uint32_t)info->components.b > VK_COMPONENT_SWIZZLE_A ||
++       (uint32_t)info->components.a > VK_COMPONENT_SWIZZLE_A)
++      return false;
++
++   /* A color image gets one view plane for each aspect */
++   const VkImageAspectFlags aspects = info->subresourceRange.aspectMask;
++   if (util_bitcount(aspects) > ARRAY_SIZE(view->planes))
++      return false;
++
++   if (image->plane_count < 2 && (aspects & VK_IMAGE_ASPECT_PLANE_1_BIT))
++      return false;
++   if (image->plane_count < 3 && (aspects & VK_IMAGE_ASPECT_PLANE_2_BIT))
++      return false;
++
++   return true;
++}
++
++/* Metal's two forms of the same block compression, with and without sRGB, are
++ * all it lets a view of a compressed texture change between. */
++static enum pipe_format
++compressed_view_class(enum pipe_format format)
++{
++   format = util_format_linear(format);
++   return format == PIPE_FORMAT_DXT1_RGB ? PIPE_FORMAT_DXT1_RGBA : format;
++}
++
++static bool
++can_view_format(enum pipe_format texture, enum pipe_format view)
++{
++   const struct kk_va_format *texture_format = kk_get_va_format(texture);
++   const struct kk_va_format *view_format = kk_get_va_format(view);
++
++   if (texture_format->mtl_pixel_format == view_format->mtl_pixel_format)
++      return true;
++
++   /* Depth and stencil go with nothing else, but the stencil of a combined
++    * format has a format of its own */
++   if (util_format_is_depth_or_stencil(texture) ||
++       util_format_is_depth_or_stencil(view))
++      return texture == PIPE_FORMAT_Z32_FLOAT_S8X24_UINT &&
++             view == PIPE_FORMAT_X32_S8X24_UINT;
++
++   if (util_format_is_compressed(texture) || util_format_is_compressed(view))
++      return compressed_view_class(texture) == compressed_view_class(view);
++
++   return texture_format->bit_widths == view_format->bit_widths;
++}
++
++/* Whether Metal has a view like this of a texture like this. It ends the
++ * process when asked for one it does not have, with or without its validation
++ * layer, so everything it looks at then
++ * (_mtlValidateArgumentsForTextureViewOnDevice) is looked at here first, and
++ * nothing else: what an application does wrong and Metal lets pass, passes. */
++static bool
++can_view_texture(const struct kk_image_layout *texture,
++                 const struct kk_view_layout *view)
++{
++   if (!can_view_format(texture->format.pipe, view->format.pipe))
++      return false;
++
++   const bool multisampled = texture->sample_count_sa > 1u;
++   if (multisampled && view->format.mtl != texture->format.mtl &&
++       !kk_get_va_format(view->format.pipe)->msaa)
++      return false;
++
++   const bool is_3d = texture->type == MTL_TEXTURE_TYPE_3D;
++   uint32_t only_layers = 0u; /* any */
++   uint32_t layer_multiple = 1u;
++   switch (view->view_type) {
++   case VK_IMAGE_VIEW_TYPE_2D:
++      only_layers = 1u;
++      FALLTHROUGH;
++   case VK_IMAGE_VIEW_TYPE_2D_ARRAY:
++      if (is_3d)
++         return false;
++      break;
++   case VK_IMAGE_VIEW_TYPE_CUBE:
++      only_layers = 6u;
++      FALLTHROUGH;
++   case VK_IMAGE_VIEW_TYPE_CUBE_ARRAY:
++      if (is_3d || multisampled)
++         return false;
++      layer_multiple = 6u;
++      break;
++   case VK_IMAGE_VIEW_TYPE_3D:
++      if (!is_3d)
++         return false;
++      only_layers = 1u;
++      break;
++   default: /* 1D has become 2D */
++      return false;
++   }
++
++   if (view->num_levels == 0u ||
++       view->base_level + view->num_levels > texture->levels)
++      return false;
++
++   if (view->array_len == 0u ||
++       view->base_array_layer + view->array_len > texture->layers)
++      return false;
++
++   return (only_layers == 0u || view->array_len == only_layers) &&
++          view->array_len % layer_multiple == 0u;
++}
++
++/* The two below return NULL for a view that Metal does not have, and say so in
++ * refused. A texture of NULL is an image without memory: its views are NULL as
++ * well, and always were. */
++static mtl_texture *
++new_view(mtl_texture *texture, const struct kk_image_layout *texture_layout,
++         const struct kk_view_layout *view_layout, bool *refused)
++{
++   if (texture && !can_view_texture(texture_layout, view_layout)) {
++      *refused = true;
++      return NULL;
++   }
++   return mtl_new_texture_view_with(texture, view_layout);
++}
++
++static mtl_texture *
++new_view_no_swizzle(mtl_texture *texture,
++                    const struct kk_image_layout *texture_layout,
++                    const struct kk_view_layout *view_layout, bool *refused)
++{
++   if (texture && !can_view_texture(texture_layout, view_layout)) {
++      *refused = true;
++      return NULL;
++   }
++   return mtl_new_texture_view_with_no_swizzle(texture, view_layout);
++}
++
++/* Whether the blocks of a compressed plane can be a texture of their own with
++ * the texels of an uncompressed format. That is a new texture and not a view:
++ * Metal looks at its description instead. */
++static bool
++can_alias_blocks(const struct kk_image_plane *plane,
++                 const struct kk_image_layout *alias)
++{
++   if (!plane->mem)
++      return false;
++
++   if (util_format_is_depth_or_stencil(alias->format.pipe) ||
++       util_format_get_blocksize(plane->layout.format.pipe) !=
++          util_format_get_blocksize(alias->format.pipe))
++      return false;
++
++   if (alias->type == MTL_TEXTURE_TYPE_3D && alias->layers != 1u)
++      return false;
++
++   const uint32_t size =
++      MAX3(alias->width_px, alias->height_px, alias->depth_px);
++   return alias->layers != 0u && alias->levels != 0u && size != 0u &&
++          alias->levels <= util_logbase2(size) + 1u;
++}
++
++static VkResult
++refuse_view(struct kk_device *dev, struct kk_image_view *view)
++{
++   VkFormat image_format = view->vk.image->format;
++   VkFormat view_format = view->vk.format;
++   kk_image_view_finish(dev, view);
++   return vk_errorf(dev, VK_ERROR_UNKNOWN,
++                    "Metal has no such view: format %d of an image of format %d",
++                    view_format, image_format);
++}
++
+ VkResult
+ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+                    const VkImageViewCreateInfo *pCreateInfo)
+@@ -57,8 +234,17 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+ 
+    memset(view, 0, sizeof(*view));
+ 
++   if (!is_view_info_valid(image, view, pCreateInfo))
++      return vk_errorf(dev, VK_ERROR_UNKNOWN, "not a valid image view");
++
+    vk_image_view_init(&dev->vk, &view->vk, pCreateInfo);
+ 
++   /* struct kk_view_layout has no room for more */
++   if (view->vk.base_mip_level > UINT8_MAX || view->vk.level_count > UINT8_MAX ||
++       view->vk.base_array_layer > UINT16_MAX ||
++       view->vk.layer_count > UINT16_MAX)
++      return refuse_view(dev, view);
++
+    if (image->wsi_opaque_alpha &&
+        (pCreateInfo->flags & VK_IMAGE_VIEW_CREATE_DRIVER_INTERNAL_BIT_MESA))
+       view->vk.swizzle.a = VK_COMPONENT_SWIZZLE_ONE;
+@@ -106,7 +292,8 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+ 
+       view->planes[view_plane].format = p_format;
+       const struct kk_va_format *supported_format = kk_get_va_format(p_format);
+-      assert(supported_format);
++      if (!supported_format)
++         return refuse_view(dev, view);
+ 
+       struct kk_view_layout view_layout = {
+          .view_type = remove_1d_view_types(view->vk.view_type),
+@@ -149,10 +336,22 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+           view->vk.view_type != VK_IMAGE_VIEW_TYPE_3D)
+          mtl_handle = image->planes[image_plane].mtl_handle_array;
+ 
++      /* What mtl_handle is */
++      struct kk_image_layout texture_layout = plane->layout;
++      if (mtl_handle != plane->mtl_handle) {
++         texture_layout.type = MTL_TEXTURE_TYPE_2D_ARRAY;
++         texture_layout.layers *= texture_layout.depth_px;
++         texture_layout.depth_px = 1u;
++      }
++
+       /* Block texel view requires subresource aliasing. We do it here to avoid
+        * having to create a texture for every possible subresource up-front */
+       if (util_format_is_compressed(plane->layout.format.pipe) &&
+           !util_format_is_compressed(view_layout.format.pipe)) {
++         if (view_layout.base_level >= plane->layout.levels ||
++             view_layout.base_array_layer >= plane->layout.layers)
++            return refuse_view(dev, view);
++
+          uint64_t subres_offset_B =
+             kk_get_layer_level_B(&plane->layout, view_layout.base_array_layer,
+                                  view_layout.base_level);
+@@ -167,9 +366,13 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+          subres_layout.format.pipe = view_layout.format.pipe;
+          subres_layout.format.mtl = view_layout.format.mtl;
+ 
++         if (!can_alias_blocks(plane, &subres_layout))
++            return refuse_view(dev, view);
++
+          mtl_handle = kk_image_plane_create_texture(plane, &subres_layout,
+                                                     subres_offset_B);
+          view->planes[view_plane].mtl_handle_subres = mtl_handle;
++         texture_layout = subres_layout;
+ 
+          /* Adjust for new base texture pointing to subresource */
+          view_layout.base_level = 0u;
+@@ -178,10 +381,11 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+          view_layout.array_len = subres_layout.layers;
+       }
+ 
++      bool refused = false;
+       if (view->vk.usage &
+           (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)) {
+          view->planes[view_plane].mtl_handle_sampled =
+-            mtl_new_texture_view_with(mtl_handle, &view_layout);
++            new_view(mtl_handle, &texture_layout, &view_layout, &refused);
+          view->planes[view_plane].sampled_gpu_resource_id =
+             mtl_texture_get_gpu_resource_id(
+                view->planes[view_plane].mtl_handle_sampled);
+@@ -194,7 +398,7 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+             view_layout.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+ 
+          view->planes[view_plane].mtl_handle_storage =
+-            mtl_new_texture_view_with(mtl_handle, &view_layout);
++            new_view(mtl_handle, &texture_layout, &view_layout, &refused);
+          view->planes[view_plane].storage_gpu_resource_id =
+             mtl_texture_get_gpu_resource_id(
+                view->planes[view_plane].mtl_handle_storage);
+@@ -217,7 +421,7 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+                                        ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                        : original_type;
+             view->planes[view_plane].mtl_handle_input =
+-               mtl_new_texture_view_with(mtl_handle, &view_layout);
++               new_view(mtl_handle, &texture_layout, &view_layout, &refused);
+          } else
+             view->planes[view_plane].mtl_handle_input = mtl_retain(mtl_handle);
+          view->planes[view_plane].input_gpu_resource_id =
+@@ -229,10 +433,14 @@ kk_image_view_init(struct kk_device *dev, struct kk_image_view *view,
+          if (requires_format_change) {
+             view_layout.view_type = original_type;
+             view->planes[view_plane].mtl_handle_render =
+-               mtl_new_texture_view_with_no_swizzle(mtl_handle, &view_layout);
++               new_view_no_swizzle(mtl_handle, &texture_layout, &view_layout,
++                                   &refused);
+          } else /* Subresource indices will be set in attachment descriptor */
+             view->planes[view_plane].mtl_handle_render = mtl_retain(mtl_handle);
+       }
++
++      if (refused)
++         return refuse_view(dev, view);
+    }
+ 
+    return VK_SUCCESS;
