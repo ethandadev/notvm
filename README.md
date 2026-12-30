@@ -134,6 +134,8 @@ not work, and 20 were only started or not tried. Three of the problems were in n
 - **Play games in Linux**: a game gets the mouse by itself. Minecraft 26.4.1 was played with 3D on.
 - **Choose what the Command key is** in the machine: Super, Control, Alt or automatic.
 - **Record the screen** to an MP4, with the machine's sound if you like.
+- **Let it feel like a laptop**: the Mac's volume and brightness keys in immersive mode, its light sensor, a battery you can
+  pretend to run on, and a fan you can hear. The real keys and the fan were not tried yet.
 - **Choose what it calls itself**, Arm laptops included: Surface Laptop 7, ThinkPad T14s, XPS 13.
 - **Hold it back**: limit its network, keep it on the efficiency cores. Its process runs in a macOS
   [sandbox](docs/sandbox.md), with a few exceptions.
@@ -144,7 +146,7 @@ not work, and 20 were only started or not tried. Three of the problems were in n
 **From the command line only, for now**
 
 - Virtual machines inside a Linux machine (`--nested`), on an M3 or newer.
-- An encrypted second disk, a serial port, and the Mac's light sensor.
+- An encrypted second disk, and a serial port.
 - `notvm scorecard`, which shows [what virtualization detectors still see](docs/scorecard.md).
 
 Everything is in the [command line guide](docs/command-line.md), with the keys that work in a machine's window.

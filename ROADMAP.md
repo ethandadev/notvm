@@ -262,7 +262,7 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   the bit is set again (tried in tests of each device, and in Debian 13: the bit off and on for the network card and a
   shared folder, the folder also across a suspend, and three kexecs; not with a kernel older than 6.12)
 - [x] Two requests to a machine's window within one turn of its loop no longer overwrite each other
-- [ ] The tests of Send to Another Mac now and then hang or fail on a busy Mac; their helper waits without a limit
+- [x] The tests of Send to Another Mac no longer hang or fail on a busy Mac: their links clashed over ports still in use
 - [ ] Textures of geometry and tessellation shaders after a change of program: virglrenderer sets only those of vertex
   and fragment shaders again, so such a draw can read the wrong ones (seen in a test of the library with 80 textures in
   one draw; no program is known to show it)
@@ -301,12 +301,14 @@ Suggested and not built. Each keeps the rule that nothing is installed in the gu
   (needs the vendor's driver; untried); `--fingerprint` runs the machine unsandboxed like `--camera`. In the app it is under Input
 - [x] Your own setup screen on F2 or Delete (boot order, boot once, Secure Boot, TPM, CPU count, memory, network and USB display adapters) and a "No bootable device" screen with a POST beep: drawn by notvm into the framebuffer before the guest starts, settings kept in `<disk>.setup`, applied by restarting the machine (`--setup-screen`, `--no-setup-screen`; app: Setup screen at start). Tried headless in the Debian lab guest (`ctl key F2`): CPU count, Secure Boot on and off, TPM off and the boot order in the firmware's variables were seen by the guest after the restart. Not tried: the real window (checklist in [docs/setup-screen.md](docs/setup-screen.md)), hearing the beep, USB or network entries in the boot order (the firmware here does not keep entries for them), Windows. It is not the firmware's own menu, which Esc in the guest still reaches.
 - [ ] Touch ID as a USB fingerprint reader for `fprintd` and Windows Hello; the guest learns only that the user is present
-- [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys as ACPI hotkey events
-- [x] Battery wear (cycle count, capacity), on machines made with 1.1, and a "pretend unplugged" switch, `notvm ctl <disk> unplugged on`, not in the app. Tried in a Debian guest, not in Windows
+- [ ] Laptop hotkeys: the Mac's brightness, volume and mic-mute keys (partly: as keys of the USB keyboard, not as ACPI
+  hotkey events, in immersive mode and with `ctl key`, for machines of hardware revision 6; a Debian guest got them from
+  `ctl key`, and nobody has pressed the Mac's own yet)
+- [x] Battery wear (cycle count, capacity), on machines made with 1.1, and a "pretend unplugged" switch, `notvm ctl <disk> unplugged on`, and Pretend to Be Unplugged in the app. Tried in a Debian guest, not in Windows, and not from the app
 - [x] The guest's power-saver profile follows the Mac's Low Power Mode (Linux, through the helper script; tried in a Debian guest with power-profiles-daemon, with a stand-in for the Mac's setting)
-- [ ] The Mac's ambient light sensor for the guest's auto-brightness (partly: `--light-sensor`; a Debian guest read the right value; not in the app)
-- [ ] Fan noise that follows the guest's load, optional (partly: `--fan-noise`; nobody has heard it yet; not in the app)
-- [ ] A lid animation on suspend and resume (not with Reduce Motion)
+- [ ] The Mac's ambient light sensor for the guest's auto-brightness (partly: `--light-sensor`, and Light sensor on the Display page; a Debian guest read the right value; no change of light was tried)
+- [ ] Fan noise that follows the guest's load, optional (partly: `--fan-noise`, and Fan noise on the Display page; nobody has heard it yet)
+- [ ] A lid animation on suspend and resume, not with Reduce Motion (partly: written and tested, not yet seen in a window)
 - [ ] Send a machine to another Mac (partly: **Send to Another Mac…** in the File menu, paired by a six-digit code, with a saved state only to the same chip and notvm version; tried between two libraries on one Mac, a suspended machine included, not between two Macs; its window was drawn by tests, not used by hand; [docs/app-extras.md](docs/app-extras.md#send-to-another-mac))
 - [x] Boot a machine at a chosen date and time: `--clock <RFC 3339 date>` (`--clock-run running|frozen`) sets the hardware clock, which the firmware reads too, moves the SMBIOS firmware date before it and lasts through a suspend; `--block-ntp` drops what the guest sends time servers, and notvm warns without it (web servers' `Date` can still tell it). Not yet tried in a guest
 - [ ] ARM laptop profiles (Surface Laptop 7, ThinkPad T14s Gen 6, XPS 13 9345): partly. The SMBIOS and ACPI names, the battery and memory, and the Oryon MIDR are done and were tried in Linux ([docs/stealth.md](docs/stealth.md#arm-laptop-profiles)); a machine made by 1.2 also has an OEM drive, a Qualcomm host bridge and USB controller and its network on USB; the sound controller stays Intel's, and Windows is untried
