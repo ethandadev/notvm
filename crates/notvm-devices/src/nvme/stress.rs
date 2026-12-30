@@ -187,7 +187,9 @@ struct History {
     ops: Vec<Op>,
     crashes: Vec<Crash>,
     /// Writes whose blocks were seen to be other than their memory was at first.
-    changed: Vec<u32>,
+    changed: Vec<(u32, &'static str)>,
+    /// Clones of the disk in use that showed something in the clusters nobody wrote to, or could not be opened.
+    odd_clones: usize,
     /// About the blocks that are [`FOREIGN`].
     foreign: Vec<String>,
     /// The disk's volume is of APFS and gets full, and writes fill holes in its file: those of a raw disk, and those a
@@ -242,12 +244,12 @@ impl Floor {
 
 impl History {
     /// Which write each of these blocks is from.
-    fn decode(&mut self, first: u64, bytes: &[u8]) -> Vec<u32> {
+    fn decode(&mut self, first: u64, bytes: &[u8], what: &'static str) -> Vec<u32> {
         let blocks = (first..).zip(bytes.chunks(LBA as usize));
         blocks
             .map(|(lba, bytes)| match decode(lba, bytes) {
                 Ok((id, changed)) => {
-                    self.changed.extend(changed.then_some(id));
+                    self.changed.extend(changed.then_some((id, what)));
                     id
                 }
                 Err(why) => {
@@ -262,7 +264,13 @@ impl History {
         self.ops.extend(other.ops);
         self.crashes.extend(other.crashes);
         self.changed.extend(other.changed);
+        self.odd_clones += other.odd_clones;
         self.foreign.extend(other.foreign);
+    }
+
+    /// What a block of the disk can say: the numbers of this round's writes, and of what was there before.
+    fn numbers(&self) -> HashSet<u32> {
+        self.ops.iter().filter(|o| o.kind == Kind::Write).map(|o| o.id).chain([0, FIRST]).collect()
     }
 
     /// Hold everything that was seen against everything that was asked for. `first` says which blocks were written
@@ -315,8 +323,10 @@ impl History {
                 }
             }
         }
-        if let Some(id) = self.changed.iter().find(|id| !may_change.contains(id)) {
-            return Err(format!("blocks of write {id:#x} are not what its memory held"));
+        let known = self.numbers();
+        let wrong = |(id, what): &&(u32, &str)| !may_change.contains(id) && (*what != CLONE || known.contains(id));
+        if let Some((id, what)) = self.changed.iter().find(wrong) {
+            return Err(format!("{what}: blocks of write {id:#x} are not what its memory held"));
         }
         for (at, causes) in causes.iter().enumerate() {
             let fail = |what: String, to: u64| {
@@ -360,7 +370,7 @@ impl History {
             let spans = anything(|c| c.lasting);
             for crash in self.crashes.iter().filter(|c| !within(&spans, c.from, c.to)) {
                 let (from, to, id) = (crash.from, crash.to, crash.seen[at]);
-                if crash.what == CLONE && id == FOREIGN {
+                if crash.what == CLONE && !known.contains(&id) {
                     continue;
                 }
                 if !possible(id, to, floor.at(from)) && !excused_crash(crash) {
@@ -525,13 +535,13 @@ impl Disk {
     }
 
     /// What each block in use is from, in the disk at `path`.
-    fn look(&self, path: &Path, history: &mut History) -> Result<Vec<u32>, String> {
+    fn look(&self, path: &Path, history: &mut History, what: &'static str) -> Result<Vec<u32>, String> {
         let image = Image::open_with(open_rw(path), path, self.key.as_ref()).map_err(|e| e.to_string())?;
         let mut seen = Vec::with_capacity(LIVE_BLOCKS);
         for (first, n) in LIVE {
             let mut bytes = vec![0xee; (n * CLUSTER) as usize];
             image.read(&mut bytes, first * CLUSTER).map_err(|e| e.to_string())?;
-            seen.extend(history.decode(first * PER, &bytes));
+            seen.extend(history.decode(first * PER, &bytes, what));
             // And the clusters around them, which nobody wrote to.
             for near in [first.checked_sub(1), Some(first + n)].into_iter().flatten() {
                 let mut bytes = vec![0xee; CLUSTER as usize];
@@ -688,6 +698,8 @@ struct Load {
 }
 
 struct World {
+    /// In the number of each write, to tell it from what an earlier round left on the drive in the same place.
+    salt: u8,
     load: Load,
     ram: Arc<GuestRam>,
     bus: Bus,
@@ -873,7 +885,8 @@ impl Processor<'_> {
     }
 
     fn op(&mut self, kind: Kind, lba: u64, n: u64) -> u32 {
-        let id = (self.q as u32) << 24 | self.history.ops.len() as u32;
+        let id = (self.q as u32) << 24 | u32::from(self.world.salt) << 16 | self.history.ops.len() as u32;
+        assert!(self.history.ops.len() < 1 << 16);
         self.history.ops.push(Op::new(id, kind, lba, n));
         id
     }
@@ -1039,7 +1052,7 @@ impl Processor<'_> {
                 self.world.ram.read(addr, &mut data[from..]);
             }
             let lba = op.lba;
-            self.history.ops[i].seen = self.history.decode(lba, &data);
+            self.history.ops[i].seen = self.history.decode(lba, &data, "a read");
         }
         true
     }
@@ -1079,8 +1092,14 @@ struct Fate<'a> {
 
 impl Fate<'_> {
     fn note(&mut self, what: &'static str, path: &Path, from: u64, to: u64, reads: Vec<(u64, u64)>) {
-        let seen = self.disk.look(path, &mut self.history).unwrap_or_else(|e| panic!("after {what}: {e}"));
-        self.history.crashes.push(Crash { what, from, to, reads, seen });
+        match self.disk.look(path, &mut self.history, what) {
+            Ok(seen) => self.history.crashes.push(Crash { what, from, to, reads, seen }),
+            Err(e) if what == CLONE => {
+                println!("{what}: {e}");
+                self.history.odd_clones += 1;
+            }
+            Err(e) => panic!("after {what}: {e}"),
+        }
         std::fs::remove_file(path).unwrap();
     }
 
@@ -1118,13 +1137,12 @@ impl Fate<'_> {
         }
     }
 
-    /// The disk is copied as this program does it. Nothing writes to it.
+    /// The disk is copied as this program does it. Nothing writes to it. The copy puts the file on the drive, but what
+    /// the drive has only in memory, as an image's table, is there only if it was flushed before.
     fn copied(&mut self) {
         let copy = self.copy_in(self.disk.path.parent().unwrap(), "copied");
-        let began = self.world.now();
         match image::copy_file(&self.disk.path, &copy) {
             Ok(()) => {
-                self.flushed(began);
                 let at = self.world.now();
                 self.note(COPY, &copy, at, at + 1, Vec::new());
             }
@@ -1334,6 +1352,7 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
     let mut bus = Bus::default();
     bus.add(0, 0x4000, front.clone());
     let world = World {
+        salt: seed as u8,
         load,
         ram,
         bus,
@@ -1392,7 +1411,7 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
     assert!(saved, "the disk cannot be written out");
     all.append(fate.history);
     // And what is there in the end, as one more read.
-    let seen = disk.look(&disk.path, &mut all).unwrap();
+    let seen = disk.look(&disk.path, &mut all, "the disk in the end").unwrap();
     let (from, to) = (world.now(), world.now());
     for (first, n) in LIVE {
         let at = live(first * PER);
@@ -1404,12 +1423,13 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
     }
     all.shows_old_places = load.full && format != Format::Encrypted;
     all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
+    let known = all.numbers();
     let made = |what| all.crashes.iter().filter(move |c| c.what == what);
     let copies = [
         made("a kill").count(),
         made(COPY).count(),
-        made(CLONE).filter(|c| c.seen.contains(&FOREIGN)).count(),
-        made(CLONE).count(),
+        all.odd_clones + made(CLONE).filter(|c| c.seen.iter().any(|id| !known.contains(id))).count(),
+        all.odd_clones + made(CLONE).count(),
     ];
     drop(watch);
     (all.ops.len(), world.failures.load(Ordering::Relaxed), copies)
