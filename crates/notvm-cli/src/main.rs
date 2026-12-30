@@ -309,7 +309,9 @@ fn check_disks(args: &Args) -> std::io::Result<()> {
         }
         // Without firmware there are no variables, and a disk that is thrown away leaves nothing: neither shows a run.
         let keeps_nothing = args.firmware.is_none() || first && args.disposable;
-        if let Some(line) = notvm_devices::import::refuse_at_start(disk, main, nvram, keeps_nothing)? {
+        let line = notvm_devices::import::refuse_at_start(disk, main, nvram, keeps_nothing)?;
+        // Both the supervisor and the machine's own process come by here.
+        if let Some(line) = line.filter(|_| !supervisor::is_vmm()) {
             eprintln!("{line}");
         }
     }
