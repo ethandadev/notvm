@@ -966,6 +966,16 @@ mod tests {
     }
 
     #[test]
+    fn media_keys_a_guest_never_takes_are_not_kept_without_end() {
+        let mut keyboard = HidDevice::new(Kind::Keyboard);
+        keyboard.add_media_keys();
+        for n in 0..MEDIA_QUEUE * 3 {
+            keyboard.key(media::VOLUME_UP, n % 2 == 0);
+        }
+        assert_eq!(keyboard.consumed.len(), MEDIA_QUEUE);
+    }
+
+    #[test]
     fn input_a_guest_never_takes_is_not_kept_without_end() {
         for kind in [Kind::Keyboard, Kind::Mouse, Kind::Tablet] {
             let mut device = HidDevice::new(kind);
