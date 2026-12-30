@@ -1,0 +1,64 @@
+proxy: start the server with its socket only
+
+The server is forked from the program that uses the library and kept every descriptor of it that has no close-on-exec
+flag. The server works on what a guest sends it, so it is the last process that should hold a file it has no use for;
+notVM's engine had the disk of the machine open like that. Between fork and exec, set the flag on everything but the
+standard streams and the server's socket. It takes nothing else by descriptor.
+
+The flag is set in the child, so the program itself is not changed, and descriptors that another thread opens just before
+the fork are covered as well.
+
+diff --git a/src/proxy/proxy_server.c b/src/proxy/proxy_server.c
+index c9ea27e..5a31277 100644
+--- a/src/proxy/proxy_server.c
++++ b/src/proxy/proxy_server.c
+@@ -5,6 +5,7 @@
+ 
+ #include "proxy_server.h"
+ 
++#include <fcntl.h>
+ #include <signal.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
+@@ -36,6 +37,22 @@ proxy_server_destroy(struct proxy_server *srv)
+    free(srv);
+ }
+ 
++/* Runs between fork and exec: only async-signal-safe calls. */
++static void
++proxy_server_keep_fds(int remote_fd, int limit)
++{
++   /* Marked and not closed: the effect at exec is the same, and macOS ends a process that
++    * closes a descriptor which a system library has put under guard.
++    */
++   for (int fd = STDERR_FILENO + 1; fd < limit; fd++) {
++      if (fd == remote_fd)
++         continue;
++      const int flags = fcntl(fd, F_GETFD);
++      if (flags >= 0 && !(flags & FD_CLOEXEC))
++         fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
++   }
++}
++
+ static bool
+ proxy_server_fork(struct proxy_server *srv)
+ {
+@@ -45,6 +62,8 @@ proxy_server_fork(struct proxy_server *srv)
+    const int client_fd = socket_fds[0];
+    const int remote_fd = socket_fds[1];
+ 
++   const int fd_limit = getdtablesize();
++
+    pid_t pid = fork();
+    if (pid < 0) {
+       proxy_log("failed to fork proxy server");
+@@ -63,6 +82,9 @@ proxy_server_fork(struct proxy_server *srv)
+       /* do not receive signals from terminal */
+       setpgid(0, 0);
+ 
++      /* the server gets its socket and the standard streams, whatever else is open here */
++      proxy_server_keep_fds(remote_fd, fd_limit);
++
+       char fd_str[16];
+       snprintf(fd_str, sizeof(fd_str), "%d", remote_fd);
+ 
