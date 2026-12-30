@@ -630,6 +630,14 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(why?.hasSuffix(".") == true)
     #expect(why?.contains("Discard Saved State") == true)
     #expect(Library.reason(in: "nothing of ours") == nil)
+    // One that a newer notvm suspended is to be resumed there, and what discarding it costs is said.
+    let newer = Library.reason(in: """
+        notvm: cannot resume from x: another version of notvm wrote it. Resume the machine in that version, which is \
+        probably a newer one. --discard-state starts it afresh and loses what was not saved
+        """)
+    #expect(newer?.contains("Resume the machine in that version") == true)
+    #expect(newer?.hasSuffix("Discard Saved State on the machine’s page starts it afresh, and what was not saved is lost.") == true)
+    #expect(newer?.contains("--") == false)
 }
 
 @Test func theMenuShowsTheChosenShortcut() {

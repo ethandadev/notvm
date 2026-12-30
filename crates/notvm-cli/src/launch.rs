@@ -830,7 +830,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             let processors = unsafe {
                 let mut memories = vec![ram.bytes()];
                 memories.extend(screen.as_ref().map(|fb| fb.mem.bytes()));
-                saved.restore(&machine.bus, &mut memories)?
+                saved
+                    .restore(&machine.bus, &mut memories)
+                    .map_err(|e| format!("cannot resume from {}: {e}", path.display()))?
             };
             // Given up before the guest runs: it must never be used twice.
             let devices = machine.clone();

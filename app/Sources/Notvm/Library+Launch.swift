@@ -406,6 +406,9 @@ extension Library {
             return nil
         }
         return sentence(line.dropFirst("notvm: ".count)
+            .replacingOccurrences(of: "--discard-state starts it afresh and loses what was not saved", with: String(localized: """
+                Discard Saved State on the machine’s page starts it afresh, and what was not saved is lost
+                """))
             .replacingOccurrences(of: "--discard-state starts the machine afresh",
                                   with: String(localized: "To start afresh, use Discard Saved State on the machine’s page"))
             .replacingOccurrences(of: """

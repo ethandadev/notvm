@@ -352,7 +352,12 @@ fn open_with(key: Option<&Sealer>, disk: &Path, shape: &Shape) -> Result<Option<
         _ => &versions[..3],
     };
     if start[..8] != MAGIC[..] || !known.contains(&version) {
-        return Err(refuse("another version of notvm wrote it"));
+        // The app knows the last sentence by its words, and says where that is done in it.
+        return Err(format!(
+            "cannot resume from {}: another version of notvm wrote it. Resume the machine in that version, which is \
+             probably a newer one. --discard-state starts it afresh and loses what was not saved",
+            path.display()
+        ));
     }
     let mut rest: Box<dyn Read> = match (key, version == SEALED) {
         (Some(key), true) => Box::new(key.reader(Purpose::Suspend, rest).map_err(|_| refuse("it is cut short"))?),
@@ -826,7 +831,9 @@ mod tests {
             for unknown in [9u32, 0x809, 0x803, 0x802, 0x103, 0x204, 0xc05] {
                 bytes[8..12].copy_from_slice(&unknown.to_le_bytes());
                 fs::write(file_of(&disk), &bytes).unwrap();
-                assert!(refused(&shape).contains("another version"), "{unknown:#x}");
+                let why = refused(&shape);
+                assert!(why.contains("another version") && why.contains("Resume the machine in that version"), "{why}");
+                assert!(why.ends_with(". --discard-state starts it afresh and loses what was not saved"), "{why}");
             }
             // Nor is a number with the additions of two revisions, or with one that comes after ours.
             for added in [0x300u32, 0x500, 0x600, 0x700, 0xb00, 0xd00, 0xf00, 0x1000, 0x1800] {
