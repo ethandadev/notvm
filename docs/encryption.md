@@ -173,6 +173,10 @@ Read this before relying on it.
   and the TPM's state. It has none yet, and old snapshots hold the file in the clear. A `.fingerprint` that cannot be
   read or unsealed does not stop the machine: it is put aside as `.fingerprint.unreadable`, and the fingerprints are
   to be added again.
+- **Fingerprints after going back to 1.5.** 1.5 and older cannot read a sealed `.fingerprint` and start the machine with
+  no fingerprints. The file is left alone until the system in the machine adds or removes one. 1.5 then writes its own
+  list over it, in the clear: what was sealed is gone, and the new one lies unencrypted beside the disk until 1.6 or
+  newer starts the machine and seals it.
 - **Copies from before.** Variables and TPM state that 1.1 and older wrote in the clear are replaced by sealed ones, not erased
   from the drive, and backups and snapshots taken earlier still hold them.
 - **Older copies put back.** Whoever can write to your files can put back an older `.nvram`, `.tpm` or `.fingerprint`
