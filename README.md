@@ -194,6 +194,8 @@ taken](docs/benchmarks.md)
 - **Show several monitors in Windows.** Only Linux machines can have more than one, and Immersive fills one display.
 - **Join your network as a computer of its own**, except with `--bridge` and `sudo`, which has not been tried on a real
   network.
+- **Run Vulkan safely.** Leave it off for now: a faulty program in a machine that has it turned on may be able to crash
+  the whole Mac. It is off unless you turned it on, and the usual 3D (OpenGL) does not use it.
 - **Confine everything.** Machines with the camera, the microphone, the fingerprint reader or Vulkan run outside the
   sandbox, and it has not been tried in a window yet. [What it covers](docs/sandbox.md)
 
