@@ -6,7 +6,7 @@ use crate::group_commit::GroupCommit;
 use crate::image::{self, Image};
 use crate::irqline::Line;
 use crate::msix::{self, Msix};
-use crate::pci::{PciConfig, PciFunction};
+use crate::pci::{BusMaster, PciConfig, PciFunction, Turn};
 use notvm_core::bus;
 use notvm_core::cores::{Follow, Role};
 use notvm_core::mem::GuestRam;
@@ -149,12 +149,19 @@ struct Comp {
     msix: Msix,
     /// As the driver last left the function's capability (see `Nvme::config_written`).
     msix_state: msix::State,
+    /// Bus Master has been cleared (see [`BusMaster`]). A message is a write to memory, so it waits too.
+    halted: bool,
 }
 
 impl Comp {
+    /// How messages may be sent now.
+    fn deliverable(&self, state: msix::State) -> msix::State {
+        msix::State { masked: state.masked || self.halted, ..state }
+    }
+
     /// Tell the driver about completions: by message if it has turned MSI-X on, else by holding the line.
     fn update_irq(&mut self) {
-        let msix = self.msix_state;
+        let msix = self.deliverable(self.msix_state);
         let posted = std::mem::take(&mut self.posted);
         if msix.enabled {
             for (i, cq) in self.cqs.iter().enumerate() {
@@ -730,6 +737,7 @@ pub struct Nvme {
     asq: u64,
     acq: u64,
     sqs: [Sq; MAX_QUEUES],
+    bus: BusMaster,
     /// The hardware revision shown (`notvm_core::hardware`).
     hardware: u32,
 }
@@ -794,6 +802,7 @@ impl Nvme {
             line: Line::new(move |level| Gic::set_spi(intid, level)),
             msix: Msix::new(MAX_QUEUES, send_message),
             msix_state: msix::State::default(),
+            halted: false,
         };
         let raw = disk.raw_file().and_then(|file| file.try_clone().ok());
         let table = disk.table_file().and_then(|file| file.try_clone().ok());
@@ -824,6 +833,7 @@ impl Nvme {
             asq: 0,
             acq: 0,
             sqs: [Sq::default(); MAX_QUEUES],
+            bus: BusMaster::default(),
             hardware: notvm_core::hardware::V0_9,
         })
     }
@@ -837,7 +847,22 @@ impl Nvme {
         comp.cqs = [Cq::default(); MAX_QUEUES];
         comp.posted = 0;
         comp.msix.clear();
+        comp.halted = self.bus.reset(&self.cfg);
         comp.update_irq();
+    }
+
+    /// Take up the queues again, which were left as they were.
+    fn go_on(&mut self) {
+        {
+            let mut comp = self.shared.comp.lock().unwrap();
+            comp.halted = false;
+            let state = comp.msix_state;
+            comp.msix.flush(state);
+            comp.update_irq();
+        }
+        for q in 0..MAX_QUEUES {
+            self.process_sq(q);
+        }
     }
 
     fn enable(&mut self) {
@@ -1185,6 +1210,7 @@ impl PciFunction for Nvme {
         w.u16(comp.posted);
         w.bool(comp.line.level());
         comp.msix.save(w);
+        self.bus.save(w);
         Ok(())
     }
 
@@ -1227,21 +1253,36 @@ impl PciFunction for Nvme {
         }
         comp.posted = r.u16()?;
         comp.line.restore(r.bool()?);
-        comp.msix.restore(r)
+        comp.msix.restore(r)?;
+        comp.halted = self.bus.restore(r, &self.cfg)?;
+        Ok(())
     }
 
     fn config_written(&mut self) {
-        let state = self.cfg.msix_state();
-        let mut comp = self.shared.comp.lock().unwrap();
-        comp.msix_state = state;
-        comp.msix.flush(state);
-        comp.update_irq();
+        let turn = self.bus.written(&self.cfg);
+        {
+            let state = self.cfg.msix_state();
+            let mut comp = self.shared.comp.lock().unwrap();
+            comp.halted |= turn == Turn::Halt;
+            comp.msix_state = state;
+            let state = comp.deliverable(state);
+            comp.msix.flush(state);
+            comp.update_irq();
+        }
+        match turn {
+            // What is in hand is finished before the write returns.
+            Turn::Halt => self.shared.drain(),
+            Turn::GoOn => self.go_on(),
+            Turn::Same => {}
+        }
     }
 
     fn bar_write(&mut self, _bar: usize, off: u64, size: usize, val: u64) {
         if (MSIX_TABLE..MSIX_TABLE + MAX_QUEUES as u64 * 16).contains(&off) {
             let state = self.cfg.msix_state();
-            return self.shared.comp.lock().unwrap().msix.write(off - MSIX_TABLE, size, val, state);
+            let mut comp = self.shared.comp.lock().unwrap();
+            let state = comp.deliverable(state);
+            return comp.msix.write(off - MSIX_TABLE, size, val, state);
         }
         match off {
             0x0c => {
@@ -1304,7 +1345,11 @@ impl PciFunction for Nvme {
                     }
                 } else if self.sqs[q].active && v < self.sqs[q].size {
                     self.sqs[q].tail = v;
-                    self.process_sq(q);
+                    if self.bus.rung() {
+                        self.go_on();
+                    } else if !self.bus.halted() {
+                        self.process_sq(q);
+                    }
                 }
             }
             _ => {}
@@ -2668,6 +2713,101 @@ mod tests {
             }
         }
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// With Bus Master cleared the drive takes no command and writes no answer, and what was put in its queues waits.
+    #[test]
+    fn stops_when_the_guest_clears_bus_master() {
+        use crate::pci::driver::{bus_master, measure_bars};
+        let moment = || std::thread::sleep(std::time::Duration::from_millis(100));
+        // What the controller could write to: the queues and the data.
+        let memory = |ram: &GuestRam| {
+            let mut all = vec![0; 2 << 20];
+            ram.read(BASE, &mut all);
+            all
+        };
+        let mut rig = Rig::new();
+        bus_master(&mut rig.n, true);
+        let read = |rig: &mut Rig, cid: u16| {
+            rig.put(1, 0x02, cid, cid as u64 * 8, 8, 0, DATA);
+            rig.ring(1);
+        };
+        let served = |rig: &mut Rig, cids: u16| {
+            let mut answered = rig.answered(1);
+            answered.sort();
+            assert_eq!(answered, (0..cids).map(|cid| (cid, SC_OK)).collect::<Vec<_>>());
+        };
+
+        // While its threads are at work, too: as soon as the write has returned, nothing changes any more.
+        for cid in 0..20 {
+            rig.put(1, 0x02, cid, cid as u64 * 8, 8, 0, DATA);
+        }
+        rig.ring(1);
+        bus_master(&mut rig.n, false);
+        let (then, messages) = (memory(&rig.ram), rig.sent.lock().unwrap().len());
+        moment();
+        assert!(memory(&rig.ram) == then, "memory was written after Bus Master was cleared");
+        assert_eq!(rig.sent.lock().unwrap().len(), messages, "a message was sent with Bus Master cleared");
+        bus_master(&mut rig.n, true);
+        served(&mut rig, 20);
+
+        // A command put in while the bit is off waits, an admin command too, and both are carried out once it is on.
+        bus_master(&mut rig.n, false);
+        read(&mut rig, 20);
+        let mut identify = [0u8; 64];
+        identify[0] = 0x06;
+        identify[24..32].copy_from_slice(&DATA.to_le_bytes());
+        identify[40] = 1;
+        rig.ram.write(BASE + rig.admin_tail as u64 * 64, &identify);
+        rig.admin_tail += 1;
+        let then = memory(&rig.ram);
+        rig.n.bar_write(0, 0x1000, 4, rig.admin_tail as u64);
+        moment();
+        assert!(memory(&rig.ram) == then, "a command was served with Bus Master cleared");
+
+        // It is so in a machine that is suspended then, and in the one that wakes.
+        rig.n.freeze();
+        let mut w = Writer::default();
+        rig.n.save(&mut w).unwrap();
+        let mut woken = Nvme::new(rig.ram.clone(), tempfile(), 40, |_, _| {}, "m", "s", 4 << 20).unwrap();
+        for at in 0..256 {
+            let byte = rig.n.cfg.read(at, 1);
+            woken.cfg.write(at, 1, byte);
+        }
+        woken.config_written();
+        let mut r = Reader::new(&w.0);
+        woken.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        rig.n = woken;
+        rig.n.thaw();
+        moment();
+        assert!(memory(&rig.ram) == then, "a command was served with Bus Master cleared, after waking");
+        bus_master(&mut rig.n, true);
+        served(&mut rig, 21);
+
+        // Another system (kexec) sets the bit before it resets the drive: the queues of the one before are left alone,
+        // until the reset or a doorbell.
+        bus_master(&mut rig.n, false);
+        read(&mut rig, 21);
+        let then = memory(&rig.ram);
+        measure_bars(&mut rig.n);
+        bus_master(&mut rig.n, true);
+        moment();
+        assert!(memory(&rig.ram) == then, "the queues of the system before were taken up again");
+        rig.ring(1);
+        served(&mut rig, 22);
+
+        // Reset with the bit off, it waits for the bit all the same.
+        bus_master(&mut rig.n, false);
+        rig.n.bar_write(0, 0x14, 4, 0);
+        rig.ram.write(BASE, &vec![0; 2 << 20]);
+        rig.n.bar_write(0, 0x14, 4, 1);
+        rig.ram.write(BASE, &identify);
+        rig.n.bar_write(0, 0x1000, 4, 1);
+        moment();
+        assert!(rig.entry(0, 0).is_none(), "a command was served with Bus Master cleared, after a reset");
+        bus_master(&mut rig.n, true);
+        assert!(rig.entry(0, 0).is_some());
     }
 }
 
