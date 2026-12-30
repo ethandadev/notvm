@@ -109,7 +109,7 @@ impl Persist for Server {
             if !deleted {
                 self.names.insert((parent, name.clone()), id);
             }
-            self.nodes.insert(id, Node { parent, name, lookups, children, deleted, kept });
+            self.nodes.insert(id, Node { parent, name, lookups, children, deleted, kept, file: None });
         }
         self.check_nodes()?;
         let handles = r.u32()?;
@@ -123,7 +123,10 @@ impl Persist for Server {
                     let (node, flags) = (r.u64()?, r.u32()?);
                     // Not to be emptied a second time.
                     match self.open(node, flags & !super::server::L_TRUNC) {
-                        Ok(file) => Some(Handle::File(file, node, flags)),
+                        Ok(file) => {
+                            self.identify(node, &file);
+                            Some(Handle::File(file, node, flags))
+                        }
                         Err(_) => None,
                     }
                 }

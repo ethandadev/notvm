@@ -1,13 +1,35 @@
 //! A folder that is used from the Mac and from the guest at the same time: what each does is seen by the other, and
 //! neither spoils what the other wrote.
 use super::server::tests::{ask, create, limited, named, scratch, write};
-use super::server::{le32, Bytes, Server, FILE_MAX, ROOT};
+use super::server::{le32, le64, Bytes, Server, FILE_MAX, ROOT};
 use std::path::Path;
 
+const LINUX_ESTALE: i32 = 116;
 const L_APPEND: u32 = 0o2000;
 
 fn share(dir: &Path) -> Server {
     Server::new(&dir.join("share"), false).unwrap()
+}
+
+fn lookup(s: &mut Server, parent: u64, name: &str) -> (i32, u64) {
+    let (error, entry) = ask(s, 1, parent, &named(Bytes::default(), name));
+    (error, le64(&entry, 0))
+}
+
+fn read(s: &mut Server, file: (u64, u64)) -> (i32, Vec<u8>) {
+    ask(s, 15, file.0, &Bytes::default().u64(file.1).u64(0).u32(1000).u32(0).u64(0).u64(0).0)
+}
+
+/// GETATTR by the handle, or as `fstat` asks in a Linux guest, by the node alone: the inode and the length.
+fn attributes(s: &mut Server, file: (u64, u64), by_handle: bool) -> (i32, u64, u64) {
+    let (error, a) = ask(s, 3, file.0, &Bytes::default().u32(by_handle.into()).u32(0).u64(file.1).0);
+    (error, le64(&a, 16), le64(&a, 24))
+}
+
+/// SETATTR of the permissions and the time of the last change, by the node.
+fn set_mode_and_time(s: &mut Server, node: u64, mode: u32, time: u64) -> i32 {
+    let body = Bytes::default().u32(1 | 32).u32(0).u64(0).u64(0).u64(0).u64(0).u64(time).u64(0);
+    ask(s, 4, node, &body.u32(0).u32(0).u32(0).u32(mode).0).0
 }
 
 fn append(s: &mut Server, file: (u64, u64), believed_end: u64, data: &[u8], from_memory: bool) -> i32 {
@@ -49,6 +71,81 @@ fn an_append_counts_from_the_true_end() {
     assert_eq!(append(&mut s, file, 0, &[2; 6], false), -libc::EFBIG);
     assert_eq!(append(&mut s, file, 1 << 45, &[2; 5], false), 0);
     assert_eq!(std::fs::metadata(dir.join("share/log")).unwrap().len(), 50);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_open_file_goes_on_wherever_it_is_in_the_folder_and_after_it_is_deleted() {
+    let dir = scratch("moved-within");
+    std::fs::create_dir(dir.join("share/sub")).unwrap();
+    let mut s = share(&dir);
+    let file = create(&mut s, "f");
+    assert_eq!(write(&mut s, file, 0, b"mine"), 0);
+    let goes_on = |s: &mut Server| {
+        assert_eq!(read(s, file), (0, b"mine".to_vec()));
+        assert_eq!(write(s, file, 0, b"mine"), 0);
+        for by_handle in [true, false] {
+            let (error, _, length) = attributes(s, file, by_handle);
+            assert_eq!((error, length), (0, 4), "by handle: {by_handle}");
+        }
+        assert_eq!(set_mode_and_time(s, file.0, 0o640, 1_000_000), 0);
+    };
+    goes_on(&mut s);
+    std::fs::rename(dir.join("share/f"), dir.join("share/sub/g")).unwrap();
+    goes_on(&mut s);
+    // The whole folder may be moved.
+    std::fs::rename(dir.join("share"), dir.join("elsewhere")).unwrap();
+    goes_on(&mut s);
+    // A second name outside does not take it away, neither with the first name nor when that is deleted.
+    std::fs::hard_link(dir.join("elsewhere/sub/g"), dir.join("second")).unwrap();
+    std::fs::read(dir.join("second")).unwrap();
+    goes_on(&mut s);
+    std::fs::remove_file(dir.join("second")).unwrap();
+    goes_on(&mut s);
+    std::fs::remove_file(dir.join("elsewhere/sub/g")).unwrap();
+    goes_on(&mut s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_the_guest_deleted_can_have_its_permissions_and_times_changed() {
+    let dir = scratch("deleted-mode");
+    let mut s = share(&dir);
+    let file = create(&mut s, "t");
+    assert_eq!(ask(&mut s, 10, ROOT, b"t\0").0, 0);
+    std::fs::write(dir.join("share/t"), "newcomer").unwrap();
+    assert_eq!(set_mode_and_time(&mut s, file.0, 0o611, 77), 0);
+    let (_, a) = ask(&mut s, 3, file.0, &[0; 16]);
+    assert_eq!((le64(&a, 16 + 32), le32(&a, 16 + 60) & 0o777), (77, 0o611));
+    assert_ne!(std::os::unix::fs::MetadataExt::mtime(&dir.join("share/t").metadata().unwrap()), 77);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_that_the_mac_puts_in_place_of_another_is_another() {
+    let dir = scratch("replaced");
+    let mut s = share(&dir);
+    let file = create(&mut s, "doc");
+    assert_eq!(write(&mut s, file, 0, b"old"), 0);
+    let inode = attributes(&mut s, file, true).1;
+    // As editors save: a new file, renamed over the old one.
+    std::fs::write(dir.join("share/new"), "longer than before").unwrap();
+    std::fs::rename(dir.join("share/new"), dir.join("share/doc")).unwrap();
+    // The one that is open is what it was, however it is asked for.
+    assert_eq!(read(&mut s, file), (0, b"old".to_vec()));
+    assert_eq!(attributes(&mut s, file, true), (0, inode, 3));
+    assert_eq!(attributes(&mut s, file, false), (0, inode, 3));
+    // What the guest remembered by the name is not opened as something else: Linux asks for the name anew.
+    assert_eq!(ask(&mut s, 14, file.0, &Bytes::default().u32(0).u32(0).0).0, -LINUX_ESTALE);
+    let (error, now) = lookup(&mut s, ROOT, "doc");
+    assert_eq!(error, 0);
+    assert_ne!(now, file.0);
+    let handle = le64(&ask(&mut s, 14, now, &Bytes::default().u32(0).u32(0).0).1, 0);
+    assert_eq!(read(&mut s, (now, handle)).1, b"longer than before");
+    assert_eq!(attributes(&mut s, file, false), (0, inode, 3));
+    assert_eq!(read(&mut s, file), (0, b"old".to_vec()));
+    // Looked up again it is the same one.
+    assert_eq!(lookup(&mut s, ROOT, "doc").1, now);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

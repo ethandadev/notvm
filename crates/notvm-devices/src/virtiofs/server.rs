@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{Error, Result, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 /// The most a single WRITE carries.
@@ -85,6 +85,7 @@ const EFBIG: Errno = Errno(libc::EFBIG);
 const ENOSPC: Errno = Errno(libc::ENOSPC);
 const ENOENT: Errno = Errno(libc::ENOENT);
 const EBADF: Errno = Errno(libc::EBADF);
+const ESTALE: Errno = Errno(LINUX_ESTALE);
 const EINVAL: Errno = Errno(libc::EINVAL);
 
 type Reply = std::result::Result<Vec<u8>, Errno>;
@@ -204,6 +205,9 @@ fn attr_out(s: &libc::stat) -> Vec<u8> {
     out
 }
 
+/// What tells a file from every other there was or will be on its disk: the disk, and the file's number there.
+type Identity = (libc::dev_t, u64);
+
 /// A file or directory the guest has looked up, by where it is.
 pub(super) struct Node {
     pub(super) parent: u64,
@@ -216,6 +220,17 @@ pub(super) struct Node {
     pub(super) deleted: bool,
     /// The file itself, if it was open at that time: Linux goes on using such files.
     pub(super) kept: Option<File>,
+    /// Which file it was when the guest was told of it, where that can be said ([`Server::identity`]).
+    pub(super) file: Option<Identity>,
+}
+
+/// What a node is now.
+enum Now<'a> {
+    /// What has its name, in the open directory.
+    Named(OwnedFd, CString, libc::stat),
+    /// A file the guest has open, and which no longer has that name: it was deleted, or the Mac moved it or put
+    /// another in its place.
+    Open(&'a File),
 }
 
 pub(super) struct Entry {
@@ -250,6 +265,8 @@ pub struct Server {
     root: OwnedFd,
     path: std::path::PathBuf,
     read_only: bool,
+    /// The folder's disk, if it numbers its files for good.
+    disk: Option<libc::dev_t>,
     limits: Limits,
     /// What the files in the folder add up to in length (a sparse file counts whole), where there is a quota: counted
     /// when the share starts and at each mount, then as the guest grows, shrinks and deletes files.
@@ -274,10 +291,12 @@ impl Server {
     pub fn with_limits(root: &Path, read_only: bool, limits: Limits) -> Result<Server> {
         let dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(root)?;
         raise_file_limit();
+        let disk = numbers_for_good(&dir).then(|| dir.metadata().map(|m| m.dev() as libc::dev_t)).transpose()?;
         let mut server = Server {
             root: dir.into(),
             path: root.to_path_buf(),
             read_only,
+            disk,
             limits,
             used: 0,
             nodes: HashMap::new(),
@@ -457,7 +476,7 @@ impl Server {
             45 => self.rename(node, le64(body, 0), le32(body, 8), body.get(16..).ok_or(EINVAL)?),
             13 => {
                 let new = name(body.get(8..).ok_or(EINVAL)?)?.0;
-                let (from, old) = self.locate(le64(body, 0))?;
+                let Now::Named(from, old, _) = self.now(le64(body, 0))? else { return Err(ENOENT) };
                 let to = self.directory(node)?;
                 // SAFETY: as above.
                 check(unsafe {
@@ -564,6 +583,11 @@ impl Server {
                 self.resized(truncated, 0);
                 let mut out = self.lookup(node, new)?;
                 let created = le64(&out, 0);
+                // The Mac has already put another in its place.
+                if !self.is_same(created, &stat_file(&file)?) {
+                    self.forget(created, 1);
+                    return Err(ESTALE);
+                }
                 out.extend(self.opened(Handle::File(file, created, flags)));
                 Ok(out)
             }
@@ -622,18 +646,63 @@ impl Server {
         Ok((self.directory(node.parent)?, c_string(&node.name)?))
     }
 
+    /// Which file `s` is of: only of ordinary files, a folder of the same name being as good as the one before, and only
+    /// on the folder's own disk.
+    fn identity(&self, s: &libc::stat) -> Option<Identity> {
+        let ordinary = s.st_mode & libc::S_IFMT == libc::S_IFREG;
+        (ordinary && self.disk == Some(s.st_dev)).then_some((s.st_dev, s.st_ino))
+    }
+
+    /// Whether `s` is of the file that node `id` was, as far as that can be said.
+    fn is_same(&self, id: u64, s: &libc::stat) -> bool {
+        let was = self.nodes.get(&id).and_then(|n| n.file);
+        was.is_none() || was == self.identity(s)
+    }
+
+    /// Remember that node `id` is `file`, which was opened for it.
+    pub(super) fn identify(&mut self, id: u64, file: &File) {
+        let now = stat_file(file).ok().and_then(|s| self.identity(&s));
+        if let Some(node) = self.nodes.get_mut(&id) {
+            node.file = now;
+        }
+    }
+
+    fn now(&self, id: u64) -> std::result::Result<Now<'_>, Errno> {
+        if let Some(file) = self.kept(id) {
+            return Ok(Now::Open(file));
+        }
+        let named = self.locate(id).and_then(|(dir, name)| {
+            let s = stat_at(dir.as_raw_fd(), &name)?;
+            Ok((dir, name, s))
+        });
+        let error = match named {
+            Ok((dir, name, s)) if self.is_same(id, &s) => return Ok(Now::Named(dir, name, s)),
+            // Linux then asks for the name anew.
+            Ok(_) => ESTALE,
+            Err(e) => e,
+        };
+        self.opened_as(id).map(Now::Open).ok_or(error)
+    }
+
     /// `struct fuse_entry_out` for `child` of `parent`, which the guest now knows.
     fn lookup(&mut self, parent: u64, child: &[u8]) -> Reply {
         let dir = self.directory(parent)?;
         let s = stat_at(dir.as_raw_fd(), &c_string(child)?)?;
         let key = (parent, child.to_vec());
+        // The Mac has put another file in its place: the guest is told of a new one, and goes on with the old one where
+        // it has that open.
+        if self.names.get(&key).is_some_and(|&id| !self.is_same(id, &s)) {
+            self.unname(parent, child);
+        }
+        let file = self.identity(&s);
         let id = match self.names.get(&key) {
             Some(&id) => id,
             None => {
                 self.room_for_node()?;
                 let id = self.next_node;
                 self.next_node += 1;
-                let node = Node { parent, name: child.to_vec(), lookups: 0, children: 0, deleted: false, kept: None };
+                let name = child.to_vec();
+                let node = Node { parent, name, lookups: 0, children: 0, deleted: false, kept: None, file };
                 self.nodes.insert(id, node);
                 self.names.insert(key, id);
                 if let Some(p) = self.nodes.get_mut(&parent) {
@@ -644,6 +713,7 @@ impl Server {
         };
         if let Some(node) = self.nodes.get_mut(&id) {
             node.lookups += 1;
+            node.file = file;
         }
         let mut out = Bytes::default().u64(id).u64(0).u64(VALID).u64(VALID).u64(0).0;
         out.extend(attr(&s).0);
@@ -681,18 +751,23 @@ impl Server {
 
     /// Node `id` no longer has a name on the host.
     fn orphan(&mut self, id: u64) {
-        let open = self.handles.values().find_map(|h| match h {
-            Handle::File(file, node, _) if *node == id => Some(file),
-            _ => None,
-        });
         // Past the most, the handle still works; only the file cannot be opened anew.
-        let kept = open
+        let kept = self
+            .opened_as(id)
             .filter(|_| self.nodes.values().filter(|n| n.kept.is_some()).count() < self.max_kept)
             .and_then(|file| file.try_clone().ok());
         if let Some(node) = self.nodes.get_mut(&id) {
             node.deleted = true;
             node.kept = kept;
         }
+    }
+
+    /// Node `id` as the guest has it open.
+    fn opened_as(&self, id: u64) -> Option<&File> {
+        self.handles.values().find_map(|h| match h {
+            Handle::File(file, node, _) if *node == id => Some(file),
+            _ => None,
+        })
     }
 
     /// The file kept for a node whose name is gone.
@@ -817,7 +892,9 @@ impl Server {
         let (dir, name) = self.locate(id)?;
         // Non-blocking, so that a pipe put there on the Mac cannot stall us.
         let file = File::from(open_at(dir.as_raw_fd(), &name, host_flags(flags), 0)?);
-        ordinary(&file)?;
+        if !self.is_same(id, &ordinary(&file)?) {
+            return Err(ESTALE);
+        }
         Ok(file)
     }
 
@@ -828,11 +905,10 @@ impl Server {
                 return Ok(attr_out(&stat_file(file)?));
             }
         }
-        if let Some(file) = self.kept(node) {
-            return Ok(attr_out(&stat_file(file)?));
+        match self.now(node)? {
+            Now::Named(_, _, s) => Ok(attr_out(&s)),
+            Now::Open(file) => Ok(attr_out(&stat_file(file)?)),
         }
-        let (dir, name) = self.locate(node)?;
-        Ok(attr_out(&stat_at(dir.as_raw_fd(), &name)?))
     }
 
     fn setattr(&mut self, node: u64, body: &[u8]) -> Reply {
@@ -845,7 +921,6 @@ impl Server {
         const MTIME_NOW: u32 = 256;
         let valid = le32(body, 0);
         let handle = (valid & FH != 0).then(|| le64(body, 8)).filter(|&h| self.file(h).is_ok());
-        let located = self.locate(node);
         if valid & SIZE != 0 {
             let file = match handle {
                 Some(h) => self.file(h)?.try_clone()?,
@@ -856,15 +931,27 @@ impl Server {
             file.set_len(new)?;
             self.resized(old, file.metadata()?.len());
         }
+        let now = match handle {
+            Some(h) => Now::Open(self.file(h)?),
+            None => self.now(node)?,
+        };
         // Owners are not the guest's to change; saying yes keeps `cp -a` and its like quiet.
         if valid & MODE != 0 {
-            let (dir, name) = located.as_ref().map_err(|&e| e)?;
-            let s = stat_at(dir.as_raw_fd(), name)?;
-            if s.st_mode & libc::S_IFMT != libc::S_IFLNK {
-                let keep = if s.st_mode & libc::S_IFMT == libc::S_IFDIR { 0o700 } else { 0o600 };
+            let kind = match &now {
+                Now::Named(_, _, s) => s.st_mode & libc::S_IFMT,
+                Now::Open(_) => libc::S_IFREG,
+            };
+            if kind != libc::S_IFLNK {
+                let keep = if kind == libc::S_IFDIR { 0o700 } else { 0o600 };
                 let mode = (le32(body, 68) & 0o1777 | keep) as libc::mode_t;
-                // SAFETY: as above.
-                check(unsafe { libc::fchmodat(dir.as_raw_fd(), name.as_ptr(), mode, libc::AT_SYMLINK_NOFOLLOW) })?;
+                check(match &now {
+                    // SAFETY: `name` is a C string, and the directory open.
+                    Now::Named(dir, name, _) => unsafe {
+                        libc::fchmodat(dir.as_raw_fd(), name.as_ptr(), mode, libc::AT_SYMLINK_NOFOLLOW)
+                    },
+                    // SAFETY: the descriptor is open.
+                    Now::Open(file) => unsafe { libc::fchmod(file.as_raw_fd(), mode) },
+                })?;
             }
         }
         if valid & (ATIME | MTIME | ATIME_NOW | MTIME_NOW) != 0 {
@@ -879,29 +966,19 @@ impl Server {
                 },
             };
             let times = [time(ATIME, ATIME_NOW, 32, 56), time(MTIME, MTIME_NOW, 40, 60)];
-            match handle {
-                // SAFETY: the descriptor is open and `times` holds two entries.
-                Some(h) => check(unsafe { libc::futimens(self.file(h)?.as_raw_fd(), times.as_ptr()) })?,
-                None => {
-                    let (dir, name) = located.as_ref().map_err(|&e| e)?;
-                    // SAFETY: as above.
-                    check(unsafe {
-                        libc::utimensat(dir.as_raw_fd(), name.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW)
-                    })?
-                }
-            };
+            check(match &now {
+                // SAFETY: as above, and `times` holds two entries.
+                Now::Named(dir, name, _) => unsafe {
+                    libc::utimensat(dir.as_raw_fd(), name.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW)
+                },
+                // SAFETY: as above.
+                Now::Open(file) => unsafe { libc::futimens(file.as_raw_fd(), times.as_ptr()) },
+            })?;
         }
-        let open = match handle {
-            Some(h) => Some(self.file(h)?),
-            None => self.kept(node),
-        };
-        match open {
-            Some(file) => Ok(attr_out(&stat_file(file)?)),
-            None => {
-                let (dir, name) = located?;
-                Ok(attr_out(&stat_at(dir.as_raw_fd(), &name)?))
-            }
-        }
+        Ok(attr_out(&match now {
+            Now::Named(dir, name, _) => stat_at(dir.as_raw_fd(), &name)?,
+            Now::Open(file) => stat_file(file)?,
+        }))
     }
 
     fn readlink(&self, node: u64) -> Reply {
@@ -1020,6 +1097,19 @@ fn append(mut file: &File, data: &[u8]) -> Result<()> {
     let written = file.write_all(data);
     set(flags)?;
     written
+}
+
+/// Whether the disk `dir` is on gives a file a number that stays its own. On ExFAT it changes with the file's length, and
+/// what a server on the network says is not known.
+fn numbers_for_good(dir: &File) -> bool {
+    // SAFETY: a zeroed `statfs` is a valid one for the call to fill.
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the descriptor is open and `s` writable.
+    if unsafe { libc::fstatfs(dir.as_raw_fd(), &mut s) } != 0 {
+        return false;
+    }
+    let kind: Vec<u8> = s.f_fstypename.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+    matches!(kind.as_slice(), b"apfs" | b"hfs")
 }
 
 /// The Mac's usual limit of 256 open files is the guest's to use up in no time.
