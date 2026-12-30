@@ -214,6 +214,116 @@ pub trait PciFunction: Send {
     }
 }
 
+/// The Bus Master bit of a function that moves data itself: with it cleared, the guest's memory is not the function's
+/// to touch, and what it has not begun waits. Only clearing the bit halts a function, so a driver that never sets it is
+/// served as before. The function asks [`BusMaster::halted`] what it is, and tells it of config writes, doorbells and
+/// resets.
+#[derive(Default)]
+pub struct BusMaster {
+    /// The bit as the last config write left it.
+    on: bool,
+    halt: Option<Halt>,
+}
+
+struct Halt {
+    /// Where the BARs were, and whether they have been written since.
+    bars: [u64; 6],
+    moved: bool,
+}
+
+/// What a config write asks of a function.
+#[derive(Debug, PartialEq)]
+pub enum Turn {
+    Same,
+    Halt,
+    GoOn,
+}
+
+fn bars(cfg: &PciConfig) -> [u64; 6] {
+    std::array::from_fn(|i| cfg.bar_addr(i))
+}
+
+impl BusMaster {
+    /// After every config write, and after the config space of a suspended machine has come back.
+    ///
+    /// A system that starts measures every BAR by writing to it. The rings are then those of the system before, whose
+    /// memory it has, and it sets the bit before it resets the function: only that reset, or a doorbell, has the
+    /// function go on. A driver that only had the bit off for a while leaves the BARs alone, and is served at once.
+    pub fn written(&mut self, cfg: &PciConfig) -> Turn {
+        let on = cfg.command() & 1 << 2 != 0;
+        let before = std::mem::replace(&mut self.on, on);
+        let bars = bars(cfg);
+        let Some(halt) = &mut self.halt else {
+            if !before || on {
+                return Turn::Same;
+            }
+            self.halt = Some(Halt { bars, moved: false });
+            return Turn::Halt;
+        };
+        halt.moved |= halt.bars != bars;
+        if !on || halt.moved {
+            return Turn::Same;
+        }
+        self.halt = None;
+        Turn::GoOn
+    }
+
+    pub fn halted(&self) -> bool {
+        self.halt.is_some()
+    }
+
+    /// A doorbell. A driver that has the bit on means what is in its rings: says whether the function goes on now.
+    pub fn rung(&mut self) -> bool {
+        self.on && self.halt.take().is_some()
+    }
+
+    /// The function was reset, so what was in its rings is forgotten. Says whether it is still halted, which it is
+    /// while the bit is off.
+    pub fn reset(&mut self, cfg: &PciConfig) -> bool {
+        let off = self.halt.is_some() && !self.on;
+        self.halt = off.then(|| Halt { bars: bars(cfg), moved: false });
+        off
+    }
+
+    /// Last in the function's state, and there only of a halted one, so that the state of any other is as it was.
+    pub fn save(&self, w: &mut Writer) {
+        if let Some(halt) = &self.halt {
+            w.bool(halt.moved);
+        }
+    }
+
+    /// Says whether the function was halted.
+    pub fn restore(&mut self, r: &mut Reader, cfg: &PciConfig) -> Result<bool, String> {
+        self.halt = None;
+        if !r.at_end() {
+            self.halt = Some(Halt { bars: bars(cfg), moved: r.bool()? });
+        }
+        Ok(self.halted())
+    }
+}
+
+/// What a driver and a system that starts do to a function, for the tests of each.
+#[cfg(test)]
+pub mod driver {
+    use super::PciFunction;
+
+    pub fn bus_master(function: &mut dyn PciFunction, on: bool) {
+        function.config().write(4, 2, if on { 6 } else { 2 });
+        function.config_written();
+    }
+
+    /// Measure the BARs, and put them back.
+    pub fn measure_bars(function: &mut dyn PciFunction) {
+        for register in (0x10..0x28).step_by(4) {
+            let was = function.config().read(register, 4);
+            for value in [0xffff_ffff, was] {
+                function.config().write(register, 4, value);
+                function.config_written();
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PciHost {
     slots: Vec<(u8, Box<dyn PciFunction>)>, // (device number on bus 0, function)

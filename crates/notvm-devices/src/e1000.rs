@@ -3,7 +3,7 @@
 //! Emulates what the Linux `e1000` driver needs: Microwire EEPROM (bit-banged via EECD), M88 PHY over MDIC,
 //! legacy TX/RX descriptor rings, ICR/IMS interrupts on a legacy INTx line.
 use crate::e1000_offload::{self as offload, Wanted};
-use crate::pci::{PciConfig, PciFunction};
+use crate::pci::{BusMaster, PciConfig, PciFunction, Turn};
 use notvm_core::mem::GuestRam;
 use notvm_core::state::{Reader, Writer};
 use notvm_hv::Gic;
@@ -153,6 +153,8 @@ struct State {
     irq_level: bool,
     /// The machine is being saved: what arrives now is lost, as it is while a laptop sleeps.
     frozen: bool,
+    /// Bus Master has been cleared: nothing is read from memory or written to it (see [`BusMaster`]).
+    halted: bool,
     /// The cable is out for a moment, as a laptop's network goes away and comes back when it wakes.
     unplugged: bool,
     /// Sent frames go to other machines, so the checksums and segmenting the guest leaves to the card are done.
@@ -229,7 +231,7 @@ impl State {
 
     /// Place a frame in the RX ring. Returns false if the ring is currently full (caller retries).
     fn try_receive(&mut self, frame: &[u8]) -> bool {
-        if self.frozen {
+        if self.frozen || self.halted {
             return true;
         }
         let rctl = self.reg(RCTL);
@@ -278,7 +280,7 @@ impl State {
     /// Run the TX ring; returns completed frames to hand to the NAT (outside the lock).
     fn process_tx(&mut self) -> Vec<Vec<u8>> {
         let mut frames = Vec::new();
-        let Some(count) = self.ring_size(TDLEN, TDH, TDT) else { return frames };
+        let Some(count) = self.ring_size(TDLEN, TDH, TDT).filter(|_| !self.halted) else { return frames };
         let base = self.reg(TDBAL) as u64 | (self.reg(TDBAH) as u64) << 32;
         let (mut head, tail) = (self.reg(TDH), self.reg(TDT));
         let mut cur: Vec<u8> = Vec::new();
@@ -378,6 +380,7 @@ pub struct E1000 {
     io_addr: u32,
     sh: Arc<Shared>,
     nat: Nat,
+    bus: BusMaster,
 }
 
 impl E1000 {
@@ -396,6 +399,7 @@ impl E1000 {
             ims: 0,
             irq_level: false,
             frozen: false,
+            halted: false,
             unplugged: false,
             offload: false,
             context: Default::default(),
@@ -406,7 +410,7 @@ impl E1000 {
         let nat = Nat::new(tx, mac);
         let rx_sh = sh.clone();
         std::thread::spawn(move || rx_loop(rx_sh, rx));
-        E1000 { cfg, io_addr: 0, sh, nat }
+        E1000 { cfg, io_addr: 0, sh, nat, bus: BusMaster::default() }
     }
 }
 
@@ -500,6 +504,7 @@ impl PciFunction for E1000 {
         w.u32(st.icr);
         w.u32(st.ims);
         w.bool(st.irq_level);
+        self.bus.save(w);
         Ok(())
     }
 
@@ -518,7 +523,17 @@ impl PciFunction for E1000 {
         }
         (e.bits_in, e.val_in, e.out, e.bits_out, e.eecd) = (r.u32()?, r.u32()?, r.u16()?, r.u32()?, r.u32()?);
         (st.icr, st.ims, st.irq_level) = (r.u32()?, r.u32()?, r.bool()?);
+        st.halted = self.bus.restore(r, &self.cfg)?;
         Ok(())
+    }
+
+    fn config_written(&mut self) {
+        match self.bus.written(&self.cfg) {
+            // The lock waits for what is going into or out of memory.
+            Turn::Halt => self.sh.st.lock().unwrap().halted = true,
+            Turn::GoOn => self.go_on(),
+            Turn::Same => {}
+        }
     }
 
     fn config(&mut self) -> &mut PciConfig {
@@ -547,6 +562,37 @@ impl PciFunction for E1000 {
 }
 
 impl E1000 {
+    /// Take up the rings again, which were left as they were.
+    fn go_on(&mut self) {
+        self.sh.st.lock().unwrap().halted = false;
+        self.transmit();
+        self.sh.cv.notify_all();
+    }
+
+    /// Send what is in the ring: what one turn leaves there goes on, a turn at a time, each out of memory before
+    /// the next.
+    fn transmit(&mut self) {
+        let mut first = true;
+        loop {
+            let (frames, more) = {
+                let mut st = self.sh.st.lock().unwrap();
+                if first {
+                    st.offload = self.nat.switched();
+                }
+                let frames = st.process_tx();
+                let more = (first || !frames.is_empty()) && st.reg(TDH) != st.reg(TDT);
+                (frames, more)
+            };
+            for f in frames {
+                self.nat.from_guest(&f);
+            }
+            if !more {
+                break;
+            }
+            first = false;
+        }
+    }
+
     fn reg_read(&mut self, off: u64, size: usize) -> u64 {
         let mut st = self.sh.st.lock().unwrap();
         let o = (off & !3) as usize;
@@ -580,63 +626,48 @@ impl E1000 {
         if o >= 0x20000 || o & 3 != 0 {
             return;
         }
-        let mut frames = Vec::new();
-        let mut more = false;
-        {
-            let mut st = self.sh.st.lock().unwrap();
-            match o {
-                CTRL => {
-                    if v & (1 << 26) != 0 {
-                        st.reset();
-                    } else {
-                        st.set_reg(CTRL, v);
-                    }
-                }
-                EECD => st.eeprom.write(v),
-                MDIC => st.mdic(v),
-                ICS => {
-                    st.icr |= v;
-                    st.update_irq();
-                }
-                IMS => {
-                    st.ims |= v;
-                    st.update_irq();
-                }
-                IMC => {
-                    st.ims &= !v;
-                    st.update_irq();
-                }
-                RDT => {
-                    st.set_reg(RDT, v);
-                    self.sh.cv.notify_all();
-                }
-                TDT => {
-                    st.set_reg(TDT, v);
-                    st.offload = self.nat.switched();
-                    frames = st.process_tx();
-                    more = st.reg(TDH) != st.reg(TDT);
-                }
-                RCTL => {
-                    st.set_reg(RCTL, v);
-                    self.sh.cv.notify_all();
-                }
-                _ => st.set_reg(o, v),
-            }
+        // A move of a tail is a doorbell.
+        if matches!(o, TDT | RDT) && self.bus.rung() {
+            self.go_on();
         }
-        for f in frames {
-            self.nat.from_guest(&f);
-        }
-        // What one turn left in the ring goes on, a turn at a time, each out of memory before the next.
-        while more {
-            let frames = {
-                let mut st = self.sh.st.lock().unwrap();
-                let frames = st.process_tx();
-                more = !frames.is_empty() && st.reg(TDH) != st.reg(TDT);
-                frames
-            };
-            for f in frames {
-                self.nat.from_guest(&f);
+        let mut st = self.sh.st.lock().unwrap();
+        match o {
+            CTRL => {
+                if v & (1 << 26) != 0 {
+                    st.reset();
+                    st.halted = self.bus.reset(&self.cfg);
+                } else {
+                    st.set_reg(CTRL, v);
+                }
             }
+            EECD => st.eeprom.write(v),
+            MDIC => st.mdic(v),
+            ICS => {
+                st.icr |= v;
+                st.update_irq();
+            }
+            IMS => {
+                st.ims |= v;
+                st.update_irq();
+            }
+            IMC => {
+                st.ims &= !v;
+                st.update_irq();
+            }
+            RDT => {
+                st.set_reg(RDT, v);
+                self.sh.cv.notify_all();
+            }
+            TDT => {
+                st.set_reg(TDT, v);
+                drop(st);
+                self.transmit();
+            }
+            RCTL => {
+                st.set_reg(RCTL, v);
+                self.sh.cv.notify_all();
+            }
+            _ => st.set_reg(o, v),
         }
     }
 }
@@ -695,6 +726,7 @@ mod tests {
                 ims: 0, // masked, so that no interrupt is raised outside a VM
                 irq_level: false,
                 frozen: false,
+                halted: false,
                 unplugged: false,
                 offload: true,
                 context: Default::default(),
@@ -742,6 +774,7 @@ mod tests {
             ims: 0,
             irq_level: false,
             frozen: false,
+            halted: false,
             unplugged: false,
             offload: false,
             context: Default::default(),
@@ -796,6 +829,7 @@ mod tests {
                 ims: 0,
                 irq_level: false,
                 frozen: false,
+                halted: false,
                 unplugged: false,
                 offload,
                 context: Default::default(),
@@ -809,6 +843,104 @@ mod tests {
         // The NAT takes the frame as the guest wrote it.
         assert_eq!(send(false), [3054]);
         assert_eq!(send(true), [1514, 1514, 134]);
+    }
+
+    /// With Bus Master cleared the card sends and receives nothing, and what was put in its ring waits.
+    #[test]
+    fn stops_when_the_guest_clears_bus_master() {
+        use crate::fuzz::BASE;
+        use crate::pci::driver::{bus_master, measure_bars};
+        let mac = [2, 0, 0, 0, 0, 1];
+        let ram = Arc::new(GuestRam::new(BASE, 1 << 20));
+        let (tx, rx, data) = (BASE, BASE + 0x1000, BASE + 0x1_0000);
+        let write = |card: &mut E1000, reg: usize, v: u64| card.bar_write(0, reg as u64, 4, v);
+        let set_up = |card: &mut E1000| {
+            write(card, TDBAL, tx & 0xffff_ffff);
+            write(card, TDBAH, tx >> 32);
+            write(card, TDLEN, 256);
+            write(card, RDBAL, rx & 0xffff_ffff);
+            write(card, RDBAH, rx >> 32);
+            write(card, RDLEN, 256);
+            write(card, RDT, 15);
+            write(card, RCTL, 1 << 1);
+        };
+        // A frame of 60 bytes in place `i` of the ring, to be reported when sent, and the tail moved past it.
+        let send = |card: &mut E1000, i: u64| {
+            let mut d = [0u8; 16];
+            d[..8].copy_from_slice(&data.to_le_bytes());
+            d[8..12].copy_from_slice(&((0x09u32 << 24) | 60).to_le_bytes());
+            ram.write(tx + i * 16, &d);
+            write(card, TDT, i + 1);
+        };
+        let sent = |i: u64| {
+            let mut status = [0];
+            ram.read(tx + i * 16 + 12, &mut status);
+            status[0] & 1 != 0
+        };
+        let receive = |card: &E1000| {
+            let mut st = card.sh.st.lock().unwrap();
+            assert!(st.try_receive(&[0xaa; 60]));
+            st.reg(RDH)
+        };
+        for i in 0..16u64 {
+            ram.write(rx + i * 16, &data.to_le_bytes());
+        }
+
+        let mut card = E1000::new(ram.clone(), 40, mac);
+        bus_master(&mut card, true);
+        set_up(&mut card);
+        send(&mut card, 0);
+        assert!(sent(0));
+        assert_eq!(receive(&card), 1);
+
+        bus_master(&mut card, false);
+        send(&mut card, 1);
+        assert!(!sent(1), "a frame was sent with Bus Master cleared");
+        ram.write(data, &[0; 64]);
+        assert_eq!(receive(&card), 1, "a frame was received with Bus Master cleared");
+        let mut left = [1; 64];
+        ram.read(data, &mut left);
+        assert_eq!(left, [0; 64]);
+        bus_master(&mut card, true);
+        assert!(sent(1), "what waited was not sent once the bit was set again");
+
+        // It is so in a machine that is suspended then, and in the one that wakes.
+        bus_master(&mut card, false);
+        send(&mut card, 2);
+        card.freeze();
+        let mut w = Writer::default();
+        card.save(&mut w).unwrap();
+        let mut card = E1000::new(ram.clone(), 40, mac);
+        bus_master(&mut card, false);
+        let mut r = Reader::new(&w.0);
+        card.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        card.thaw();
+        assert!(!sent(2));
+        assert_eq!(receive(&card), 1);
+        bus_master(&mut card, true);
+        assert!(sent(2));
+
+        // Another system (kexec) sets the bit before it resets the card: the ring of the one before is left alone,
+        // until the reset or a move of the tail.
+        bus_master(&mut card, false);
+        send(&mut card, 3);
+        measure_bars(&mut card);
+        bus_master(&mut card, true);
+        assert!(!sent(3), "the ring of the system before was taken up again");
+        write(&mut card, TDT, 4);
+        assert!(sent(3));
+
+        // Reset with the bit off, it waits for the bit all the same.
+        bus_master(&mut card, false);
+        write(&mut card, CTRL, 1 << 26);
+        set_up(&mut card);
+        send(&mut card, 0);
+        ram.write(tx + 12, &[0]);
+        write(&mut card, TDT, 1);
+        assert!(!sent(0), "a frame was sent with Bus Master cleared, after a reset");
+        bus_master(&mut card, true);
+        assert!(sent(0));
     }
 
     #[test]
