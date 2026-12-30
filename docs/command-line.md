@@ -862,6 +862,11 @@ names that differ only in case (Linux source trees have some) cannot both exist 
 - What you move out of the folder on the Mac is no longer shared, also when the guest has it open: reading and writing
   it fail there from then on. Moving something to the Trash is moving it out. Moving it to another place within the
   folder changes nothing for a program in the guest that has it open.
+- A file that you delete on the Mac stays usable for a program in the guest that has it open, with three exceptions, where
+  that program is told "Stale file handle". The first: the Mac changed the file, and deleted it before the guest used it
+  again. The second: a program on the Mac goes on writing to the file after it is deleted. The third: a program on the
+  Mac saves by exchanging the file for a temporary one outside the folder. Opening the file by its name again helps where
+  there is one.
 - The guest makes no hard links in the folder (`ln` without `-s` says "Operation not permitted"): with a second name for
   a file it would keep the file when you move it out. Programs that need them fail there: `cp -a` and `tar` with files
   that are hard links of each other, `git clone --local`, and `dpkg` installing into the folder. Do those on the guest's
