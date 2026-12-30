@@ -90,13 +90,26 @@ enum Unattended {
                 try read(["-xOf", image.path, "EFI/boot/grubaa64.efi"]))
     }
 
-    /// Make the drive for `answers`, readable by nobody else.
+    /// Make the drive for `answers`, readable by nobody else and in no backup: both before anything is in it.
     static func write(_ answers: DebianAnswers, installing image: URL, to drive: URL) throws {
         let parts = try parts(of: image)
         let content = answers.drive(media: parts.media, shim: parts.shim, grub: parts.grub)
         try? FileManager.default.removeItem(at: drive)
-        guard FileManager.default.createFile(atPath: drive.path, contents: content, attributes: [.posixPermissions: 0o600])
+        guard FileManager.default.createFile(atPath: drive.path, contents: nil, attributes: [.posixPermissions: 0o600])
         else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: drive.path]) }
+        do {
+            var left = URLResourceValues()
+            left.isExcludedFromBackup = true
+            var made = drive
+            try made.setResourceValues(left)
+            // Into the file that is there: one put in its place would be in the backups again.
+            let file = try FileHandle(forWritingTo: drive)
+            defer { try? file.close() }
+            try file.write(contentsOf: content)
+        } catch {
+            try? FileManager.default.removeItem(at: drive)
+            throw error
+        }
     }
 }
 

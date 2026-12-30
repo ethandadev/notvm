@@ -100,5 +100,15 @@ private func installing(_ name: String, done: Bool) throws -> (keep: Keep, machi
     try Unattended.write(answers, installing: image, to: drive)
     let mode = try FileManager.default.attributesOfItem(atPath: drive.path)[.posixPermissions] as? Int
     #expect(mode == 0o600)
+    // No backup takes the drive, also one written over a drive that was there before.
+    #expect(try image.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == false)
+    let length = answers.drive(media: parts.media, shim: parts.shim, grub: parts.grub).count
+    for _ in 0..<2 {
+        let made = URL(fileURLWithPath: drive.path)
+        #expect(try made.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        #expect(try Data(contentsOf: drive).count == length)
+        try Data("old".utf8).write(to: drive)
+        try Unattended.write(answers, installing: image, to: drive)
+    }
     #expect(throws: Unattended.Failure.self) { try Unattended.parts(of: drive) }
 }
