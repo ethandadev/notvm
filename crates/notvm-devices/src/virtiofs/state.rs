@@ -2,7 +2,7 @@
 //! the Mac and are opened again; one that was renamed or removed there meanwhile is gone for the guest too. Files the
 //! guest itself deleted and still has open exist nowhere else, so their contents go along.
 
-use super::server::{Entry, Handle, Node, Server};
+use super::server::{stat_open, Entry, Handle, Node, Server};
 use crate::virtio::Persist;
 use notvm_core::state::{damaged, Reader, Writer};
 use std::fs::File;
@@ -59,8 +59,10 @@ impl Persist for Server {
             [id, node.parent, node.lookups, node.children].iter().for_each(|&v| w.u64(v));
             w.bytes(&node.name);
             w.bool(node.deleted);
-            w.bool(node.kept.is_some());
-            if let Some(file) = &node.kept {
+            // One that the Mac moved out of the folder is not the guest's any more.
+            let kept = node.kept.as_ref().filter(|file| self.still_shared(file, id).is_ok());
+            w.bool(kept.is_some());
+            if let Some(file) = kept {
                 let length = file.metadata().map_err(|e| e.to_string())?.len();
                 deleted += length;
                 if deleted > MOST_DELETED {
@@ -106,10 +108,12 @@ impl Persist for Server {
             }
             let deleted = r.bool()?;
             let kept = if r.bool()? { Some(nameless(r.bytes()?).map_err(|e| e.to_string())?) } else { None };
+            let seen =
+                kept.as_ref().and_then(|file| stat_open(file).ok()).map(|s| (s.st_mtime, s.st_mtime_nsec)).into();
             if !deleted {
                 self.names.insert((parent, name.clone()), id);
             }
-            self.nodes.insert(id, Node { parent, name, lookups, children, deleted, kept, file: None });
+            self.nodes.insert(id, Node { parent, name, lookups, children, deleted, kept, file: None, seen });
         }
         self.check_nodes()?;
         let handles = r.u32()?;

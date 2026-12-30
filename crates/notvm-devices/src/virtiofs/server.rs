@@ -4,6 +4,7 @@
 //! without following symbolic links (the guest resolves those itself, inside its own view), and a name is never
 //! `..` or holds a `/`.
 use crate::image::reach;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{CString, OsString};
 use std::fs::File;
@@ -160,7 +161,7 @@ fn path_of(file: &impl AsRawFd) -> std::result::Result<Vec<u8>, Errno> {
     Ok(path)
 }
 
-fn stat_open(file: &impl AsRawFd) -> std::result::Result<libc::stat, Errno> {
+pub(super) fn stat_open(file: &impl AsRawFd) -> std::result::Result<libc::stat, Errno> {
     // SAFETY: as in `stat_at`.
     let mut s: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: the descriptor is open and `s` writable.
@@ -222,6 +223,8 @@ pub(super) struct Node {
     pub(super) kept: Option<File>,
     /// Which file it was when the guest was told of it, where that can be said ([`Server::identity`]).
     pub(super) file: Option<Identity>,
+    /// When it had been changed last, as it was seen in the folder or changed by the guest ([`Server::still_shared`]).
+    pub(super) seen: Cell<Option<(i64, i64)>>,
 }
 
 /// What a node is now.
@@ -466,6 +469,7 @@ impl Server {
                 let flags = if opcode == 11 { libc::AT_REMOVEDIR } else { 0 };
                 let old_c = c_string(old)?;
                 let freed = self.freed_by_removing(dir.as_raw_fd(), &old_c);
+                self.last_seen(node, old);
                 // SAFETY: as above.
                 check(unsafe { libc::unlinkat(dir.as_raw_fd(), old_c.as_ptr(), flags) })?;
                 self.resized(freed, 0);
@@ -531,6 +535,7 @@ impl Server {
                 } else {
                     reach(file, offset, size as u64).and_then(|()| file.write_all_at(data, offset))
                 };
+                self.changed(handle);
                 // Also after a write that failed, which may have made the file longer.
                 if self.limits.quota.is_some() {
                     let now = self.file(handle)?.metadata()?.len();
@@ -585,8 +590,9 @@ impl Server {
                 self.resized(truncated, 0);
                 let mut out = self.lookup(node, new)?;
                 let created = le64(&out, 0);
-                // The Mac has already put another in its place.
-                if !self.is_same(created, &stat_open(&file)?) {
+                // The Mac has already put another in its place, or moved it.
+                let same = self.is_same(created, &stat_open(&file)?);
+                if !same || self.still_shared(&file, created).is_err() {
                     self.forget(created, 1);
                     return Err(ESTALE);
                 }
@@ -603,12 +609,14 @@ impl Server {
                 if mode != 0 {
                     return Err(Errno(LINUX_EOPNOTSUPP));
                 }
-                let file = self.shared_file(le64(body, 0))?.try_clone()?;
+                let handle = le64(body, 0);
+                let file = self.shared_file(handle)?.try_clone()?;
                 let end = offset.checked_add(length).ok_or(EFBIG)?;
                 let old = file.metadata()?.len();
                 if old < end {
                     self.allow(old, end)?;
                     file.set_len(end)?;
+                    self.changed(handle);
                     self.resized(old, file.metadata()?.len());
                 }
                 Ok(Vec::new())
@@ -649,23 +657,51 @@ impl Server {
     }
 
     /// Whether the open `file`, that the guest has as node `id`, is still its to use. One that the Mac moved out of the
-    /// folder is not. One that was deleted is, and so is one with more names than one, of which this may be any.
-    fn still_shared(&self, file: &File, id: u64) -> std::result::Result<(), Errno> {
-        match path_of(file) {
-            Ok(path) if self.holds(&path) => return Ok(()),
-            // The name it was opened by is gone, and the system knows of no other.
-            Err(ENOENT) => return Ok(()),
-            _ => {}
-        }
+    /// folder is not. Of one that was deleted, or has a second name, it cannot be told where that was or is: it is the
+    /// guest's as long as nothing has been written to it, but by the guest, since it was last seen in the folder.
+    pub(super) fn still_shared(&self, file: &File, id: u64) -> std::result::Result<(), Errno> {
+        // Asked first: a change after this is not taken for one that was in the folder.
         let s = stat_open(file)?;
+        let path = path_of(file);
         let named = || {
             let (dir, name) = self.locate(id).ok()?;
             stat_at(dir.as_raw_fd(), &name).ok()
         };
-        if s.st_nlink != 1 || named().is_some_and(|n| (n.st_dev, n.st_ino) == (s.st_dev, s.st_ino)) {
+        if path.as_ref().is_ok_and(|path| self.holds(path))
+            || named().is_some_and(|n| (n.st_dev, n.st_ino) == (s.st_dev, s.st_ino))
+        {
+            self.saw(id, &s);
+            return Ok(());
+        }
+        let nowhere = s.st_nlink != 1 || path == Err(ENOENT);
+        let seen = self.nodes.get(&id).and_then(|n| n.seen.get());
+        if nowhere && seen == Some((s.st_mtime, s.st_mtime_nsec)) {
             return Ok(());
         }
         Err(ESTALE)
+    }
+
+    /// Node `id` was in the folder when `s` was asked for.
+    pub(super) fn saw(&self, id: u64, s: &libc::stat) {
+        if let Some(node) = self.nodes.get(&id) {
+            node.seen.set(Some((s.st_mtime, s.st_mtime_nsec)));
+        }
+    }
+
+    /// The guest itself has changed the file it has open as `handle`.
+    fn changed(&self, handle: u64) {
+        if let Some(Handle::File(file, node, _)) = self.handles.get(&handle) {
+            if let Ok(s) = stat_open(file) {
+                self.saw(*node, &s);
+            }
+        }
+    }
+
+    /// The guest is about to take the name `child` in `parent` away: if it has the file open, that is seen once more.
+    fn last_seen(&self, parent: u64, child: &[u8]) {
+        if let Some(&id) = self.names.get(&(parent, child.to_vec())) {
+            let _ = self.opened_as(id).map(|file| self.still_shared(file, id));
+        }
     }
 
     /// The directory node `id` names, opened by going there from the top.
@@ -762,7 +798,16 @@ impl Server {
                 let id = self.next_node;
                 self.next_node += 1;
                 let name = child.to_vec();
-                let node = Node { parent, name, lookups: 0, children: 0, deleted: false, kept: None, file };
+                let node = Node {
+                    parent,
+                    name,
+                    lookups: 0,
+                    children: 0,
+                    deleted: false,
+                    kept: None,
+                    file,
+                    seen: Cell::default(),
+                };
                 self.nodes.insert(id, node);
                 self.names.insert(key, id);
                 if let Some(p) = self.nodes.get_mut(&parent) {
@@ -856,6 +901,7 @@ impl Server {
             };
         // A file that is replaced is given back.
         let freed = if replaces { self.freed_by_removing(to_dir.as_raw_fd(), &new_c) } else { 0 };
+        self.last_seen(to, new);
         // SAFETY: as above.
         check(unsafe {
             libc::renameatx_np(from_dir.as_raw_fd(), old_c.as_ptr(), to_dir.as_raw_fd(), new_c.as_ptr(), host)
@@ -1002,6 +1048,10 @@ impl Server {
             let (old, new) = (file.metadata()?.len(), le64(body, 16));
             self.allow(old, new)?;
             file.set_len(new)?;
+            match handle {
+                Some(h) => self.changed(h),
+                None => self.saw(node, &stat_open(&file)?),
+            }
             self.resized(old, file.metadata()?.len());
         }
         let now = match handle {
@@ -1050,7 +1100,14 @@ impl Server {
         }
         Ok(attr_out(&match now {
             Now::Named(dir, name, _) => stat_at(dir.as_raw_fd(), &name)?,
-            Now::Open(file) => stat_open(file)?,
+            Now::Open(file) => {
+                let s = stat_open(file)?;
+                match handle {
+                    Some(h) => self.changed(h),
+                    None => self.saw(node, &s),
+                }
+                s
+            }
         }))
     }
 

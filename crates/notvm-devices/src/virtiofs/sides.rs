@@ -115,6 +115,51 @@ fn what_was_moved_out_of_the_folder_is_out_of_reach() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Of a deleted file it cannot be told where it was then. It may have been private by that time.
+#[test]
+fn what_was_changed_outside_the_folder_is_not_shown_when_it_is_deleted() {
+    let dir = scratch("deleted-out");
+    let mut s = share(&dir);
+    for (name, changed, refused) in [("a", true, true), ("b", false, false)] {
+        let file = create(&mut s, name);
+        assert_eq!(write(&mut s, file, 0, b"shared"), 0);
+        std::fs::rename(dir.join("share").join(name), dir.join("out")).unwrap();
+        if changed {
+            std::fs::write(dir.join("out"), "private").unwrap();
+        }
+        std::fs::remove_file(dir.join("out")).unwrap();
+        // Nor by naming another file as the one that is written to.
+        let other = create(&mut s, "other");
+        assert_eq!(write(&mut s, (file.0, other.1), 0, b"x"), 0);
+        let expected = if refused { (-LINUX_ESTALE, Vec::new()) } else { (0, b"shared".to_vec()) };
+        assert_eq!(read(&mut s, file), expected);
+        assert_eq!(write(&mut s, file, 0, b"x") < 0, refused);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_suspend_takes_nothing_along_that_was_moved_out_of_the_folder() {
+    use crate::virtio::Persist;
+    use notvm_core::state::{Reader, Writer};
+    let dir = scratch("suspend-out");
+    let mut s = share(&dir);
+    let file = create(&mut s, "f");
+    assert_eq!(write(&mut s, file, 0, b"shared"), 0);
+    // Out of the folder, changed there, and another in its place, which the guest has seen.
+    std::fs::rename(dir.join("share/f"), dir.join("f")).unwrap();
+    std::fs::write(dir.join("f"), "private").unwrap();
+    std::fs::write(dir.join("share/f"), "another").unwrap();
+    assert_ne!(lookup(&mut s, ROOT, "f").1, file.0);
+    let mut w = Writer::default();
+    s.save(&mut w).unwrap();
+    assert!(!w.0.windows(7).any(|w| w == b"private"));
+    let mut after = share(&dir);
+    after.restore(&mut Reader::new(&w.0)).unwrap();
+    assert!(read(&mut after, file).0 < 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn an_open_file_goes_on_wherever_it_is_in_the_folder_and_after_it_is_deleted() {
     let dir = scratch("moved-within");
