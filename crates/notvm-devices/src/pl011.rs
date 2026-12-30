@@ -4,6 +4,7 @@ use notvm_core::state::{Reader, Writer};
 use notvm_hv::Gic;
 use std::collections::VecDeque;
 use std::io::Write;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,9 @@ const INT_TX: u32 = 1 << 5;
 /// The most kept that the guest has not read: a line may send for ever to a guest that is not listening.
 const UNREAD: usize = 64 << 10;
 
+/// The programs attached to the console through a socket.
+pub type Clients = Arc<Mutex<Vec<Arc<UnixStream>>>>;
+
 pub struct Pl011 {
     intid: u32,
     rx: VecDeque<u8>,
@@ -30,7 +34,7 @@ pub struct Pl011 {
     /// The machine is being saved: what is typed now is dropped.
     frozen: bool,
     /// Programs attached to the console through a socket, which see what it prints.
-    clients: Option<Arc<Mutex<Vec<UnixStream>>>>,
+    clients: Option<Clients>,
     /// A serial device of the Mac's, which what it prints goes out on too.
     line: Option<SyncSender<Vec<u8>>>,
 }
@@ -51,7 +55,7 @@ impl Pl011 {
     }
 
     /// Show what the console prints to these programs too.
-    pub fn share(&mut self, clients: Arc<Mutex<Vec<UnixStream>>>) {
+    pub fn share(&mut self, clients: Clients) {
         self.clients = Some(clients);
     }
 
@@ -75,8 +79,15 @@ impl Pl011 {
             let _ = o.write_all(&self.out);
             let _ = o.flush();
             if let Some(clients) = &self.clients {
-                // One that has gone away, or is too slow to keep up, is let go.
-                clients.lock().unwrap().retain_mut(|c| c.write_all(&self.out).is_ok());
+                // One that has gone away, or is too slow to keep up, is let go: closed, so that what reads from it
+                // ends too.
+                clients.lock().unwrap().retain(|client| {
+                    let written = (&**client).write_all(&self.out).is_ok();
+                    if !written {
+                        let _ = client.shutdown(Shutdown::Both);
+                    }
+                    written
+                });
             }
             if let Some(line) = &self.line {
                 // Dropped if the line is too far behind: the guest is not held up for it.

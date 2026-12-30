@@ -14,7 +14,7 @@ Press `Ctrl-A x` to quit a running machine. Add `--timings` to print boot phase 
 
 The guest's serial console is the terminal notvm runs in. `--serial-socket <path>` also makes it reachable through a
 Unix socket, for a machine started by the app or in the background: `nc -U <path>` attaches to it, and several programs
-can at once. Only your user can open the socket.
+can at once, sixteen at most. Only your user can open the socket.
 
 `--serial-device /dev/cu.<name>` also puts the console on a serial device of the Mac's, such as a USB adapter: what the
 guest prints goes out on the line, and what arrives on it is typed into the guest, so whatever is at the other end can

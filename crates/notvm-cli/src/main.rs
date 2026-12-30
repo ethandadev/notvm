@@ -34,7 +34,7 @@ use notvm_core::machine::Machine;
 use notvm_core::mem::GuestRam;
 use notvm_devices::encrypted;
 use notvm_devices::flash::Flash;
-use notvm_devices::pl011::Pl011;
+use notvm_devices::pl011::{Clients, Pl011};
 use notvm_devices::tpm::libtpms::Libtpms;
 use notvm_devices::tpm::Tpm;
 use notvm_hv::{ffi::*, Gic, Vm};
@@ -135,27 +135,63 @@ fn serial_socket(path: &str, uart: Arc<Mutex<Pl011>>) -> Result<(), Box<dyn std:
     }
     let listener = bind_private(path).map_err(|e| format!("--serial-socket {path}: {e}"))?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    let clients = Arc::new(Mutex::new(Vec::new()));
+    share_console(listener, uart);
+    Ok(())
+}
+
+/// The most programs attached to the serial console's socket at once.
+const CONSOLE_CLIENTS: usize = 16;
+
+/// Attach whoever connects to `listener` to the console, up to [`CONSOLE_CLIENTS`]. Returns the list of them, which one
+/// that goes away leaves at once.
+fn share_console(listener: std::os::unix::net::UnixListener, uart: Arc<Mutex<Pl011>>) -> Clients {
+    let clients = Clients::default();
     uart.lock().unwrap().share(clients.clone());
+    let attached = clients.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             // A program that stops reading is let go rather than holding the console up.
             let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(100)));
-            let Ok(mut reader) = stream.try_clone() else { continue };
-            clients.lock().unwrap().push(stream);
-            let uart = uart.clone();
-            std::thread::spawn(move || {
+            let stream = Arc::new(stream);
+            {
+                let mut clients = clients.lock().unwrap();
+                if clients.len() >= CONSOLE_CLIENTS {
+                    notvm_core::debug_limited!(20, "serial", "too many programs on the console: one refused");
+                    continue; // the connection is closed
+                }
+                clients.push(stream.clone());
+            }
+            let (typing, uart) = (stream.clone(), uart.clone());
+            let all = clients.clone();
+            let started = std::thread::Builder::new().name("console".into()).spawn(move || {
                 let mut buf = [0u8; 256];
-                while let Ok(n @ 1..) = reader.read(&mut buf) {
+                while let Ok(n @ 1..) = (&*typing).read(&mut buf) {
                     let mut uart = uart.lock().unwrap();
                     for &b in &buf[..n] {
                         uart.push_rx(b);
                     }
                 }
+                // One that has only finished typing may still be reading what the console prints.
+                while still_there(&typing) {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                all.lock().unwrap().retain(|client| !Arc::ptr_eq(client, &typing));
             });
+            if started.is_err() {
+                clients.lock().unwrap().retain(|client| !Arc::ptr_eq(client, &stream));
+            }
         }
     });
-    Ok(())
+    attached
+}
+
+/// Whether the other end of `stream` can still be written to.
+fn still_there(stream: &std::os::unix::net::UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: an open descriptor of ours, and no bytes to send: nothing is read from the null address.
+    let sent = unsafe { libc::send(stream.as_raw_fd(), std::ptr::null(), 0, 0) };
+    // A program that is only behind with its reading has not gone.
+    sent == 0 || std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock
 }
 
 /// Put the serial console on the serial device at `path` as well, at `baud`.
@@ -805,6 +841,39 @@ mod socket_tests {
         // No chmod has been done: the mask alone shut it.
         assert_eq!(std::fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o077, 0);
         drop(listener);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// The console prints nothing here: a program that has gone is not found out by writing to it.
+    #[test]
+    fn a_program_that_leaves_the_console_leaves_the_list_and_there_is_a_most_of_them() {
+        use std::io::Read;
+        use std::os::unix::net::UnixStream;
+        let path = std::env::temp_dir().join(format!("notvm-console-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = super::bind_private(path.to_str().unwrap()).unwrap();
+        let uart = std::sync::Arc::new(std::sync::Mutex::new(notvm_devices::pl011::Pl011::new(33)));
+        let clients = super::share_console(listener, uart);
+        let come_to = |n: usize| {
+            (0..500).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                clients.lock().unwrap().len() == n
+            })
+        };
+        let connect = || UnixStream::connect(&path).unwrap();
+        let mut programs: Vec<_> = (0..super::CONSOLE_CLIENTS).map(|_| connect()).collect();
+        assert!(come_to(super::CONSOLE_CLIENTS));
+        let mut refused = connect();
+        refused.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        assert_eq!(refused.read(&mut [0]).unwrap(), 0, "one too many was taken");
+        programs.pop();
+        assert!(come_to(super::CONSOLE_CLIENTS - 1));
+        // One that only reads, as `nc -U` with nothing to type, stays.
+        programs[0].shutdown(std::net::Shutdown::Write).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(clients.lock().unwrap().len(), super::CONSOLE_CLIENTS - 1);
+        programs.clear();
+        assert!(come_to(0));
         std::fs::remove_file(&path).unwrap();
     }
 }
