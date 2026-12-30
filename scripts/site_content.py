@@ -290,12 +290,11 @@ PAGES['realistic-hardware'] = dict(
         'It is a best-effort target, not a guarantee. If you need a machine that cannot be told from real hardware, notvm is not that.']) +
     '<h2>The scorecard, failures included</h2>'
     '<p><code>notvm scorecard</code> runs the usual virtualization detectors inside a running Linux machine over ssh and prints PASS, FAIL and INFO with the evidence for each. '
-    'On 26 December 2026, with the 41 checks it has now, a new machine on 1.0.0\u2019s engine had 25 PASS, 9 FAIL and 7 INFO, and one made before 1.0.0 had 20, 14 and 7.</p>'
-    '<p>The table is older: notvm 0.8.0, run on 17 December 2026 on an M3 Max with macOS 26, in a Debian 13 guest with 4 virtual CPUs, with the 30 checks the script had then. The laptop profiles have not been rerun since.</p>' +
-    table(['Machine', 'PASS', 'FAIL', 'INFO'], [['Default', '17', '6', '7'], ['<code>--stealth</code>', '17', '6', '7'], ['<code>--stealth --gpu</code>', '14', '9', '7'],
-                                                ['Surface Laptop 7 profile', '20', '3', '7'], ['ThinkPad T14s Gen 6 profile', '20', '3', '7'], ['Dell XPS 13 9345 profile', '20', '3', '7']]) +
-    '<p>In that run the default machine\u2019s failures were: the processor record says Apple M2 Max, which a check lists as a giveaway; the claimed ThinkPad X1 Carbon is an Intel laptop and no such Arm laptop exists; the core count does not fit the claimed machine; the kernel log mentions Apple; and the disk\u2019s model, serial and size do not match what its name says. '
-    'The three laptop profiles fix the first ones and still fail the other three. Every row\u2019s evidence is in <a href="' + GH + '/blob/main/docs/scorecard.md" rel="noopener">the scorecard</a>; the longer list is in <a href="' + GH + '/blob/main/docs/stealth.md" rel="noopener">the stealth notes</a>.</p>'
+    'These are the results of 26 December 2026, with a build between 1.1 and 1.2, on an M3 Max, in a Debian 13 guest: 41 checks, a new machine for each row.</p>' +
+    table(['Machine', 'PASS', 'FAIL', 'INFO'], [['Default', '28', '5', '8'], ['<code>--stealth</code>', '28', '6', '7'], ['<code>--stealth --gpu</code>', '25', '8', '8'],
+                                                ['Surface Laptop 7 profile', '30', '3', '8'], ['ThinkPad T14s Gen 6 profile', '30', '3', '8'], ['Dell XPS 13 9345 profile', '30', '3', '8']]) +
+    '<p>The default machine\u2019s failures: the processor record says Apple M2 Max; the claimed ThinkPad X1 Carbon is an Intel laptop, and no such Arm laptop exists; the kernel log says <code>HYP mode not available</code>; EDK II\u2019s own menu is among the firmware\u2019s boot entries; and the sound controller has no PCI Express capability. '
+    'The three laptop profiles fix the first two and still fail the other three. Every row\u2019s evidence is in <a href="' + GH + '/blob/main/docs/scorecard.md" rel="noopener">the scorecard</a>; the longer list is in <a href="' + GH + '/blob/main/docs/stealth.md" rel="noopener">the stealth notes</a>.</p>'
     '<p>The checks were not tuned to pass, and nothing was changed to make a number better.</p>',
     related=['3d-graphics', 'command-line', 'windows-11-arm-on-mac', 'compare'])
 
@@ -379,7 +378,7 @@ NOTE = ('<p class="fine">What this page says about notvm comes from the project\
         'check each product\u2019s own site before you decide, as prices, licences and features change.</p>')
 NOTVM_LIMITS = ['ARM guests only: no Intel (x86) systems, and x86-64 programs only inside Linux, slowly.',
                 'Windows 11 installs and runs to the desktop, and little beyond that has been tested; on a machine made by 1.0.0 only the start of the installer was tried. There is no Windows graphics acceleration.',
-                'Experimental 3D, Linux only. No multiple monitors yet.',
+                'Experimental 3D, Linux only. Several monitors, up to four, for Linux only.',
                 'It is new: the first release was on 12 December 2026, and the latest is ' + VERSION + '. It is one developer\u2019s project, written from scratch.',
                 'It cannot hide completely that it is a virtual machine.']
 
@@ -532,7 +531,7 @@ DOCS = [
                   ('docs/gl-on-angle.md', 'OpenGL past 4.1', 'A spike on newer OpenGL in a Linux guest.'),
                   ('docs/windows-3d.md', 'Windows 3D and DirectX', 'What it would take to get 3D in Windows guests (research).'),
                   ('docs/directx-on-linux.md', 'DirectX on a Linux guest', 'Whether Direct3D games could run in a Linux guest (a feasibility study).'),
-                  ('docs/monitors-plan.md', 'Multiple monitors', 'What it needs (not done).')]),
+                  ('docs/monitors-plan.md', 'Multiple monitors', 'How a Linux machine gets up to four, each in a window of its own.')]),
     ('x86 and other systems', [('docs/x86-programs.md', 'x86 programs in an ARM guest', 'Running x86-64 Linux programs through box64 or FEX-Emu.')]),
     ('How it is built', [('docs/architecture.md', 'Architecture', 'How notvm is put together, and the guest\u2019s memory map.'),
                          ('docs/status.md', 'Status', 'What has been built, stage by stage.'),
@@ -591,7 +590,7 @@ FAQ = [
     ('Which Linux systems can I run?', 'From inside the app you can download installers for Debian, Ubuntu Server, Fedora Server, Alpine, Arch Linux ARM, FreeBSD and OpenBSD. In testing, Debian, Ubuntu Server, Fedora KDE Plasma, Alpine, Kali, Void, NixOS, Chimera, Rocky Linux and Gentoo were installed, as were FreeBSD and OpenBSD, and Arch Linux ARM was used from a disk made by the project\u2019s scripts. See <a href="/compatibility/">what works</a> and the guides for <a href="/debian-on-mac/">Debian</a>, <a href="/ubuntu-on-apple-silicon/">Ubuntu</a>, <a href="/fedora-on-apple-silicon/">Fedora</a> and <a href="/arch-linux-arm-on-mac/">Arch</a>.'),
     ('Do I have to install anything inside the virtual machine?', 'No guest tools and no agent are needed. A small optional script lets you copy and paste text between the Mac and a machine, and you run it yourself if you want it.'),
     ('Is notvm an alternative to UTM, Parallels or VMware Fusion?', 'For ARM Linux and BSD guests it can be, and it is free. It cannot run Intel systems as UTM can, and its Windows support is far younger than the commercial products\u2019. <a href="/compare/">A fair comparison</a> states the limits.'),
-    ('Does notvm hide completely that it is a virtual machine?', 'No. In Linux, <code>systemd-detect-virt</code> and <code>virt-what</code> find nothing, but a closer look does: of the 41 checks in notvm\u2019s own scorecard, a new machine passes 25 and fails 9, and 7 only inform. Timing gives it away too, and 3D is a virtual device by name. <a href="/realistic-hardware/">What it hides and what it does not</a>.'),
+    ('Does notvm hide completely that it is a virtual machine?', 'No. In Linux, <code>systemd-detect-virt</code> and <code>virt-what</code> find nothing, but a closer look does: of the 41 checks in notvm\u2019s own scorecard, a new machine passes 28 and fails 5, and 8 only inform. Timing gives it away too, and 3D is a virtual device by name. <a href="/realistic-hardware/">What it hides and what it does not</a>.'),
     ('How fast is it?', 'On an M3 Max with 4 cores and 4 GiB, the same Linux started to a login prompt in 6.9 seconds on notvm and 7.0 on Apple\u2019s Virtualization framework, and read a 1 GiB file that the Mac already had in memory at 8.2 GB/s against 6.0. That was measured on 12 December 2026 with an early build, not on 1.0.0. Flushed disk writes are slower on purpose (1,700 a second against 6,700), so files survive if the Mac crashes. <a href="/compare/apple-virtualization-framework/">All the numbers and conditions</a>.'),
     ('How do I install notvm?', 'Open the download from the <a href="https://github.com/ethandadev/notvm/releases/latest" rel="noopener">releases page</a> and drag notvm to Applications, or run <code>brew install --cask ethandadev/tap/notvm</code>. <a href="/install/">Install guide</a>.'),
     ('Can a virtual machine use my Mac\u2019s GPU?', 'Linux machines can have 3D graphics on your Mac\u2019s GPU through OpenGL and Vulkan. It is experimental and off by default, and there is no Windows graphics acceleration. <a href="/3d-graphics/">3D graphics, with benchmark figures</a>.'),
