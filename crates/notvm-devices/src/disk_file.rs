@@ -306,8 +306,10 @@ impl DiskFile {
         let held = self.alone(off, buf.len() as u64)?;
         let mut done = 0;
         let written = loop {
+            if done == buf.len() {
+                break Ok(());
+            }
             match self.file.write_at(&buf[done..], off + done as u64) {
-                _ if done == buf.len() => break Ok(()),
                 Ok(0) => break Err(ErrorKind::WriteZero.into()),
                 Ok(n) => done += n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
