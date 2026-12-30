@@ -168,7 +168,10 @@ impl Op {
     }
 }
 
-/// What the disk held after a crash between two moments.
+const CLONE: &str = "a clone of a disk in use";
+const COPY: &str = "a copy after a flush";
+
+/// What the disk held after a crash between two moments, or what a copy did.
 struct Crash {
     what: &'static str,
     from: u64,
@@ -357,6 +360,9 @@ impl History {
             let spans = anything(|c| c.lasting);
             for crash in self.crashes.iter().filter(|c| !within(&spans, c.from, c.to)) {
                 let (from, to, id) = (crash.from, crash.to, crash.seen[at]);
+                if crash.what == CLONE && id == FOREIGN {
+                    continue;
+                }
                 if !possible(id, to, floor.at(from)) && !excused_crash(crash) {
                     return Err(fail(format!("{} from {from} to {to} left {id:#x}", crash.what), to));
                 }
@@ -559,12 +565,16 @@ type Pages = BTreeMap<u64, [u8; 4096]>;
 /// write to the same place, of which macOS would show more than was ever in the file.
 fn contents(path: &Path) -> Pages {
     let file = DiskFile::from(File::open(path).unwrap());
+    pages(&file, |bytes, at| file.read_zero_filled(bytes, at))
+}
+
+fn pages(file: &File, read: impl Fn(&mut [u8], u64) -> std::io::Result<()>) -> Pages {
     let mut out = BTreeMap::new();
     let mut at = 0;
-    while let Some(data) = image::next_in_file(&file, at).unwrap() {
+    while let Some(data) = image::next_in_file(file, at).unwrap() {
         at = data / PAGE * PAGE;
         let mut bytes = vec![0; 256 << 10];
-        file.read_zero_filled(&mut bytes, at).unwrap();
+        read(&mut bytes, at).unwrap();
         for page in bytes.as_chunks::<4096>().0 {
             if page.iter().any(|&b| b != 0) {
                 out.insert(at, *page);
@@ -1079,19 +1089,49 @@ impl Fate<'_> {
         dir.join(name).with_extension(self.disk.path.extension().unwrap())
     }
 
-    /// The process is killed: what it had flushed is there, and what it had written since may be. No call to write or
-    /// punch is cut in two by that, so the copy is not made beside one: a clone can show old places too.
+    /// The process is killed: what it had flushed is there, and what it had written since may be. The file stays, and
+    /// the Mac's memory of it, so it is the file that is read. No call to write or punch is cut in two by that.
+    ///
+    /// And another program copies the disk at that moment, as a clone. macOS can show old places in one of a file that
+    /// was not flushed, which nothing here can help: [`History::judge`] counts those, and fails for all else.
     fn kill(&mut self) {
-        let copy = self.copy_in(self.disk.path.parent().unwrap(), "killed");
+        let clone_of_it = self.copy_in(self.disk.path.parent().unwrap(), "cloned");
         let from = self.world.now();
         let file = DiskFile::from(File::open(&self.disk.path).unwrap());
-        let copied = {
+        let (left, length, cloned) = {
             let _held = file.shared(0, u64::MAX).unwrap();
-            clone(&self.disk.path, &copy)
+            let cloned = clone(&self.disk.path, &clone_of_it);
+            // Not by way of `file`, whose pages are held already.
+            let left = pages(&file, |bytes, at| image::read_zero_filled(&file, bytes, at));
+            (left, file.metadata().unwrap().len(), cloned)
         };
         let to = self.world.now();
-        if copied {
-            self.note("a kill", &copy, from, to, Vec::new());
+        let copy = self.copy_in(&self.disk.scratch, "killed");
+        let Image::Raw(killed) = raw(&copy, length) else { unreachable!() };
+        for (at, page) in left.iter().filter(|(at, _)| **at < length) {
+            killed.write_all_at(&page[..(length - at).min(PAGE) as usize], *at).unwrap();
+        }
+        drop(killed);
+        self.note("a kill", &copy, from, to, Vec::new());
+        if cloned {
+            self.note(CLONE, &clone_of_it, from, to, Vec::new());
+        }
+    }
+
+    /// The disk is copied as this program does it. Nothing writes to it.
+    fn copied(&mut self) {
+        let copy = self.copy_in(self.disk.path.parent().unwrap(), "copied");
+        let began = self.world.now();
+        match image::copy_file(&self.disk.path, &copy) {
+            Ok(()) => {
+                self.flushed(began);
+                let at = self.world.now();
+                self.note(COPY, &copy, at, at + 1, Vec::new());
+            }
+            Err(e) => {
+                assert!(self.world.load.full, "{e}");
+                let _ = std::fs::remove_file(&copy);
+            }
         }
     }
 
@@ -1167,6 +1207,7 @@ impl Fate<'_> {
             |_, front| front.n.bar_write(0, 0x14, 4, 0),
             |me, front| {
                 let queues = (1..=processors).map(|q| me.world.answers(q)).collect();
+                me.copied();
                 let mut lives = me.world.lives.lock().unwrap();
                 lives.push(Ended { queues, given: front.given });
                 front.life = lives.len();
@@ -1195,6 +1236,7 @@ impl Fate<'_> {
                         front.n.shared.disk.read().unwrap().accounted().unwrap();
                         // What is on the drive is the same, though reads would not tell if macOS kept some in memory.
                         me.kill();
+                        me.copied();
                         *state.borrow_mut() = Some(w.0);
                     }
                     Err(e) => assert!(me.world.load.full, "{e}"),
@@ -1355,6 +1397,14 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
     }
     all.shows_old_places = load.full && format != Format::Encrypted;
     all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
+    let made = |what| all.crashes.iter().filter(move |c| c.what == what);
+    let old = made(CLONE).filter(|c| c.seen.contains(&FOREIGN)).count();
+    println!(
+        "right: {} kills and {} copies after a flush; old places in {old} of {} clones of the disk in use",
+        made("a kill").count(),
+        made(COPY).count(),
+        made(CLONE).count()
+    );
     drop(watch);
     (all.ops.len(), world.failures.load(Ordering::Relaxed))
 }
