@@ -261,6 +261,8 @@ For privacy, testing and tinkering, not for getting past exam monitoring or game
   does since 1.2.1, also in a machine suspended just then: what is in hand is finished first, and the rest waits until
   the bit is set again (tried in tests of each device, and in Debian 13: the bit off and on for the network card and a
   shared folder, the folder also across a suspend, and three kexecs; not with a kernel older than 6.12)
+- [ ] The e1000 card, the NVMe drive, the USB controller and the sound card stop when the guest clears Bus Master too
+  (done, and tried in unit tests of each): boot Linux and Windows with them, suspend and kexec, before a release
 - [x] Two requests to a machine's window within one turn of its loop no longer overwrite each other
 - [x] The tests of Send to Another Mac no longer hang or fail on a busy Mac: their links clashed over ports still in use
 - [ ] Textures of geometry and tessellation shaders after a change of program: virglrenderer sets only those of vertex
