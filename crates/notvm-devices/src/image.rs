@@ -278,10 +278,12 @@ unsafe fn read_places(file: &File, places: &Places, off: u64) -> io::Result<()> 
 ///
 /// # Safety
 /// Every place is memory of this process that stays mapped.
-unsafe fn write_places(file: &DiskFile, places: &Places, off: u64) -> io::Result<()> {
+pub(crate) unsafe fn write_places(file: &DiskFile, places: &Places, off: u64) -> io::Result<()> {
     let held = file.alone(off, places_len(places) as u64)?;
-    held.writes(off, places_len(places) as u64);
+    // Known also if it fails half way.
+    let reached = std::cell::Cell::new(0);
     let done = transfer(places, |left, done| {
+        reached.set(done);
         let at = (off + done as u64) as libc::off_t;
         // SAFETY: an open descriptor; the places are the caller's promise.
         unsafe {
@@ -290,7 +292,9 @@ unsafe fn write_places(file: &DiskFile, places: &Places, off: u64) -> io::Result
                 _ => libc::pwritev(file.as_raw_fd(), left.as_ptr(), left.len() as i32, at),
             }
         }
-    })?;
+    });
+    held.wrote(off, done.as_ref().map_or(reached.get(), |&done| done) as u64);
+    let done = done?;
     if done < places_len(places) {
         return Err(ErrorKind::WriteZero.into());
     }
@@ -404,8 +408,11 @@ fn barrier_begun(file: &File, begun: Instant, barrier: impl Fn(&File) -> io::Res
     // A hole punched since then, or shortly before, may have met something that ends only now.
     if holes.last.is_some_and(|last| last + SETTLED <= begun) {
         holes.last = None;
-        // With `punched` held, so that none is punched in between.
-        disk_file::settled(id);
+    }
+    // Those that were punched as long ago. What was under way beside them is over, and with the file mapped all of it is
+    // on the drive now, whatever was punched elsewhere since.
+    if let Some(before) = begun.checked_sub(SETTLED) {
+        disk_file::settled(id, before);
     }
     Ok(())
 }
@@ -533,6 +540,20 @@ fn forget_settled(file: &File) {
     }
 }
 
+/// Before the first read of a disk that is opened to be written to: whoever had it before may have been killed right
+/// after it punched holes, and nobody remembers them (see `disk_file`). What it had under way ended with it.
+fn settle_opened(file: &File) -> io::Result<()> {
+    // SAFETY: an open descriptor, and a question that takes no argument.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) } & libc::O_ACCMODE != libc::O_RDWR {
+        return Ok(());
+    }
+    match barrier(file) {
+        // A machine can start with its volume full; the guest is told once it writes.
+        Err(e) if e.kind() == ErrorKind::StorageFull => Ok(()),
+        done => done,
+    }
+}
+
 /// A hole that is being punched, from before it is until after (see [`Mapped`]).
 struct Punching(Identity);
 
@@ -628,7 +649,8 @@ pub(crate) fn punch(file: &DiskFile, off: u64, len: u64) -> bool {
     let (file_len, id) = (meta.len(), (meta.dev(), meta.ino()));
     let start = off.next_multiple_of(HOST_PAGE);
     let end = off.saturating_add(len).min(file_len) / HOST_PAGE * HOST_PAGE;
-    if start >= end {
+    // Before `Punching`: what is not punched puts off no settling.
+    if start >= end || file.full_of_holes() {
         return false;
     }
     let hole = libc::fpunchhole_t {
@@ -640,7 +662,11 @@ pub(crate) fn punch(file: &DiskFile, off: u64, len: u64) -> bool {
     let Ok(held) = file.alone(start, end - start) else { return false };
     let _punching = Punching::new(id);
     // SAFETY: the structure is the one this request takes, and the descriptor is open.
-    held.punches(start, end - start, || unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 })
+    let done = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) == 0 };
+    if done {
+        held.punched(start, end - start);
+    }
+    done
 }
 
 /// Whether the file system of `file` says truly where the file has holes. Only of APFS is that taken for granted: a
@@ -1079,6 +1105,7 @@ impl Image {
         match key {
             Some(key) if encrypted::is_encrypted(path) => {
                 forget_settled(&file);
+                settle_opened(&file)?;
                 Ok(Image::Encrypted(Box::new(Mutex::new(Encrypted::open(file, key)?))))
             }
             _ => Image::open(file, path),
@@ -1090,6 +1117,9 @@ impl Image {
             return Err(invalid("the disk is encrypted: it can be a machine's disk or second disk, with its password"));
         }
         forget_settled(&file);
+        if depth == 0 {
+            settle_opened(&file)?;
+        }
         if !is_cow(path) {
             return Ok(Image::Raw(file.into()));
         }
@@ -1726,11 +1756,16 @@ impl Drop for Cow {
 /// where the file was written to and that has not reached the drive, so it is put there first: whoever wrote it may
 /// have been killed.
 pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
-    // One that cannot be written to is as it was.
-    if let Ok(file) = File::options().read(true).write(true).open(from) {
-        barrier(&file)?;
-    }
+    put_on_the_drive(from)?;
     std::fs::copy(from, to).map(drop)
+}
+
+fn put_on_the_drive(disk: &Path) -> io::Result<()> {
+    // One that cannot be written to is as it was.
+    match File::options().read(true).write(true).open(disk) {
+        Ok(file) => barrier(&file),
+        Err(_) => Ok(()),
+    }
 }
 
 /// `to` is a copy of the image at `from`: have it find the same image underneath. A name that was found beside `from`
@@ -1803,6 +1838,8 @@ pub fn convert_keyed(
     size: u64,
     lock: Option<Lock>,
 ) -> io::Result<()> {
+    // As for a copy of the file.
+    put_on_the_drive(from)?;
     write_new(&Image::open_with(File::open(from)?, from, key)?, to, size, 0, lock)
 }
 
@@ -2139,6 +2176,42 @@ mod tests {
         file.into()
     }
 
+    /// Whoever had the disk before may have been killed right after it punched holes.
+    #[test]
+    fn a_disk_is_on_the_drive_before_it_is_read_or_copied() {
+        struct Count(std::sync::atomic::AtomicU64);
+        impl Watch for Count {
+            fn begins(&self) -> u64 {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            }
+            fn done(&self, _: u64) {}
+        }
+        let dir = directory("on-the-drive-first");
+        for name in ["a.img", "a.ndisk"] {
+            let path = dir.join(name);
+            match is_cow(&path) {
+                true => create(&path, 1 << 20, None).unwrap(),
+                false => raw(&dir, 1 << 20).set_len(1 << 20).unwrap(),
+            }
+            let count = Arc::new(Count(0.into()));
+            let _watched = watch(&File::open(&path).unwrap(), count.clone());
+            let barriers = || count.0.swap(0, std::sync::atomic::Ordering::SeqCst);
+            let only_read = Image::open(File::open(&path).unwrap(), &path).unwrap();
+            assert_eq!(barriers(), 0);
+            drop(only_read);
+            barriers();
+            let image = open(&path).unwrap();
+            assert_eq!(barriers(), 1);
+            drop(image);
+            barriers();
+            copy_file(&path, &dir.join("copy")).unwrap();
+            assert_eq!(barriers(), 1);
+            convert(&path, &dir.join(format!("{name}.ndisk")), 0).unwrap();
+            assert!(barriers() >= 1);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// 1.4.0 left holes inside clusters. They are not filled where they are, and none are made any more.
     #[test]
     fn a_cluster_with_a_hole_inside_moves_when_it_is_written_to() {
@@ -2225,8 +2298,10 @@ mod tests {
         barrier_begun(&file, last() + SETTLED, plain_barrier).unwrap();
         assert_eq!(state(&file), settled);
         drop(image);
-        Image::open(File::try_clone(&file).unwrap(), &dir.join("a.img")).unwrap();
+        Image::open(File::open(dir.join("a.img")).unwrap(), &dir.join("a.img")).unwrap();
         assert_eq!(state(&file), None, "another program may have punched holes in it since");
+        Image::open(File::try_clone(&file).unwrap(), &dir.join("a.img")).unwrap();
+        assert_eq!(state(&file), settled, "it was seen to when the disk was opened");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

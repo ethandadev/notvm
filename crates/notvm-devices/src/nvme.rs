@@ -1,7 +1,7 @@
 //! NVMe 1.3 controller (1.4 for a machine with the hardware of v0.9.0) backed by a disk image (see `image`).
 //!
 //! Single namespace, 512-byte LBAs, PRP transfers, admin + I/O queues, legacy INTx interrupts.
-use crate::disk_file::{without_waiting, DiskFile};
+use crate::disk_file::{self, without_waiting, DiskFile};
 use crate::group_commit::GroupCommit;
 use crate::image::{self, Image};
 use crate::irqline::Line;
@@ -381,7 +381,7 @@ impl Shared {
                 work = self.answered.wait(work).unwrap();
             }
         }
-        // A processor of the guest does not wait for what others do to the same pages of the file.
+        // A processor of the guest does not wait for what others do to the same pages of the file, or to the table.
         let mut done = None;
         if job.here {
             done = without_waiting(|| self.execute(&job.cmd, buffer));
@@ -412,7 +412,7 @@ impl Shared {
     fn read_disk(&self, buf: &mut [u8], off: u64) -> std::io::Result<()> {
         match &self.raw {
             Some(file) => file.read_zero_filled(buf, off),
-            None => self.disk.read().unwrap().read(buf, off),
+            None => disk_file::read(&self.disk)?.read(buf, off),
         }
     }
 
@@ -422,7 +422,10 @@ impl Shared {
         unsafe {
             match &self.raw {
                 Some(file) => Some(image::read_file_places(file, places, off)),
-                None => self.disk.read().unwrap().read_places(places, off),
+                None => match disk_file::read(&self.disk) {
+                    Ok(disk) => disk.read_places(places, off),
+                    Err(e) => Some(Err(e)),
+                },
             }
         }
     }
@@ -431,7 +434,7 @@ impl Shared {
     /// making the file longer must not meet a write that does so too. And only once the guest writes: a suspended
     /// machine knows its disk by its file's length and time, and has to be able to try again if it could not be resumed.
     fn lengthen(&self) -> std::io::Result<()> {
-        self.lengthened.run(|| self.disk.read().unwrap().lengthen(self.blocks * LBA))
+        self.lengthened.run(|| disk_file::read(&self.disk)?.lengthen(self.blocks * LBA))
     }
 
     /// Write straight from guest memory, as `read_places`.
@@ -443,7 +446,10 @@ impl Shared {
         unsafe {
             match &self.raw {
                 Some(file) => image::write_file_places(file, places, off),
-                None => self.disk.read().unwrap().write_places(places, off),
+                None => match disk_file::read(&self.disk) {
+                    Ok(disk) => disk.write_places(places, off),
+                    Err(e) => Some(Err(e)),
+                },
             }
         }
     }
@@ -456,7 +462,10 @@ impl Shared {
             return None;
         }
         // SAFETY: the places are guest memory, as in `read_places`.
-        let (start, n) = unsafe { self.disk.read().unwrap().new_clusters(places, off)? };
+        let (start, n) = match disk_file::read(&self.disk) {
+            Ok(disk) => unsafe { disk.new_clusters(places, off)? },
+            Err(e) => return Some(Err(e)),
+        };
         let room = self.disk.write().unwrap().set_aside(start, n)?;
         let before = (start - off) as usize;
         // SAFETY: as above.
@@ -481,8 +490,8 @@ impl Shared {
             Some(file) => image::write_at(file, buf, off),
             None => {
                 // The shared lock is let go at the end of this line, before the other is asked for.
-                let written = self.disk.read().unwrap().write_shared(buf, off);
-                written.unwrap_or_else(|| self.disk.write().unwrap().write(buf, off))
+                let written = disk_file::read(&self.disk)?.write_shared(buf, off);
+                written.unwrap_or_else(|| disk_file::write(&self.disk)?.write(buf, off))
             }
         }
     }
@@ -2178,6 +2187,32 @@ mod tests {
         let mut block = [0; 512];
         rig.ram.read(DATA, &mut block);
         assert_eq!(block, [7; 512]);
+    }
+
+    /// Nor does it wait for the table of an `.ndisk`, which a large discard has alone for a while.
+    #[test]
+    fn a_command_that_would_wait_for_the_table_goes_to_a_thread() {
+        let path = std::env::temp_dir().join(format!("notvm-nvme-table-{}.ndisk", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        image::create(&path, 4 << 20, None).unwrap();
+        let rig = Rig::on(Image::open(File::options().read(true).write(true).open(&path).unwrap(), &path).unwrap());
+        let shared = rig.n.shared.clone();
+        for op in [0x01, 0x02] {
+            let mut cmd = [0u8; 64];
+            (cmd[0], cmd[4]) = (op, 1);
+            cmd[24..32].copy_from_slice(&DATA.to_le_bytes());
+            let mut job = Job { seq: 0, sqid: 1, cqid: 1, sq_head: 0, cmd, here: false };
+            shared.recent.store(0, Ordering::Relaxed);
+            assert!(shared.take_here(&mut job));
+            let held = shared.disk.write().unwrap();
+            // It would never return if it waited: this very thread has the table.
+            shared.carry_out(job, &mut Vec::new());
+            assert_eq!(shared.work.lock().unwrap().open.len(), 1, "a thread has it");
+            drop(held);
+            shared.drain();
+        }
+        assert!([0, 1].iter().all(|&i| rig.entry(1, i).is_some_and(|e| e.1 == 0)));
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// Flushes of an `.ndisk` that arrive while its barrier is held up are all answered by the one barrier after it,

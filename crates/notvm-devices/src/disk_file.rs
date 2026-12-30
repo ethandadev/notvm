@@ -13,7 +13,9 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::ops::Deref;
 use std::os::unix::fs::FileExt;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, LockResult, Mutex, MutexGuard, RwLock, Weak};
+use std::sync::{RwLockReadGuard, RwLockWriteGuard, TryLockError, TryLockResult};
+use std::time::Instant;
 
 /// What macOS has in memory of a file, it has in pages of this size.
 const PAGE: u64 = 16 << 10;
@@ -39,11 +41,12 @@ struct Line {
     all: Vec<Place>,
     next: u64,
     waiting: usize,
-    /// The holes that were punched and not written to since, from where to where, until a barrier has settled them.
-    holes: BTreeMap<u64, u64>,
+    /// The holes that were punched and not written to since, until a barrier has settled them: from where to where, and
+    /// when the last of it was punched.
+    holes: BTreeMap<u64, (u64, Instant)>,
 }
 
-/// So many holes are remembered of a file, in some 4 MB. Until a barrier has settled them no more are punched.
+/// So many holes are remembered of a file, in some 4 MB. Until a barrier has settled some no more are punched.
 const HOLES: usize = 1 << 16;
 
 impl Line {
@@ -51,34 +54,37 @@ impl Line {
     fn holes_in(&self, from: u64, to: u64) -> Vec<(u64, u64)> {
         let before = self.holes.range(..from).next_back();
         let holes = before.into_iter().chain(self.holes.range(from..to));
-        holes.map(|(&a, &b)| (a.max(from), b.min(to))).filter(|(a, b)| a < b).collect()
+        holes.map(|(&a, &(b, _))| (a.max(from), b.min(to))).filter(|(a, b)| a < b).collect()
     }
 
-    /// `[from, to)` was written to.
+    /// `[from, to)` was written to. That can make two holes of one, by the guest's choice of where: if there are as many
+    /// as may be, only the longer is remembered, and macOS is asked about the other.
     fn fill(&mut self, from: u64, to: u64) {
         for (a, _) in self.holes_in(from, to) {
-            let (begin, end) = self.holes.range(..=a).next_back().map(|(&a, &b)| (a, b)).expect("it was found");
+            let (begin, (end, when)) = self.holes.range(..=a).next_back().map(|(&a, &b)| (a, b)).expect("it was found");
             self.holes.remove(&begin);
-            if begin < from {
-                self.holes.insert(begin, from);
+            let (before, after) = (from.saturating_sub(begin), end.saturating_sub(to));
+            let one = self.holes.len() + 1 >= HOLES;
+            if before > 0 && !(one && before < after) {
+                self.holes.insert(begin, (from, when));
             }
-            if end > to {
-                self.holes.insert(to, end);
+            if after > 0 && !(one && before >= after) {
+                self.holes.insert(to, (end, when));
             }
         }
     }
 
-    /// `[from, to)` was punched. Holes that touch are one.
+    /// `[from, to)` was punched just now. Holes that touch are one.
     fn punched(&mut self, mut from: u64, mut to: u64) {
         self.fill(from, to);
-        if let Some((&begin, _)) = self.holes.range(..from).next_back().filter(|(_, &end)| end == from) {
+        if let Some((&begin, _)) = self.holes.range(..from).next_back().filter(|(_, &(end, _))| end == from) {
             self.holes.remove(&begin);
             from = begin;
         }
-        if let Some(end) = self.holes.remove(&to) {
+        if let Some((end, _)) = self.holes.remove(&to) {
             to = end;
         }
-        self.holes.insert(from, to);
+        self.holes.insert(from, (to, Instant::now()));
     }
 }
 
@@ -127,33 +133,26 @@ impl Held<'_> {
         line.holes_in(off, off.saturating_add(len))
     }
 
-    /// `[off, off+len)`, which this has alone, is written to from now on.
-    pub(crate) fn writes(&self, off: u64, len: u64) {
+    /// `[off, off+len)`, which this has alone, was written: that much of what was to be, if it failed.
+    pub(crate) fn wrote(&self, off: u64, len: u64) {
         let mut line = self.0.line();
         if !line.holes.is_empty() {
             line.fill(off, off.saturating_add(len));
         }
     }
 
-    /// Punch `[off, off+len)`, which this has alone, by `punch`, which says whether it did.
-    pub(crate) fn punches(&self, off: u64, len: u64, punch: impl FnOnce() -> bool) -> bool {
-        if self.0.line().holes.len() >= HOLES {
-            return false;
-        }
-        let done = punch();
-        if done {
-            self.0.line().punched(off, off + len);
-        }
-        done
+    /// `[off, off+len)`, which this has alone, was punched.
+    pub(crate) fn punched(&self, off: u64, len: u64) {
+        self.0.line().punched(off, off + len);
     }
 }
 
-/// A barrier has put all of the file on the drive, and no hole was punched for a while: what is read of its holes now is
-/// zeros.
-pub(crate) fn settled(id: Identity) {
+/// A barrier has put all of the file on the drive that was done `before`: what is read of the holes from then is zeros.
+/// Each hole goes by its own time. One that is punched later is no part of an older one, or it would have its time.
+pub(crate) fn settled(id: Identity, before: Instant) {
     let pages = OPEN.lock().unwrap_or_else(|e| e.into_inner()).get(&id).and_then(Weak::upgrade);
     if let Some(pages) = pages {
-        pages.line().holes.clear();
+        pages.line().holes.retain(|_, (_, when)| *when > before);
     }
 }
 
@@ -173,7 +172,7 @@ thread_local! {
     static HASTE: Cell<Haste> = const { Cell::new(Haste::None) };
 }
 
-/// Do `work` without waiting for pages that others have: `None` if it met some. A part of it may then be done, so it
+/// Do `work` without waiting for pages that others have, or a lock ([`read`], [`write`]): `None` if it met some. A part of it may then be done, so it
 /// is to be something that can be done again from the start.
 pub(crate) fn without_waiting<T>(work: impl FnOnce() -> T) -> Option<T> {
     struct Until(Haste);
@@ -185,6 +184,30 @@ pub(crate) fn without_waiting<T>(work: impl FnOnce() -> T) -> Option<T> {
     let _until = Until(HASTE.replace(Haste::Hurry));
     let done = work();
     (HASTE.get() != Haste::Refused).then_some(done)
+}
+
+/// `lock`, to read what it guards. As with pages: an error is only for who is not to wait.
+pub(crate) fn read<T>(lock: &RwLock<T>) -> io::Result<RwLockReadGuard<'_, T>> {
+    had(|| lock.try_read(), || lock.read())
+}
+
+/// As [`read`], to change it.
+pub(crate) fn write<T>(lock: &RwLock<T>) -> io::Result<RwLockWriteGuard<'_, T>> {
+    had(|| lock.try_write(), || lock.write())
+}
+
+fn had<G>(now: impl FnOnce() -> TryLockResult<G>, wait: impl FnOnce() -> LockResult<G>) -> io::Result<G> {
+    if HASTE.get() == Haste::None {
+        return Ok(wait().unwrap_or_else(|e| e.into_inner()));
+    }
+    match now() {
+        Ok(guard) if HASTE.get() == Haste::Hurry => Ok(guard),
+        Err(TryLockError::Poisoned(e)) if HASTE.get() == Haste::Hurry => Ok(e.into_inner()),
+        _ => {
+            HASTE.set(Haste::Refused);
+            Err(ErrorKind::WouldBlock.into())
+        }
+    }
 }
 
 impl From<File> for DiskFile {
@@ -217,6 +240,11 @@ impl Deref for DiskFile {
 impl DiskFile {
     pub fn try_clone(&self) -> io::Result<DiskFile> {
         Ok(DiskFile { file: self.file.try_clone()?, pages: self.pages.clone() })
+    }
+
+    /// Whether as many holes as may be are remembered, so that none is to be punched.
+    pub(crate) fn full_of_holes(&self) -> bool {
+        self.pages.line().holes.len() >= HOLES
     }
 
     /// The pages of `[off, off+len)`, to read them. An error is only for who is not to wait ([`without_waiting`]).
@@ -276,8 +304,18 @@ impl DiskFile {
 
     pub fn write_all_at(&self, buf: &[u8], off: u64) -> io::Result<()> {
         let held = self.alone(off, buf.len() as u64)?;
-        held.writes(off, buf.len() as u64);
-        self.file.write_all_at(buf, off)
+        let mut done = 0;
+        let written = loop {
+            match self.file.write_at(&buf[done..], off + done as u64) {
+                _ if done == buf.len() => break Ok(()),
+                Ok(0) => break Err(ErrorKind::WriteZero.into()),
+                Ok(n) => done += n,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => break Err(e),
+            }
+        };
+        held.wrote(off, done as u64);
+        written
     }
 }
 
@@ -322,7 +360,7 @@ mod tests {
         let (file, path) = file("holes");
         // As if macOS showed what was there: what the holes are known to be is not what the file has.
         File::options().write(true).open(&path).unwrap().write_all_at(&[9; 16 * PAGE as usize], 0).unwrap();
-        let punch = |off: u64, len: u64| assert!(file.alone(off, len).unwrap().punches(off, len, || true));
+        let punch = |off: u64, len: u64| file.alone(off, len).unwrap().punched(off, len);
         let read = |off: u64, len: usize| {
             let mut buf = vec![1; len];
             file.read_zero_filled(&mut buf, off).unwrap();
@@ -339,18 +377,90 @@ mod tests {
         assert_eq!(read(0, 20480), [[9; 4096], [0; 4096], [9; 4096], [0; 4096], [9; 4096]].concat());
         assert_eq!(read(5000, 100), [0; 100]);
         punch(8192, 4096);
-        assert_eq!(file.pages.line().holes, BTreeMap::from([(4096, 16384)]));
+        assert_eq!(holes(&file), [(4096, 16384)]);
         file.write_all_at(&[5; 512], 8192).unwrap();
         assert_eq!(read(4096, 12288), [&[0; 4096][..], &[5; 512], &[0; 7680]].concat());
-        assert_eq!(file.pages.line().holes, BTreeMap::from([(4096, 8192), (8704, 16384)]));
+        assert_eq!(holes(&file), [(4096, 8192), (8704, 16384)]);
         punch(0, 16 * PAGE);
-        assert_eq!(file.pages.line().holes, BTreeMap::from([(0, 16 * PAGE)]));
-        settled(identity(&file).unwrap());
+        assert_eq!(holes(&file), [(0, 16 * PAGE)]);
+        // A write that fails leaves the hole as it was.
+        let blind = DiskFile::from(File::open(&path).unwrap());
+        assert!(blind.write_all_at(&[5; 4096], 0).is_err());
+        let mut data = [5u8; 4096];
+        let place = [libc::iovec { iov_base: data.as_mut_ptr().cast(), iov_len: 4096 }];
+        // SAFETY: a buffer that is had alone.
+        assert!(unsafe { crate::image::write_places(&blind, &place, 0) }.is_err());
+        assert_eq!(read(0, 4096), [0; 4096]);
+        // A barrier settles what was punched before it, and nothing later.
+        file.write_all_at(&[9; 4096], 4096).unwrap();
+        let before = Instant::now();
+        std::thread::sleep(Duration::from_millis(1));
+        punch(8192, 4096);
+        punch(32768, 4096);
+        file.write_all_at(&[9; 4096], 28672).unwrap();
+        settled(identity(&file).unwrap(), before);
         assert_eq!(read(0, 4096), [9; 4096]);
-        // As many as are kept.
-        file.pages.line().holes = (0..HOLES as u64).map(|i| (i * 8192, i * 8192 + 4096)).collect();
-        assert!(!file.alone(0, 4096).unwrap().punches(0, 4096, || panic!("no more are punched")));
+        assert_eq!(read(32768, 4096), [0; 4096]);
+        settled(identity(&file).unwrap(), Instant::now());
+        assert_eq!(holes(&file), []);
         std::fs::remove_file(path).unwrap();
+    }
+
+    fn holes(file: &DiskFile) -> Vec<(u64, u64)> {
+        file.pages.line().holes.iter().map(|(&from, &(to, _))| (from, to)).collect()
+    }
+
+    #[test]
+    fn no_more_holes_are_remembered_than_there_is_room_for() {
+        let (file, path) = file("limit");
+        assert!(crate::image::punch(&file, 0, 4096));
+        let mut line = Line::default();
+        line.punched(0, 64 << 30);
+        let n = 3 * HOLES as u64;
+        (0..n).for_each(|i| line.fill(i * 8192, i * 8192 + 4096));
+        assert_eq!(line.holes.len(), HOLES);
+        assert_eq!(line.holes_in(n * 8192, 64 << 30), [(n * 8192, 64 << 30)], "the longer one is kept");
+        *file.pages.line() = line;
+        // None is punched then, and trying to does not put off that a barrier settles those there are.
+        crate::image::barrier(&file).unwrap();
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_millis(1500) {
+            assert!(!crate::image::punch(&file, 0, 4096) || holes(&file).len() == 1);
+            crate::image::barrier(&file).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            if holes(&file).len() <= 1 {
+                break;
+            }
+        }
+        assert!(crate::image::punch(&file, 0, 4096));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// New holes do not keep the old ones from being settled.
+    #[test]
+    fn holes_are_settled_though_more_are_punched_all_the_time() {
+        let (file, path) = file("steady");
+        assert!(crate::image::punch(&file, 0, 4096));
+        for i in 0..6 {
+            std::thread::sleep(Duration::from_millis(250));
+            assert!(crate::image::punch(&file, 32768 + i % 2 * 8192, 4096));
+            crate::image::barrier(&file).unwrap();
+        }
+        assert_eq!(holes(&file), [(32768, 36864), (40960, 45056)]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_lock_is_not_waited_for_either() {
+        let lock = RwLock::new(1);
+        let had = lock.read().unwrap();
+        assert!(without_waiting(|| read(&lock).is_ok()) == Some(true));
+        assert!(without_waiting(|| write(&lock).is_ok()).is_none());
+        drop(had);
+        let had = lock.write().unwrap();
+        assert!(without_waiting(|| read(&lock).is_ok()).is_none());
+        drop(had);
+        assert!(without_waiting(|| write(&lock).is_ok()) == Some(true));
     }
 
     #[test]
