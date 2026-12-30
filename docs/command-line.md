@@ -857,6 +857,19 @@ The guest cannot reach anything outside the folder. Symbolic links it makes are 
 careful following them there. Files appear to belong to user 1000. A Mac's disk usually ignores capitals, so two
 names that differ only in case (Linux source trees have some) cannot both exist in the folder.
 
+**When the Mac and the guest use the folder at the same time:**
+
+- What you move out of the folder on the Mac is no longer shared, also when the guest has it open: reading and writing
+  it fail there from then on. Moving something to the Trash is moving it out. Moving it to another place within the
+  folder changes nothing for a program in the guest that has it open.
+- Locks do not reach the other side. A program in the guest that locks a file (`flock`, `fcntl`) keeps out other
+  programs in that guest, not those on the Mac, and the other way around. So do not open one database, mailbox or
+  document on both sides at once.
+- Lines that both sides append to one log file are all kept. Where both write to the same place in a file, the last one
+  wins, as with two programs on one computer.
+- Two machines may share one folder, and then the same is true between them: neither sees the other's locks. Each also
+  counts `--share-quota` for itself, without what the other writes, until it mounts the folder again.
+
 **Limits on what the guest writes** (a folder shared to be written to; they do nothing for `--share-ro`):
 
 - `--share-file-max <MiB>`: the longest one file may be made, by writing past its end, by `ftruncate` or by
