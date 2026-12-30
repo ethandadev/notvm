@@ -33,7 +33,8 @@ section 7), the unsafe blocks beyond a
 sample, the cargo-fuzz targets, the renderer at run time and the C libraries it bundles, and signing and notarization.
 Since then, notvm's own handling of 3D commands, command streams and saved 3D state has been given random and mutated
 input behind a stand-in for the renderer. The C decoder of OpenGL inside virglrenderer was fuzzed on 27 December 2026:
-seven faults, corrected by patches 0029 to 0035. That of Vulkan (Venus) has not been.
+seven faults, corrected by patches 0029 to 0035. That of Vulkan (Venus) has not been. What it
+hands on to the Vulkan driver was read on 30 December 2026: section 8.
 
 The text below is the review as written, with the Fixed section added on 17 and 18 December. File and line numbers refer
 to 0.8.0.
@@ -217,3 +218,36 @@ datagrams, 1 MiB, 30 s), answers only from who was asked, the walk of a folder b
 - The cargo-fuzz targets were not run; the tests with random input that are in the tree were.
 - The owner's choices stay as they were: a device passed through is the guest's to command in full, and a quota on a
   shared folder counts bytes, not files.
+
+## 8. Vulkan: what a machine sends to the driver (30 December 2026, for 1.5.0)
+
+Venus checks that a command from the machine is well formed. It does not check that the numbers in it make sense: Vulkan
+leaves that to the program, and here the program is in the machine. KosmicKrisp, the Vulkan driver on the Mac, and the
+part of Mesa under it took many of them as they came, with assertions left out of the build.
+
+**What was wrong, up to 1.4.0, in a machine with Vulkan turned on:** a program in the machine that sends Venus commands
+itself could make the render server write or read outside its own memory. The render server also had the machine's own
+disk open, with the right to write, together with two small files of notvm's: it had been handed on by mistake.
+
+| What | Corrected by |
+|---|---|
+| Files that the render server got from notvm | close-on-exec in `supervisor.rs`; virglrenderer patch 0045 |
+| Sizes of replies and of host copies | virglrenderer patches 0046 and 0047, Mesa patches 0011 and 0016 |
+| Image views | Mesa patches 0009, 0024 and 0026 |
+| Push constants, descriptors, set layouts, binding of sets | Mesa patches 0010, 0012, 0018 to 0020 and 0022 |
+| Colour attachments, clears, input attachments | Mesa patches 0013, 0021, 0023 and 0025 |
+| Vertex buffers and graphics state | Mesa patches 0014 and 0017 |
+| Queries | Mesa patch 0015 |
+
+How sure this is: the places were found by reading, by one reader and then a second who looked for what the first had
+missed. `patches/mesa-kosmickrisp/tests` tries them on the driver directly: 86 of 156 cases go wrong with the driver of
+1.4.0, and none with that of 1.5.0. Nobody tried to take over the render server from a machine.
+
+**Still open:**
+
+- The driver was not read in full, and Venus has not been fuzzed. There are places left where a machine can end the
+  render server, which stops 3D for all of that machine's programs.
+- With Vulkan, notvm's own process is not in the sandbox (finding 1).
+- All Vulkan programs of one machine share one render server, and can perhaps reach each other's graphics memory.
+
+Leave Vulkan off, as it is by default, in a machine that runs what you do not trust.
