@@ -908,6 +908,11 @@ or install on the guest's own disk.
   of the quota when that is less than the Mac's. Changes the Mac makes to the folder while the guest has it mounted are
   not counted until it mounts again, and a folder of more than 2 million entries is counted as less than it is.
 
+**Always on:** in one run a guest may add a million files, folders and links to a shared folder, less what it removes,
+over `--share` and over `--web-share` alike. The next is refused with "Disk quota exceeded" (`--web-share`: "507
+Insufficient Storage"), and the Mac's log says so. Without it empty files could be made without end, which a quota of
+bytes does not see.
+
 Both limit `--web-share` too: an upload or copy past the quota is answered "507 Insufficient Storage", and a file past
 the longest "413 Content Too Large", with nothing of it kept. There the folder is counted when the machine starts and
 again before anything is refused. A quota also refuses everything in a folder with more than 2 million entries or

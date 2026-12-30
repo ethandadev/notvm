@@ -187,19 +187,24 @@ fn too_deep() -> io::Error {
     io::Error::other("folders too deep")
 }
 
-/// Remove `name` of `dir`, and all that is in it. A link is removed, not followed.
-pub(crate) fn remove(dir: RawFd, name: &CStr, depth: usize) -> io::Result<()> {
+/// Remove `name` of `dir`, and all that is in it, and add to `removed` how many entries went. A link is removed, not
+/// followed.
+pub(crate) fn remove(dir: RawFd, name: &CStr, depth: usize, removed: &mut u64) -> io::Result<()> {
     if !stat_at(dir, name)?.is_dir() {
-        return unlink(dir, name, false);
+        unlink(dir, name, false)?;
+        *removed += 1;
+        return Ok(());
     }
     if depth >= DEPTH {
         return Err(too_deep());
     }
     let inside = open_dir(dir, name)?;
     for child in names(inside.as_raw_fd(), c".")? {
-        remove(inside.as_raw_fd(), &child, depth + 1)?;
+        remove(inside.as_raw_fd(), &child, depth + 1, removed)?;
     }
-    unlink(dir, name, true)
+    unlink(dir, name, true)?;
+    *removed += 1;
+    Ok(())
 }
 
 /// Copy `name` of `dir` to `new` of `to`, which is not there. Links are not copied: what they lead to may be outside
@@ -230,6 +235,16 @@ pub(crate) fn copy(dir: RawFd, name: &CStr, to: RawFd, new: &CStr, depth: usize)
 /// The lengths of the files of `name` in `dir`, added up, a link not followed. Where there is too much to count
 /// (too deep, too many, no descriptors left) it is `u64::MAX`, so that a quota is not got round by hiding files from the count.
 pub(crate) fn size(dir: RawFd, name: &CStr) -> u64 {
+    look(dir, name).0
+}
+
+/// How many entries `name` of `dir` is: itself and all that is in it, or `u64::MAX` as for [`size`].
+pub(crate) fn count(dir: RawFd, name: &CStr) -> u64 {
+    look(dir, name).1
+}
+
+/// [`size`] and [`count`] of `name` in `dir`.
+fn look(dir: RawFd, name: &CStr) -> (u64, u64) {
     fn add(dir: RawFd, name: &CStr, depth: usize, left: &mut u64) -> Option<u64> {
         *left = left.checked_sub(1)?;
         // What is not there, or cannot be looked at, counts for nothing.
@@ -257,7 +272,11 @@ pub(crate) fn size(dir: RawFd, name: &CStr) -> u64 {
             .iter()
             .try_fold(0u64, |sum, child| Some(sum.saturating_add(add(inside.as_raw_fd(), child, depth + 1, left)?)))
     }
-    add(dir, name, 0, &mut { ENTRIES }).unwrap_or(u64::MAX)
+    let mut left = ENTRIES;
+    match add(dir, name, 0, &mut left) {
+        Some(bytes) => (bytes, ENTRIES - left),
+        None => (u64::MAX, u64::MAX),
+    }
 }
 
 /// The shared folder, held open.

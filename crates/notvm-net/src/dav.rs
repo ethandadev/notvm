@@ -30,6 +30,9 @@ const CONNECTIONS: usize = 64;
 const LISTS: usize = 256 << 20;
 /// The longest a file may be made where no other length is asked for, as for the other kind of share.
 const FILE_MAX: u64 = 1 << 40;
+/// The most files and folders a guest may add to the folder in one run, less what it removes, as for the other kind of
+/// share.
+const MAX_NEW: u64 = 1_000_000;
 /// How much of a transfer is taken at a time.
 const PIECE: usize = 64 << 10;
 
@@ -42,9 +45,33 @@ struct Room {
     /// What they add up to, counted only where there is a quota. It is never less than what the guest has put there;
     /// what the Mac adds or removes is found when the folder is counted again.
     used: u64,
+    /// How many files and folders the guest has added, and the most it may.
+    new: u64,
+    max_new: u64,
 }
 
 impl Room {
+    /// Whether `more` files and folders may be added.
+    fn has_entries(&self, more: u64) -> bool {
+        more == 0 || self.new.saturating_add(more) <= self.max_new
+    }
+
+    /// The Mac is told in the log when that was the last there is room for.
+    fn made(&mut self, entries: u64) {
+        let had = self.new;
+        self.new = self.new.saturating_add(entries);
+        if had < self.max_new && self.new >= self.max_new {
+            eprintln!(
+                "notvm: the machine has added {} files and folders to the shared folder: no more in this run",
+                self.new
+            );
+        }
+    }
+
+    fn unmade(&mut self, entries: u64) {
+        self.new = self.new.saturating_sub(entries);
+    }
+
     /// Whether `more` bytes may be added, if `freed` bytes are to go once they are. The folder is counted again
     /// before saying no, since the Mac may have made room.
     fn holds(&mut self, folder: &Folder, more: u64, freed: u64) -> bool {
@@ -330,6 +357,10 @@ impl Share {
     fn store(&self, place: &Place, body: &mut Body) -> Result<(), Unstored> {
         // The length of the file that is there, which goes when the new one takes its name.
         let old = || place.stat().ok().filter(Stat::is_file).map_or(0, |about| about.len());
+        let new = || place.stat().is_err();
+        if new() && !self.room.lock().unwrap().has_entries(1) {
+            return Err(Unstored::Full);
+        }
         if let Some(length) = body.length() {
             let mut room = self.room.lock().unwrap();
             if length > room.file_max {
@@ -366,12 +397,13 @@ impl Share {
             }
             // Looked at again: the old file may have been moved away while the new one came in.
             let mut room = self.room.lock().unwrap();
-            let replaced = old();
-            if !room.holds(&self.folder, 0, replaced) {
+            let (replaced, added) = (old(), u64::from(new()));
+            if !room.holds(&self.folder, 0, replaced) || !room.has_entries(added) {
                 return Err(Unstored::Full);
             }
             folder::rename(place.dir(), &part, place.dir(), place.name())?;
             room.removed(replaced);
+            room.made(added);
             Ok(())
         })();
         if done.is_err() {
@@ -481,16 +513,28 @@ impl Share {
                 }
             }
             "MKCOL" if !missing => reply(out, "405 Method Not Allowed", &[], b""),
-            "MKCOL" => match folder::make_dir(place.dir(), place.name()) {
-                Ok(()) => reply(out, "201 Created", &[], b""),
-                Err(_) => reply(out, "409 Conflict", &[], b""),
-            },
+            "MKCOL" => {
+                let mut room = self.room.lock().unwrap();
+                if !room.has_entries(1) {
+                    drop(room);
+                    return reply(out, "507 Insufficient Storage", &[], b"");
+                }
+                let made = folder::make_dir(place.dir(), place.name());
+                room.made(u64::from(made.is_ok()));
+                drop(room);
+                let status = if made.is_ok() { "201 Created" } else { "409 Conflict" };
+                reply(out, status, &[], b"")
+            }
             "DELETE" if missing => reply(out, "404 Not Found", &[], b""),
             "DELETE" if place.is_folder_itself() => reply(out, "403 Forbidden", &[], b""),
             "DELETE" => {
                 let mut room = self.room.lock().unwrap();
                 let size = room.size_of(&place);
-                folder::remove(place.dir(), place.name(), 0)?;
+                let mut removed = 0;
+                let done = folder::remove(place.dir(), place.name(), 0, &mut removed);
+                // Also what went before it broke off.
+                room.unmade(removed);
+                done?;
                 room.gone(&self.folder, size);
                 drop(room);
                 reply(out, "204 No Content", &[], b"")
@@ -534,14 +578,20 @@ impl Share {
                 let mut room = self.room.lock().unwrap();
                 let old = if target.is_some() && !same { room.size_of(&there) } else { 0 };
                 let new = if method == "COPY" { room.size_of(&place) } else { 0 };
+                let entries = if method == "COPY" { folder::count(place.dir(), place.name()) } else { 0 };
                 // A target too big to count frees an unknown amount, so none is allowed for.
-                if new != 0 && !room.holds(&self.folder, new, if old == u64::MAX { 0 } else { old }) {
+                if !room.has_entries(entries)
+                    || new != 0 && !room.holds(&self.folder, new, if old == u64::MAX { 0 } else { old })
+                {
                     return reply(out, "507 Insufficient Storage", &[], b"");
                 }
                 // A file is replaced by the rename itself; anything else is removed first.
                 let replaced = method == "MOVE" && !source.is_dir() && target.is_some_and(|t| !t.is_dir());
                 if target.is_some() && !same && !replaced {
-                    folder::remove(there.dir(), there.name(), 0)?;
+                    let mut removed = 0;
+                    let done = folder::remove(there.dir(), there.name(), 0, &mut removed);
+                    room.unmade(removed);
+                    done?;
                     room.gone(&self.folder, old);
                 }
                 let done = if method == "MOVE" {
@@ -549,10 +599,13 @@ impl Share {
                 } else {
                     // Counted first: what a copy that breaks off leaves behind is there all the same.
                     room.added(new);
+                    room.made(entries);
                     folder::copy(place.dir(), place.name(), there.dir(), there.name(), 0)
                 };
                 if done.is_ok() && replaced {
                     room.removed(old);
+                    // Unless the two were names of one file, which stay two.
+                    room.unmade(u64::from(!same));
                 }
                 // Not held while the answer goes out, which the guest may be slow to take.
                 drop(room);
@@ -578,7 +631,13 @@ impl Share {
             }
             "LOCK" => {
                 if missing {
+                    let mut room = self.room.lock().unwrap();
+                    if !room.has_entries(1) {
+                        drop(room);
+                        return reply(out, "507 Insufficient Storage", &[], b"");
+                    }
                     folder::create_new(place.dir(), place.name())?;
+                    room.made(1);
                 }
                 let token = format!("opaquelocktoken:{:016x}", self.locks.fetch_add(1, Ordering::Relaxed));
                 let text = format!(
@@ -727,7 +786,7 @@ impl Dav {
             writable,
             ours: Mutex::default(),
             locks: AtomicU64::new(1),
-            room: Mutex::new(Room { quota: None, file_max: FILE_MAX, used: 0 }),
+            room: Mutex::new(Room { quota: None, file_max: FILE_MAX, used: 0, new: 0, max_new: MAX_NEW }),
             connections: AtomicUsize::new(0),
             listing: Mutex::default(),
             lists: AtomicUsize::new(0),
@@ -758,7 +817,13 @@ impl Dav {
     /// counted now.
     pub fn limit(&self, quota: Option<u64>, file_max: u64) {
         let used = quota.map_or(0, |_| folder::size(self.share.folder.fd(), c"."));
-        *self.share.room.lock().unwrap() = Room { quota, file_max, used };
+        let mut room = self.share.room.lock().unwrap();
+        (room.quota, room.file_max, room.used) = (quota, file_max, used);
+    }
+
+    #[cfg(test)]
+    fn most_new(&self, entries: u64) {
+        self.share.room.lock().unwrap().max_new = entries;
     }
 
     /// Where it listens.
@@ -997,6 +1062,42 @@ mod tests {
         assert_eq!(status("PUT", "/f", "", "0123456789ab"), "201");
         assert_eq!(status("PUT", "/g", "", "0123456789ab"), "201");
         assert_eq!(status("PUT", "/h", "", "01"), "507");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_guest_adds_only_so_many_files_and_folders() {
+        let dir = folder("entries");
+        let share = dir.join("share");
+        let dav = Dav::start(&share, true).unwrap();
+        dav.most_new(3);
+        let status = |method: &str, target: &str, headers: &str, body: &str| {
+            ask(&dav, &request(method, target, headers, body))[9..12].to_string()
+        };
+        assert_eq!(status("MKCOL", "/d", "", ""), "201");
+        assert_eq!(status("PUT", "/d/a", "", ""), "201");
+        // A copy of a folder is as many as are in it, and none is made where they do not all fit.
+        assert_eq!(status("COPY", "/d", "Destination: /c\r\n", ""), "507");
+        assert!(!share.join("c").exists());
+        assert_eq!(status("LOCK", "/l", "", ""), "201");
+        assert_eq!(status("PUT", "/f", "", ""), "507");
+        let chunked = "PUT /f HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+        assert!(ask(&dav, chunked).starts_with("HTTP/1.1 507"));
+        assert_eq!(status("MKCOL", "/e", "", ""), "507");
+        assert_eq!(status("LOCK", "/m", "", ""), "507");
+        assert_eq!(status("COPY", "/l", "Destination: /m\r\n", ""), "507");
+        // What is there is written, locked and moved all the same.
+        assert_eq!(status("PUT", "/l", "", "text"), "204");
+        assert_eq!(status("LOCK", "/l", "", ""), "200");
+        assert_eq!(status("MOVE", "/l", "Destination: /m\r\n", ""), "201");
+        // What goes gives room back: a folder for all that was in it.
+        assert_eq!(status("DELETE", "/d", "", ""), "204");
+        assert_eq!(status("COPY", "/m", "Destination: /n\r\n", ""), "201");
+        assert_eq!(status("PUT", "/o", "", ""), "201");
+        assert_eq!(status("PUT", "/p", "", ""), "507");
+        // And so does what a move takes the place of.
+        assert_eq!(status("MOVE", "/n", "Destination: /o\r\n", ""), "204");
+        assert_eq!(status("PUT", "/p", "", ""), "201");
         fs::remove_dir_all(dir).unwrap();
     }
 

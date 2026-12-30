@@ -99,6 +99,11 @@ impl From<Error> for Errno {
 /// is refused, whatever the Mac would do with the sparse file.
 pub const FILE_MAX: u64 = 1 << 40;
 
+/// The most files, folders and links a guest may add to what it shares in one run, less what it removes: far more
+/// than real work makes, and few enough that empty ones do not use the Mac's disk up.
+const MAX_NEW: u64 = 1_000_000;
+
+const EDQUOT: Errno = Errno(LINUX_EDQUOT);
 const EFBIG: Errno = Errno(libc::EFBIG);
 const ENOSPC: Errno = Errno(libc::ENOSPC);
 const ENOENT: Errno = Errno(libc::ENOENT);
@@ -339,6 +344,9 @@ pub struct Server {
     /// What the files in the folder add up to in length (a sparse file counts whole), where there is a quota: counted
     /// when the share starts and at each mount, then as the guest grows, shrinks and deletes files.
     pub(super) used: u64,
+    /// How many entries the guest has added, and the most it may. Not started over by a new mount.
+    new: u64,
+    max_new: u64,
     pub(super) nodes: HashMap<u64, Node>,
     /// (parent, name) to node.
     pub(super) names: HashMap<(u64, Vec<u8>), u64>,
@@ -376,6 +384,8 @@ impl Server {
             one_call,
             limits,
             used: 0,
+            new: 0,
+            max_new: MAX_NEW,
             nodes: HashMap::new(),
             names: HashMap::new(),
             handles: HashMap::new(),
@@ -455,6 +465,25 @@ impl Server {
         }
     }
 
+    /// Whether the guest may add one more file, folder or link.
+    fn room_for_entry(&self) -> std::result::Result<(), Errno> {
+        if self.new >= self.max_new {
+            return Err(EDQUOT);
+        }
+        Ok(())
+    }
+
+    /// One was added. The Mac is told in the log when that was the last there is room for.
+    fn entry_made(&mut self) {
+        self.new += 1;
+        if self.new == self.max_new {
+            eprintln!(
+                "notvm: the machine has added {} files and folders to the shared folder: no more in this run",
+                self.new
+            );
+        }
+    }
+
     /// The guest has unmounted, or started again.
     pub fn reset(&mut self) {
         self.nodes.clear();
@@ -508,6 +537,10 @@ impl Server {
         if matches!(opcode, 6 | 8 | 9 | 35) {
             self.room_for_node()?;
         }
+        // CREATE may also only open what is there, so it asks for itself.
+        if matches!(opcode, 6 | 8 | 9) {
+            self.room_for_entry()?;
+        }
         match opcode {
             1 => self.lookup(node, name(body)?.0),
             3 => self.getattr(node, body),
@@ -521,6 +554,7 @@ impl Server {
                 // SAFETY: both are C strings, and `dir` is open.
                 check(unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), new_c.as_ptr()) })?;
                 self.made_inside(&dir, node, &new_c, libc::S_IFLNK)?;
+                self.entry_made();
                 self.lookup(node, new)
             }
             8 => {
@@ -540,6 +574,7 @@ impl Server {
                 // SAFETY: as above.
                 check(unsafe { libc::mkdirat(dir.as_raw_fd(), new_c.as_ptr(), mode) })?;
                 self.made_inside(&dir, node, &new_c, libc::S_IFDIR)?;
+                self.entry_made();
                 self.lookup(node, new)
             }
             10 | 11 => {
@@ -555,6 +590,7 @@ impl Server {
                 check(unsafe { libc::unlinkat(self.dir(&place), place.name.as_ptr(), flags | below) })?;
                 self.deleted_by_guest(node, old);
                 self.resized(freed, 0);
+                self.new = self.new.saturating_sub(1);
                 self.unname(node, old);
                 Ok(Vec::new())
             }
@@ -974,10 +1010,12 @@ impl Server {
         self.step("ready");
         let host = host_flags(flags);
         // Whether it was there is known for sure only from making it.
-        let made = self.open_place(&place, host | libc::O_CREAT | libc::O_EXCL, owner(mode));
+        let made = self
+            .room_for_entry()
+            .and_then(|()| self.open_place(&place, host | libc::O_CREAT | libc::O_EXCL, owner(mode)));
         let (file, made) = match made {
             Ok(file) => (file, true),
-            Err(e) if flags & L_EXCL != 0 || e != EEXIST => return Err(e),
+            Err(e) if flags & L_EXCL != 0 || !matches!(e, EEXIST | EDQUOT) => return Err(e),
             Err(e) => match self.open_place(&place, host, 0) {
                 Err(ENOENT) => return Err(e),
                 file => (file?, false),
@@ -998,7 +1036,9 @@ impl Server {
             self.take_back(&file);
         }
         let out = known?;
-        if !made && flags & L_TRUNC != 0 {
+        if made {
+            self.entry_made();
+        } else if flags & L_TRUNC != 0 {
             self.empty(&file, le64(&out, 0))?;
         }
         Ok((file, out))
@@ -1270,6 +1310,9 @@ impl Server {
             self.deleted_by_guest(to, new);
         }
         self.resized(freed, 0);
+        if replaces {
+            self.new = self.new.saturating_sub(1);
+        }
         // Move what the guest knows about along with the files.
         let moved = self.names.remove(&(from, old.to_vec()));
         let replaced = self.names.remove(&(to, new.to_vec()));
@@ -2094,6 +2137,48 @@ pub(super) mod tests {
 
     pub fn limited(dir: &std::path::Path, quota: Option<u64>, file_max: u64) -> Server {
         Server::with_limits(&dir.join("share"), false, Limits { quota, file_max }).unwrap()
+    }
+
+    #[test]
+    fn a_guest_makes_only_so_many_new_files_and_folders() {
+        let dir = scratch("entries");
+        std::fs::write(dir.join("share/before"), "there").unwrap();
+        let mut s = limited(&dir, None, FILE_MAX);
+        s.max_new = 3;
+        let mkdir = |s: &mut Server, name: &str| ask(s, 9, ROOT, &named(Bytes::default().u32(0o755).u32(0), name)).0;
+        create(&mut s, "one");
+        assert_eq!(mkdir(&mut s, "two"), 0);
+        assert_eq!(symlink(&mut s, ROOT, "three", "one"), 0);
+        // Each way of making one is refused, and nothing is made.
+        let refused = -LINUX_EDQUOT;
+        assert_eq!(mkdir(&mut s, "d"), refused);
+        assert_eq!(symlink(&mut s, ROOT, "l", "one"), refused);
+        let mknod = named(Bytes::default().u32(libc::S_IFREG as u32 | 0o644).u32(0).u32(0).u32(0), "n");
+        assert_eq!(ask(&mut s, 8, ROOT, &mknod).0, refused);
+        let new = named(Bytes::default().u32(2).u32(0o644).u64(0), "f");
+        assert_eq!(ask(&mut s, 35, ROOT, &new).0, refused);
+        let (error, before) = ask(&mut s, 1, ROOT, b"before\0");
+        assert_eq!(error, 0);
+        let link = named(Bytes::default().u64(le64(&before, 0)), "h");
+        assert_eq!(ask(&mut s, 13, ROOT, &link).0, -libc::EPERM);
+        assert_eq!(std::fs::read_dir(dir.join("share")).unwrap().count(), 4);
+        // What is there is opened all the same, also by a CREATE.
+        create(&mut s, "before");
+        // A rename makes nothing; one that replaces a file, and a delete, give room back.
+        let rename = |s: &mut Server, names: &[u8]| {
+            let mut body = Bytes::default().u64(ROOT).0;
+            body.extend_from_slice(names);
+            ask(s, 12, ROOT, &body).0
+        };
+        assert_eq!(rename(&mut s, b"one\0before\0"), 0);
+        assert_eq!(mkdir(&mut s, "d"), 0);
+        assert_eq!(mkdir(&mut s, "e"), refused);
+        assert_eq!(ask(&mut s, 11, ROOT, b"d\0").0, 0);
+        assert_eq!(mkdir(&mut s, "e"), 0);
+        // Mounting again does not start the count over.
+        s.reset();
+        assert_eq!(mkdir(&mut s, "g"), refused);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
