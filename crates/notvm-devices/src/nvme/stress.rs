@@ -168,6 +168,9 @@ impl Op {
     }
 }
 
+const READ: &str = "a read";
+const KILL: &str = "a kill";
+const END: &str = "the disk in the end";
 const CLONE: &str = "a clone of a disk in use";
 const COPY: &str = "a copy after a flush";
 
@@ -182,12 +185,25 @@ struct Crash {
     seen: Vec<u32>,
 }
 
+/// A block that was seen to be other than its write's memory was at first.
+struct Changed {
+    id: u32,
+    lba: u64,
+    /// What showed it.
+    what: &'static str,
+    /// Nothing is left in it but one word.
+    lone: bool,
+}
+
+/// In the number of a block with nothing left but one word that is not whole, until [`History::take_torn_for_zeros`].
+const LONE: u32 = 1 << 31;
+
 #[derive(Default)]
 struct History {
     ops: Vec<Op>,
     crashes: Vec<Crash>,
     /// Writes whose blocks were seen to be other than their memory was at first.
-    changed: Vec<(u32, &'static str)>,
+    changed: Vec<Changed>,
     /// Clones of the disk in use that showed something in the clusters nobody wrote to, or could not be opened.
     odd_clones: usize,
     /// About the blocks that are [`FOREIGN`].
@@ -249,8 +265,14 @@ impl History {
         blocks
             .map(|(lba, bytes)| match decode(lba, bytes) {
                 Ok((id, changed)) => {
-                    self.changed.extend(changed.then_some((id, what)));
-                    id
+                    let words = bytes.as_chunks::<8>().0.iter().filter(|w| **w != [0; 8]).count();
+                    let lone = changed && words == 1;
+                    self.changed.extend(changed.then_some(Changed { id, lba, what, lone }));
+                    if lone {
+                        id | LONE
+                    } else {
+                        id
+                    }
                 }
                 Err(why) => {
                     self.foreign.push(why);
@@ -275,34 +297,47 @@ impl History {
 
     /// A block that the guest was changing to zeros can hold one last word of its write, and of that a part: then the
     /// number read from it is not whole. Such a block is taken for zeros, which the write allows as it was changed. Any
-    /// other number stays as it was read.
-    fn take_torn_for_zeros(&mut self) {
-        let mut changed: Vec<Vec<u32>> = vec![Vec::new(); LIVE_BLOCKS];
-        let mut written: Vec<HashSet<u32>> = vec![HashSet::from([0, FIRST, FOREIGN]); LIVE_BLOCKS];
+    /// other number stays as it was read. How many there were: in reads, in the disk's file, and in copies.
+    fn take_torn_for_zeros(&mut self) -> [usize; 3] {
+        let mut writes: Vec<Vec<(u32, bool)>> = vec![Vec::new(); LIVE_BLOCKS];
         for op in self.ops.iter().filter(|o| o.kind == Kind::Write) {
-            for at in (op.lba..op.lba + op.n).map(live) {
-                written[at].insert(op.id);
-                if op.changed {
-                    changed[at].push(op.id);
-                }
-            }
+            (op.lba..op.lba + op.n).for_each(|lba| writes[live(lba)].push((op.id, op.changed)));
         }
         let part_of =
             |part: u32, id: u32| part.to_le_bytes().iter().zip(id.to_le_bytes()).all(|(&p, b)| p == 0 || p == b);
-        let mut torn = HashSet::new();
-        let mut look = |at: usize, id: &mut u32| {
-            if !written[at].contains(id) && changed[at].iter().any(|&whole| part_of(*id, whole)) {
-                torn.insert(*id);
-                *id = 0;
+        let torn = |at: usize, id: u32| {
+            let of = &writes[at];
+            id != FIRST
+                && of.iter().all(|w| w.0 != id)
+                && of.iter().any(|&(whole, changed)| changed && part_of(id, whole))
+        };
+        let settle = |at: usize, id: &mut u32| {
+            if *id != FOREIGN && *id & LONE != 0 {
+                *id ^= LONE;
+                if torn(at, *id) {
+                    *id = 0;
+                }
             }
         };
         for op in &mut self.ops {
-            (op.lba..).zip(&mut op.seen).for_each(|(lba, id)| look(live(lba), id));
+            (op.lba..).zip(&mut op.seen).for_each(|(lba, id)| settle(live(lba), id));
         }
         for crash in &mut self.crashes {
-            crash.seen.iter_mut().enumerate().for_each(|(at, id)| look(at, id));
+            crash.seen.iter_mut().enumerate().for_each(|(at, id)| settle(at, id));
         }
-        self.changed.retain(|(id, _)| !torn.contains(id));
+        let mut found = [0; 3];
+        self.changed.retain(|c| {
+            let torn = c.lone && torn(live(c.lba), c.id);
+            if torn {
+                found[match c.what {
+                    READ => 0,
+                    KILL | END => 1,
+                    _ => 2,
+                }] += 1;
+            }
+            !torn
+        });
+        found
     }
 
     /// Hold everything that was seen against everything that was asked for. `first` says which blocks were written
@@ -356,9 +391,9 @@ impl History {
             }
         }
         let known = self.numbers();
-        let wrong = |(id, what): &&(u32, &str)| !may_change.contains(id) && (*what != CLONE || known.contains(id));
-        if let Some((id, what)) = self.changed.iter().find(wrong) {
-            return Err(format!("{what}: blocks of write {id:#x} are not what its memory held"));
+        let wrong = |c: &&Changed| !may_change.contains(&c.id) && (c.what != CLONE || known.contains(&c.id));
+        if let Some(Changed { id, lba, what, .. }) = self.changed.iter().find(wrong) {
+            return Err(format!("{what}: block {lba} of write {id:#x} is not what its memory held"));
         }
         for (at, causes) in causes.iter().enumerate() {
             let fail = |what: String, to: u64| {
@@ -1084,7 +1119,7 @@ impl Processor<'_> {
                 self.world.ram.read(addr, &mut data[from..]);
             }
             let lba = op.lba;
-            self.history.ops[i].seen = self.history.decode(lba, &data, "a read");
+            self.history.ops[i].seen = self.history.decode(lba, &data, READ);
         }
         true
     }
@@ -1163,7 +1198,7 @@ impl Fate<'_> {
             killed.write_all_at(&page[..(length - at).min(PAGE) as usize], *at).unwrap();
         }
         drop(killed);
-        self.note("a kill", &copy, from, to, Vec::new());
+        self.note(KILL, &copy, from, to, Vec::new());
         if cloned {
             self.note(CLONE, &clone_of_it, from, to, Vec::new());
         }
@@ -1361,11 +1396,16 @@ impl Fate<'_> {
     }
 }
 
-/// Kills, copies after a flush, and clones of the disk in use: those that showed old places, and all.
-type Copies = [usize; 4];
+/// Kills, copies after a flush, and clones of the disk in use: those that showed old places, and all. Then
+/// the torn blocks taken for zeros, in reads, in the disk's file and in copies.
+type Copies = [usize; 7];
 
-fn told([kills, copies, old, clones]: Copies) -> String {
-    format!("{kills} kills and {copies} copies after a flush were right; {old} of {clones} clones of a disk in use showed old places")
+fn told([kills, copies, old, clones, reads, files, torn_copies]: Copies) -> String {
+    let torn = reads + files + torn_copies;
+    format!(
+        "{kills} kills and {copies} copies after a flush were right; {old} of {clones} clones of a disk in use showed \
+         old places; {torn} torn blocks taken for zeros ({reads} in reads, {files} in the file, {torn_copies} in copies)"
+    )
 }
 
 /// Everything at once for as long as it `lasts`, on a new disk in `dir`. How many commands there were, and how many of
@@ -1443,7 +1483,7 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
     assert!(saved, "the disk cannot be written out");
     all.append(fate.history);
     // And what is there in the end, as one more read.
-    let seen = disk.look(&disk.path, &mut all, "the disk in the end").unwrap();
+    let seen = disk.look(&disk.path, &mut all, END).unwrap();
     let (from, to) = (world.now(), world.now());
     for (first, n) in LIVE {
         let at = live(first * PER);
@@ -1454,15 +1494,18 @@ fn round(format: Format, load: Load, seed: u64, lasts: Duration, dir: &Path, scr
         assert!(std::fs::read(path).unwrap() == *before, "the image underneath was written to");
     }
     all.shows_old_places = load.full && format != Format::Encrypted;
-    all.take_torn_for_zeros();
+    let [torn_reads, torn_files, torn_copies] = all.take_torn_for_zeros();
     all.judge(&disk.first).unwrap_or_else(|e| panic!("{e}"));
     let known = all.numbers();
     let made = |what| all.crashes.iter().filter(move |c| c.what == what);
     let copies = [
-        made("a kill").count(),
+        made(KILL).count(),
         made(COPY).count(),
         all.odd_clones + made(CLONE).filter(|c| c.seen.iter().any(|id| !known.contains(id))).count(),
         all.odd_clones + made(CLONE).count(),
+        torn_reads,
+        torn_files,
+        torn_copies,
     ];
     drop(watch);
     (all.ops.len(), world.failures.load(Ordering::Relaxed), copies)
@@ -1605,18 +1648,33 @@ fn what_cannot_be_is_told_from_what_can() {
     let mut last = [0; 512];
     last[7] = whole[7];
     assert_eq!(decode(66292, &last), Ok((0x0200_0000, true)));
-    let torn_read = |changed, id| {
-        let mut history = History {
-            ops: vec![Op { changed, ..write(0x0200_027e, 1, 2) }, read(id, 3, 4)],
-            changed: vec![(id, "a read")],
-            ..History::default()
-        };
-        history.take_torn_for_zeros();
-        history.judge(&[false; LIVE_BLOCKS]).is_ok()
+    // Block 0 as `bytes` has it is read, and block 1 too if there is one, after a write to it whose memory was changed.
+    let torn_read = |changed, bytes: &[u8], other: Option<Op>| {
+        let mut history = History { ops: vec![Op { changed, ..write(0x0200_027e, 1, 2) }], ..History::default() };
+        history.ops.extend(other);
+        let seen = history.decode(0, bytes, READ);
+        history.ops.push(Op { seen, ..Op::new(0, Kind::Read, 0, bytes.len() as u64 / LBA).done(3, 4) });
+        let n = history.take_torn_for_zeros();
+        history.judge(&[false; LIVE_BLOCKS]).map(|()| n)
     };
-    assert!(torn_read(true, 0x0200_0000));
-    assert!(!torn_read(false, 0x0200_0000), "its memory was not changed");
-    assert!(!torn_read(true, 0x0400_0000), "of another write");
+    let one = |id: u32, word: usize| {
+        let mut bytes = [0; 512];
+        bytes[word * 8 + 7] = id.to_le_bytes()[3];
+        bytes
+    };
+    assert_eq!(torn_read(true, &one(0x0200_027e, 0), None), Ok([1, 0, 0]));
+    assert_eq!(torn_read(true, &one(0x0200_027e, 63), None), Ok([1, 0, 0]));
+    assert!(torn_read(false, &one(0x0200_027e, 0), None).is_err(), "its memory was not changed");
+    assert!(torn_read(true, &one(0x0400_0000, 0), None).is_err(), "of another write");
+    assert!(torn_read(true, &block(0x0200_0000, 0, 0), None).is_err(), "a whole block of such a number");
+    let mut two = one(0x0200_027e, 0);
+    two[15] = 2;
+    assert!(torn_read(true, &two, None).is_err(), "two words left");
+    // The same number is the whole one of a write to the block beside it, which was not changed.
+    let beside = || Some(Op { lba: 1, ..write(0x0200_0000, 1, 2) });
+    let both = |second: [u8; 512]| [one(0x0200_027e, 0), second].concat();
+    assert_eq!(torn_read(true, &both(block(0x0200_0000, 1, 0)), beside()), Ok([1, 0, 0]));
+    assert!(torn_read(true, &both(one(0x0200_0000, 0)), beside()).is_err(), "the block beside it");
     torn[..24].copy_from_slice(&whole[..24]);
     torn[25] ^= 1;
     assert!(decode(66292, &torn).is_err(), "what neither of the two was");
