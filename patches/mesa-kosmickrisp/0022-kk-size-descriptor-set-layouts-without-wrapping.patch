@@ -1,0 +1,188 @@
+kk: size descriptor set layouts without wrapping
+
+vkCreateDescriptorSetLayout added up what it needs in 32 bits and less. The
+binding with number 0xffffffff made the count of bindings 0, and its data was
+then written far from the object. The count of dynamic buffers was in 8 bits,
+and a bit set for each in 64 of them before it was looked at. The size of the
+set wrapped, so that a set was smaller than its bindings say.
+
+All of that is now counted in enough bits, and a layout that has more than the
+64 dynamic buffers or the 1 GB of descriptors the driver allows is refused
+with VK_ERROR_UNKNOWN; vkGetDescriptorSetLayoutSupport has always said no to
+it, and counts the same way now. A list of flags or of mutable types that is
+shorter than the bindings is not read past its end.
+
+The count of a binding of variable size, given when a set is allocated, may
+not be more than the layout says, or the size of the set wraps there instead.
+
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+index aedc645..2984e95 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -658,6 +658,16 @@ kk_descriptor_set_create(struct kk_device *dev, struct kk_descriptor_pool *pool,
+    struct kk_descriptor_set *set;
+    VkResult result = VK_SUCCESS;
+ 
++   /* The layout has room for its largest count, and no more than that adds up
++    * in 32 bits */
++   const struct kk_descriptor_set_binding_layout *last =
++      layout->binding_count > 0 ? &layout->binding[layout->binding_count - 1]
++                                : NULL;
++   if (last &&
++       (last->flags & VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT) &&
++       variable_count > last->array_size)
++      return vk_error(dev, VK_ERROR_UNKNOWN);
++
+    uint32_t mem_size =
+       sizeof(struct kk_descriptor_set) +
+       layout->vk.dynamic_descriptor_count * sizeof(struct kk_buffer_address);
+@@ -743,7 +753,7 @@ kk_AllocateDescriptorSets(VkDevice device,
+        * the pNext chain, then the variable lengths are considered to be zero.
+        */
+       const uint32_t variable_count =
+-         var_desc_count && var_desc_count->descriptorSetCount > 0
++         var_desc_count && i < var_desc_count->descriptorSetCount
+             ? var_desc_count->pDescriptorCounts[i]
+             : 0;
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c b/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c
+index 74f9d5e..389271e 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c
+@@ -93,12 +93,11 @@ kk_descriptor_get_type_list(VkDescriptorType type,
+                             const VkMutableDescriptorTypeCreateInfoEXT *info,
+                             const uint32_t info_idx)
+ {
++   /* Without a list there is room for a descriptor of any type */
+    const VkMutableDescriptorTypeListEXT *type_list = NULL;
+-   if (type == VK_DESCRIPTOR_TYPE_MUTABLE_EXT) {
+-      assert(info != NULL);
+-      assert(info_idx < info->mutableDescriptorTypeListCount);
++   if (type == VK_DESCRIPTOR_TYPE_MUTABLE_EXT && info != NULL &&
++       info_idx < info->mutableDescriptorTypeListCount)
+       type_list = &info->pMutableDescriptorTypeLists[info_idx];
+-   }
+    return type_list;
+ }
+ 
+@@ -122,9 +121,11 @@ kk_CreateDescriptorSetLayout(VkDevice device,
+    VK_FROM_HANDLE(kk_device, dev, device);
+ 
+    uint32_t num_bindings = 0;
+-   uint32_t immutable_sampler_count = 0;
++   uint64_t immutable_sampler_count = 0;
+    for (uint32_t j = 0; j < pCreateInfo->bindingCount; j++) {
+       const VkDescriptorSetLayoutBinding *binding = &pCreateInfo->pBindings[j];
++      if (binding->binding == UINT32_MAX)
++         return vk_error(dev, VK_ERROR_UNKNOWN);
+       num_bindings = MAX2(num_bindings, binding->binding + 1);
+ 
+       /* From the Vulkan 1.1.97 spec for VkDescriptorSetLayoutBinding:
+@@ -173,9 +174,11 @@ kk_CreateDescriptorSetLayout(VkDevice device,
+       vk_find_struct_const(pCreateInfo->pNext,
+                            MUTABLE_DESCRIPTOR_TYPE_CREATE_INFO_EXT);
+ 
+-   uint32_t buffer_size = 0;
+-   uint32_t max_variable_descriptor_size = 0;
+-   uint8_t dynamic_buffer_count = 0;
++   /* These two stay far from the end of 64 bits: each step adds less than 2^40
++    * and is looked at */
++   uint64_t buffer_size = 0;
++   uint64_t max_variable_descriptor_size = 0;
++   uint32_t dynamic_buffer_count = 0;
+    for (uint32_t b = 0; b < num_bindings; b++) {
+       /* We stashed the pCreateInfo->pBindings[] index (plus one) in the
+        * immutable_samplers pointer.  Check for NULL (empty binding) and then
+@@ -196,13 +199,21 @@ kk_CreateDescriptorSetLayout(VkDevice device,
+       layout->binding[b].type = binding->descriptorType;
+       layout->descriptor_count += binding->descriptorCount;
+ 
+-      if (binding_flags_info && binding_flags_info->bindingCount > 0) {
+-         assert(binding_flags_info->bindingCount == pCreateInfo->bindingCount);
++      if (binding_flags_info && info_idx < binding_flags_info->bindingCount)
+          layout->binding[b].flags = binding_flags_info->pBindingFlags[info_idx];
+-      }
+ 
+       layout->binding[b].array_size = binding->descriptorCount;
+ 
++      if ((binding->descriptorType ==
++              VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC ||
++           binding->descriptorType ==
++              VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC) &&
++          binding->descriptorCount >
++             KK_MAX_DYNAMIC_BUFFERS - dynamic_buffer_count) {
++         kk_descriptor_set_layout_destroy(&dev->vk, &layout->vk);
++         return vk_error(dev, VK_ERROR_UNKNOWN);
++      }
++
+       switch (binding->descriptorType) {
+       case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+          layout->binding[b].dynamic_buffer_index = dynamic_buffer_count;
+@@ -271,13 +282,21 @@ kk_CreateDescriptorSetLayout(VkDevice device,
+              */
+             assert(b == num_bindings - 1);
+             assert(max_variable_descriptor_size == 0);
+-            max_variable_descriptor_size = stride * binding->descriptorCount;
++            max_variable_descriptor_size =
++               (uint64_t)stride * binding->descriptorCount;
+          } else {
+             /* the allocation size will be computed at descriptor allocation,
+              * but the buffer size will be already aligned as this binding will
+              * be the last
+              */
+-            buffer_size += stride * binding->descriptorCount;
++            buffer_size += (uint64_t)stride * binding->descriptorCount;
++         }
++
++         /* More than vkGetDescriptorSetLayoutSupport() says there can be */
++         if (buffer_size + max_variable_descriptor_size >
++             KK_MAX_DESCRIPTOR_SET_SIZE) {
++            kk_descriptor_set_layout_destroy(&dev->vk, &layout->vk);
++            return vk_error(dev, VK_ERROR_UNKNOWN);
+          }
+       }
+    }
+@@ -386,14 +405,14 @@ kk_GetDescriptorSetLayoutSupport(
+    uint64_t non_variable_size = 0;
+    uint32_t variable_stride = 0;
+    uint32_t variable_count = 0;
+-   uint8_t dynamic_buffer_count = 0;
++   uint64_t dynamic_buffer_count = 0;
+    bool variable_is_inline_uniform_block = false;
+ 
+    for (uint32_t i = 0; i < pCreateInfo->bindingCount; i++) {
+       const VkDescriptorSetLayoutBinding *binding = &pCreateInfo->pBindings[i];
+ 
+       VkDescriptorBindingFlags flags = 0;
+-      if (binding_flags != NULL && binding_flags->bindingCount > 0)
++      if (binding_flags != NULL && i < binding_flags->bindingCount)
+          flags = binding_flags->pBindingFlags[i];
+ 
+       switch (binding->descriptorType) {
+@@ -435,7 +454,7 @@ kk_GetDescriptorSetLayoutSupport(
+              * check for whether or not the max buffer size is big enough, we
+              * keep non_variable_size aligned to max_align.
+              */
+-            non_variable_size += stride * binding->descriptorCount;
++            non_variable_size += (uint64_t)stride * binding->descriptorCount;
+             non_variable_size = align64(non_variable_size, max_align);
+          }
+       }
+@@ -443,7 +462,7 @@ kk_GetDescriptorSetLayoutSupport(
+ 
+    uint64_t buffer_size = non_variable_size;
+    if (variable_stride > 0) {
+-      buffer_size += variable_stride * variable_count;
++      buffer_size += (uint64_t)variable_stride * variable_count;
+       buffer_size = align64(buffer_size, max_align);
+    }
+ 
+@@ -463,7 +482,7 @@ kk_GetDescriptorSetLayoutSupport(
+          VkDescriptorSetVariableDescriptorCountLayoutSupport *vs = ext;
+          uint32_t max_var_count;
+ 
+-         if (variable_stride > 0) {
++         if (variable_stride > 0 && non_variable_size <= max_buffer_size) {
+             max_var_count =
+                (max_buffer_size - non_variable_size) / variable_stride;
+          } else {
