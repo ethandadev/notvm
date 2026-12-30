@@ -128,6 +128,21 @@ import Testing
     #expect(!fixture.library.canChangePassword(machine))
 }
 
+@Test @MainActor func aPasswordThatIsNotOneLineReachesNoProgram() async throws {
+    let fixture = try Fixture()
+    let machine = try #require(await fixture.make())
+    try FileManager.default.removeItem(at: fixture.dir.appendingPathComponent("args"))
+    for bad in ["old\nmore", "old\rmore", String(repeating: "a", count: 1025)] {
+        let said = await DiskPassword.feed(fixture.library.binary, ["img", "passwd"], [bad, "new password"])
+        #expect(said?.0 != 0 && said?.1.contains("line break") == true)
+        fixture.library.diskSecrets.askChange = { _ in (bad, "new password") }
+        fixture.library.problem = nil
+        await fixture.library.changePassword(machine)
+        #expect(fixture.library.problem?.contains("line break") == true)
+    }
+    #expect(fixture.text("args") == "")
+}
+
 @Test func theSizeOfAnEncryptedDiskIsReadFromItsHeader() throws {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("size-\(UUID().uuidString).nenc")
     defer { try? FileManager.default.removeItem(at: file) }

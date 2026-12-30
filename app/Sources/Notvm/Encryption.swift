@@ -22,11 +22,33 @@ enum DiskPassword {
     static func refusal(_ new: String, again: String) -> String? {
         if new.unicodeScalars.count < fewest { return String(localized: "The password needs at least 8 characters.") }
         // notvm reads one line.
-        if new.utf8.count > longest || new.contains(where: \.isNewline) {
+        if input([new]) == nil || new.contains(where: \.isNewline) {
             return String(localized: "The password is too long, or holds a line break.")
         }
         if new != again { return String(localized: "The two passwords differ.") }
         return nil
+    }
+
+    static var unusable: String {
+        String(localized: "The password holds a line break or is too long. Type it again.")
+    }
+
+    /// A password that is to open a disk, without the one line break it may end in, which came with it by mistake:
+    /// up to 1.5.0 notvm read the line before the break, and the disk opened.
+    static func opening(_ password: String) -> String {
+        var scalars = password.unicodeScalars
+        let last = scalars.last
+        if last == "\n" || last == "\r" { scalars.removeLast() }
+        if last == "\n", scalars.last == "\r" { scalars.removeLast() }
+        return String(scalars)
+    }
+
+    /// What notvm reads `secrets` from: a line each. Nil if one of them would not stay one line, however it was come by:
+    /// the lines after it would be taken for others, and what is left over is typed into the machine's console.
+    static func input(_ secrets: [String]) -> Data? {
+        guard secrets.allSatisfy({ $0.utf8.count <= longest && !$0.unicodeScalars.contains { $0 == "\n" || $0 == "\r" } })
+        else { return nil }
+        return Data(secrets.map { $0 + "\n" }.joined().utf8)
     }
 
     /// Whether notvm's complaint is that the password did not open the disk.
@@ -34,7 +56,8 @@ enum DiskPassword {
 
     /// Run `program`, writing each of `secrets` to it as a line of standard input. Its status and what it complained.
     static func feed(_ program: URL, _ arguments: [String], _ secrets: [String]) async -> (Int32, String)? {
-        await Task.detached { () -> (Int32, String)? in
+        guard let lines = input(secrets) else { return (1, unusable) }
+        return await Task.detached { () -> (Int32, String)? in
             let process = Process()
             let (input, complaints) = (Library.machineInput(), Pipe())
             process.executableURL = program
@@ -43,7 +66,7 @@ enum DiskPassword {
             process.standardOutput = FileHandle.nullDevice
             process.standardError = complaints
             guard (try? process.run()) != nil else { return nil }
-            try? input.fileHandleForWriting.write(contentsOf: Data(secrets.map { $0 + "\n" }.joined().utf8))
+            try? input.fileHandleForWriting.write(contentsOf: lines)
             try? input.fileHandleForWriting.close()
             let said = complaints.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
@@ -166,7 +189,7 @@ extension Library {
     /// The password that opens `machine`'s disk: the saved one, or the one asked for. Nil, with the reason said where
     /// there is one, when there is none. `unattended` asks nothing.
     func diskPassword(for machine: Machine, unattended: Bool) -> String? {
-        if let saved = savedPassword(of: machine) { return saved }
+        if let saved = savedPassword(of: machine) { return DiskPassword.opening(saved) }
         let cannot = String(localized: "Cannot start “\(machine.name)”")
         if unattended {
             alert(cannot, String(localized: """
@@ -175,8 +198,9 @@ extension Library {
             return nil
         }
         guard let answer = diskSecrets.ask(machine.name) else { return nil }
-        toKeep[machine.id] = answer.remember ? answer.password : nil
-        return answer.password
+        let password = DiskPassword.opening(answer.password)
+        toKeep[machine.id] = answer.remember ? password : nil
+        return password
     }
 
     private func savedPassword(of machine: Machine) -> String? {
@@ -242,7 +266,8 @@ extension Library {
         activity[machine.id] = String(localized: "Changing password…")
         defer { activity[machine.id] = nil }
         let done = await DiskPassword.feed(
-            binary, ["img", "passwd", machine.disk, "--password-stdin"], [asked.old, asked.new])
+            binary, ["img", "passwd", machine.disk, "--password-stdin"],
+            [DiskPassword.opening(asked.old), asked.new])
         guard let done, done.0 == 0 else {
             alert(String(localized: "The password was not changed"),
                   done.map { Self.sentence($0.1) } ?? String(localized: "Part of notvm is missing. Download notvm again."))
@@ -261,14 +286,18 @@ extension Library {
             guard let answer = diskSecrets.ask(machine.name) else { return nil }
             (typed, remember) = (answer.password, answer.remember)
         }
-        guard let password = typed ?? savedPassword(of: machine) else { return nil }
+        guard let password = (typed ?? savedPassword(of: machine)).map(DiskPassword.opening) else { return nil }
         let billions = ((UInt64(size) << 30) + 999_999_999) / 1_000_000_000
         activity[machine.id] = String(localized: "Growing disk…")
         return Task {
             let done = await DiskPassword.feed(
                 binary, ["img", "grow", machine.disk, String(billions), "--password-stdin"], [password])
             activity[machine.id] = nil
-            if let done, done.0 != 0 { problem = Self.sentence(done.1) }
+            if let done, done.0 != 0 {
+                problem = Self.sentence(done.1)
+                // As at a start: another is asked for the next time, not the same one tried again.
+                if DiskPassword.isWrong(done.1) || done.1 == DiskPassword.unusable { unopened.insert(machine.id) }
+            }
             if let done, done.0 == 0, remember { keep(password, for: machine) }
         }
     }

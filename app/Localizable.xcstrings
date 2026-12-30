@@ -4733,6 +4733,9 @@
     "The other Mac did not answer as notvm does." : {
 
     },
+    "The password holds a line break or is too long. Type it again." : {
+
+    },
     "The password is too long, or holds a line break." : {
 
     },

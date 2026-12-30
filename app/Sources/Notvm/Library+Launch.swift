@@ -147,6 +147,13 @@ extension Library {
             password = diskPassword(for: machine, unattended: unattended)
             // The question may have been on screen for a while.
             guard password != nil, processes[machine.id] == nil, !busy.contains(machine.id) else { return false }
+            if let password, DiskPassword.input([password]) == nil {
+                // Another is asked for at the next start.
+                unopened.insert(machine.id)
+                toKeep[machine.id] = nil
+                alert(cannot, DiskPassword.unusable)
+                return false
+            }
         }
         // A file, not a pipe: the machine keeps running, and printing, if the app is closed.
         guard let output = openLog(of: machine.id) else {
@@ -183,7 +190,9 @@ extension Library {
         do {
             try process.run()
             // First on its standard input, before anything that is typed into the console.
-            if let password { try input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8)) }
+            if let password, let line = DiskPassword.input([password]) {
+                try input.fileHandleForWriting.write(contentsOf: line)
+            }
         } catch {
             alert(cannot, error.localizedDescription)
             return false
