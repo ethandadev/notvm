@@ -1,0 +1,49 @@
+vkr: a blob in the reply must fit in it
+
+Some commands (vkCopyImageToMemoryMESA, vkGetQueryPoolResults) let the driver write its answer straight into the guest's
+reply buffer. Whether the size that the guest names fits there was asked with offset + size, which wraps around for a size
+near the top of size_t, so such a size was found to fit and the driver wrote past the end of the buffer.
+
+Compare without a sum. And when a blob does not fit, in the reply or in the commands, the command was executed all the
+same with a null pointer and with the arguments after it never read; make it fatal for the context, as every other
+command that does not add up.
+
+diff --git a/src/venus/vkr_cs.h b/src/venus/vkr_cs.h
+index c72c5cc..b5c6b58 100644
+--- a/src/venus/vkr_cs.h
++++ b/src/venus/vkr_cs.h
+@@ -374,15 +374,30 @@ vkr_cs_decoder_alloc_temp_array(struct vkr_cs_decoder *dec, size_t size, size_t
+ static inline void *
+ vkr_cs_decoder_get_blob_storage(struct vkr_cs_decoder *dec, size_t size)
+ {
+-   return unlikely(size > (size_t)(dec->end - dec->cur)) ? NULL : (void *)dec->cur;
++   if (unlikely(size > (size_t)(dec->end - dec->cur))) {
++      vkr_log("no room for a blob of %zu bytes in the commands", size);
++      vkr_cs_decoder_set_fatal(dec);
++      return NULL;
++   }
++
++   return (void *)dec->cur;
+ }
+ 
+ static inline void *
+ vkr_cs_encoder_get_blob_storage(struct vkr_cs_encoder *enc, size_t offset, size_t size)
+ {
+-   return unlikely(offset + size > (size_t)(enc->end - enc->cur))
+-             ? NULL
+-             : (void *)(enc->cur + offset);
++   const size_t left = enc->end - enc->cur;
++
++   /* The size is the guest's: a sum of both could wrap around and look small. The callers
++    * do not look at the rest of a command after NULL, so it must not be executed.
++    */
++   if (unlikely(offset > left || size > left - offset)) {
++      vkr_log("no room for a blob of %zu bytes in the reply", size);
++      vkr_cs_encoder_set_fatal(enc);
++      return NULL;
++   }
++
++   return (void *)(enc->cur + offset);
+ }
+ 
+ static inline bool
