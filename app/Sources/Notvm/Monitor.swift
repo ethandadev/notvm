@@ -5,7 +5,8 @@ import Foundation
 struct Usage: Equatable {
     /// Processor time as a share of one core: 2.5 is two and a half cores busy.
     var cores: Double
-    /// The memory the machine holds on the Mac, in bytes: what Activity Monitor shows.
+    /// The memory the machine holds on the Mac, in bytes. Activity Monitor can show up to twice as much: macOS counts
+    /// the pages that both the guest and notvm have used once for each.
     var memory: UInt64
 }
 
@@ -13,8 +14,9 @@ struct Usage: Equatable {
 struct Meter {
     private var last: [Int32: (cpu: Double, at: ContinuousClock.Instant)] = [:]
 
-    /// Nil when there is no such process.
-    mutating func read(_ pid: Int32) -> Usage? {
+    /// Nil when there is no such process. `taken` is the memory the machine says it takes; for one that does not
+    /// say, the memory is what macOS counts.
+    mutating func read(_ pid: Int32, taken: UInt64? = nil) -> Usage? {
         var info = rusage_info_v4()
         let status = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
@@ -31,7 +33,7 @@ struct Meter {
         let before = last[pid]
         last[pid] = (nanoseconds / 1e9, now)
         let cores = before.map { max(0, (nanoseconds / 1e9 - $0.cpu) / ((now - $0.at) / .seconds(1))) } ?? 0
-        return Usage(cores: cores, memory: info.ri_phys_footprint)
+        return Usage(cores: cores, memory: taken ?? info.ri_phys_footprint)
     }
 }
 

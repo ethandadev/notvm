@@ -183,6 +183,9 @@ final class Library {
     /// held up for ten seconds would otherwise find its throwaway machine, which never ran, already swept away.
     @ObservationIgnored var refreshesItself = !TestRun.isOne
     private var meter = Meter()
+    /// The memory each running machine last said it takes, and its process. It stands until the next answer: one that is
+    /// late, and macOS's own number in its place, would be a peak that is not there.
+    private var saidMemory: [UUID: (pid: Int32, bytes: UInt64)] = [:]
     /// Kept here, not in the view, so that a download goes on being shown when the page is left and come back to.
     @ObservationIgnored let downloads = Downloads()
     /// Views showing a picture: while there are any, pictures of the running machines are taken.
@@ -826,6 +829,7 @@ final class Library {
         dismissStickNotices(of: id)
         (statuses[id], since[id], usage[id], history[id], consoles[id], pictures[id], gone[id]) =
             (nil, nil, nil, nil, nil, nil, nil)
+        saidMemory[id] = nil
         forget(machine, trial: true)
     }
 
@@ -1746,15 +1750,19 @@ final class Library {
         defer { polling = false }
         let asked = machines.map { ($0.id, $0.disk) }
         let found = await Task.detached {
-            var answers: [UUID: Control.Status] = [:]
-            for (id, disk) in asked { answers[id] = Control.status(disk, within: 1000) }
-            return answers
+            var answers: [UUID: Control.Status] = [:], taken: [UUID: UInt64] = [:]
+            for (id, disk) in asked {
+                answers[id] = Control.status(disk, within: 1000)
+                guard answers[id] != nil else { continue }
+                taken[id] = Control.ask(disk, "memory", within: 1000).flatMap(Control.memory(in:))
+            }
+            return (answers, taken)
         }.value
-        apply(found)
+        apply(found.0, taken: found.1)
     }
 
-    /// Take in who answered. Tests call it with answers of their own.
-    func apply(_ asked: [UUID: Control.Status]) {
+    /// Take in who answered, and what memory each said it takes. Tests call it with answers of their own.
+    func apply(_ asked: [UUID: Control.Status], taken: [UUID: UInt64] = [:]) {
         // Machines started here are known from their processes; the others answer on their sockets. One that is slow
         // to answer is not taken for a stopped one.
         var answers = asked
@@ -1812,6 +1820,7 @@ final class Library {
                 forwarded[id] = nil
                 since[id] = nil
                 usage[id] = nil
+                saidMemory[id] = nil
                 history[id] = nil
                 // One that is about to be started again has not stopped, as far as anyone need be told.
                 if restarts[id] == nil { announceStop(id) }
@@ -1828,7 +1837,12 @@ final class Library {
         for id in running {
             // Only the machine's own process: the one this app started may be a supervisor around it.
             guard let pid = answers[id]?.pid else { continue }
-            usage[id] = meter.read(pid)
+            if let bytes = taken[id] {
+                saidMemory[id] = (pid, bytes)
+            } else if saidMemory[id]?.pid != pid {
+                saidMemory[id] = nil
+            }
+            usage[id] = meter.read(pid, taken: saidMemory[id]?.bytes)
             if let now = usage[id] {
                 history[id] = Array(((history[id] ?? []) + [now]).suffix(Self.historyLength))
             }

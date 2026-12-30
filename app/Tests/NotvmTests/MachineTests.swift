@@ -277,6 +277,20 @@ private func arguments(_ machine: Machine) -> [String] {
     #expect(meter.read(-1) == nil)
 }
 
+@Test func theMemoryIsWhatTheMachineSaysItTakes() throws {
+    #expect(Control.memory(in: "memory 2003828736 twice=1710227456") == 2_003_828_736)
+    #expect(Control.memory(in: "memory 5") == 5)
+    for answer in ["unknown request", "this Mac does not say", "", "memory", "memory x", "memory -1", "memory \(UInt64.max)"] {
+        #expect(Control.memory(in: answer) == nil)
+    }
+    var meter = Meter()
+    let said = meter.read(getpid(), taken: 5)
+    #expect(said?.memory == 5)
+    // One that does not say, as an engine from before.
+    let counted = meter.read(getpid(), taken: nil)
+    #expect(try #require(counted).memory > 1 << 20)
+}
+
 @Test @MainActor func aDiskGrowsButNeverShrinks() throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("grow-\(getpid())")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -87,6 +87,14 @@ enum Control {
         answer == "unplugged yes" ? true : answer == "unplugged no" ? false : nil
     }
 
+    /// The Mac's memory the machine takes, in bytes, from the answer to `memory`: `memory <bytes> twice=<bytes>`, the
+    /// second being what macOS counts beyond that. Nil for any other answer, as from an earlier notvm.
+    static func memory(in answer: String) -> UInt64? {
+        let words = answer.split(separator: " ")
+        guard words.count >= 2, words[0] == "memory", let bytes = UInt64(words[1]), bytes <= Int64.max else { return nil }
+        return bytes
+    }
+
     /// Where the sockets may be, in the order notvm looks (`directory` in `crates/notvm-cli/src/control.rs`): /tmp, whose
     /// folder anyone could have made before us, and then the folder of this user's caches that nobody else can enter.
     static func socketFolders(user: uid_t = getuid(), caches: String? = userCacheFolder()) -> [String] {
