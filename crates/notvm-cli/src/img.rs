@@ -216,7 +216,7 @@ fn with_state(
 fn note_plaintext(from: &Path, to: &Path) {
     if is_encrypted(to) && !is_encrypted(from) {
         eprintln!(
-            "notvm: note: {} is still there, not encrypted, and so are any .nvram and .tpm files (see \
+            "notvm: note: {} is still there, not encrypted, and so are any .nvram, .tpm and .fingerprint files (see \
              docs/encryption.md)",
             from.display()
         );
