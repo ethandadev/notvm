@@ -15,6 +15,13 @@ default machine and both `--stealth` runs (`--cpus 12`), and each laptop's own n
 "default" is a machine started with no stealth option. The guest was set to start without its desktop and sound
 services, so that nothing played through the Mac.
 
+The **default** and **dell-xps-13-9345** columns are a later run, on 26 December 2026 (UTC) with
+`1.2.0 (cf908cc36b99)`, on machines with the
+[firmware](firmware.md#two-firmwares) of hardware revision 7, which that build still called 5: 12 processors, `--screen 1280x800` (BGRT needs a screen), over ssh, muted, the
+disk grown to the size its drive's name says. On both, the only row that changed is the UEFI boot entry's. A control run
+of the default machine at revision 4, the same way, still failed it with `UiApp`. The other four columns were not run
+again.
+
 | Check | default | `--stealth` | `--stealth --gpu` | surface-laptop-7 | thinkpad-t14s-gen-6 | dell-xps-13-9345 |
 |---|---|---|---|---|---|---|
 | systemd-detect-virt says none | PASS | PASS | PASS | PASS | PASS | PASS |
@@ -48,7 +55,7 @@ services, so that nothing played through the Mac.
 | no virtual-machine names inside the ACPI tables | PASS | PASS | PASS | PASS | PASS | PASS |
 | SMBIOS has the structures a laptop's firmware has | PASS | PASS | PASS | PASS | PASS | PASS |
 | SMBIOS records agree with each other | PASS | PASS | PASS | PASS | PASS | PASS |
-| UEFI boot entries and firmware vendor are a vendor's, not EDK II's | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |
+| UEFI boot entries and firmware vendor are a vendor's, not EDK II's | PASS | **FAIL** | **FAIL** | **FAIL** | **FAIL** | PASS |
 | NVMe identify data looks like the drive it names | PASS | PASS | PASS | PASS | PASS | PASS |
 | a TPM 2.0 is present and is not a software TPM | PASS | PASS | PASS | PASS | PASS | PASS |
 | NVMe, USB, display and audio controllers have a PCI Express capability | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |
@@ -58,7 +65,7 @@ services, so that nothing played through the Mac.
 | serial numbers and UUID are a machine's own, not placeholders or a shared default | PASS | PASS | PASS | PASS | PASS | PASS |
 | timing of a trapping access (PCI config read, ns per read) | INFO | INFO | INFO | INFO | INFO | INFO |
 | the temperature moves with load | INFO | INFO | INFO | INFO | INFO | INFO |
-| **Total** | 28 PASS, **5 FAIL**, 8 INFO | 28 PASS, **6 FAIL**, 7 INFO | 25 PASS, **8 FAIL**, 8 INFO | 30 PASS, **3 FAIL**, 8 INFO | 30 PASS, **3 FAIL**, 8 INFO | 30 PASS, **3 FAIL**, 8 INFO |
+| **Total** | 29 PASS, **4 FAIL**, 8 INFO | 28 PASS, **6 FAIL**, 7 INFO | 25 PASS, **8 FAIL**, 8 INFO | 30 PASS, **3 FAIL**, 8 INFO | 30 PASS, **3 FAIL**, 8 INFO | 31 PASS, **2 FAIL**, 8 INFO |
 
 Every row's evidence, per profile, is in [scorecard/](scorecard/): `default.md`, `stealth.md`, `stealth-gpu.md`,
 `surface-laptop-7.md`, `thinkpad-t14s-gen-6.md` and `dell-xps-13-9345.md`, each with a `.json` beside it. The commit in
@@ -74,8 +81,8 @@ keeps the size the machine has, so the same machine reads 465 GiB.
 
 - **`HYP mode not available` in dmesg.** Any kernel started at EL1 prints it, on some real firmware too
   ([Known residual tells](stealth.md#known-residual-tells)).
-- **`UiApp` among the UEFI boot entries.** EDK II's own menu, by the name EDK II gives it. It goes away only with a
-  rebuild of the firmware.
+- **`UiApp` among the UEFI boot entries** (the four columns of revision 4). EDK II's own menu, by the name EDK II gives
+  it. From revision 7 the firmware calls it `Setup`.
 - **The sound controller has no PCI Express capability** (nor the Intel display function with `--stealth`, nor the
   virtio display with `--gpu`). The drive and the USB controller have one.
 

@@ -1,12 +1,12 @@
 # notvm scorecard
 
-- notvm: 1.1.0 (a5f985a6d6bb)
+- notvm: 1.2.0 (cf908cc36b99)
 - date: 2026-12-26 (UTC)
-- profile: default
+- profile: LENOVO 21HMCTO1WW
 - kernel: Linux 6.12.121+deb13-arm64
 - guest: aarch64, 12 logical processors, Debian GNU/Linux 13 (trixie)
 
-**28 PASS, 5 FAIL, 8 INFO**
+**29 PASS, 4 FAIL, 8 INFO**
 
 | Result | Check | Evidence |
 |---|---|---|
@@ -26,28 +26,28 @@
 | PASS | no virtio devices on the guest | `no /sys/bus/virtio devices` |
 | PASS | no virtual vendor on the USB bus | `ID 046d:c31c Logitech, Inc. Keyboard K120\|ID 04d9:a09f Holtek Semiconductor, Inc. E-Signal LUOM G10 Mechanical Gaming Mouse\|ID 046d:c077 Logitech, Inc. Mouse\|` |
 | FAIL | dmesg has no Hypervisor\|virtual\|QEMU\|KVM\|virtio\|Apple | `1 matching lines: kvm [1]: HYP mode not available\|` |
-| INFO | how the kernel was started (dmesg) | `efi: EFI v2.7 by LENOVO\|ACPI: RSDP 0x00000008CF8D3018 000024 (v02 LENOVO)\|SMBIOS 3.5.0 present.\|DMI: LENOVO 21HMCTO1WW/21HMCTO1WW, BIOS N3XET52W (1.27 ) 09/12/2025\|` |
+| INFO | how the kernel was started (dmesg) | `efi: EFI v2.7 by LENOVO\|ACPI: RSDP 0x00000008CF893018 000024 (v02 LENOVO)\|SMBIOS 3.5.0 present.\|DMI: LENOVO 21HMCTO1WW/21HMCTO1WW, BIOS N3XET52W (1.27 ) 09/12/2025\|` |
 | PASS | nothing in /sys/hypervisor, no device-tree hypervisor node | `/sys/hypervisor is empty, no hypervisor node` |
 | PASS | no virtual-machine kernel modules loaded | `none of virtio, vmw, hv_, xen, vbox, 9p, vhost` |
-| PASS | no virtual OEM ID in the ACPI tables | `10x LENOVO/TP-N3H;` |
-| PASS | a laptop has a plausible battery | `BAT0: status=Discharging capacity=72% design_energy=57000000 design_charge= manufacturer=LGC model=02DL029 technology=Li-ion` |
+| PASS | no virtual OEM ID in the ACPI tables | `13x LENOVO/TP-N3H;` |
+| PASS | a laptop has a plausible battery | `BAT0: status=Full capacity=100% design_energy=57000000 design_charge= manufacturer=LGC model=02DL029 technology=Li-ion` |
 | INFO | power supplies | `ADP1 BAT0 ; chassis type 10` |
-| PASS | thermal zones exist and report a temperature | `1 zones: acpitz=43700` |
-| PASS | the guest's wall clock matches the host's within 30 s | `skew 0s (taken when the script started)` |
-| PASS | an RTC exists and agrees with the system clock | `rtc0 rtc-efi rtc-efi.0, off by 0s` |
-| INFO | the counter and uptime | `freq=24000000 count=38 boot=35 read_ns=10 ; uptime 35.19s; first dmesg line: [ 0.000000] Booting Linux on physical CPU 0x0000000000 [0; clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\|arch_timer: cp15 timer(s) running at 24.00MHz (virt).\|clocksource: arch_sys_counter: mask: 0xffffffffffffff max_cycles: 0x588fe9dc0, max_idle_ns: 440795202592 ns\|` |
-| PASS | the MAC has a real maker's OUI | `enp0s2 50:c7:bf:e5:af:06 (TP-LINK TECHNOLOGIES CO.,LTD.);` |
-| PASS | the disk has a real model and serial, and the size its name says | `nvme0n1 model='Samsung SSD 970 EVO Plus 500GB ' serial='S4EVNM0R376805J ' vendor='' 465 GiB;` |
-| PASS | no virtual-machine names inside the ACPI tables | `10 tables, strings searched` |
+| PASS | thermal zones exist and report a temperature | `1 zones: acpitz=39300` |
+| PASS | the guest's wall clock matches the host's within 30 s | `skew 1s (taken when the script started)` |
+| PASS | an RTC exists and agrees with the system clock | `rtc0 rtc-efi rtc-efi.0, off by 1s` |
+| INFO | the counter and uptime | `freq=24000000 count=6 boot=3 read_ns=9 ; uptime 3.66s; first dmesg line: [ 0.000000] Booting Linux on physical CPU 0x0000000000 [0; clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns\|arch_timer: cp15 timer(s) running at 24.00MHz (virt).\|clocksource: arch_sys_counter: mask: 0xffffffffffffff max_cycles: 0x588fe9dc0, max_idle_ns: 440795202592 ns\|` |
+| PASS | the MAC has a real maker's OUI | `enp0s2 50:c7:bf:4e:63:4f (TP-LINK TECHNOLOGIES CO.,LTD.);` |
+| PASS | the disk has a real model and serial, and the size its name says | `nvme0n1 model='Samsung SSD 970 EVO Plus 500GB ' serial='S4EVNM0R150698J ' vendor='' 465 GiB;` |
+| PASS | no virtual-machine names inside the ACPI tables | `13 tables, strings searched` |
 | PASS | SMBIOS has the structures a laptop's firmware has | `types: 0 1 2 3 4 7 16 17 19 22 32 127` |
 | PASS | SMBIOS records agree with each other | `BIOS 1.27/1.27; memory LPDDR5 Row Of Chips` |
-| FAIL | UEFI boot entries and firmware vendor are a vendor's, not EDK II's | `; entries: UiApp FvVol(8a91c08e-7d9d-4933-84d6-901d\|` |
-| PASS | NVMe identify data looks like the drive it names | `Samsung SSD 970 EVO Plus 500GB oacs=0x17 npss=0 nqn.1994-11.com.samsung:nvme:970EVOPlus:M.2:S4EVNM0R376805J` |
+| PASS | UEFI boot entries and firmware vendor are a vendor's, not EDK II's | `; entries: Setup FvVol(8a91c08e-7d9d-4933-84d6-901d\|` |
+| PASS | NVMe identify data looks like the drive it names | `Samsung SSD 970 EVO Plus 500GB oacs=0x17 npss=0 nqn.1994-11.com.samsung:nvme:970EVOPlus:M.2:S4EVNM0R150698J` |
 | PASS | a TPM 2.0 is present and is not a software TPM | `tpm0 v2 (manufacturer not read: apt install tpm2-tools)` |
 | FAIL | NVMe, USB, display and audio controllers have a PCI Express capability | `00:05.0 Audio device: Intel Corporation Raptor Lake-P/U/H cAVS (rev 01` |
 | PASS | no virtual-machine strings in USB descriptors (lsusb -v) | `none` |
 | PASS | the processors have frequency scaling (cpufreq) | `/sys/devices/system/cpu/cpu0/cpufreq` |
 | INFO | a laptop has a screen backlight, Wi-Fi, Bluetooth, a camera or sound | `present: audio; chassis 10` |
-| PASS | serial numbers and UUID are a machine's own, not placeholders or a shared default | `serial PFGU0765, disk S4EVNM0R376805J` |
-| INFO | timing of a trapping access (PCI config read, ns per read) | `config read 1513 ns, plain read 156 ns, ratio 9 (a real PCIe read is under about 2000 ns; informational)` |
-| INFO | the temperature moves with load | `acpitz 43700 -> 47200 millidegrees after 3 s on every processor` |
+| PASS | serial numbers and UUID are a machine's own, not placeholders or a shared default | `serial PFSKCYCJ, disk S4EVNM0R150698J` |
+| INFO | timing of a trapping access (PCI config read, ns per read) | `config read 1471 ns, plain read 138 ns, ratio 10 (a real PCIe read is under about 2000 ns; informational)` |
+| INFO | the temperature moves with load | `acpitz 39300 -> 41700 millidegrees after 3 s on every processor` |
