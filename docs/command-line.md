@@ -597,8 +597,8 @@ machine: the app copies it to a disk of its own first.
 
 Such an image is never attached as it is: `--disk`, `--second-disk`, `--usb-image` (and the app's second disk) turn down
 a file that holds a qcow2, VMDK, VDI, VHD or VHDX image, whatever it is called, because a machine writing to it as a
-raw disk would destroy it. So does `img grow`. This goes by the first bytes of the file, so a disk that a guest itself
-formatted as one of these is turned down too.
+raw disk would destroy it. So does `img grow`. For all but a fixed VHD this goes by the first bytes of the file, so a disk
+that a guest itself formatted as one of these is turned down too.
 
 A fixed VHD is the disk followed by a footer of 512 bytes, so it is known by that footer: its mark, its checksum, the
 kind "fixed", and a size that is exactly that of the file before it. `notvm` turns it down as a raw disk only if no
