@@ -592,14 +592,24 @@ protected.
 `img import` copies the disk in another program's image into a new raw or `.ndisk` disk; the original is not changed
 and nothing runs on it. It goes by what the file holds, so a qcow2 cloud image called `.img` is read as one.
 (`img convert` goes by the name alone, and does the same for names that end in `.qcow2`, `.vmdk`, `.vdi`, `.vhd` or
-`.vhdx`.) In the app, which takes only qcow2 and VMDK so far, give
-the file to Use an Existing Disk, drop it on the window, or choose it as the image of a new machine: the app copies it
-to a disk of its own first.
+`.vhdx`.) In the app, give the file to Use an Existing Disk, drop it on the window, or choose it as the image of a new
+machine: the app copies it to a disk of its own first.
 
 Such an image is never attached as it is: `--disk`, `--second-disk`, `--usb-image` (and the app's second disk) turn down
-a file that holds a qcow2, VMDK, VDI, VHD or VHDX image (but for a fixed VHD, which is the disk followed by a footer), whatever it is called, because a machine writing to it as a raw
-disk would destroy it. So does `img grow`. This goes by the first bytes of the file, so a disk that a guest itself
+a file that holds a qcow2, VMDK, VDI, VHD or VHDX image, whatever it is called, because a machine writing to it as a
+raw disk would destroy it. So does `img grow`. This goes by the first bytes of the file, so a disk that a guest itself
 formatted as one of these is turned down too.
+
+A fixed VHD is the disk followed by a footer of 512 bytes, so it is known by that footer: its mark, its checksum, the
+kind "fixed", and a size that is exactly that of the file before it. `notvm` turns it down as a raw disk only if no
+machine has run from it: one that has variables, a TPM state, snapshots or a suspended state beside it starts as it
+did before. An `.identity` alone does not count, as a new disk has one before it has run. A `--second-disk` and a
+`--usb-image` have nothing of their own beside them, so they go by the first disk: once that has run, one that ends
+like a fixed VHD is used as a raw disk, and a line says so. Without `--firmware`, and for the first disk with
+`--disposable`, nothing would be left to show a run, so the line is printed and the machine starts.
+
+A raw disk that is imported with `img import` although it ends in such a footer brings its variables, TPM state and
+identity with it, as any raw disk does.
 
 | Read | Not read |
 | --- | --- |
@@ -627,6 +637,10 @@ header which format its backing file is in: `qcow2`, `vmdk` and `raw` are read, 
 must be a qcow2 or VMDK (a raw disk is never guessed at). A VMDK snapshot must find its parent with the content id
 (`CID`) that the snapshot was made of, as VMware requires: a parent that was changed since is turned down, because
 what it would read never existed. The images under it are held open, and not written, until the copy is done.
+
+`img import` and `img info` name each other file they read. `img needs <image>` prints those names, each ended by a NUL byte, and
+reads nothing into a disk; `img import --alone` turns down an image that would read any. The app asks before it lets
+another file be read, and reads none for a disk that a machine lists or that is in its own folder of disks.
 
 The zstd decoder is part of notvm (about 600 lines of Rust, no library). It does not use dictionaries, which a qcow2
 image has no place to name.

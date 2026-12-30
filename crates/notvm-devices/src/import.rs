@@ -84,7 +84,46 @@ pub fn looks_like(path: &Path) -> Option<Format> {
 /// Turn down a file that is to be attached as a raw disk but holds another program's kind of image: a machine writing
 /// to it as raw would destroy it. Told by what the file holds, whatever it is called. Anything that is not a readable
 /// file is left for whatever opens it to complain about.
+///
+/// This is for a file that has just been chosen; one that a machine is set to start with goes through
+/// [`refuse_at_start`].
 pub fn refuse_packed(path: &Path) -> io::Result<()> {
+    refuse(path, true)
+}
+
+/// The same for a disk that a machine is started with. One that has been run from goes on as it did in 1.5.0 and
+/// before, which took a disk as raw unless its first bytes said otherwise: refusing it now would stop a machine that
+/// works. `main` is the machine's first disk, by which a second one and a USB drive go, as nothing is kept beside
+/// those. `keeps_nothing`: this start would leave nothing beside the disk that shows a run, so it cannot be told
+/// whether it has had one. The line to print, where the disk is let through and that is to be said.
+pub fn refuse_at_start(path: &Path, main: Option<&Path>, keeps_nothing: bool) -> io::Result<Option<String>> {
+    refuse(path, false)?;
+    let Err(e) = refuse(path, true) else { return Ok(None) };
+    if has_run(path) {
+        return Ok(None);
+    }
+    if keeps_nothing || main.is_some_and(|main| main != path && has_run(main)) {
+        return Ok(Some(format!(
+            "[notvm] {} ends like a fixed VHD or is named as another program's image; it is used as a raw disk",
+            path.display()
+        )));
+    }
+    // The app knows the sentence by these words, and says what to do there in its place.
+    Err(if main == Some(path) { io::Error::new(e.kind(), format!("{e}, and start from that copy")) } else { e })
+}
+
+/// Whether a machine has run from the disk, by what that leaves beside it. An `.identity` does not say so: a new disk
+/// has one before it has run.
+fn has_run(disk: &Path) -> bool {
+    ["nvram", "tpm", "suspend", "snapshots"].iter().any(|kind| {
+        let mut name = disk.as_os_str().to_owned();
+        name.push(".");
+        name.push(kind);
+        std::fs::symlink_metadata(&name).is_ok()
+    })
+}
+
+fn refuse(path: &Path, chosen: bool) -> io::Result<()> {
     use std::io::Read;
     let file = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path);
     let Ok(file) = file else { return Ok(()) };
@@ -92,7 +131,7 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         return Ok(());
     }
     let mut head = Vec::new();
-    file.take(HEAD as u64).read_to_end(&mut head)?;
+    (&file).take(HEAD as u64).read_to_end(&mut head)?;
     let import = "copy the disk out of it into one of notvm's with `notvm img import <image> <new disk.img>`";
     let (what, instead) = if head.starts_with(b"QFI\xfb") {
         ("a qcow2 image", import)
@@ -108,6 +147,19 @@ pub fn refuse_packed(path: &Path) -> io::Result<()> {
         ("a VHD image", import)
     } else if head.starts_with(vhdx::MAGIC) {
         ("a VHDX image", import)
+    } else if !chosen {
+        return Ok(());
+    } else if vhd::footed(&file)? {
+        // A fixed one begins with the disk itself.
+        ("a VHD image", import)
+    } else if flat_part(path) {
+        ("the part of a VMDK image that holds the disk", import)
+    } else if named(path) {
+        (
+            "named as another program's disk image",
+            "if it is a raw disk, name it to end in .img; if not, copy the disk out of it into one of notvm's with \
+             `notvm img import <image> <new disk.img>`",
+        )
     } else {
         return Ok(());
     };
@@ -123,6 +175,12 @@ fn bad(what: impl Into<String>) -> Error {
 
 fn unsupported(what: impl Into<String>) -> Error {
     Error::new(ErrorKind::Unsupported, what.into())
+}
+
+/// Whether the file is called as the part of a VMDK image is that holds the disk as it is, beside the .vmdk that
+/// names it.
+fn flat_part(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.to_string_lossy().to_ascii_lowercase().ends_with("-flat.vmdk"))
 }
 
 /// Open a file to read, and hold it so that no machine writes to it meanwhile. Only a file: a pipe or a device would
@@ -147,7 +205,8 @@ fn plain(path: &Path, follow: bool) -> io::Result<File> {
 fn exactly(file: &File, off: u64, len: usize, what: &str) -> io::Result<Vec<u8>> {
     let mut buf = vec![0; len];
     file.read_exact_at(&mut buf, off).map_err(|e| match e.kind() {
-        ErrorKind::UnexpectedEof => bad(format!("the image is cut short: {what} is missing")),
+        // A place past what a file's offset can be is refused as an argument, not found missing.
+        ErrorKind::UnexpectedEof | ErrorKind::InvalidInput => bad(format!("the image is cut short: {what} is missing")),
         _ => e,
     })?;
     Ok(buf)
@@ -522,13 +581,31 @@ struct Chain {
     root: PathBuf,
     /// The device and number of each file, to know one that is met again.
     seen: Vec<(u64, u64)>,
+    /// The files that were read besides the one that was chosen.
+    others: Vec<PathBuf>,
+    /// Set where no other file may be read.
+    alone: bool,
 }
 
 impl Chain {
     fn new(path: &Path) -> io::Result<Chain> {
         let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let root = folder.canonicalize().map_err(|e| Error::new(e.kind(), format!("{}: {e}", folder.display())))?;
-        Ok(Chain { root, seen: Vec::new() })
+        Ok(Chain { root, seen: Vec::new(), others: Vec::new(), alone: false })
+    }
+
+    /// Note that `path` is read besides the image that was chosen.
+    fn also(&mut self, path: &Path) -> io::Result<()> {
+        if self.alone {
+            return Err(unsupported(format!(
+                "the image reads another file, {}, and is to be read by itself",
+                path.display()
+            )));
+        }
+        if !self.others.iter().any(|other| other == path) {
+            self.others.push(path.to_path_buf());
+        }
+        Ok(())
     }
 
     /// Note that `file` is part of the chain; an error if it is already, or the chain is too long.
@@ -544,6 +621,9 @@ impl Chain {
                 "the images sit on one another more than {MAX_CHAIN} deep (at {}), which is not read",
                 path.display()
             )));
+        }
+        if !self.seen.is_empty() {
+            self.also(path)?;
         }
         self.seen.push(id);
         Ok(())
@@ -567,7 +647,7 @@ impl Chain {
                  folder (or below it) is followed; put the images together, or join them first with qemu-img convert"
             ))
         };
-        if name.is_empty() || name.contains(['\0', '\\']) {
+        if name.is_empty() || name.contains('\\') || name.contains(char::is_control) {
             return Err(refuse("its name is not one"));
         }
         if name.contains(':') {
@@ -940,15 +1020,6 @@ struct Extent {
     part: Part,
 }
 
-/// Whether the file ends in a VHD's footer, as a fixed one only does.
-fn ends_as_vhd(file: &File) -> io::Result<bool> {
-    let mut mark = [0; 8];
-    if let Some(at) = file.metadata()?.len().checked_sub(SECTOR) {
-        padded(file, &mut mark, at)?;
-    }
-    Ok(mark == vhd::MAGIC)
-}
-
 fn hex(id: &[u8]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -986,7 +1057,7 @@ fn named_parent(from: &Path, names: &[String], id: &str, expect: Expect, chain: 
 fn part_name(name: &str) -> io::Result<&str> {
     let mut components = Path::new(name).components();
     let single = matches!((components.next(), components.next()), (Some(Component::Normal(c)), None) if c == name);
-    if !single || name.contains(['\\', '\0']) || extension(Path::new(name)) != "vmdk" {
+    if !single || name.contains('\\') || name.contains(char::is_control) || extension(Path::new(name)) != "vmdk" {
         return Err(bad(format!(
             "the disk lists a part, {name:?}, which is not a .vmdk file beside it; only such parts are read"
         )));
@@ -1038,12 +1109,15 @@ fn descriptor(file: &File, path: &Path, chain: &mut Chain) -> io::Result<(Vec<Ex
         let len = sectors.checked_mul(SECTOR).filter(|&n| n > 0 && n <= MAX_SIZE - start);
         let len = len.ok_or_else(|| bad("the disk's size is not believable (up to 2 TiB is read)"))?;
         // The name is in quotes, and may have spaces; an offset may follow.
-        let open = |rest: &str| -> io::Result<(File, u64)> {
+        let mut open = |rest: &str| -> io::Result<(File, u64)> {
             let (name, after) =
                 rest.trim_start().strip_prefix('"').and_then(|r| r.split_once('"')).ok_or_else(|| damaged(line))?;
             let after = after.trim();
             let offset: u64 = if after.is_empty() { 0 } else { after.parse().map_err(|_| damaged(line))? };
-            Ok((plain(&directory.join(part_name(name)?), false)?, offset))
+            let part = directory.join(part_name(name)?);
+            let file = plain(&part, false)?;
+            chain.also(&part)?;
+            Ok((file, offset))
         };
         let part = match kind {
             "ZERO" => Part::Zeros,
@@ -1097,17 +1171,42 @@ pub struct Foreign {
     size: u64,
     /// What the images made on this one carry to know it by: a VMDK's content id, a VHD's id, a VHDX's data id.
     cid: Option<String>,
+    /// Of the image that was chosen only: see [`Foreign::others`].
+    others: Vec<PathBuf>,
+    by_footer: bool,
 }
 
 impl Foreign {
     /// Open the image at `path`. One that sits on others (a qcow2 backing file, a VMDK snapshot) reads through them;
     /// they are opened now, and have to be in its folder or below it (see the top of this file).
     pub fn open(path: &Path) -> io::Result<Foreign> {
+        Foreign::open_chosen(path, false)
+    }
+
+    /// [`Foreign::open`], but an error if the image would read any other file.
+    pub fn open_alone(path: &Path) -> io::Result<Foreign> {
+        Foreign::open_chosen(path, true)
+    }
+
+    /// Whether nothing but a footer says that this is another program's image: a raw disk may end so.
+    pub fn known_by_footer(&self) -> bool {
+        self.by_footer
+    }
+
+    /// The files that the image reads besides itself: those it sits on, its parts, the one that holds its data.
+    pub fn others(&self) -> &[PathBuf] {
+        &self.others
+    }
+
+    fn open_chosen(path: &Path, alone: bool) -> io::Result<Foreign> {
         if extension(path) == image::EXTENSION {
             return Err(bad("this is already a notvm disk image; `notvm img convert` copies it"));
         }
         // The file that was chosen may be a link to the image.
-        Foreign::open_in(path, true, Expect::Chosen, &mut Chain::new(path)?)
+        let mut chain = Chain { alone, ..Chain::new(path)? };
+        let mut image = Foreign::open_in(path, true, Expect::Chosen, &mut chain)?;
+        image.others = chain.others;
+        Ok(image)
     }
 
     /// Open an image of the chain. `follow` says whether a link to it will do: only for the one that was chosen.
@@ -1132,8 +1231,20 @@ impl Foreign {
             if size == 0 || size > MAX_SIZE {
                 return Err(bad(format!("{} is not the size of a disk", path.display())));
             }
-            return Ok(Foreign { reader: Reader::Raw(Image::from(file)), size, cid: None });
+            return Ok(Foreign {
+                reader: Reader::Raw(Image::from(file)),
+                size,
+                cid: None,
+                others: Vec::new(),
+                by_footer: false,
+            });
         }
+        // The footer of a fixed VHD that does not fit the file it ends: under another name than a VHD's, to read the
+        // disk by it would leave out what lies past the size it gives.
+        if expect == Expect::Chosen && ending != "vhd" && vhd::misfit(&file)? {
+            return Err(bad("the file ends in the footer of a fixed VHD that gives another size than the file has"));
+        }
+        let footer_alone = !head.starts_with(vhd::MAGIC) && ending != "vhd";
         let (reader, size, cid) = if head.starts_with(b"QFI\xfb") {
             if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Qcow2) {
                 return Err(wrong());
@@ -1161,7 +1272,12 @@ impl Foreign {
                 "this is the part of an ESXi snapshot that holds its changes. Choose the .vmdk file that names it, \
                  usually the one without \"-delta\" in its name, with the disk it was made from beside it",
             ));
-        } else if head.starts_with(vhd::MAGIC) || ending == "vhd" && ends_as_vhd(&file)? {
+        } else if head.starts_with(vhd::MAGIC)
+            // One called a VHD is read as one, and said to be damaged where it is none.
+            || ending == "vhd" && !head.starts_with(vhdx::MAGIC) && !is_vdi(&head)
+            // A fixed one that is called something else, known by the whole of its footer.
+            || expect == Expect::Chosen && !head.starts_with(vhdx::MAGIC) && !is_vdi(&head) && vhd::footed(&file)?
+        {
             if !matches!(expect, Expect::Chosen | Expect::Anything | Expect::Vhd) {
                 return Err(wrong());
             }
@@ -1196,7 +1312,7 @@ impl Foreign {
             let (extents, described) = descriptor(&file, path, chain)?;
             let size = extents.iter().map(|e| e.len).sum();
             (Reader::Vmdk(extents), size, described.cid)
-        } else if expect == Expect::Chosen && matches!(ending.as_str(), "img" | "raw" | "") {
+        } else if expect == Expect::Chosen && (matches!(ending.as_str(), "img" | "raw" | "") || flat_part(path)) {
             let size = file.metadata()?.len();
             if size == 0 || size > MAX_SIZE {
                 return Err(bad("the file is not the size of a disk"));
@@ -1216,7 +1332,8 @@ impl Foreign {
                 path.display()
             )));
         };
-        Ok(Foreign { reader, size, cid })
+        let by_footer = matches!(reader, Reader::Mapped(Format::Vhd, _)) && footer_alone;
+        Ok(Foreign { reader, size, cid, others: Vec::new(), by_footer })
     }
 
     pub fn format(&self) -> Format {

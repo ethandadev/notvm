@@ -8,13 +8,15 @@ use notvm_devices::image::{self, Lock};
 use notvm_devices::import::{self, Foreign, Format};
 use notvm_devices::sealed;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage: notvm img create <new.ndisk> [--size <GB>] [--backing <disk>]
        notvm img create --encrypt <new.nenc> [--size <GB>]
        notvm img convert <disk> <new disk>    (raw or .ndisk, by their names; reads .qcow2, .vmdk, .vdi, .vhd and .vhdx too)
-       notvm img import <image> <new disk>    (qcow2, VMDK, VDI, VHD, VHDX or raw, whatever the file is called)
+       notvm img import <image> <new disk>    (qcow2, VMDK, VDI, VHD, VHDX or raw, whatever the file is called;
+                                              --alone: not if the image reads another file)
+       notvm img needs <image>                (the other files it reads, each ended by a NUL)
        notvm img info <disk>
        notvm img passwd <disk.nenc>           (change the password)
        (a new disk named .nenc is encrypted; --password-stdin or --password-keychain <account> say where a
@@ -35,7 +37,7 @@ fn our_own(disk: &Path) -> io::Result<()> {
     }
     if !import::named(disk) {
         // Called a raw disk, but it may hold another program's image.
-        return if image::is_cow(disk) { Ok(()) } else { import::refuse_packed(disk) };
+        return if image::is_cow(disk) { Ok(()) } else { import::refuse_at_start(disk, None, false).map(|_| ()) };
     }
     Err(io::Error::other(format!(
         "{} is not a raw or .ndisk disk; make one of it first with `notvm img import`",
@@ -133,7 +135,7 @@ fn create_encrypted(new: &Path, size: Option<u64>, passwords: &Passwords) -> io:
 
 fn convert(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
     if import::named(from) {
-        return import(from, to, passwords);
+        return import(from, to, false, passwords);
     }
     our_own(to)?;
     if !image::is_cow(from) && !is_encrypted(from) {
@@ -159,7 +161,8 @@ fn convert(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
     Ok(())
 }
 
-/// Make the new disk at `to` with `make`, and give it the variables, TPM and identity of the machine at `from`. What
+/// Make the new disk at `to` with `make`, and give it the variables, TPM, fingerprint templates and identity of the
+/// machine at `from`. What
 /// an encrypted disk's key sealed only that key opens, and an encrypted disk takes nothing in the clear: both are
 /// sealed or opened on the way, and never written as they are first. The disk has its name only once they are beside
 /// it. `from` comes with its key if it is encrypted, `to` with its password.
@@ -229,14 +232,36 @@ fn about(path: &Path, e: io::Error) -> io::Error {
     io::Error::new(e.kind(), format!("{path}: {said}"))
 }
 
+/// Say which other files are read for an image, which names them itself.
+fn say_others(image: &Path, source: &Foreign) {
+    for other in source.others() {
+        eprintln!("notvm: note: also reading {}, which {} needs", other.display(), image.display());
+    }
+}
+
+/// The files an image reads besides itself, each ended by a NUL, which no name holds, for the app to ask about before
+/// it has the image imported.
+fn needed(image: &Path) -> io::Result<Vec<u8>> {
+    let mut names = Vec::new();
+    if is_encrypted(image) {
+        return Ok(names);
+    }
+    for other in Foreign::open(image).map_err(|e| about(image, e))?.others() {
+        names.extend_from_slice(other.as_os_str().as_encoded_bytes());
+        names.push(0);
+    }
+    Ok(names)
+}
+
 /// Copy the disk in another program's image (or a raw one) into a new raw or `.ndisk` disk.
-fn import(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
+fn import(from: &Path, to: &Path, alone: bool, passwords: &Passwords) -> io::Result<()> {
     // One of notvm's own, which only its key reads.
     if is_encrypted(from) {
         return convert(from, to, passwords);
     }
     // Holds the image, and the parts of it, until the copy is done.
-    let source = Foreign::open(from).map_err(|e| about(from, e))?;
+    let source = if alone { Foreign::open_alone(from) } else { Foreign::open(from) }.map_err(|e| about(from, e))?;
+    say_others(from, &source);
     snapshot::unused_state(to)?;
     let password = passwords.new_for(to)?;
     let lock = password.as_deref().map(|password| Lock { password, rounds: passwords.rounds() });
@@ -246,6 +271,8 @@ fn import(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
         // A raw disk may be one of notvm's machines', with its UEFI variables and TPM beside it. Nothing beside
         // another program's image is one of those.
         Format::Raw => with_state((from, None), (to, password.as_deref()), copy)?,
+        // So may a raw disk that only ends like a fixed VHD.
+        _ if source.known_by_footer() => with_state((from, None), (to, password.as_deref()), copy)?,
         Format::Qcow2 | Format::Vmdk | Format::Vdi | Format::Vhd | Format::Vhdx => copy(to)?,
     }
     note_plaintext(from, to);
@@ -256,6 +283,7 @@ fn describe(disk: &Path) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     if import::named(disk) {
         let source = Foreign::open(disk).map_err(|e| about(disk, e))?;
+        say_others(disk, &source);
         println!("format:   {}", source.format().name());
         println!("size:     {:.1} GB", source.size() as f64 / 1e9);
         println!("takes up: {:.1} GB", std::fs::metadata(disk)?.blocks() as f64 * 512.0 / 1e9);
@@ -376,7 +404,9 @@ pub fn command(args: &[String]) -> ! {
             create(Path::new(new), size, backing.map(Path::new))
         }
         ["convert", from, to] => convert(Path::new(from), Path::new(to), &passwords),
-        ["import", from, to] => import(Path::new(from), Path::new(to), &passwords),
+        ["import", from, to] => import(Path::new(from), Path::new(to), false, &passwords),
+        ["import", "--alone", from, to] => import(Path::new(from), Path::new(to), true, &passwords),
+        ["needs", image] => needed(Path::new(image)).and_then(|names| io::stdout().write_all(&names)),
         ["passwd", disk] => change_password(Path::new(disk), &passwords),
         ["info", disk] => describe(Path::new(disk)),
         ["grow", disk, gigabytes] => grow(Path::new(disk), gigabytes, &passwords),
@@ -411,6 +441,42 @@ mod tests {
     }
 
     #[test]
+    fn a_disk_known_as_a_vhd_by_its_footer_alone_comes_with_what_is_beside_it() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-footer-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut footer = [0u8; 512];
+        footer[..8].copy_from_slice(b"conectix");
+        footer[16..24].copy_from_slice(&u64::MAX.to_be_bytes());
+        footer[48..56].copy_from_slice(&(1u64 << 20).to_be_bytes());
+        footer[60..64].copy_from_slice(&2u32.to_be_bytes());
+        let sum = !footer.iter().map(|&b| u32::from(b)).sum::<u32>();
+        footer[64..68].copy_from_slice(&sum.to_be_bytes());
+        for (name, state) in [("a.img", true), ("b.vhd", false)] {
+            let (from, to) = (dir.join(name), dir.join(format!("{name}.new.img")));
+            fs::write(&from, [&vec![1u8; 1 << 20][..], &footer].concat()).unwrap();
+            fs::write(dir.join(format!("{name}.nvram")), b"variables").unwrap();
+            import(&from, &to, false, &Passwords::default()).unwrap();
+            assert_eq!(fs::read(&to).unwrap(), vec![1u8; 1 << 20]);
+            assert_eq!(dir.join(format!("{name}.new.img.nvram")).exists(), state, "{name}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_names_an_image_needs_are_ended_by_a_nul_each() {
+        let dir = std::env::temp_dir().join(format!("notvm-img-needs-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("d-flat.vmdk"), [1u8; 2048]).unwrap();
+        let text = "# Disk DescriptorFile\nversion=1\nCID=fffffffe\nparentCID=ffffffff\n\
+                    createType=\"vmfs\"\nRW 4 VMFS \"d-flat.vmdk\"\n";
+        fs::write(dir.join("d.vmdk"), text).unwrap();
+        let mut wanted = dir.join("d-flat.vmdk").into_os_string().into_encoded_bytes();
+        wanted.push(0);
+        assert_eq!(needed(&dir.join("d.vmdk")).unwrap(), wanted);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn an_imported_or_converted_machine_keeps_variables_and_a_tpm_that_its_disk_opens() {
         let dir = std::env::temp_dir().join(format!("notvm-img-carry-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -430,7 +496,7 @@ mod tests {
             (fs::read(nvram).unwrap()[..9].to_vec(), fs::read(tpm).unwrap())
         };
         let expected = (b"variables".to_vec(), b"tpm state".to_vec());
-        import(&plain, &one, &passwords).unwrap();
+        import(&plain, &one, false, &passwords).unwrap();
         assert_eq!(state("b.nenc"), expected);
         convert(&one, &two, &passwords).unwrap();
         assert_eq!(state("c.nenc"), expected);
@@ -454,7 +520,7 @@ mod tests {
         fs::write(dir.join("a.img.tpm"), b"NOTVMSLD and no key").unwrap();
         fs::write(dir.join("a.img.identity"), b"who").unwrap();
         let passwords = Passwords { from: password::From::Given(b"a password".to_vec()), rounds: Some(1000) };
-        assert!(import(&plain, &dir.join("b.nenc"), &passwords).is_err());
+        assert!(import(&plain, &dir.join("b.nenc"), false, &passwords).is_err());
         let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         left.sort();
         assert_eq!(left, ["a.img", "a.img.identity", "a.img.nvram", "a.img.tpm"]);
@@ -493,10 +559,10 @@ mod tests {
         let raw = dir.join("raw.img");
         fs::write(&raw, vec![1u8; 4096]).unwrap();
         assert!(convert(&raw, &dir.join("new.vmdk"), &Passwords::default()).is_err());
-        assert!(import(&raw, &dir.join("new.vmdk"), &Passwords::default()).is_err());
+        assert!(import(&raw, &dir.join("new.vmdk"), false, &Passwords::default()).is_err());
         assert_eq!(fs::metadata(&other).unwrap().len(), 4096);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
-        import(&raw, &dir.join("new.img"), &Passwords::default()).unwrap();
+        import(&raw, &dir.join("new.img"), false, &Passwords::default()).unwrap();
         assert_eq!(fs::read(dir.join("new.img")).unwrap(), vec![1u8; 4096]);
         fs::remove_dir_all(&dir).unwrap();
     }

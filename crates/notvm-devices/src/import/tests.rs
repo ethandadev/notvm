@@ -759,6 +759,146 @@ fn vhd_child(size: u64, parent_id: &[u8], name: &str) -> Vec<u8> {
     v
 }
 
+#[test]
+fn a_vhd_whose_parts_are_placed_anywhere_is_said_to_be_damaged() {
+    let dir = Dir::new("vhd-places");
+    let (child, _) = vhd_pair(&dir);
+    // Where the header, the block map and the parent's name are, each at the end of all numbers and near it.
+    for (at, what) in [(16, "header"), (512 + 16, "map"), (512 + 576 + 16, "name")] {
+        for place in [u64::MAX, 1 << 63, i64::MAX as u64, 1 << 40] {
+            let mut bad = child.clone();
+            put(&mut bad, at, &place.to_be_bytes());
+            seal(&mut bad, 0, 512, 64);
+            seal(&mut bad, 512, 1024, 36);
+            let footer = bad[..512].to_vec();
+            let end = bad.len() - 512;
+            put(&mut bad, end, &footer);
+            refused(&dir.file(&format!("{what}.vhd"), &bad), "cut short");
+        }
+    }
+}
+
+/// A fixed VHD: the disk, then the footer, which is all that says what it is.
+fn vhd_fixed(disk: &[u8]) -> Vec<u8> {
+    let mut footer = [0; 512];
+    footer[..8].copy_from_slice(b"conectix");
+    footer[16..24].copy_from_slice(&u64::MAX.to_be_bytes());
+    footer[48..56].copy_from_slice(&(disk.len() as u64).to_be_bytes());
+    footer[60..64].copy_from_slice(&2u32.to_be_bytes());
+    footer[68..84].fill(0x55);
+    seal(&mut footer, 0, 512, 64);
+    [disk, &footer].concat()
+}
+
+#[test]
+fn a_fixed_vhd_is_not_taken_for_a_raw_disk_whatever_it_is_called() {
+    let dir = Dir::new("vhd-fixed-raw");
+    let disk = made_disk();
+    for name in ["a.img", "a.raw", "a", "a.bin"] {
+        let said = refuse_packed(&dir.file(name, &vhd_fixed(&disk))).expect_err(name).to_string();
+        assert!(said.contains("a VHD image") && said.contains("notvm img import"), "{said}");
+    }
+    // The footer is not copied along.
+    for name in ["a.img", "a.raw", "a.vhd"] {
+        let path = dir.file(name, &vhd_fixed(&disk));
+        let source = Foreign::open(&path).unwrap();
+        assert_eq!((source.format(), source.size()), (Format::Vhd, disk.len() as u64), "{name}");
+    }
+    // The mark alone, with a sum that is not its own, is what a raw disk may well hold.
+    let mut stray = vhd_fixed(&disk);
+    let at = stray.len() - 512 + 100;
+    stray[at] ^= 1;
+    let path = dir.file("stray.img", &stray);
+    refuse_packed(&path).unwrap();
+    assert_eq!(Foreign::open(&path).unwrap().format(), Format::Raw);
+}
+
+#[test]
+fn a_footer_is_a_fixed_vhds_only_with_its_kind_and_the_size_of_the_file() {
+    let dir = Dir::new("vhd-footer-exact");
+    let disk = made_disk();
+    let whole = vhd_fixed(&disk);
+    let foot = whole.len() - 512;
+    // Another kind: a raw disk that ends in it is not refused, and is copied whole.
+    let mut other = whole.clone();
+    put(&mut other, foot + 60, &3u32.to_be_bytes());
+    seal(&mut other, foot, 512, 64);
+    let path = dir.file("kind.img", &other);
+    refuse_packed(&path).unwrap();
+    assert_eq!(Foreign::open(&path).unwrap().size(), other.len() as u64);
+    // A size that is not the file's, less the footer: never a copy that is cut short without a word.
+    let mut short = whole.clone();
+    put(&mut short, foot + 48, &(disk.len() as u64 - 512).to_be_bytes());
+    seal(&mut short, foot, 512, 64);
+    for name in ["short.img", "short.raw", "short"] {
+        let path = dir.file(name, &short);
+        refuse_packed(&path).unwrap();
+        refused(&path, "another size");
+    }
+    // One that is called a VHD and has no sound footer is damaged, not some other thing.
+    for (name, bytes) in [("none.vhd", disk.clone()), ("cut.vhd", whole[..foot].to_vec())] {
+        refused(&dir.file(name, &bytes), "damaged");
+    }
+}
+
+#[test]
+fn a_disk_that_a_machine_has_run_from_starts_as_it_did() {
+    let dir = Dir::new("vhd-ran");
+    let disk = made_disk();
+    let start = |path: &Path, main: Option<&Path>| refuse_at_start(path, main, false);
+    for name in ["a.img", "b.vhd", "c-flat.vmdk"] {
+        let path = dir.file(name, &vhd_fixed(&disk));
+        start(&path, None).expect_err(name);
+        // What a run leaves beside the disk; a second disk has nothing of its own, and goes by the first, which is said.
+        for left in ["nvram", "tpm", "suspend", "snapshots"] {
+            let main = dir.file(&format!("main-{left}.img"), &disk);
+            start(&path, Some(&main)).expect_err(left);
+            let beside = dir.file(&format!("main-{left}.img.{left}"), b"x");
+            assert!(start(&path, Some(&main)).unwrap().unwrap().contains(name));
+            std::fs::remove_file(beside).unwrap();
+        }
+        // A disk that was only made or named has an identity, and has not run.
+        let identity = dir.file(&format!("{name}.identity"), b"x");
+        start(&path, Some(&path)).expect_err(name);
+        std::fs::remove_file(identity).unwrap();
+        let beside = dir.file(&format!("{name}.nvram"), b"x");
+        assert_eq!(start(&path, Some(&path)).unwrap(), None);
+        std::fs::remove_file(beside).unwrap();
+    }
+    // What was refused before is refused still.
+    let qcow = dir.file("q.img", b"QFI\xfb0000");
+    dir.file("q.img.nvram", b"x");
+    refuse_at_start(&qcow, None, true).expect_err("a qcow2 image");
+}
+
+#[test]
+fn a_start_that_leaves_nothing_beside_the_disk_only_says_that_it_ends_like_a_vhd() {
+    let dir = Dir::new("vhd-nothing-beside");
+    let path = dir.file("a.img", &vhd_fixed(&made_disk()));
+    // Without firmware, and with a disk that is thrown away, nothing would ever show that the machine has run.
+    let line = refuse_at_start(&path, Some(&path), true).unwrap().unwrap();
+    assert!(line.contains("a.img") && !line.starts_with("notvm: "), "{line}");
+    // What the app knows the refusal of a first disk by, to say what to do there.
+    let first = refuse_at_start(&path, Some(&path), false).unwrap_err().to_string();
+    assert!(first.ends_with("<new disk.img>`, and start from that copy"), "{first}");
+    let other = dir.file("main.img", &[0; 4096]);
+    let second = refuse_at_start(&path, Some(&other), false).unwrap_err().to_string();
+    assert!(!second.contains("start from"), "{second}");
+}
+
+#[test]
+fn a_file_named_as_another_programs_image_is_not_attached_as_it_is() {
+    let dir = Dir::new("named-raw");
+    let disk = made_disk();
+    for name in ["a.vhd", "a.vhdx", "a.vdi", "a.qcow2", "a.vmdk", "a-flat.vmdk"] {
+        let said = refuse_packed(&dir.file(name, &disk)).expect_err(name).to_string();
+        assert!(said.contains("notvm img import"), "{said}");
+    }
+    // The way out for a flat part whose descriptor is gone: it is the disk as it is.
+    let source = Foreign::open(&dir.file("a-flat.vmdk", &disk)).unwrap();
+    assert_eq!((source.format(), source.size()), (Format::Raw, disk.len() as u64));
+}
+
 /// A [`vhd_child`] beside its parent, and the disk the two make.
 fn vhd_pair(dir: &Dir) -> (Vec<u8>, Vec<u8>) {
     let parent = made(MADE[2].1);
@@ -1470,4 +1610,32 @@ fn reads_vmdk_snapshots_through_their_parents() {
     dir.file("q.qcow2", &qcow(3).0);
     let (v, _) = sparse_over(&vmdk_text("aaaa0003", Some(("q.qcow2", "aaaa0002"))), &[]);
     refused(&dir.file("n.vmdk", &v), "not a VMDK image");
+}
+
+#[test]
+fn what_else_an_image_reads_is_told_and_need_not_be_followed() {
+    let dir = Dir::new("others");
+    let alone = |path: &Path| Foreign::open_alone(path).map(|_| ()).map_err(|e| e.to_string());
+    let names = |path: &Path| {
+        let others = Foreign::open(path).unwrap().others().to_vec();
+        others.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
+    };
+    let (mut q, _) = qcow(3);
+    let single = dir.file("b.qcow2", &q);
+    assert_eq!(names(&single), Vec::<String>::new());
+    assert_eq!(alone(&single), Ok(()));
+    put(&mut q, 8, &200u64.to_be_bytes());
+    put(&mut q, 16, &7u32.to_be_bytes());
+    put(&mut q, 200, b"b.qcow2");
+    let backed = dir.file("a.qcow2", &q);
+    assert_eq!(names(&backed), ["b.qcow2"]);
+    assert!(alone(&backed).unwrap_err().contains("by itself"));
+    dir.file("d-flat.vmdk", &pattern(8 * 512));
+    let split =
+        dir.file("d.vmdk", split_descriptor("RW 4 FLAT \"d-flat.vmdk\"\nRW 4 FLAT \"d-flat.vmdk\" 4").as_bytes());
+    assert_eq!(names(&split), ["d-flat.vmdk"]);
+    assert!(alone(&split).unwrap_err().contains("by itself"));
+    // A name over two lines would be read as two.
+    put(&mut q, 200, b"b\nqcow2");
+    refused(&dir.file("c.qcow2", &q), "its name is not one");
 }

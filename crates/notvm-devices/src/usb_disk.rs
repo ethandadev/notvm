@@ -82,6 +82,21 @@ fn be64(b: &[u8], at: usize) -> u64 {
 impl UsbDisk {
     /// A drive holding the image at `path`. A writable image is locked, so that nothing else writes to it meanwhile.
     pub fn open(path: &Path) -> io::Result<UsbDisk> {
+        UsbDisk::open_checked(path, crate::import::refuse_packed)
+    }
+
+    /// The same for the image a machine is started with, whose first disk is `main`: see
+    /// [`crate::import::refuse_at_start`].
+    pub fn open_at_start(path: &Path, main: Option<&Path>, keeps_nothing: bool) -> io::Result<UsbDisk> {
+        UsbDisk::open_checked(path, |path| {
+            if let Some(line) = crate::import::refuse_at_start(path, main, keeps_nothing)? {
+                eprintln!("{line}");
+            }
+            Ok(())
+        })
+    }
+
+    fn open_checked(path: &Path, check: impl Fn(&Path) -> io::Result<()>) -> io::Result<UsbDisk> {
         if crate::image::is_cow(path) {
             return Err(io::Error::other(format!(
                 "{} is a notvm disk, not a plain image; make one with `notvm img convert`",
@@ -95,7 +110,7 @@ impl UsbDisk {
         if !std::fs::metadata(path)?.is_file() {
             return Err(io::Error::other(format!("{} is not a file", path.display())));
         }
-        crate::import::refuse_packed(path)?;
+        check(path)?;
         let cdrom = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"));
         let writable = if cdrom { None } else { File::options().read(true).write(true).open(path).ok() };
         let read_only = writable.is_none();

@@ -24,6 +24,25 @@ pub(super) fn checksum(bytes: &[u8], at: usize) -> u32 {
     !bytes.iter().enumerate().filter(|(i, _)| !(at..at + 4).contains(i)).map(|(_, &b)| u32::from(b)).sum::<u32>()
 }
 
+/// The size a fixed VHD's footer gives, and how long the file before it is, where the file ends in a footer that is
+/// sound by its mark and its checksum and says it is a fixed one's.
+fn fixed(file: &File) -> io::Result<Option<(u64, u64)>> {
+    let Some(end) = file.metadata()?.len().checked_sub(SECTOR) else { return Ok(None) };
+    let footer = exactly(file, end, SECTOR as usize, "the footer")?;
+    let sound = footer.starts_with(MAGIC) && checksum(&footer, 64) == u32_at(&footer, 64);
+    Ok((sound && u32_at(&footer, 60) == 2).then(|| (u64_at(&footer, 48), end)))
+}
+
+/// Whether the file is a fixed VHD, whatever it is called: the disk, then its footer, and nothing else.
+pub(super) fn footed(file: &File) -> io::Result<bool> {
+    Ok(fixed(file)?.is_some_and(|(size, end)| size == end))
+}
+
+/// Whether it ends in a fixed VHD's footer that gives another size.
+pub(super) fn misfit(file: &File) -> io::Result<bool> {
+    Ok(fixed(file)?.is_some_and(|(size, end)| size != end))
+}
+
 /// The image a differencing disk sits on, as it names it.
 pub(super) struct Parent {
     /// Names to try, the path relative to the disk's folder first.

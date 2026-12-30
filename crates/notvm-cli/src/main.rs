@@ -299,9 +299,26 @@ fn percent_encode(text: &str) -> String {
 /// Before anything is opened for writing: no other program's disk image is to be attached as a raw disk.
 fn check_disks(args: &Args) -> std::io::Result<()> {
     // A `.ndisk` or `.nenc` is read by its own header, which turns down anything else.
-    let disks = args.disk.iter().chain(&args.second_disk).map(std::path::Path::new);
-    for disk in disks.filter(|disk| !notvm_devices::image::is_cow(disk) && !encrypted::is_encrypted(disk)) {
-        notvm_devices::import::refuse_packed(disk)?;
+    let main = args.disk.as_deref().map(std::path::Path::new);
+    let first = args.disk.iter().map(|disk| (true, disk));
+    for (first, disk) in first.chain(args.second_disk.iter().map(|disk| (false, disk))) {
+        let disk = std::path::Path::new(disk);
+        if notvm_devices::image::is_cow(disk) || encrypted::is_encrypted(disk) {
+            continue;
+        }
+        // Without firmware there are no variables, and a disk that is thrown away leaves nothing: neither shows a run.
+        let keeps_nothing = args.firmware.is_none() || first && args.disposable;
+        if let Some(line) = notvm_devices::import::refuse_at_start(disk, main, keeps_nothing)? {
+            eprintln!("{line}");
+        }
+    }
+    // A USB drive is written to where it lies, and is looked at here, before this run puts variables beside the first
+    // disk, which would let any through. Opening it looks again, and says the line for one that is let through.
+    for image in args.usb_images.iter().filter(|_| args.usb) {
+        let image = std::path::Path::new(image);
+        if !notvm_devices::image::is_cow(image) && !encrypted::is_encrypted(image) {
+            notvm_devices::import::refuse_at_start(image, main, args.firmware.is_none())?;
+        }
     }
     Ok(())
 }
@@ -929,6 +946,58 @@ mod tests {
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"QFI\xfb\0\0\0\x03");
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A folder with an empty raw disk and a fixed VHD for a USB drive, and the line that starts a machine with both.
+    fn usb_vhd(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, Vec<u8>, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("notvm-cli-usb-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (disk, usb) = (dir.join("d.img"), dir.join("u.img"));
+        let mut footer = [0u8; 512];
+        footer[..8].copy_from_slice(b"conectix");
+        footer[48..56].copy_from_slice(&4096u64.to_be_bytes());
+        footer[60..64].copy_from_slice(&2u32.to_be_bytes());
+        let sum = !footer.iter().map(|&b| u32::from(b)).sum::<u32>();
+        footer[64..68].copy_from_slice(&sum.to_be_bytes());
+        let vhd = [&[1u8; 4096][..], &footer].concat();
+        std::fs::write(&disk, [0u8; 4096]).unwrap();
+        std::fs::write(&usb, &vhd).unwrap();
+        let line = ["--firmware", "f", "--disk", disk.to_str().unwrap(), "--usb-image", usb.to_str().unwrap()];
+        let line = line.map(String::from).to_vec();
+        (dir, disk, usb, vhd, line)
+    }
+
+    #[test]
+    fn a_fixed_vhd_on_a_usb_drive_of_a_new_machine_is_refused_and_left_alone() {
+        let (dir, _, usb, vhd, line) = usb_vhd("new");
+        let said = check_disks(&parse_args(line.clone())).unwrap_err().to_string();
+        assert!(said.contains("a VHD image") && said.contains("u.img"), "{said}");
+        assert_eq!(std::fs::read(&usb).unwrap(), vhd);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing is made beside the disk");
+        // One that is not attached is not looked at.
+        assert!(check_disks(&parse_args([line, vec!["--no-usb".into()]].concat())).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_machine_that_has_run_goes_on_with_a_fixed_vhd_on_a_usb_drive() {
+        let (dir, disk, usb, _, line) = usb_vhd("ran");
+        std::fs::write(dir.join("d.img.nvram"), b"x").unwrap();
+        assert!(check_disks(&parse_args(line)).is_ok());
+        // What the drive prints as it is opened.
+        let said = notvm_devices::import::refuse_at_start(&usb, Some(&disk), false).unwrap();
+        assert!(said.unwrap().contains("u.img"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_copy_of_a_disk_that_has_run_is_tried_out_by_what_is_beside_the_copy() {
+        let (dir, _, _, _, line) = usb_vhd("try");
+        let line = [line, vec!["--disposable".into()]].concat();
+        assert!(check_disks(&parse_args(line.clone())).is_err());
+        std::fs::write(dir.join("u.img.nvram"), b"").unwrap();
+        assert!(check_disks(&parse_args(line)).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
