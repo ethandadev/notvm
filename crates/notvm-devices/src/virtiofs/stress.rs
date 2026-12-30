@@ -54,6 +54,7 @@ struct Ring {
 /// The guest's memory and the device, with a place in the ring for each thread.
 struct Guest {
     ram: Arc<GuestRam>,
+    server: Arc<Mutex<Server>>,
     ring: Mutex<Ring>,
     answered: [AtomicBool; GUESTS],
     asked: AtomicU64,
@@ -66,7 +67,8 @@ impl Guest {
         let ram = Arc::new(GuestRam::new(BASE, (0x1000 + ROOM * 2 * GUESTS as u64) as usize));
         let mut server = Server::new(share, false).unwrap();
         server.one_call &= !steps;
-        let mut pci = super::device(ram.clone(), server, Box::new(|_| {}));
+        let server = Arc::new(Mutex::new(server));
+        let mut pci = super::device(ram.clone(), server.clone(), Box::new(|_| {}));
         crate::virtio::driver::bus_master(&mut pci, true);
         pci.bar_write(0, 0x16, 2, 1);
         pci.bar_write(0, 0x18, 2, RING.into());
@@ -75,7 +77,7 @@ impl Guest {
         }
         pci.bar_write(0, 0x1c, 2, 1);
         let ring = Mutex::new(Ring { pci, sent: 0, seen: 0 });
-        Guest { ram, ring, answered: Default::default(), asked: AtomicU64::new(0) }
+        Guest { ram, server, ring, answered: Default::default(), asked: AtomicU64::new(0) }
     }
 
     fn descriptor(&self, n: u64, address: u64, len: u32, flags: u16, next: u16) {
@@ -342,7 +344,9 @@ impl Program<'_> {
                     self.known.push(le64(&made, 0));
                     self.open.push((le64(&made, 0), le64(&made, 128)));
                 }
-                self.ask(9, door, Bytes::default().u32(0o755).u32(0), "folder");
+                if let Some(made) = self.ask(9, door, Bytes::default().u32(0o755).u32(0), "folder") {
+                    self.known.push(le64(&made, 0));
+                }
                 self.ask(10, door, Bytes::default(), "secret");
                 self.list(door);
             }
@@ -407,7 +411,10 @@ impl Program<'_> {
                         }
                     }
                     8 => {
-                        self.ask(6, data, Bytes::default(), &format!("{name}\0{other}"));
+                        // The answer names it, which counts as a lookup.
+                        if let Some(made) = self.ask(6, data, Bytes::default(), &format!("{name}\0{other}")) {
+                            self.known.push(le64(&made, 0));
+                        }
                         if let Some(node) = self.lookup(data, name) {
                             self.ask_raw(5, node, &[]);
                         }
@@ -438,6 +445,12 @@ impl Program<'_> {
     fn run(mut self) -> u64 {
         while self.world.runs() {
             self.step();
+        }
+        for (node, handle) in std::mem::take(&mut self.open) {
+            self.ask_raw(18, node, &Bytes::default().u64(handle).0);
+        }
+        for node in std::mem::take(&mut self.known) {
+            self.world.guest.ask(self.who, 2, node, &Bytes::default().u64(1).0);
         }
         let mut all = self.world.done.lock().unwrap();
         self.done.iter().for_each(|(&opcode, n)| *all.entry(opcode).or_default() += n);
@@ -663,6 +676,11 @@ fn round(seed: u64, lasts: Duration, steps: bool) -> Result<String, String> {
         }
     });
 
+    // Everything is closed and forgotten: what the device still knows would pile up in a long run.
+    let known = world.guest.server.lock().unwrap().nodes.len();
+    if known > 0 {
+        world.wrong(format!("the device still knows {known} files that the guest has forgotten"));
+    }
     // What lies outside is as it was.
     let after = fs::metadata(dir.join("out/vault/secret")).unwrap();
     let told = |m: &fs::Metadata| (m.ino(), m.mode(), m.nlink(), m.len(), m.mtime(), m.mtime_nsec());
