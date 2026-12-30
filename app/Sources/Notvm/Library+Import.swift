@@ -1,12 +1,12 @@
 import Foundation
 
-/// Taking in a disk that was made elsewhere, and a machine as one file, out and in.
 /// What is asked before an image's other files are read: `all` is the whole list, where `text` cannot hold it.
 struct FollowQuestion: Equatable {
     let title: String, text: String
     let all: String?
 }
 
+/// Taking in a disk that was made elsewhere, and a machine as one file, out and in.
 extension Library {
     nonisolated static let diskEndings = ["img", "raw", "ndisk", "nenc"]
 
