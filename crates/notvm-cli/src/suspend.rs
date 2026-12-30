@@ -10,7 +10,7 @@
 use notvm_core::boot::NVRAM_SIZE;
 use notvm_core::bus::Bus;
 use notvm_core::cpus::Processors;
-use notvm_core::hardware::{V1_1, V1_2, V1_4, V1_5};
+use notvm_core::hardware::{V1_1, V1_2, V1_4, V1_5, V1_6};
 use notvm_core::ramfile;
 use notvm_core::state::{Reader, Writer};
 use notvm_devices::sealed::{self, Purpose, Sealer};
@@ -40,6 +40,9 @@ const HARDWARE_1_4: u32 = 0x100;
 /// Set in place of [`HARDWARE_1_4`] for a machine shown [`V1_5`] or later: 1.3.0 and 1.4.0 know that one, and would run
 /// the guest on without its media keys.
 const HARDWARE_1_5: u32 = 0x200;
+/// Set in place of the two above for a machine shown [`V1_6`] or later. The guest running on is the same without it, but
+/// a notvm that lacks the hardware would start it with another firmware the next time it restarts.
+const HARDWARE_1_6: u32 = 0x400;
 /// The one before the second disk was told of, still resumable: its header goes from the disk straight to the low bank.
 const WITHOUT_SECOND: u32 = 3;
 /// The one before the low bank of memory, still resumable: its header ends before saying how large that is.
@@ -240,6 +243,7 @@ fn write_with(
             _ => VERSION,
         };
         let newest = match hardware {
+            V1_6.. => HARDWARE_1_6,
             V1_5.. => HARDWARE_1_5,
             V1_4.. => HARDWARE_1_4,
             _ => 0,
@@ -271,11 +275,11 @@ fn write_with(
     })
 }
 
-/// The layout a number says, without what it adds for the hardware. A number with both additions is none of ours, and
+/// The layout a number says, without what it adds for the hardware. A number with two additions is none of ours, and
 /// stays one that nothing knows.
 fn layout(number: u32) -> u32 {
-    match number & (HARDWARE_1_4 | HARDWARE_1_5) {
-        added @ (HARDWARE_1_4 | HARDWARE_1_5) => number & !added,
+    match number & (HARDWARE_1_4 | HARDWARE_1_5 | HARDWARE_1_6) {
+        added @ (HARDWARE_1_4 | HARDWARE_1_5 | HARDWARE_1_6) => number & !added,
         _ => number,
     }
 }
@@ -695,7 +699,8 @@ mod tests {
         };
         let processors = Processors { cpus: vec![None], interrupts: vec![4; 9], counter: 12 };
         // 1.0.0 reads versions 4, 3 and 2, and 1.1.0 version 5 as well.
-        for (hardware, version) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106), (V1_5, 0x206)] {
+        let written = [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106), (V1_5, 0x206), (V1_6, 0x406)];
+        for (hardware, version) in written {
             write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
             assert_eq!(fs::read(file_of(&disk)).unwrap()[8..12], version.to_le_bytes(), "hardware {hardware}");
             assert_eq!(low_memory(&disk), Some(256));
@@ -735,7 +740,8 @@ mod tests {
         header.extend([0; 17]);
         let low = 256u64.to_le_bytes();
         let refused = |shape: &Shape| open(&disk, shape).err().expect("refused");
-        for (hardware, of_one) in [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106), (V1_5, 0x206)] {
+        let written = [(V0_9, 4u32), (V1_0, 4), (V1_1, 5), (V1_2, 6), (V1_4, 0x106), (V1_5, 0x206), (V1_6, 0x406)];
+        for (hardware, of_one) in written {
             for monitors in 1..=4 {
                 let shape = Shape { monitors, ..one.clone() };
                 write(&disk, &shape, hardware, &processors, &Bus::default(), &[&vec![7; 1 << 20]]).unwrap();
@@ -769,6 +775,12 @@ mod tests {
             bytes[8..12].copy_from_slice(&9u32.to_le_bytes());
             fs::write(file_of(&disk), &bytes).unwrap();
             assert!(refused(&shape).contains("another version"));
+            // Nor is a number with the additions of two revisions, or with one that comes after ours.
+            for added in [0x300u32, 0x500, 0x600, 0x700, 0x800] {
+                bytes[8..12].copy_from_slice(&(number | added).to_le_bytes());
+                fs::write(file_of(&disk), &bytes).unwrap();
+                assert!(refused(&shape).contains("another version"), "{added:#x}");
+            }
         }
         fs::remove_dir_all(dir).unwrap();
     }

@@ -103,7 +103,8 @@ fn create(new: &Path, size: Option<u64>, backing: Option<&Path>) -> io::Result<(
     }
     match backing {
         // A machine of its own from the start: its serial numbers are drawn now and kept.
-        None => image::create(new, size.unwrap_or(usual), None).and_then(|()| crate::stealth::mark_new(new)),
+        None => image::create(new, size.unwrap_or(usual), None)
+            .and_then(|()| crate::stealth::mark_new(new, crate::stealth::newest(None))),
         Some(under) => {
             if is_encrypted(under) {
                 return Err(io::Error::other("nothing can be put on top of an encrypted disk"));
@@ -127,7 +128,7 @@ fn create_encrypted(new: &Path, size: Option<u64>, passwords: &Passwords) -> io:
     let password = passwords.new_for(new)?.expect("an encrypted disk");
     let size = size.unwrap_or(HardwareProfile::default().disk_bytes);
     encrypted::create(new, size, &password, passwords.rounds())?;
-    crate::stealth::mark_new(new)
+    crate::stealth::mark_new(new, crate::stealth::newest(None))
 }
 
 fn convert(from: &Path, to: &Path, passwords: &Passwords) -> io::Result<()> {
@@ -401,7 +402,7 @@ mod tests {
         create(&plain, Some(1 << 20), None).unwrap();
         let text = fs::read_to_string(dir.join("a.ndisk.identity")).unwrap();
         assert!(
-            matches!(crate::stealth::parse(&text), Some(w) if w.marked && w.hardware == notvm_core::hardware::CURRENT)
+            matches!(crate::stealth::parse(&text), Some(w) if w.marked && w.hardware == crate::stealth::newest(None))
         );
         create(&over, Some(1 << 20), Some(&plain)).unwrap();
         // It carries what is underneath it, which is the same machine, so it has the same identity.

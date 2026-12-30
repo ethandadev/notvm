@@ -99,11 +99,53 @@ fn is_new(disk: &Path) -> bool {
     length == 0
 }
 
-/// Write the identity of a disk that has just been made, with the mark: its own serial numbers from the first start.
-/// One that is there already is left as it is.
-pub fn mark_new(disk: &Path) -> io::Result<()> {
+/// The firmware a machine of revision `hardware` starts with where `given` was asked for, or why it cannot start.
+pub fn firmware(given: &str, hardware: u32) -> Result<String, String> {
+    use notvm_core::hardware::{firmware_for, FIRMWARE};
+    match firmware_for(given.as_ref(), hardware) {
+        Some(used) => Ok(used.into_os_string().into_string().unwrap_or_else(|_| given.into())),
+        None => Err(format!(
+            "this machine's own firmware, {FIRMWARE}, is missing in {}, and it is not started with another one. Every \
+             release of notvm from 1.6 on has the file, and scripts/build-firmware.sh RELEASE laptop builds it",
+            Path::new(given).parent().filter(|folder| *folder != Path::new("")).unwrap_or(Path::new(".")).display()
+        )),
+    }
+}
+
+/// The hardware revision of a machine made now: the newest whose firmware is there, beside the file `--firmware` names
+/// if it is notvm's own, else where this program's are: in its app, or in the checkout it was built in.
+pub fn newest(firmware: Option<&Path>) -> u32 {
+    use notvm_core::hardware::{newest_with, FIRMWARE, OLDER_FIRMWARE};
+    let ours = |given: &&Path| given.file_name().is_some_and(|name| name == OLDER_FIRMWARE || name == FIRMWARE);
+    if let Some(given) = firmware.filter(ours) {
+        return newest_with(given);
+    }
+    let program = std::env::current_exe().and_then(fs::canonicalize).unwrap_or_default();
+    newest_beside(&program)
+}
+
+fn newest_beside(program: &Path) -> u32 {
+    use notvm_core::hardware::{newest_with, OLDER_FIRMWARE, V1_5};
+    let Some(folder) = program.parent() else { return V1_5 };
+    let folders = ["../Resources", "../../artifacts"];
+    folders.iter().map(|to| newest_with(&folder.join(to).join(OLDER_FIRMWARE))).max().unwrap_or(V1_5)
+}
+
+/// Write the identity of a disk that has just been made, with the mark: its own serial numbers from the first start, and
+/// the revision `hardware`, which it keeps. One that is there already is left as it is.
+pub fn mark_new(disk: &Path, hardware: u32) -> io::Result<()> {
+    use notvm_core::hardware::{CURRENT, FIRMWARE};
     match File::options().write(true).create_new(true).open(file_of(disk)) {
-        Ok(mut file) => writeln!(file, "{:016x}\n{MARK}\n{HARDWARE} {}", random(), notvm_core::hardware::CURRENT),
+        Ok(mut file) => {
+            writeln!(file, "{:016x}\n{MARK}\n{HARDWARE} {hardware}", random())?;
+            if hardware < CURRENT {
+                eprintln!(
+                    "notvm: this new machine gets hardware revision {hardware} and keeps it: {FIRMWARE}, the firmware of \
+                     revision {CURRENT}, is not there"
+                );
+            }
+            Ok(())
+        }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(e),
     }
@@ -113,10 +155,11 @@ pub fn mark_new(disk: &Path) -> io::Result<()> {
 /// each time. With `stealth` it always has one (made now if it has none; with no disk to keep it by, a new one each
 /// time). Without, only a machine made with it does: one whose file has the mark, or a disk nothing has ever run on,
 /// which gets its file now. Every other disk gets `None`, and so the fixed default identity it has always had.
-pub fn identity(disk: Option<&Path>, stealth: bool) -> io::Result<Option<Own>> {
+/// `firmware` is what the machine is to start with, which a new one's hardware depends on ([`newest`]).
+pub fn identity(disk: Option<&Path>, stealth: bool, firmware: Option<&Path>) -> io::Result<Option<Own>> {
     let Some(disk) = disk.filter(|d| d.is_file()) else {
-        // Nothing kept, so nothing to keep as it was: the hardware of this version.
-        return Ok(stealth.then(|| Own { seed: random(), chipset: true, hardware: notvm_core::hardware::CURRENT }));
+        // Nothing kept, so nothing to keep as it was: the newest hardware.
+        return Ok(stealth.then(|| Own { seed: random(), chipset: true, hardware: newest(firmware) }));
     };
     let name = file_of(disk);
     let damaged = || io::Error::other(format!("{} is damaged", name.display()));
@@ -140,7 +183,7 @@ pub fn identity(disk: Option<&Path>, stealth: bool) -> io::Result<Option<Own>> {
                 return Ok(None);
             }
             // Where the disk is kept cannot be written to: it stays as it is, with the default identity.
-            if mark_new(disk).is_err() {
+            if mark_new(disk, newest(firmware)).is_err() {
                 return Ok(None);
             }
             let text = fs::read_to_string(&name)?;
@@ -211,6 +254,62 @@ pub const GPU_NOTICE: &str = "notvm: --stealth with --gpu: the guest sees a virt
 mod tests {
     use super::*;
 
+    /// The firmware of the newest hardware, by its own name, so that what is built in this checkout does not matter.
+    fn new() -> Option<&'static Path> {
+        Some(Path::new(notvm_core::hardware::FIRMWARE))
+    }
+
+    /// Only a machine whose firmware is there is made with it, and none is ever started with another than its own.
+    #[test]
+    fn a_machine_is_made_for_the_firmware_there_is_and_keeps_to_it() {
+        use notvm_core::hardware::{CURRENT, FIRMWARE, OLDER_FIRMWARE, V1_5};
+        let dir = folder("firmware");
+        let (old, new) = (dir.join(OLDER_FIRMWARE), dir.join(FIRMWARE));
+        fs::write(&old, "old").unwrap();
+        let given = old.to_str().unwrap();
+        let blank = |name: &str| {
+            let disk = dir.join(name);
+            File::create(&disk).unwrap().set_len(1 << 30).unwrap();
+            disk
+        };
+        let hardware = |disk: &Path| identity(Some(disk), false, Some(&old)).unwrap().unwrap().hardware;
+        // Missing, and a new machine: the one before, for good, and it starts with the older file.
+        let early = blank("early.img");
+        assert_eq!(hardware(&early), V1_5);
+        assert_eq!(firmware(given, V1_5).unwrap(), given);
+        // There: a new machine is the newest, and starts with the newer file. The other stays what it is.
+        fs::write(&new, "new").unwrap();
+        let late = blank("late.img");
+        assert_eq!((hardware(&late), hardware(&early)), (CURRENT, V1_5));
+        assert_eq!(firmware(given, CURRENT).unwrap(), new.to_str().unwrap());
+        assert_eq!(firmware(given, V1_5).unwrap(), given);
+        // Missing, and a machine that has it: not started, and it stays what it is.
+        fs::remove_file(&new).unwrap();
+        assert_eq!(hardware(&late), CURRENT);
+        let why = firmware(given, CURRENT).unwrap_err();
+        assert!(why.contains(FIRMWARE) && why.contains(dir.to_str().unwrap()), "{why}");
+        assert!(why.contains("release") && why.contains("scripts/build-firmware.sh") && !why.contains('\n'), "{why}");
+        // A file that is not ours is taken as it is.
+        assert_eq!(firmware("QEMU_EFI.fd", CURRENT).unwrap(), "QEMU_EFI.fd");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What `img create` goes by, which is told of no firmware: the app's own, or the checkout's.
+    #[test]
+    fn a_disk_is_made_for_the_firmware_of_the_program_that_makes_it() {
+        use notvm_core::hardware::{CURRENT, FIRMWARE, V1_5};
+        let dir = folder("beside");
+        for (program, firmware) in [("Contents/Helpers", "Contents/Resources"), ("target/release", "artifacts")] {
+            fs::create_dir_all(dir.join(program)).unwrap();
+            fs::create_dir_all(dir.join(firmware)).unwrap();
+            let program = dir.join(program).join("notvm");
+            assert_eq!(newest_beside(&program), V1_5);
+            fs::write(dir.join(firmware).join(FIRMWARE), "new").unwrap();
+            assert_eq!(newest_beside(&program), CURRENT);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn stealth_refuses_the_virtio_devices_it_can_leave_out_but_not_the_gpu() {
         assert_eq!(refused(false, false), None);
@@ -236,8 +335,8 @@ mod tests {
         let dir = folder("keeps");
         let disk = dir.join("disk.img");
         fs::write(&disk, "a disk").unwrap();
-        let first = identity(Some(&disk), true).unwrap().unwrap();
-        assert_eq!(identity(Some(&disk), true).unwrap(), Some(first));
+        let first = identity(Some(&disk), true, new()).unwrap().unwrap();
+        assert_eq!(identity(Some(&disk), true, new()).unwrap(), Some(first));
         let seed = first.seed;
         assert_eq!(lan(seed), lan(seed));
         assert_ne!(lan(seed), lan(seed ^ 1));
@@ -246,11 +345,11 @@ mod tests {
         assert_ne!(router6.segments()[..4], other.segments()[..4]);
         assert_eq!(router6.octets()[0], 0xfd);
         assert_ne!(router6.segments()[..4], notvm_net::nat::PREFIX6.segments()[..4]);
-        let (a, b) = (identity(None, true).unwrap().unwrap(), identity(None, true).unwrap().unwrap());
+        let (a, b) = (identity(None, true, new()).unwrap().unwrap(), identity(None, true, new()).unwrap().unwrap());
         assert_ne!(a.seed, b.seed);
-        assert_eq!(identity(None, false).unwrap(), None);
+        assert_eq!(identity(None, false, new()).unwrap(), None);
         fs::write(identity_of(&disk), "not a number").unwrap();
-        assert!(identity(Some(&disk), true).is_err());
+        assert!(identity(Some(&disk), true, new()).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -261,7 +360,7 @@ mod tests {
         let dir = folder("existing");
         let disk = dir.join("disk.img");
         fs::write(&disk, vec![0x5a; 8192]).unwrap();
-        assert_eq!(identity(Some(&disk), false).unwrap(), None);
+        assert_eq!(identity(Some(&disk), false, new()).unwrap(), None);
         assert!(!identity_of(&disk).exists());
         // Empty, but something has run on it: the UEFI variables, the TPM, a suspended machine or snapshots.
         let blank = dir.join("blank.img");
@@ -269,19 +368,19 @@ mod tests {
             File::create(&blank).unwrap();
             let state = dir.join(format!("blank.img.{kind}"));
             fs::write(&state, "x").unwrap();
-            assert_eq!(identity(Some(&blank), false).unwrap(), None, "{kind}");
+            assert_eq!(identity(Some(&blank), false, new()).unwrap(), None, "{kind}");
             assert!(!identity_of(&blank).exists());
             fs::remove_file(state).unwrap();
         }
         // Another kind of image is told by its name and never taken for new.
         for name in ["a.ndisk", "a.nenc"] {
             File::create(dir.join(name)).unwrap();
-            assert_eq!(identity(Some(&dir.join(name)), false).unwrap(), None);
+            assert_eq!(identity(Some(&dir.join(name)), false, new()).unwrap(), None);
         }
         // What the profile would be: untouched.
         let mut profile = notvm_core::smbios::HardwareProfile::default();
         let before = profile.clone();
-        if let Some(own) = identity(Some(&disk), false).unwrap() {
+        if let Some(own) = identity(Some(&disk), false, new()).unwrap() {
             profile.personalize(own.seed);
         }
         assert_eq!(format!("{profile:?}"), format!("{before:?}"));
@@ -294,7 +393,7 @@ mod tests {
         let disk = dir.join("new.img");
         let file = File::create(&disk).unwrap();
         file.set_len(1 << 30).unwrap();
-        let first = identity(Some(&disk), false).unwrap().expect("a disk nothing has run on is a new machine");
+        let first = identity(Some(&disk), false, new()).unwrap().expect("a disk nothing has run on is a new machine");
         assert!(first.chipset);
         assert_eq!(
             parse(&fs::read_to_string(identity_of(&disk)).unwrap()),
@@ -302,15 +401,15 @@ mod tests {
         );
         // Written to now, and started again: the same machine, whether or not it is asked to be hidden.
         fs::write(&disk, vec![1; 4096]).unwrap();
-        assert_eq!(identity(Some(&disk), false).unwrap(), Some(first));
-        assert_eq!(identity(Some(&disk), true).unwrap(), Some(first));
+        assert_eq!(identity(Some(&disk), false, new()).unwrap(), Some(first));
+        assert_eq!(identity(Some(&disk), true, new()).unwrap(), Some(first));
         // One that `img create` made has its file from the start.
         let made = dir.join("made.img");
         fs::write(&made, vec![1; 4096]).unwrap();
-        mark_new(&made).unwrap();
-        let own = identity(Some(&made), false).unwrap().unwrap();
-        mark_new(&made).unwrap();
-        assert_eq!(identity(Some(&made), false).unwrap(), Some(own));
+        mark_new(&made, notvm_core::hardware::CURRENT).unwrap();
+        let own = identity(Some(&made), false, new()).unwrap().unwrap();
+        mark_new(&made, notvm_core::hardware::CURRENT).unwrap();
+        assert_eq!(identity(Some(&made), false, new()).unwrap(), Some(own));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -323,7 +422,7 @@ mod tests {
         for hardware in [2, 3, 4, 5] {
             let text = format!("00000000000000ab\ndefault\nhardware {hardware}\n");
             fs::write(identity_of(&disk), &text).unwrap();
-            assert_eq!(identity(Some(&disk), false).unwrap(), Some(Own { seed: 0xab, chipset: true, hardware }));
+            assert_eq!(identity(Some(&disk), false, new()).unwrap(), Some(Own { seed: 0xab, chipset: true, hardware }));
             assert_eq!(fs::read_to_string(identity_of(&disk)).unwrap(), text);
         }
         fs::remove_dir_all(dir).unwrap();
@@ -336,15 +435,15 @@ mod tests {
         fs::write(&disk, "data").unwrap();
         // As every file was made before the mark: a seed and nothing else.
         fs::write(identity_of(&disk), "00000000000000ab\n").unwrap();
-        assert_eq!(identity(Some(&disk), false).unwrap(), None);
+        assert_eq!(identity(Some(&disk), false, new()).unwrap(), None);
         assert_eq!(
-            identity(Some(&disk), true).unwrap(),
+            identity(Some(&disk), true, new()).unwrap(),
             Some(Own { seed: 0xab, chipset: true, hardware: notvm_core::hardware::V0_9 })
         );
         assert_eq!(fs::read_to_string(identity_of(&disk)).unwrap(), "00000000000000ab\n");
         // A damaged file is only a complaint where it is used.
         fs::write(identity_of(&disk), "not a number").unwrap();
-        assert_eq!(identity(Some(&disk), false).unwrap(), None);
+        assert_eq!(identity(Some(&disk), false, new()).unwrap(), None);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -398,7 +497,7 @@ mod tests {
             }
             disk
         };
-        let hardware = |disk: &Path, stealth| identity(Some(disk), stealth).unwrap().map(|own| own.hardware);
+        let hardware = |disk: &Path, stealth| identity(Some(disk), stealth, new()).unwrap().map(|own| own.hardware);
         // No file: no identity at all, and the same with --stealth, which makes a file of the old kind.
         let none = disk("none.img", None);
         assert_eq!(hardware(&none, false), None);
@@ -412,9 +511,9 @@ mod tests {
         assert_eq!(hardware(&disk("d.img", Some("00000000000000ab\nhardware 2\n")), false), None);
         // A new disk gets the newest, and so does a machine with nothing kept.
         let made = disk("made.img", None);
-        mark_new(&made).unwrap();
+        mark_new(&made, notvm_core::hardware::CURRENT).unwrap();
         assert_eq!(hardware(&made, false), Some(CURRENT));
-        assert_eq!(identity(None, true).unwrap().map(|own| own.hardware), Some(CURRENT));
+        assert_eq!(identity(None, true, new()).unwrap().map(|own| own.hardware), Some(CURRENT));
         let new = dir.join("new.img");
         File::create(&new).unwrap().set_len(1 << 30).unwrap();
         assert_eq!(hardware(&new, false), Some(CURRENT));

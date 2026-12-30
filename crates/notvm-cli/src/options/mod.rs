@@ -271,8 +271,11 @@ pub(crate) fn parse_args(arguments: Vec<String>) -> Args {
     };
     // Known before the rest is read, so that what `--profile` and `--mac` say goes over the machine's own identity.
     let stealthy = arguments.iter().any(|a| a == "--stealth");
-    let disk = arguments.iter().rposition(|a| a == "--disk").and_then(|at| arguments.get(at + 1));
-    a.own = stealth::identity(disk.map(std::path::Path::new), stealthy).unwrap_or_else(|e| {
+    let named = |option: &str| {
+        let at = arguments.iter().rposition(|a| a == option)?;
+        arguments.get(at + 1).map(std::path::Path::new)
+    };
+    a.own = stealth::identity(named("--disk"), stealthy, named("--firmware")).unwrap_or_else(|e| {
         eprintln!("notvm: cannot keep this machine's identity: {e}");
         std::process::exit(1)
     });

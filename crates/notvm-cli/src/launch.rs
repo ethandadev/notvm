@@ -102,7 +102,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {}
     }
-    let args = parse_args(arguments);
+    let mut args = parse_args(arguments);
+    if let Some(given) = args.firmware.take() {
+        args.firmware = Some(stealth::firmware(&given, args.profile.hardware)?);
+    }
     // From here on it is a machine, which is left as it is when its log's reader goes away.
     drop(std::panic::take_hook());
     // Before the supervisor, whose own lines it covers too.
@@ -149,11 +152,11 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(why) = &confined {
         confine::say_unconfined(why);
     }
-    // Which firmware it is cannot be told without unpacking it, and an older one says nothing when it stops.
-    if args.nested && args.firmware.is_some() {
+    // An older firmware says nothing when it stops, and which one a file is can be told by our newer one's name only.
+    if args.nested && args.firmware.as_ref().is_some_and(|path| !path.ends_with(notvm_core::hardware::FIRMWARE)) {
         eprintln!(
-            "notvm: --nested needs a UEFI firmware built since it was added; an older one stops at \"Press \
-             ESCAPE for boot options\" (scripts/build-firmware.sh builds a new one)"
+            "notvm: --nested needs a UEFI firmware built since it was added, as a machine of hardware revision 7 has; \
+             an older one stops at \"Press ESCAPE for boot options\" (docs/firmware.md)"
         );
     }
     let [key, second_key] = supervisor::inherited_keys([sealed, second_sealed])?;

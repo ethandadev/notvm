@@ -117,3 +117,9 @@ fn the_tables_and_the_profile_of_1_4_are_those_of_1_2() {
 fn the_media_keys_change_no_table() {
     assert_eq!(lines(hardware::V1_5), lines(hardware::V1_4));
 }
+
+/// 1.6 changes only the firmware file a machine starts with (`hardware::firmware_for`).
+#[test]
+fn the_tables_and_the_profile_of_1_6_are_those_of_1_5() {
+    assert_eq!(lines(hardware::V1_6), lines(hardware::V1_5));
+}

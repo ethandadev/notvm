@@ -2704,7 +2704,7 @@ mod revision_tests {
     /// A guest looks at its keyboard again whenever it starts, so one that has been running must find it as it was.
     #[test]
     fn only_a_keyboard_of_1_5_has_media_keys() {
-        use notvm_core::hardware::{V0_9, V1_0, V1_1, V1_2, V1_4, V1_5};
+        use notvm_core::hardware::{V0_9, V1_0, V1_1, V1_2, V1_4, V1_5, V1_6};
         let configuration = |revision: u32| {
             let ram = Arc::new(GuestRam::new(0x4000_0000, 1 << 20));
             let (mut x, input) = Xhci::with_irq(ram, Box::new(|_| {}));
@@ -2719,5 +2719,6 @@ mod revision_tests {
             assert_eq!(configuration(revision), before, "revision {revision}");
         }
         assert_ne!(configuration(V1_5), before);
+        assert_eq!(configuration(V1_6), configuration(V1_5));
     }
 }
