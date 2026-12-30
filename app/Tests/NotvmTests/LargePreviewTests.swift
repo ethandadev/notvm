@@ -112,7 +112,7 @@ private struct PreviewUnderPalette: View {
     let library = keep.library
     library.stillLife = true
     let host = NSHostingView(rootView: PreviewUnderPalette().environment(library).frame(width: 900, height: 700))
-    let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 900, height: 700), styleMask: .titled,
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: .titled,
                           backing: .buffered, defer: false)
     window.contentView = host
     func settle() async throws { try await Task.sleep(for: .milliseconds(700)) }

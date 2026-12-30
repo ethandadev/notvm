@@ -436,7 +436,7 @@ import Testing
         }
     }
     let host = NSHostingView(rootView: tree(nil))
-    let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: 400, height: 220), styleMask: .titled,
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 220), styleMask: .titled,
                           backing: .buffered, defer: false)
     window.contentView = host
     defer { window.contentView = NSView() }

@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import Testing
 
-/// What the tests that press things in a window share. Such a window is far off every screen and clear as glass, its
-/// sheets too: nothing shows, and the pointer and the keyboard of the Mac are left alone.
+/// What the tests that press things in a window share. Such a window lies beneath the desktop picture and is clear as
+/// glass, its sheets too: nothing shows, and the pointer and the keyboard of the Mac are left alone.
 
 /// What VoiceOver would find in a view: SwiftUI's own elements declare no protocol, and so are asked by name.
 @MainActor
@@ -36,8 +36,18 @@ func listen() {
                                  with: NSNumber(value: true), with: "AXEnhancedUserInterface")
 }
 
-/// A window that answers as the one in front, far off every screen: a click then does what it would there. It has no
-/// title bar, which the system would not let off the screen.
+extension NSWindow {
+    /// Out of the user's way for good: under the desktop picture, on the main display. Never far off the screen: Mission
+    /// Control tries to arrange such a window with the others, and then shows none of them.
+    func hideBeneathTheDesktop() {
+        alphaValue = 0
+        ignoresMouseEvents = true
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+    }
+}
+
+/// A window that answers as the one in front, though it lies beneath the desktop: a click then does what it would there.
 final class FrontWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var canBecomeKey: Bool { true }
@@ -45,10 +55,11 @@ final class FrontWindow: NSWindow {
 
     /// A window that shows `view`. SwiftUI takes no click in one that is not ordered in.
     convenience init(_ view: some View, width: CGFloat, height: CGFloat) {
-        self.init(contentRect: NSRect(x: -30000, y: -30000, width: width, height: height), styleMask: [.borderless],
-                  backing: .buffered, defer: false)
+        let screen = NSScreen.screens.first?.frame ?? .zero
+        self.init(contentRect: NSRect(x: screen.minX + 40, y: screen.minY + 40, width: width, height: height),
+                  styleMask: [.borderless], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        alphaValue = 0
+        hideBeneathTheDesktop()
         listen()
         contentView = NSHostingView(rootView: view.frame(width: width, height: height, alignment: .top))
         orderBack(nil)
@@ -56,8 +67,7 @@ final class FrontWindow: NSWindow {
 
     /// A question or a sheet of this window is as unseen as the window.
     private func hide(_ sheet: NSWindow) {
-        sheet.alphaValue = 0
-        sheet.ignoresMouseEvents = true
+        sheet.hideBeneathTheDesktop()
     }
 
     override func beginSheet(_ sheet: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
