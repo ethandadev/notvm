@@ -42,6 +42,8 @@ const LINUX_ENOTEMPTY: i32 = 39;
 const LINUX_ELOOP: i32 = 40;
 const LINUX_EOVERFLOW: i32 = 75;
 const LINUX_EOPNOTSUPP: i32 = 95;
+const LINUX_EILSEQ: i32 = 84;
+const LINUX_ESTALE: i32 = 116;
 const LINUX_EDQUOT: i32 = 122;
 
 // Linux open flags.
@@ -64,6 +66,9 @@ impl From<Error> for Errno {
             libc::ELOOP => LINUX_ELOOP,
             libc::EOVERFLOW => LINUX_EOVERFLOW,
             libc::ENOTSUP | libc::EOPNOTSUPP => LINUX_EOPNOTSUPP,
+            // A name that is not Unicode, which a Mac's disk does not take.
+            libc::EILSEQ => LINUX_EILSEQ,
+            libc::ESTALE => LINUX_ESTALE,
             libc::EDQUOT => LINUX_EDQUOT,
             // The rest of the common ones are numbered alike.
             n @ 1..=34 => n,
@@ -159,6 +164,15 @@ fn stat_file(file: &File) -> std::result::Result<libc::stat, Errno> {
     let mut s: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: the descriptor is open and `s` writable.
     check(unsafe { libc::fstat(file.as_raw_fd(), &mut s) })?;
+    Ok(s)
+}
+
+/// Its attributes, if `file` is an ordinary one: reading a pipe or a device of the Mac is not offered.
+fn ordinary(file: &File) -> std::result::Result<libc::stat, Errno> {
+    let s = stat_file(file)?;
+    if s.st_mode & libc::S_IFMT != libc::S_IFREG {
+        return Err(EINVAL);
+    }
     Ok(s)
 }
 
@@ -545,6 +559,7 @@ impl Server {
                 let new_c = c_string(new)?;
                 let truncated = if flags & L_TRUNC != 0 { self.freed_by_removing(dir.as_raw_fd(), &new_c) } else { 0 };
                 let file = File::from(open_at(dir.as_raw_fd(), &new_c, host, owner(mode))?);
+                ordinary(&file)?;
                 self.resized(truncated, 0);
                 let mut out = self.lookup(node, new)?;
                 let created = le64(&out, 0);
@@ -801,9 +816,7 @@ impl Server {
         let (dir, name) = self.locate(id)?;
         // Non-blocking, so that a pipe put there on the Mac cannot stall us.
         let file = File::from(open_at(dir.as_raw_fd(), &name, host_flags(flags), 0)?);
-        if stat_file(&file)?.st_mode & libc::S_IFMT != libc::S_IFREG {
-            return Err(EINVAL);
-        }
+        ordinary(&file)?;
         Ok(file)
     }
 

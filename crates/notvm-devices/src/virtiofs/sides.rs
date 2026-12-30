@@ -1,6 +1,6 @@
 //! A folder that is used from the Mac and from the guest at the same time: what each does is seen by the other, and
 //! neither spoils what the other wrote.
-use super::server::tests::{ask, create, limited, scratch, write};
+use super::server::tests::{ask, create, limited, named, scratch, write};
 use super::server::{Bytes, Server, FILE_MAX, ROOT};
 use std::path::Path;
 
@@ -79,5 +79,28 @@ fn a_quota_counts_the_folder_wherever_it_was_moved() {
     s.reset();
     let file = create(&mut s, "b");
     assert_eq!(write(&mut s, file, 0, b"x"), -libc::ENOSPC);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_ordinary_files_are_opened_by_a_create() {
+    let dir = scratch("pipe");
+    let pipe = std::ffi::CString::new(dir.join("share/pipe").into_os_string().into_encoded_bytes()).unwrap();
+    // SAFETY: a C string.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    let mut s = share(&dir);
+    let made = ask(&mut s, 35, ROOT, &named(Bytes::default().u32(2).u32(0o644).u64(0), "pipe"));
+    assert_eq!(made.0, -libc::EINVAL);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_name_the_macs_disk_cannot_hold_is_said_to_be_that() {
+    let dir = scratch("name");
+    let mut s = share(&dir);
+    let mut body = Bytes::default().u32(2).u32(0o644).u64(0).0;
+    body.extend_from_slice(b"caf\xe9\0");
+    // Linux's EILSEQ, "Invalid or incomplete multibyte or wide character".
+    assert_eq!(ask(&mut s, 35, ROOT, &body).0, -84);
     std::fs::remove_dir_all(dir).unwrap();
 }
