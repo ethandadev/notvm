@@ -6,6 +6,8 @@ mod server;
 #[cfg(test)]
 mod sides;
 mod state;
+#[cfg(test)]
+mod stress;
 
 pub use server::{Limits, FILE_MAX};
 
