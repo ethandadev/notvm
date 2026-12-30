@@ -38,6 +38,7 @@ use place::{Keeper, Kept, Monitor, Place};
 use screen::Screen;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use view::Zoom;
@@ -106,6 +107,14 @@ pub fn close_lid(remote: &Remote) -> Duration {
     remote.ask(Ask::CloseLid);
     // The window looks at `remote` at least this often.
     IDLE + lid::Move::Close.lasts()
+}
+
+/// The monitor, from 0, whose window last had the keyboard: the one of the machine's that is in front.
+static FRONT: AtomicUsize = AtomicUsize::new(0);
+
+/// Which of the machine's windows is in front, counted by the guest's monitors from 0; 0 without a window.
+pub fn front_monitor() -> usize {
+    FRONT.load(Ordering::Relaxed)
 }
 
 struct App<I> {
@@ -680,6 +689,7 @@ impl<I: Input> App<I> {
         }
         if focused {
             self.current = number;
+            FRONT.store(number, Ordering::Relaxed);
         }
         // Going from one of the machine's windows to another is not leaving it: the keys held stay held.
         if self.screens.len() > 1 && !focused {

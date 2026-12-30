@@ -6,6 +6,7 @@
 //! every file is opened by the folder's descriptor (see [`crate::folder`]).
 
 use crate::folder::{self, Folder, Place, Refused, Stat};
+use crate::limit;
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -24,6 +25,9 @@ const MAX_XML: u64 = 1 << 20;
 const IDLE: Duration = Duration::from_secs(300);
 /// The most connections served at once: each has a thread, and the guest may open as many as it likes.
 const CONNECTIONS: usize = 64;
+/// The most that all lists of folders being sent may take together. The guest decides how many files there are, and how
+/// slowly it reads what it asked for.
+const LISTS: usize = 256 << 20;
 /// The longest a file may be made where no other length is asked for, as for the other kind of share.
 const FILE_MAX: u64 = 1 << 40;
 /// How much of a transfer is taken at a time.
@@ -100,18 +104,35 @@ struct Share {
     room: Mutex<Room>,
     /// How many connections are being served.
     connections: AtomicUsize,
+    /// Held while a list is made, so that the names of one folder are in memory at a time.
+    listing: Mutex<()>,
+    /// The bytes of the lists being made and sent.
+    lists: AtomicUsize,
 }
 
-/// Let the process hold more files open than the 256 a Mac starts it with: a path being walked holds one for every
-/// folder on the way, and the limit is shared with the NAT's sockets.
-fn raise_file_limit() {
-    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: `limit` is writable, then readable.
-    unsafe {
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
-            limit.rlim_cur = limit.rlim_cur.max(limit.rlim_max.min(10240));
-            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+/// A list of a folder, counted in [`Share::lists`] for as long as it is there.
+struct List<'a> {
+    text: String,
+    lists: &'a AtomicUsize,
+    counted: usize,
+}
+
+impl List<'_> {
+    /// Add `text`, unless the lists would come to more than [`LISTS`].
+    fn add(&mut self, text: &str) -> io::Result<()> {
+        let before = self.lists.fetch_add(text.len(), Ordering::AcqRel);
+        self.counted += text.len();
+        if before + text.len() > LISTS {
+            return Err(io::ErrorKind::OutOfMemory.into());
         }
+        self.text.push_str(text);
+        Ok(())
+    }
+}
+
+impl Drop for List<'_> {
+    fn drop(&mut self) {
+        self.lists.fetch_sub(self.counted, Ordering::AcqRel);
     }
 }
 
@@ -267,6 +288,10 @@ fn reply(to: &mut TcpStream, status: &str, headers: &[(&str, &str)], body: &[u8]
     }
     head.push_str("\r\n");
     let mut out = head.into_bytes();
+    if body.len() > PIECE {
+        to.write_all(&out)?;
+        return to.write_all(body);
+    }
     out.extend_from_slice(body);
     to.write_all(&out)
 }
@@ -381,19 +406,21 @@ impl Share {
         )
     }
 
-    fn list(&self, path: &Path, place: &Place, about: &Stat, children: bool) -> io::Result<String> {
-        let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
-        out.push_str(&self.entry(path, about));
+    fn list(&self, path: &Path, place: &Place, about: &Stat, children: bool) -> io::Result<List<'_>> {
+        let _one_at_a_time = self.listing.lock().unwrap();
+        let mut out = List { text: String::new(), lists: &self.lists, counted: 0 };
+        out.add("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">")?;
+        out.add(&self.entry(path, about))?;
         if about.is_dir() && children {
             for child in folder::names(place.dir(), place.name())? {
                 let at = path.join(OsStr::from_bytes(child.as_bytes()));
                 // Links that lead out of the folder, or nowhere, are left out.
                 if let Some((_, about)) = self.followed(&at) {
-                    out.push_str(&self.entry(&at, &about));
+                    out.add(&self.entry(&at, &about))?;
                 }
             }
         }
-        out.push_str("</D:multistatus>");
+        out.add("</D:multistatus>")?;
         Ok(out)
     }
 
@@ -428,9 +455,14 @@ impl Share {
             "PROPFIND" => {
                 let Some((place, about)) = self.followed(&path) else { return reply(out, "404 Not Found", &[], b"") };
                 let children = request.header("Depth") != Some("0");
-                let list = self.list(&path, &place, &about, children)?;
+                let list = match self.list(&path, &place, &about, children) {
+                    Err(e) if e.kind() == io::ErrorKind::OutOfMemory => {
+                        return reply(out, "503 Service Unavailable", &[], b"");
+                    }
+                    list => list?,
+                };
                 let kind = [("Content-Type", "application/xml; charset=utf-8")];
-                reply(out, "207 Multi-Status", &kind, list.as_bytes())
+                reply(out, "207 Multi-Status", &kind, list.text.as_bytes())
             }
             "GET" | "HEAD" => {
                 // Its folders are not held for as long as the transfer lasts.
@@ -685,8 +717,8 @@ impl Dav {
         Dav::start_with(folder, writable, CONNECTIONS)
     }
 
-    fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
-        raise_file_limit();
+    pub(crate) fn start_with(folder: &Path, writable: bool, most: usize) -> io::Result<Dav> {
+        limit::raise_file_limit();
         let folder = Folder::open(folder)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
@@ -697,10 +729,12 @@ impl Dav {
             locks: AtomicU64::new(1),
             room: Mutex::new(Room { quota: None, file_max: FILE_MAX, used: 0 }),
             connections: AtomicUsize::new(0),
+            listing: Mutex::default(),
+            lists: AtomicUsize::new(0),
         });
         let served = share.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for stream in limit::accepted(listener.incoming()) {
                 // Past the most, the connection is closed, which a client that wants one tries again.
                 if served.connections.fetch_add(1, Ordering::AcqRel) >= most {
                     served.connections.fetch_sub(1, Ordering::AcqRel);
@@ -708,11 +742,7 @@ impl Dav {
                 }
                 let share = served.clone();
                 let started = std::thread::Builder::new().name("dav".into()).spawn(move || {
-                    let port = stream.peer_addr().map(|a| a.port());
                     let _ = share.serve(stream);
-                    if let Ok(port) = port {
-                        share.ours.lock().unwrap().remove(&port);
-                    }
                     share.connections.fetch_sub(1, Ordering::AcqRel);
                 });
                 if started.is_err() {
@@ -740,6 +770,16 @@ impl Dav {
     pub fn admit(&self, port: u16) {
         self.share.ours.lock().unwrap().insert(port);
     }
+
+    /// The connection from `port` is about to be closed. Another program may have the port next.
+    pub fn forget(&self, port: u16) {
+        self.share.ours.lock().unwrap().remove(&port);
+    }
+
+    #[cfg(test)]
+    pub fn admitted(&self) -> usize {
+        self.share.ours.lock().unwrap().len()
+    }
 }
 
 #[cfg(test)]
@@ -765,6 +805,39 @@ mod tests {
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
         answer
+    }
+
+    #[test]
+    fn what_all_lists_together_hold_is_bounded() {
+        let dir = folder("lists");
+        let dav = Dav::start(&dir.join("share"), false).unwrap();
+        let ask_for_list = || ask(&dav, &request("PROPFIND", "/", "Depth: 1\r\n", ""));
+        assert!(ask_for_list().starts_with("HTTP/1.1 207"));
+        // As if others were still being sent.
+        dav.share.lists.fetch_add(LISTS - 500, Ordering::AcqRel);
+        assert!(ask_for_list().starts_with("HTTP/1.1 503"));
+        dav.share.lists.fetch_sub(LISTS - 500, Ordering::AcqRel);
+        assert!(ask_for_list().starts_with("HTTP/1.1 207"));
+        let none_left = || dav.share.lists.load(Ordering::Acquire) == 0;
+        assert!((0..100).any(|_| none_left() || {
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A long answer goes out in more than one write.
+    #[test]
+    fn a_long_list_arrives_whole() {
+        let dir = folder("long-list");
+        (0..400).for_each(|n| fs::write(dir.join(format!("share/{n:0200}")), "").unwrap());
+        let dav = Dav::start(&dir.join("share"), false).unwrap();
+        let list = ask(&dav, &request("PROPFIND", "/", "Depth: 1\r\n", ""));
+        let (head, body) = list.split_once("\r\n\r\n").unwrap();
+        assert!(body.len() > PIECE);
+        assert!(head.contains(&format!("Content-Length: {}", body.len())), "{head}");
+        assert_eq!(body.matches("<D:response>").count(), 402);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

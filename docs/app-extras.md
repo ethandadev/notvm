@@ -257,6 +257,10 @@ The Console tab has a find bar (⌘F), and stays where you are reading while new
 - **Processor** and **Memory** at the top of a running machine's page: click one to copy its figure.
 - **Record the Screen** is in the More menu of a running machine's toolbar and in Machine › Pictures and
   Recordings, with or without sound. It writes an MP4, as `notvm ctl <disk> record` does.
+- **A machine with several monitors**: in the Machine menu (and its ⇧⌘C and ⇧⌘S) and in the command palette, Copy
+  Screenshot, Save Screenshot, Copy Text and Record are for the monitor whose window was last in front. In the machine's
+  toolbar, in the menu bar item and from a `notvm://` link they are for the first. File names and notices say which
+  display. One display is recorded at a time: meanwhile Record is dimmed and Stop names the display.
 
 ## Live Screen
 

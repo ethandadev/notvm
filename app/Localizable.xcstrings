@@ -465,6 +465,9 @@
     "A machine is still being suspended" : {
 
     },
+    "A machine records one display at a time" : {
+
+    },
     "A machine that hides that it is virtual cannot be bridged." : {
 
     },
@@ -3649,6 +3652,9 @@
     "Saved screenshot" : {
 
     },
+    "Saved screenshot of display %lld" : {
+
+    },
     "Saves a running notvm machine beside its disk, so that it can carry on later." : {
 
     },
@@ -3688,6 +3694,9 @@
 
     },
     "Screenshot copied" : {
+
+    },
+    "Screenshot of display %lld copied" : {
 
     },
     "Search actions and machines" : {
@@ -4272,6 +4281,19 @@
     },
     "Stop Recording %@" : {
 
+    },
+    "Stop Recording Display %lld" : {
+
+    },
+    "Stop Recording Display %lld of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Stop Recording Display %1$lld of %2$@"
+          }
+        }
+      }
     },
     "Stop Recording the Screen" : {
 

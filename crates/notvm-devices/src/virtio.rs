@@ -29,6 +29,8 @@ const QUEUE_MAX: u16 = 1024;
 const F_VERSION_1: u64 = 1 << 32;
 const DESC_NEXT: u16 = 1;
 const DESC_WRITE: u16 = 2;
+/// In the PCI command register: the function may read and write memory, and send messages.
+const BUS_MASTER: u16 = 1 << 2;
 
 #[derive(Clone, Copy)]
 pub struct Queue {
@@ -74,6 +76,8 @@ pub struct Shared {
     line: Box<dyn Fn(bool) + Send>,
     /// The machine is being saved: nothing more is taken, and nothing is handed back.
     frozen: bool,
+    /// The guest's memory is not the device's to touch: see [`VirtioPci::halt`].
+    halted: bool,
     /// Counts resets, so that an answer to a request from before one is not written into the queues set up after.
     generation: u32,
     /// The device-specific configuration block, which the guest only reads.
@@ -101,6 +105,11 @@ impl Messages {
         self.queue_vectors.fill(NO_VECTOR);
     }
 
+    /// How messages may be sent now. One is a write to memory, so a function that has been halted keeps them for later.
+    fn deliverable(&self, halted: bool) -> msix::State {
+        msix::State { masked: self.state.masked || halted, ..self.state }
+    }
+
     /// The driver's choice, if the table has such a message.
     fn vector(&self, value: u64) -> u16 {
         if value < self.table.table_size() / 16 {
@@ -112,6 +121,11 @@ impl Messages {
 }
 
 impl Shared {
+    /// Nothing is taken from the queues now.
+    fn stopped(&self) -> bool {
+        self.frozen || self.halted
+    }
+
     fn u16_at(&self, addr: u64) -> u16 {
         let mut b = [0; 2];
         self.ram.read(addr, &mut b);
@@ -128,7 +142,7 @@ impl Shared {
     /// The next request the guest has put on queue `q`.
     pub fn take(&mut self, q: usize) -> Option<Request> {
         let queue = *self.queues.get(q)?;
-        if self.frozen
+        if self.stopped()
             || !queue.ready
             || queue.size == 0
             || !self.ram.contains(queue.avail, 4 + queue.size as usize * 2)
@@ -203,7 +217,7 @@ impl Shared {
             Some(m) if m.state.enabled => {
                 let vector = queue.map_or(m.config_vector, |q| m.queue_vectors[q]);
                 if vector != NO_VECTOR {
-                    m.table.raise(vector.into(), m.state);
+                    m.table.raise(vector.into(), m.deliverable(self.halted));
                 }
             }
             _ => {
@@ -215,7 +229,7 @@ impl Shared {
 
     /// Whether the driver has set up queue `q` and says it is ready.
     pub fn serving(&self, q: usize) -> bool {
-        !self.frozen && self.queues.get(q).is_some_and(|q| q.ready && q.size != 0)
+        !self.stopped() && self.queues.get(q).is_some_and(|q| q.ready && q.size != 0)
     }
 
     /// The features the driver took.
@@ -259,7 +273,7 @@ impl Shared {
         let Some(queue) = self.queues.get(q).copied() else { return };
         // The index must be out before the flag is read, or a driver that has just asked again is not heard.
         std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-        if !self.frozen && self.ram.contains(queue.avail, 2) && self.u16_at(queue.avail) & AVAIL_NO_INTERRUPT == 0 {
+        if !self.stopped() && self.ram.contains(queue.avail, 2) && self.u16_at(queue.avail) & AVAIL_NO_INTERRUPT == 0 {
             self.interrupt(Some(q));
         }
     }
@@ -267,7 +281,7 @@ impl Shared {
     /// Ask the driver to ring for new requests on queue `q`, or not to bother. After asking again, look once more.
     pub fn wants_kicks(&mut self, q: usize, wanted: bool) {
         let Some(queue) = self.queues.get(q).copied().filter(|q| q.ready) else { return };
-        if !self.frozen && self.ram.contains(queue.used, 2) && !rings_overlap(queue.size, queue.avail, queue.used) {
+        if !self.stopped() && self.ram.contains(queue.used, 2) && !rings_overlap(queue.size, queue.avail, queue.used) {
             let flags = if wanted { 0 } else { USED_NO_NOTIFY };
             self.ram.write(queue.used, &flags.to_le_bytes());
             std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
@@ -367,7 +381,8 @@ pub struct Device {
     /// The device-specific configuration block, which the guest only reads.
     pub config: Vec<u8>,
     /// What the device holds beyond its registers and queues, for suspending. Its thread must have this locked from
-    /// taking a request until answering it, and hand requests back in the order it takes them.
+    /// taking a request until answering it, and hand requests back in the order it takes them. Without it, the thread
+    /// must keep [`Shared`] locked for as long: whoever has both locks knows that no request is being carried out.
     pub extra: Option<Arc<Mutex<dyn Persist>>>,
 }
 
@@ -385,6 +400,18 @@ pub struct VirtioPci {
     shared: Arc<Mutex<Shared>>,
     kick: Kick,
     extra: Option<Arc<Mutex<dyn Persist>>>,
+    /// The Bus Master bit as last written.
+    bus_master: bool,
+    /// There while the function is halted, as [`Shared`] says it too.
+    halt: Option<Halt>,
+}
+
+/// What is remembered of a function whose Bus Master bit was cleared.
+struct Halt {
+    /// Where the BARs were then.
+    bars: [u64; 6],
+    /// Whether they have been written with something else since.
+    moved: bool,
 }
 
 impl VirtioPci {
@@ -417,6 +444,7 @@ impl VirtioPci {
             isr: 0,
             line,
             frozen: false,
+            halted: false,
             generation: 0,
             config: device.config,
             config_generation: 0,
@@ -436,6 +464,8 @@ impl VirtioPci {
             shared: shared.clone(),
             kick,
             extra: device.extra,
+            bus_master: false,
+            halt: None,
         };
         (pci, shared, doorbell)
     }
@@ -461,8 +491,42 @@ impl VirtioPci {
         });
     }
 
-    fn reset(&mut self) {
+    fn bars(&self) -> [u64; 6] {
+        std::array::from_fn(|i| self.cfg.bar_addr(i))
+    }
+
+    /// A guest that clears Bus Master takes its memory back. Linux does so on every device before it starts another
+    /// kernel without a reset of the machine (kexec), and that kernel lies where the rings were: a request still
+    /// running then would be answered into it, and its bytes be taken for more requests.
+    ///
+    /// A driver that never sets the bit is served all the same, as it always was.
+    fn halt(&mut self) {
+        // From here on nothing more is taken.
+        self.shared.lock().unwrap().halted = true;
+        // The request in hand, if any, is answered before the guest goes on.
+        drop(self.extra.as_ref().map(|extra| extra.lock().unwrap()));
+        self.halt = Some(Halt { bars: self.bars(), moved: false });
+    }
+
+    /// Go on with what the driver has put in its rings since the function was halted.
+    fn go_on(&mut self) {
+        self.halt = None;
         let mut shared = self.shared.lock().unwrap();
+        shared.halted = false;
+        let state = self.cfg.msix_state();
+        if let Some(m) = &mut shared.messages {
+            m.table.flush(state);
+        }
+        drop(shared);
+        self.kick_all();
+    }
+
+    fn reset(&mut self) {
+        // Reset with the bit still off, it has no old rings to be kept from, but no memory either until the bit is set.
+        let off = self.halt.is_some() && !self.bus_master;
+        self.halt = off.then(|| Halt { bars: self.bars(), moved: false });
+        let mut shared = self.shared.lock().unwrap();
+        shared.halted = off;
         shared.queues.fill(EMPTY_QUEUE);
         shared.generation = shared.generation.wrapping_add(1);
         shared.isr = 0;
@@ -607,6 +671,10 @@ impl PciFunction for VirtioPci {
             m.queue_vectors.iter().for_each(|&v| w.u16(v));
             m.table.save(w);
         }
+        // Only when it is so, for the same reason.
+        if let Some(halt) = &self.halt {
+            w.bool(halt.moved);
+        }
         Ok(())
     }
 
@@ -632,14 +700,38 @@ impl PciFunction for VirtioPci {
             }
             m.table.restore(r)?;
         }
+        // What is there only of a function that was halted.
+        shared.halted = !r.at_end();
+        let moved = shared.halted && r.bool()?;
+        let halted = shared.halted;
+        drop(guard);
+        self.halt = halted.then(|| Halt { bars: self.bars(), moved });
         Ok(())
     }
 
     fn config_written(&mut self) {
+        let bus_master = self.cfg.command() & BUS_MASTER != 0;
+        let before = std::mem::replace(&mut self.bus_master, bus_master);
+        if before && !bus_master {
+            self.halt();
+        }
+        // A system that starts measures every BAR by writing to it. The rings are then those of the system before, whose
+        // memory it has, and it sets the bit before it resets the device: only that reset, or a doorbell, has the device
+        // go on. A driver that only had the bit off for a while leaves the BARs alone, and is served at once.
+        let bars = self.bars();
+        if let Some(halt) = &mut self.halt {
+            halt.moved |= halt.bars != bars;
+        }
         let state = self.cfg.msix_state();
-        if let Some(m) = &mut self.shared.lock().unwrap().messages {
+        let mut shared = self.shared.lock().unwrap();
+        let halted = shared.halted;
+        if let Some(m) = &mut shared.messages {
             m.state = state;
-            m.table.flush(state);
+            m.table.flush(m.deliverable(halted));
+        }
+        drop(shared);
+        if bus_master && self.halt.as_ref().is_some_and(|halt| !halt.moved) {
+            self.go_on();
         }
     }
 
@@ -668,9 +760,11 @@ impl PciFunction for VirtioPci {
 
     fn bar_write(&mut self, bar: usize, off: u64, size: usize, val: u64) {
         if bar == MSIX_BAR {
-            if let Some(m) = &mut self.shared.lock().unwrap().messages {
+            let mut shared = self.shared.lock().unwrap();
+            let halted = shared.halted;
+            if let Some(m) = &mut shared.messages {
                 if off < MSIX_PENDING {
-                    m.table.write(off, size, val, m.state);
+                    m.table.write(off, size, val, m.deliverable(halted));
                 }
             }
             return;
@@ -680,6 +774,9 @@ impl PciFunction for VirtioPci {
             NOTIFY..BAR_SIZE => {
                 let q = ((off - NOTIFY) / NOTIFY_MULTIPLIER as u64) as usize;
                 if q < self.queues {
+                    if self.bus_master && self.halt.is_some() {
+                        self.go_on();
+                    }
                     self.kick.send(Work::Queue(q));
                 }
             }
@@ -688,10 +785,242 @@ impl PciFunction for VirtioPci {
     }
 }
 
+/// A guest's side of a queue, for the tests of the devices.
+#[cfg(test)]
+pub(crate) mod driver {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    pub const SIZE: u16 = 8;
+
+    /// The rings of one queue, from `base` on, and the requests put there.
+    pub struct Ring {
+        ram: Arc<GuestRam>,
+        base: u64,
+        queue: u16,
+        sent: u16,
+    }
+
+    impl Ring {
+        pub fn new(pci: &mut VirtioPci, ram: &Arc<GuestRam>, queue: u16, base: u64) -> Ring {
+            ram.write(base, &[0; 0x300]);
+            pci.bar_write(0, 0x16, 2, queue.into());
+            pci.bar_write(0, 0x18, 2, SIZE.into());
+            for (register, at) in [(0x20, base), (0x28, base + 0x100), (0x30, base + 0x200)] {
+                pci.bar_write(0, register, 8, at);
+            }
+            pci.bar_write(0, 0x1c, 2, 1);
+            Ring { ram: ram.clone(), base, queue, sent: 0 }
+        }
+
+        /// Put one request of a single buffer in the ring, for the device to write if `reply`. No doorbell.
+        pub fn put(&mut self, address: u64, len: u32, reply: bool) {
+            let slot = self.sent % SIZE;
+            let at = self.base + u64::from(slot) * 16;
+            self.ram.write(at, &address.to_le_bytes());
+            self.ram.write(at + 8, &len.to_le_bytes());
+            self.ram.write(at + 12, &(if reply { DESC_WRITE } else { 0 }).to_le_bytes());
+            self.ram.write(self.base + 0x104 + u64::from(slot) * 2, &slot.to_le_bytes());
+            self.announce(self.sent.wrapping_add(1));
+        }
+
+        /// Say that `sent` requests have been put in the ring, whatever is there.
+        pub fn announce(&mut self, sent: u16) {
+            self.sent = sent;
+            self.ram.publish(self.base + 0x102, &sent.to_le_bytes());
+        }
+
+        pub fn ring(&self, pci: &mut VirtioPci) {
+            pci.bar_write(0, NOTIFY + u64::from(self.queue) * u64::from(NOTIFY_MULTIPLIER), 2, 0);
+        }
+
+        /// The rings as they are in memory.
+        pub fn bytes(&self) -> Vec<u8> {
+            let mut bytes = vec![0; 0x300];
+            self.ram.read(self.base, &mut bytes);
+            bytes
+        }
+
+        pub fn used(&self) -> u16 {
+            let mut index = [0; 2];
+            self.ram.read(self.base + 0x202, &mut index);
+            u16::from_le_bytes(index)
+        }
+
+        /// Wait until all that was put in the ring has been handed back.
+        pub fn served(&self) {
+            let patience = Instant::now();
+            while self.used() != self.sent {
+                assert!(patience.elapsed() < Duration::from_secs(20), "{} of {} served", self.used(), self.sent);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    pub fn bus_master(pci: &mut VirtioPci, on: bool) {
+        pci.config().write(4, 2, if on { 6 } else { 2 });
+        pci.config_written();
+    }
+
+    /// What a system that starts does to every function: measure its BARs, and put them back.
+    pub fn measure_bars(pci: &mut VirtioPci) {
+        for register in (0x10..0x28).step_by(4) {
+            let was = pci.config().read(register, 4);
+            for value in [0xffff_ffff, was] {
+                pci.config().write(register, 4, value);
+                pci.config_written();
+            }
+        }
+    }
+
+    /// Long enough for a device's thread to do what it should not.
+    pub fn a_moment() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    /// What clearing Bus Master must mean to a device, tried on one whose thread serves queue `queue`, where `put`
+    /// adds a request.
+    pub fn stops_without_bus_master(
+        mut make: impl FnMut() -> VirtioPci,
+        ram: &Arc<GuestRam>,
+        queue: u16,
+        mut put: impl FnMut(&mut Ring),
+    ) {
+        let (first, second) = (ram.base, ram.base + 0x1000);
+        let mut pci = make();
+        bus_master(&mut pci, true);
+        let mut ring = Ring::new(&mut pci, ram, queue, first);
+        put(&mut ring);
+        ring.ring(&mut pci);
+        ring.served();
+
+        // While its thread is at work, too: as soon as the write has returned, nothing changes any more.
+        for _ in 0..20 {
+            ring.announce(ring.used().wrapping_add(30_000));
+            ring.ring(&mut pci);
+            while ring.used() == ring.sent.wrapping_sub(30_000) {
+                std::hint::spin_loop();
+            }
+            bus_master(&mut pci, false);
+            let then = ring.bytes();
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(ring.bytes() == then, "the rings were written after Bus Master was cleared");
+            ring.announce(ring.used());
+            bus_master(&mut pci, true);
+        }
+
+        // A request made while the bit is off waits, and is carried out once it is on, without another doorbell.
+        bus_master(&mut pci, false);
+        put(&mut ring);
+        let then = ring.bytes();
+        ring.ring(&mut pci);
+        a_moment();
+        assert!(ring.bytes() == then, "a request was served with Bus Master cleared");
+        // It is so in a machine that is suspended then, and in the one that wakes.
+        pci.freeze();
+        let mut w = Writer::default();
+        pci.save(&mut w).unwrap();
+        let mut woken = make();
+        // Its configuration space comes back first.
+        bus_master(&mut woken, false);
+        let mut r = Reader::new(&w.0);
+        woken.restore(&mut r).unwrap();
+        r.finish().unwrap();
+        drop(pci);
+        let mut pci = woken;
+        pci.thaw();
+        a_moment();
+        assert!(ring.bytes() == then, "a request was served with Bus Master cleared, after waking");
+        bus_master(&mut pci, true);
+        ring.served();
+
+        // Another system (kexec) sets the bit before it resets the device: the old rings are not taken up again.
+        bus_master(&mut pci, false);
+        put(&mut ring);
+        ring.ring(&mut pci);
+        let then = ring.bytes();
+        measure_bars(&mut pci);
+        bus_master(&mut pci, true);
+        a_moment();
+        assert!(ring.bytes() == then, "the rings of the system before were taken up again");
+        pci.bar_write(0, 0x14, 1, 0);
+        let mut ring = Ring::new(&mut pci, ram, queue, second);
+        put(&mut ring);
+        ring.ring(&mut pci);
+        ring.served();
+
+        // Reset with the bit off, it waits for the bit all the same.
+        bus_master(&mut pci, false);
+        pci.bar_write(0, 0x14, 1, 0);
+        let mut ring = Ring::new(&mut pci, ram, queue, first);
+        put(&mut ring);
+        ring.ring(&mut pci);
+        a_moment();
+        assert_eq!(ring.used(), 0, "a request was served with Bus Master cleared, after a reset");
+        bus_master(&mut pci, true);
+        ring.served();
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::driver::{a_moment, bus_master, Ring};
     use super::*;
     use crate::fuzz::Rng;
+
+    /// A driver that has never set the bit is served, as it always was.
+    #[test]
+    fn a_driver_that_never_sets_bus_master_is_served() {
+        let ram = Rng::new(1).ram();
+        let mut pci = crate::balloon::new(ram.clone(), Box::new(|_| {}));
+        pci.config().write(4, 2, 2);
+        pci.config_written();
+        let mut ring = Ring::new(&mut pci, &ram, 0, ram.base);
+        ring.put(ram.base + 0x4000, 16, true);
+        ring.ring(&mut pci);
+        ring.served();
+    }
+
+    /// The request being carried out when the bit is cleared is answered before the guest goes on.
+    #[test]
+    fn clearing_bus_master_waits_for_the_request_in_hand() {
+        struct Nothing;
+        impl Persist for Nothing {
+            fn save(&self, _w: &mut Writer) -> Result<(), String> {
+                Ok(())
+            }
+            fn restore(&mut self, _r: &mut Reader) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let extra = Arc::new(Mutex::new(Nothing));
+        let device = Device {
+            pci_device: 0x1045,
+            class: 0,
+            features: 0,
+            queues: 1,
+            max_request: 64,
+            config: Vec::new(),
+            extra: Some(extra.clone()),
+        };
+        let ram = Rng::new(1).ram();
+        let (mut pci, shared, _doorbell) = VirtioPci::new(device, ram.clone(), Box::new(|_| {}));
+        bus_master(&mut pci, true);
+        let mut ring = Ring::new(&mut pci, &ram, 0, ram.base);
+        ring.put(ram.base + 0x4000, 16, true);
+        let (taken, has_taken) = std::sync::mpsc::channel();
+        let slow = std::thread::spawn(move || {
+            let _in_hand = extra.lock().unwrap();
+            let request = shared.lock().unwrap().take(0).unwrap();
+            taken.send(()).unwrap();
+            a_moment();
+            shared.lock().unwrap().complete(0, &request, &[7; 16]);
+        });
+        has_taken.recv().unwrap();
+        bus_master(&mut pci, false);
+        assert_eq!(ring.used(), 1, "the guest went on with a request in hand");
+        slow.join().unwrap();
+    }
 
     #[test]
     fn survives_any_queue() {
@@ -704,6 +1033,7 @@ mod tests {
                 isr: 0,
                 line: Box::new(|_| {}),
                 frozen: false,
+                halted: false,
                 generation: 0,
                 config: Vec::new(),
                 config_generation: 0,

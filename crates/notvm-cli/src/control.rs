@@ -190,11 +190,12 @@ pub struct Actions {
 
 /// Every word `notvm ctl <disk>` takes first, which the shell completions offer. `parse` is what decides, and a test
 /// keeps this list to the words it knows.
-pub const VERBS: [&str; 38] = [
+pub const VERBS: [&str; 39] = [
     "status",
     "address",
     "ports",
     "helper",
+    "front-monitor",
     "mute",
     "volume",
     "unplugged",
@@ -495,6 +496,9 @@ pub fn answer(mut stream: BufReader<UnixStream>, disk: &Path, actions: &Actions)
     if line == "live-screen" {
         return writeln!(out, "live-screen {}", yes_or_no(notvm_display::live::has_window()));
     }
+    if line == "front-monitor" {
+        return writeln!(out, "front-monitor {}", notvm_display::front_monitor());
+    }
     if line == "address" {
         return writeln!(out, "{}", address_line(notvm_net::nat::reported()));
     }
@@ -694,6 +698,8 @@ pub const USAGE: &str = "usage: notvm ctl <disk> status|shutdown|stop|pause|resu
                             resize, move, click, record and screenshot take --monitor <n>: 0, the first, if not
                             given (see --monitors); x and y are then places on that monitor
        notvm ctl <disk> record <file.mp4> [<seconds>] [--sound] | record stop
+                                                             (one recording at a time, of one monitor)
+       notvm ctl <disk> front-monitor                        (the monitor whose window was last in front)
        notvm ctl <disk> send <file>                          (needs --helper)
        notvm ctl <disk> immersive on|off
        notvm ctl <disk> on-top on|off                        (keep the window above all other windows)
@@ -768,7 +774,7 @@ pub(crate) fn line_for(words: &[String]) -> Option<String> {
         }
         _ => words.join(" "),
     };
-    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper" | "live-screen")
+    let known = matches!(line.as_str(), "status" | "address" | "ports" | "helper" | "live-screen" | "front-monitor")
         || sound(&line, false).is_some()
         || adapter(&line, false, false).is_some()
         || unplugged(&line).is_some();
@@ -796,9 +802,18 @@ pub fn command(args: &[String]) -> ! {
         Ok(answer) => {
             println!("{answer}");
             let done = answer == "ok"
-                || ["running ", "paused ", "address ", "helper ", "muted ", "volume ", "live-screen "]
-                    .iter()
-                    .any(|a| answer.starts_with(a));
+                || [
+                    "running ",
+                    "paused ",
+                    "address ",
+                    "helper ",
+                    "muted ",
+                    "volume ",
+                    "live-screen ",
+                    "front-monitor ",
+                ]
+                .iter()
+                .any(|a| answer.starts_with(a));
             // A machine with no sound card or network, one whose guest has no address yet, or one started by an
             // earlier notvm, has no such line.
             if request == "status" && done {
@@ -1157,6 +1172,7 @@ mod tests {
         assert_eq!(line("click 3 4 --monitor 1").as_deref(), Some("click monitor=1 3 4"));
         assert_eq!(line("click --monitor 1 3 4").as_deref(), Some("click monitor=1 3 4"));
         assert_eq!(parse("click monitor=1 3 4"), on(1, Request::Click { x: 3, y: 4, button: 1, count: 1 }));
+        assert_eq!(line("front-monitor").as_deref(), Some("front-monitor"));
         assert_eq!(parse("move monitor=2 3 4"), on(2, Request::Move { x: 3, y: 4 }));
         assert_eq!(parse("resize monitor=1 800x600"), on(1, Request::Resize(800, 600)));
         let sound = line("record /tmp/a.mp4 5 --sound --monitor 1").unwrap();

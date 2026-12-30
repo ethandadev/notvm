@@ -76,19 +76,18 @@ struct MachineToolsItems: View {
         Divider()
         LiveScreenButton(library: library, machine: machine)
         Button("Save Screenshot…", systemImage: "square.and.arrow.down") { library.saveScreenshot(of: machine.id) }
-        if Recordings.shared.active[machine.id] != nil {
-            Button("Stop Recording the Screen", systemImage: "stop.circle") { library.stopRecording(of: machine.id) }
-        } else {
-            Group {
-                Button("Record the Screen…", systemImage: "record.circle") {
-                    library.startRecording(of: machine.id, sound: false)
+        if let take = Recordings.shared.active[machine.id] {
+            if machine.monitorCount > 1 {
+                Button("Stop Recording Display \(take.display)", systemImage: "stop.circle") {
+                    library.stopRecording(of: machine.id)
                 }
-                Button("Record the Screen with Sound…", systemImage: "record.circle") {
-                    library.startRecording(of: machine.id, sound: true)
-                }
+                // Shown dimmed: a machine films one monitor at a time.
+                recordItems.disabled(true).help("A machine records one display at a time")
+            } else {
+                Button("Stop Recording the Screen", systemImage: "stop.circle") { library.stopRecording(of: machine.id) }
             }
-            .help("Film the machine’s screen")
-            .disabled(paused)
+        } else {
+            recordItems.help("Film the machine’s screen").disabled(paused)
         }
         Divider()
         ShutdownLaterMenu(library: library, machine: machine)
@@ -102,6 +101,17 @@ struct MachineToolsItems: View {
             } else {
                 // The page asks, as it does for the menu bar.
                 Button("Set Up SSH…", systemImage: "terminal") { library.sshAsked = machine.id }
+            }
+        }
+    }
+
+    private var recordItems: some View {
+        Group {
+            Button("Record the Screen…", systemImage: "record.circle") {
+                library.startRecording(of: machine.id, sound: false)
+            }
+            Button("Record the Screen with Sound…", systemImage: "record.circle") {
+                library.startRecording(of: machine.id, sound: true)
             }
         }
     }

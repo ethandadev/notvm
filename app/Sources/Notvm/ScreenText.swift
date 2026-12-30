@@ -84,7 +84,7 @@ enum ScreenText {
 extension Library {
     /// Put the text on a machine's screen on the clipboard, and offer where a QR code on it leads. It is never gone to
     /// unasked. Tests say what `opening` does.
-    func putScreenText(of id: UUID, on clipboard: NSPasteboard = .general,
+    func putScreenText(of id: UUID, front: Bool = false, on clipboard: NSPasteboard = .general,
                        opening: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) async {
         // Asked for again while it is being read, as by a shortcut held down, the one reading is enough.
         guard readingScreens.insert(id).inserted else { return }
@@ -92,7 +92,9 @@ extension Library {
         // One of its own for each asking, and gone however this ends: it shows what was on the screen.
         let temporary = folder.appendingPathComponent("\(id.uuidString).\(UUID().uuidString).text.png")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        guard await ask("screenshot 0 \(temporary.path)", of: id, within: 5000) else { return }
+        var monitor = 0
+        if front, let machine = machines.first(where: { $0.id == id }) { monitor = await frontMonitor(of: machine) }
+        guard await ask(Self.screenshotRequest(of: monitor, to: temporary.path), of: id, within: 5000) else { return }
         // Gone before the reading, which takes a while, in which the app may be quit.
         let picture = try? Data(contentsOf: temporary)
         try? FileManager.default.removeItem(at: temporary)
@@ -127,7 +129,7 @@ struct CopyTextButton: View {
     let machine: Machine?
 
     var body: some View {
-        Button("Copy Text from the Screen") { if let machine { Task { await library.putScreenText(of: machine.id) } } }
+        Button("Copy Text from the Screen") { if let machine { Task { await library.putScreenText(of: machine.id, front: true) } } }
             .help("Read the text on the machine’s screen, on this Mac alone, and copy it")
             .disabled(!(machine.map { library.running.contains($0.id) && $0.hasControls } ?? false))
     }
@@ -140,7 +142,7 @@ extension PaletteCommand {
         return [PaletteCommand(id: "copy-text \(id)",
                                title: String(localized: "Copy Text from the Screen of \(machine.name)"),
                                symbol: "text.viewfinder", tags: machine.tags ?? []) {
-            Task { await library.putScreenText(of: id) }
+            Task { await library.putScreenText(of: id, front: true) }
         }]
     }
 }

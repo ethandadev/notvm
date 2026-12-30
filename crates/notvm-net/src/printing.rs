@@ -13,6 +13,7 @@ mod sink;
 pub use sink::{document_kind, open_documents_with, show_in_preview, Choice, Saver, MOST_JOB_BYTES, PDF_PRINTER};
 
 use crate::dav::{line, Body};
+use crate::limit;
 use ipp::{Answer, Request, Value, JOB, PRINTER};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -165,20 +166,19 @@ impl Printing {
         });
         let all = served.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for stream in limit::accepted(listener.incoming()) {
                 if all.connections.fetch_add(1, Ordering::AcqRel) >= CONNECTIONS {
                     all.connections.fetch_sub(1, Ordering::AcqRel);
                     continue;
                 }
                 let served = all.clone();
-                std::thread::spawn(move || {
-                    let port = stream.peer_addr().map(|a| a.port());
+                let started = std::thread::Builder::new().name("printing".into()).spawn(move || {
                     let _ = served.serve(stream);
-                    if let Ok(port) = port {
-                        served.ours.lock().unwrap().remove(&port);
-                    }
                     served.connections.fetch_sub(1, Ordering::AcqRel);
                 });
+                if started.is_err() {
+                    all.connections.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         });
         Ok(Printing { served, address })
@@ -192,6 +192,16 @@ impl Printing {
     /// Answer the connection made from `port` of the loopback address.
     pub fn admit(&self, port: u16) {
         self.served.ours.lock().unwrap().insert(port);
+    }
+
+    /// The connection from `port` is about to be closed. Another program may have the port next.
+    pub fn forget(&self, port: u16) {
+        self.served.ours.lock().unwrap().remove(&port);
+    }
+
+    #[cfg(test)]
+    pub fn admitted(&self) -> usize {
+        self.served.ours.lock().unwrap().len()
     }
 }
 

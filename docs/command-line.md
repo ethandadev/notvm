@@ -228,6 +228,7 @@ notvm ctl disk.img fork twin.img          # a second machine from this moment (s
 notvm ctl disk.img attach stick.img       # plug in a USB drive, and detach
 notvm ctl disk.img usb-stick ~/Photos     # a USB stick made of files and folders
 notvm ctl disk.img record demo.mp4        # film the screen (--sound for its sound), and record stop
+notvm ctl disk.img front-monitor          # the monitor whose window was last in front, counted from 0
 notvm ctl disk.img immersive on           # immersive mode of a machine with a window, and off
 notvm ctl disk.img on-top on              # keep its window above all other windows, and off
 notvm ctl disk.img live-screen on         # freeze its window's picture, to select text in it, and off
@@ -320,7 +321,8 @@ another version wrote the file and leave it. Not tried with Windows, which has n
 
 With `--window` each monitor has a window of its own, titled with its number from the second on. `notvm ctl` takes
 `--monitor <n>` (0, the first, if not given; 1 is the second) with `resize`, `move`, `click`, `doubleclick`,
-`rightclick`, `record` and `screenshot`, and the places are then pixels of that monitor. `--screenshot` and copying with
+`rightclick`, `record` and `screenshot`, and the places are then pixels of that monitor. A machine makes one
+recording at a time, of one monitor. `--screenshot` and copying with
 the keyboard take the first, and the focused window's.
 
 - **The pointer** (`ctl click` and the windows' mouse) is one tablet over the guest's whole desktop, and the host is
