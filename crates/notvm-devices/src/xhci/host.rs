@@ -11,6 +11,12 @@ const MAX_TRANSFER: usize = 16 << 20;
 /// How many TRBs one transfer descriptor may be made of.
 const MAX_TRBS: usize = 1024;
 
+/// The most threads at once, twice what 16 slots of 31 endpoints need: one whose endpoint was taken from it may have to
+/// wait for its device before it can end.
+const MOST_THREADS: usize = 2 * NSLOTS * 31;
+/// The most that all transfers being made may move together. One always may, whatever its size.
+const MOST_IN_HAND: usize = 256 << 20;
+
 const TRB_NOOP: u32 = 8;
 const CHAIN: u32 = 1 << 4;
 const INTERRUPT_ON_SHORT: u32 = 1 << 2;
@@ -136,16 +142,48 @@ struct Job {
 impl Inner {
     /// Ring the doorbell of an endpoint of a host device, starting its thread if it has none.
     pub(super) fn wake(&mut self, slot: usize, dci: usize) {
-        let me = self.me.clone();
-        let worker = self.workers.entry((slot, dci)).or_insert_with(|| {
-            let (doorbell, rung) = sync_channel(1);
-            let epoch = Arc::new(AtomicU64::new(0));
-            let mine = epoch.clone();
-            std::thread::spawn(move || run(me, rung, mine, slot, dci));
-            Worker { doorbell, epoch }
-        });
+        if !self.workers.contains_key(&(slot, dci)) {
+            let Some(worker) = self.hire(slot, dci) else {
+                self.owed.insert((slot, dci));
+                return;
+            };
+            self.workers.insert((slot, dci), worker);
+        }
         // Full is as good as rung.
-        let _ = worker.doorbell.try_send(());
+        let _ = self.workers[&(slot, dci)].doorbell.try_send(());
+    }
+
+    /// Start the thread of an endpoint, if there can be another.
+    fn hire(&mut self, slot: usize, dci: usize) -> Option<Worker> {
+        if self.threads >= MOST_THREADS {
+            return None;
+        }
+        let me = self.me.clone();
+        let (doorbell, rung) = sync_channel(1);
+        let epoch = Arc::new(AtomicU64::new(0));
+        let mine = epoch.clone();
+        let started = std::thread::Builder::new().name("usb".into()).spawn(move || {
+            run(&me, rung, mine, slot, dci);
+            if let Some(inner) = me.upgrade() {
+                let mut s = inner.lock().unwrap();
+                s.threads -= 1;
+                s.pay();
+            }
+        });
+        started.ok()?;
+        self.threads += 1;
+        Some(Worker { doorbell, epoch })
+    }
+
+    /// Ring the endpoints that had to wait for a thread or for room, now that there may be some.
+    fn pay(&mut self) {
+        std::mem::take(&mut self.owed).into_iter().for_each(|(slot, dci)| self.wake(slot, dci));
+    }
+
+    /// Whether this is the thread the endpoint has now. A slot may be taken away and enabled again while the thread
+    /// that served it waits for the device.
+    fn serves(&self, slot: usize, dci: usize, epoch: &Arc<AtomicU64>) -> bool {
+        self.workers.get(&(slot, dci)).is_some_and(|worker| Arc::ptr_eq(&worker.epoch, epoch))
     }
 
     /// Ring every endpoint of a host device: after a suspend nothing remembers that the guest is waiting on one, and
@@ -176,6 +214,7 @@ impl Inner {
 
     /// End the threads of a slot's endpoints.
     pub(super) fn retire(&mut self, slot: usize) {
+        self.owed.retain(|&(s, _)| s != slot);
         self.workers.retain(|&(s, _), _| s != slot);
     }
 
@@ -262,7 +301,12 @@ impl Inner {
             return None;
         }
         let wanted = setup.as_ref().map_or(total, |t| (t.d[1] >> 16) as usize);
-        let mut buffer = vec![0; if input { wanted.min(total) } else { total }];
+        let size = if input { wanted.min(total) } else { total };
+        if self.in_hand > 0 && self.in_hand + size > MOST_IN_HAND {
+            self.owed.insert((slot, dci));
+            return None;
+        }
+        let mut buffer = vec![0; size];
         if !input {
             let mut at = 0;
             for trb in &data {
@@ -374,32 +418,44 @@ fn perform(job: &mut Job, dci: usize, cancelled: &dyn Fn() -> bool) -> Outcome {
     }
 }
 
-fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slot: usize, dci: usize) {
+fn run(inner: &Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slot: usize, dci: usize) {
     let mut cores = notvm_core::cores::Follow::new(notvm_core::cores::Role::Worker);
     while rung.recv().is_ok() {
         cores.keep_up();
         loop {
-            let Some(inner) = inner.upgrade() else { return };
+            // The controller is not held on to while the device works, which may take for ever: when it is dropped, the
+            // transfer is given up.
+            let Some(controller) = inner.upgrade() else { return };
             let (began, job) = {
-                let mut s = inner.lock().unwrap();
+                let mut s = controller.lock().unwrap();
+                if !s.serves(slot, dci, &epoch) {
+                    return;
+                }
                 let job = s.next_job(slot, dci);
-                s.busy += job.is_some() as usize;
+                if let Some(job) = &job {
+                    s.busy += 1;
+                    s.in_hand += job.buffer.len();
+                }
                 (epoch.load(Ordering::SeqCst), job)
             };
+            drop(controller);
             let Some(mut job) = job else { break };
+            let size = job.buffer.len();
             let outcome = perform(&mut job, dci, &|| epoch.load(Ordering::SeqCst) != began);
-            let mut s = inner.lock().unwrap();
+            let Some(controller) = inner.upgrade() else { return };
+            let mut s = controller.lock().unwrap();
             s.busy -= 1;
+            s.in_hand -= size;
             // A cancelled transfer is told to nobody: its ring stays as it was, and it is made again if the guest
             // still wants it.
-            if epoch.load(Ordering::SeqCst) != began {
-                continue;
+            if epoch.load(Ordering::SeqCst) == began {
+                let outcome = match outcome {
+                    Outcome::Done(n) => Outcome::Done(n.min(size)),
+                    other => other,
+                };
+                s.finish(slot, dci, job, outcome);
             }
-            let outcome = match outcome {
-                Outcome::Done(n) => Outcome::Done(n.min(job.buffer.len())),
-                other => other,
-            };
-            s.finish(slot, dci, job, outcome);
+            s.pay();
         }
     }
 }
@@ -407,6 +463,7 @@ fn run(inner: Weak<Mutex<Inner>>, rung: Receiver<()>, epoch: Arc<AtomicU64>, slo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::sync::mpsc::TrySendError;
 
     /// The thread of an endpoint may wait on its device for ever: rings meanwhile must not pile up.
@@ -420,6 +477,149 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         s.wake(1, 2);
         assert!(matches!(s.workers[&(1, 2)].doorbell.try_send(()), Err(TrySendError::Full(()))));
+    }
+
+    /// A device that keeps every transfer until it is let go, as one that has nothing to say does. It gives a
+    /// cancelled one up after a while, or never, as a real device in the middle of a control request.
+    #[derive(Default)]
+    struct Keeps {
+        heeds: bool,
+        go: AtomicBool,
+        started: AtomicUsize,
+        inside: AtomicUsize,
+        most_bytes: AtomicUsize,
+        bytes: AtomicUsize,
+    }
+
+    impl HostDevice for Keeps {
+        fn speed(&self) -> Speed {
+            Speed::High
+        }
+        fn control(&self, _: [u8; 8], _: &mut [u8]) -> Outcome {
+            Outcome::Stall
+        }
+        fn transfer(&self, _: u8, _: bool, data: &mut [u8], cancelled: &dyn Fn() -> bool) -> Outcome {
+            let bytes = self.bytes.fetch_add(data.len(), Ordering::SeqCst) + data.len();
+            self.most_bytes.fetch_max(bytes, Ordering::SeqCst);
+            self.inside.fetch_add(1, Ordering::SeqCst);
+            self.started.fetch_add(1, Ordering::SeqCst);
+            while !self.go.load(Ordering::SeqCst) {
+                if self.heeds && cancelled() {
+                    std::thread::sleep(MOMENT * 50);
+                    break;
+                }
+                std::thread::sleep(MOMENT);
+            }
+            self.inside.fetch_sub(1, Ordering::SeqCst);
+            self.bytes.fetch_sub(data.len(), Ordering::SeqCst);
+            Outcome::Done(0)
+        }
+    }
+
+    const MOMENT: std::time::Duration = std::time::Duration::from_millis(1);
+
+    /// Whether `what` comes true within so many milliseconds.
+    fn soon(within: u32, what: impl Fn() -> bool) -> bool {
+        (0..within).any(|_| {
+            let so = what();
+            if !so {
+                std::thread::sleep(MOMENT);
+            }
+            so
+        })
+    }
+
+    const RAM: u64 = 0x4000_0000;
+    const RING: u64 = RAM + 0x4000;
+
+    /// A running controller with `device` in its third port, and at `RING` one transfer of `pieces` pieces of 128 KiB.
+    fn running(ram: &Arc<GuestRam>, device: Arc<dyn HostDevice>, pieces: u64) -> (Xhci, XhciInput) {
+        let (mut x, input) = Xhci::with_irq(ram.clone(), Box::new(|_| {}));
+        assert!(x.attach(device));
+        x.bar_write(0, OP, 4, 1);
+        for n in 0..pieces {
+            let flags = TRB_NORMAL << 10 | 1 | if n + 1 < pieces { CHAIN } else { 0 };
+            let trb = [(RAM + 0x8000) as u32, 0, 0x1ffff, flags];
+            trb.iter().enumerate().for_each(|(i, w)| ram.write(RING + 16 * n + 4 * i as u64, &w.to_le_bytes()));
+        }
+        (x, input)
+    }
+
+    /// Enable the slot anew with that transfer on the endpoint, as a guest that resets the device does, and ring.
+    fn ring_anew(x: &Xhci, slot: usize, endpoints: std::ops::Range<usize>) {
+        let mut s = x.inner.lock().unwrap();
+        s.retire(slot);
+        s.slots[slot] = Slot { enabled: true, port: 2, ..Default::default() };
+        for dci in endpoints {
+            s.slots[slot].eps[dci] = Ring { deq: RING, cycle: true, valid: true };
+            s.wake(slot, dci);
+        }
+    }
+
+    /// A guest that takes a slot away and back while the device is busy leaves a thread waiting each time.
+    #[test]
+    fn threads_left_waiting_on_a_device_do_not_pile_up() {
+        let ram = Arc::new(GuestRam::new(RAM, 1 << 20));
+        let device = Arc::new(Keeps::default());
+        let (x, _input) = running(&ram, device.clone(), 1);
+        for n in 1..MOST_THREADS + 20 {
+            ring_anew(&x, 1, 3..4);
+            soon(if n > MOST_THREADS { 5 } else { 2000 }, || device.inside.load(Ordering::SeqCst) == n);
+        }
+        assert_eq!(device.inside.load(Ordering::SeqCst), MOST_THREADS);
+        // The last ring is answered once one of them ends.
+        device.go.store(true, Ordering::SeqCst);
+        assert!(soon(5000, || device.started.load(Ordering::SeqCst) == MOST_THREADS + 1));
+        x.inner.lock().unwrap().retire(1);
+        assert!(soon(5000, || x.inner.lock().unwrap().threads == 0));
+    }
+
+    /// A thread whose endpoint was taken from it must not go on with the ring of the one that has it now.
+    #[test]
+    fn a_thread_that_was_let_go_takes_no_more_transfers() {
+        let ram = Arc::new(GuestRam::new(RAM, 1 << 20));
+        let device = Arc::new(Keeps { heeds: true, ..Default::default() });
+        let (x, _input) = running(&ram, device.clone(), 1);
+        ring_anew(&x, 1, 3..4);
+        assert!(soon(2000, || device.inside.load(Ordering::SeqCst) == 1));
+        ring_anew(&x, 1, 3..4);
+        assert!(soon(2000, || device.inside.load(Ordering::SeqCst) == 2));
+        assert!(soon(2000, || device.inside.load(Ordering::SeqCst) == 1), "both are at it");
+        std::thread::sleep(MOMENT * 100);
+        assert_eq!(device.started.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn what_all_transfers_together_hold_is_bounded_and_each_gets_its_turn() {
+        let ram = Arc::new(GuestRam::new(RAM, 1 << 20));
+        let device = Arc::new(Keeps::default());
+        let (x, _input) = running(&ram, device.clone(), 128);
+        // 16 slots for one device, each with four endpoints that take the most there is.
+        (1..=NSLOTS).for_each(|slot| ring_anew(&x, slot, 3..7));
+        std::thread::sleep(MOMENT * 300);
+        assert!(device.inside.load(Ordering::SeqCst) > 1);
+        device.go.store(true, Ordering::SeqCst);
+        assert!(soon(10_000, || device.started.load(Ordering::SeqCst) == NSLOTS * 4));
+        assert!(device.most_bytes.load(Ordering::SeqCst) <= MOST_IN_HAND);
+        assert!(soon(2000, || x.inner.lock().unwrap().in_hand == 0));
+    }
+
+    /// Finding 14 of the review: a controller dropped while a device keeps a transfer stayed for ever, thread and all.
+    #[test]
+    fn ten_thousand_controllers_are_made_and_dropped_and_none_is_left() {
+        let ram = Arc::new(GuestRam::new(RAM, 1 << 20));
+        let device = Arc::new(Keeps { heeds: true, ..Default::default() });
+        let mut left = Vec::new();
+        for n in 0..10_000 {
+            let (x, _input) = running(&ram, device.clone(), 1);
+            if n % 100 == 0 {
+                ring_anew(&x, 1, 3..4);
+                assert!(soon(2000, || x.inner.lock().unwrap().busy == 1));
+            }
+            left.push(Arc::downgrade(&x.inner));
+        }
+        assert!(soon(5000, || left.iter().all(|inner| inner.strong_count() == 0)));
+        assert!(soon(5000, || Arc::strong_count(&device) == 1), "a thread still has the device");
     }
 
     struct Idle;

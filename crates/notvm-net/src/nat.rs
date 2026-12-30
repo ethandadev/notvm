@@ -15,7 +15,7 @@
 use crate::bridge::Link;
 use crate::dav::Dav;
 use crate::helper::{self, Helper};
-use crate::limit::Limit;
+use crate::limit::{self, Limit};
 use crate::pcap::Pcap;
 use crate::pkt::*;
 use crate::printing::{self, Printing};
@@ -114,17 +114,63 @@ struct Flow {
     /// What the guest sent and is still to be written to the host: each connection has a thread for that, so that
     /// one the other end is slow to read holds up nothing but itself.
     upload: Mutex<Option<Sender<Upload>>>,
-    queued: Arc<AtomicUsize>,
+    held: Arc<Held>,
+}
+
+/// What all connections together hold.
+#[derive(Default)]
+struct Totals {
+    flows: AtomicUsize,
+    queued: AtomicUsize,
+}
+
+/// What one connection holds, for as long as any thread still works for it: one that both ends have finished with is
+/// forgotten at once, but what the guest sent may take the host much longer to accept.
+struct Held {
+    totals: Arc<Totals>,
+    /// The uploads waiting to be written, as [`upload_cost`] counts them.
+    queued: AtomicUsize,
+}
+
+impl Held {
+    /// Another connection, unless there are `most`.
+    fn new(totals: &Arc<Totals>, most: usize) -> Option<Arc<Held>> {
+        let held = Arc::new(Held { totals: totals.clone(), queued: AtomicUsize::new(0) });
+        (totals.flows.fetch_add(1, Ordering::AcqRel) < most).then_some(held)
+    }
+
+    /// Whether another `cost` may wait. A connection with nothing waiting always gets on.
+    fn room(&self, cost: usize) -> bool {
+        let queued = self.queued.load(Ordering::Acquire);
+        queued == 0 || queued + cost <= UPLOAD_HELD && self.totals.queued.load(Ordering::Acquire) + cost <= UPLOADS_HELD
+    }
+
+    fn add(&self, cost: usize) {
+        self.queued.fetch_add(cost, Ordering::AcqRel);
+        self.totals.queued.fetch_add(cost, Ordering::AcqRel);
+    }
+
+    fn done(&self, cost: usize) {
+        self.queued.fetch_sub(cost, Ordering::AcqRel);
+        self.totals.queued.fetch_sub(cost, Ordering::AcqRel);
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.totals.queued.fetch_sub(*self.queued.get_mut(), Ordering::AcqRel);
+        self.totals.flows.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl Flow {
-    fn new(st: TcpState, writer: Option<TcpStream>) -> Arc<Flow> {
+    fn new(st: TcpState, writer: Option<TcpStream>, held: Arc<Held>) -> Arc<Flow> {
         Arc::new(Flow {
             st: Mutex::new(st),
             cv: Condvar::new(),
             writer: Mutex::new(writer),
             upload: Mutex::new(None),
-            queued: Arc::default(),
+            held,
         })
     }
 }
@@ -143,6 +189,7 @@ struct Inner {
     tx: SyncSender<Vec<u8>>,
     guest_mac: Mutex<[u8; 6]>,
     tcp: Mutex<HashMap<TcpKey, Arc<Flow>>>,
+    totals: Arc<Totals>,
     udp: Mutex<HashMap<UdpKey, Arc<UdpSocket>>>,
     /// Datagrams from the guest still waiting for some of their fragments.
     fragments: Mutex<Reassembly>,
@@ -418,6 +465,8 @@ const WINDOW_SHIFT: u8 = 4;
 const MAX_IN_FLIGHT: u32 = 512 << 10;
 /// The most of one connection's upload held while the host has yet to take it. More than the guest's window.
 const UPLOAD_HELD: usize = 2 << 20;
+/// The same of all connections together.
+const UPLOADS_HELD: usize = 256 << 20;
 
 /// The most acknowledgements held back at once. A connection with one more to hold writes no further until there is
 /// room: a guest that sends on without waiting for them is otherwise remembered for every segment.
@@ -550,10 +599,12 @@ impl Nat {
     }
 
     fn with_caps(tx: SyncSender<Vec<u8>>, caps: Caps) -> Nat {
+        limit::raise_file_limit();
         Nat(Arc::new(Inner {
             tx,
             guest_mac: Mutex::new([0xff; 6]),
             tcp: Mutex::new(HashMap::new()),
+            totals: Arc::default(),
             udp: Mutex::new(HashMap::new()),
             fragments: Default::default(),
             fragment_id: Default::default(),
@@ -748,7 +799,7 @@ impl Nat {
         self.0.forwards.lock().unwrap().push((port, guest_port));
         let me = self.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for stream in limit::accepted(listener.incoming()) {
                 me.tcp_accept(stream, guest_port);
             }
         });
@@ -1531,8 +1582,7 @@ impl Nat {
             }
         }
         let mut need_ack = !payload.is_empty();
-        let held = flow.queued.load(Ordering::Acquire);
-        if in_order && held > 0 && held + upload_cost(data.len()) > UPLOAD_HELD {
+        if in_order && !flow.held.room(upload_cost(data.len())) {
             // No room: it is as if this had not arrived, and the guest will send it again. An acknowledgement of what
             // came before, repeated for every segment, would make it send all the faster.
             (data, in_order, need_ack) = (&[], false, false);
@@ -1541,7 +1591,9 @@ impl Nat {
             st.g_next = st.g_next.wrapping_add(data.len() as u32);
         }
         let fin_in_order = flags & TCP_FIN != 0 && seq.wrapping_add(payload.len() as u32) == st.g_next;
-        if fin_in_order && !st.fin_rcvd {
+        // Only the first counts: a guest may say it over and over, and each would wait its turn to be written.
+        let fin_rcvd_now = fin_in_order && !st.fin_rcvd;
+        if fin_rcvd_now {
             st.g_next = st.g_next.wrapping_add(1);
             st.fin_rcvd = true;
             need_ack = true;
@@ -1550,7 +1602,6 @@ impl Nat {
         }
         let (our_seq, g_next) = (st.our_seq, st.g_next);
         let done = st.fin_sent && st.fin_rcvd && st.acked == st.our_seq;
-        let fin_rcvd_now = fin_in_order;
         drop(st);
 
         if !data.is_empty() || fin_rcvd_now {
@@ -1570,15 +1621,15 @@ impl Nat {
         if slot.is_none() {
             let (queue, uploads) = channel::<Upload>();
             let stream = flow.writer.lock().unwrap().as_ref().and_then(|s| s.try_clone().ok());
-            let (me, queued) = (self.clone(), flow.queued.clone());
-            if !spawn("nat-write", move || me.tcp_writer(key, stream, uploads, &queued)) {
+            let (me, held) = (self.clone(), flow.held.clone());
+            if !spawn("nat-write", move || me.tcp_writer(key, stream, uploads, &held)) {
                 // No thread to write it: the bytes are lost, and the guest has to hear that.
                 drop(slot);
                 return self.abort(&key, upload.ack.0, upload.ack.1);
             }
             *slot = Some(queue);
         }
-        flow.queued.fetch_add(upload_cost(upload.data.len()), Ordering::AcqRel);
+        flow.held.add(upload_cost(upload.data.len()));
         if let Some(queue) = slot.as_ref() {
             let _ = queue.send(upload);
         }
@@ -1596,13 +1647,13 @@ impl Nat {
     }
 
     /// Guest -> host direction. Ends when the connection is forgotten and everything it sent is written.
-    fn tcp_writer(&self, key: TcpKey, mut stream: Option<TcpStream>, uploads: Receiver<Upload>, queued: &AtomicUsize) {
+    fn tcp_writer(&self, key: TcpKey, mut stream: Option<TcpStream>, uploads: Receiver<Upload>, held: &Held) {
         for Upload { data, fin, ack: (seq, g_next), need_ack } in uploads {
             if !data.is_empty() && stream.as_mut().is_some_and(|w| w.write_all(&data).is_err()) {
                 // The bytes are lost: the guest has to hear that the connection is broken, not that all is well.
                 return self.abort(&key, seq, g_next);
             }
-            queued.fetch_sub(upload_cost(data.len()), Ordering::AcqRel);
+            held.done(upload_cost(data.len()));
             if fin {
                 if let Some(w) = &stream {
                     let _ = w.shutdown(Shutdown::Write);
@@ -1630,6 +1681,10 @@ impl Nat {
             notvm_core::debug_limited!(20, "net", "a connection to a time server ({} port {}) refused", key.1, key.2);
             return self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
         }
+        let Some(held) = Held::new(&self.0.totals, self.0.caps.tcp) else {
+            notvm_core::debug_limited!(20, "net", "too many TCP connections: one refused");
+            return self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
+        };
         let flow = Flow::new(
             TcpState {
                 g_next,
@@ -1645,16 +1700,9 @@ impl Nat {
                 lost: Unacked::default(),
             },
             None,
+            held,
         );
-        {
-            let mut flows = self.0.tcp.lock().unwrap();
-            if flows.len() >= self.0.caps.tcp {
-                drop(flows);
-                notvm_core::debug_limited!(20, "net", "too many TCP connections: one refused");
-                return self.emit_tcp(&key, 0, g_next, TCP_RST | TCP_ACK, &[], &[]);
-            }
-            flows.insert(key, flow.clone());
-        }
+        self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
         let started = spawn("nat-tcp", move || {
             let gateway = key.1 == IpAddr::V4(me.lan().gateway);
@@ -1694,6 +1742,8 @@ impl Nat {
                     return;
                 }
             };
+            // Asked for now: a connection that was reset does not say any more.
+            let from = stream.local_addr().ok();
             let _ = stream.set_nodelay(true);
             let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
             *flow.writer.lock().unwrap() = stream.try_clone().ok();
@@ -1710,7 +1760,12 @@ impl Nat {
                 }
                 me.emit_tcp(&key, isn, st.g_next, TCP_SYN | TCP_ACK, &options, &[]);
             }
-            me.tcp_reader(key, flow, stream);
+            me.tcp_reader(key, flow, &stream);
+            // While the port is still held, so that nobody else has it yet.
+            if let Some(from) = from {
+                share.inspect(|dav| dav.forget(from.port()));
+                print.inspect(|print| print.forget(from.port()));
+            }
         });
         if !started {
             // No thread for it: as if nothing listened.
@@ -1721,9 +1776,9 @@ impl Nat {
 
     /// Open a connection into the guest for one accepted on a forwarded port.
     fn tcp_accept(&self, stream: TcpStream, guest_port: u16) {
-        if self.0.tcp.lock().unwrap().len() >= self.0.caps.tcp {
+        let Some(held) = Held::new(&self.0.totals, self.0.caps.tcp) else {
             return; // too many: the connection is closed
-        }
+        };
         let Ok(peer) = stream.peer_addr() else { return };
         let lan = self.lan();
         let key: TcpKey = (guest_port, IpAddr::V4(lan.gateway), peer.port(), IpAddr::V4(lan.guest));
@@ -1745,6 +1800,7 @@ impl Nat {
                 lost: Unacked::default(),
             },
             stream.try_clone().ok(),
+            held,
         );
         self.0.tcp.lock().unwrap().insert(key, flow.clone());
         let me = self.clone();
@@ -1761,7 +1817,7 @@ impl Nat {
             let open = st.connected && !st.closed;
             drop(st);
             if open {
-                me.tcp_reader(key, flow, stream);
+                me.tcp_reader(key, flow, &stream);
             } else {
                 // Dropping `flow` and `stream` closes the host side.
                 me.0.tcp.lock().unwrap().remove(&key);
@@ -1773,7 +1829,7 @@ impl Nat {
     }
 
     /// Host -> guest direction: read from the host socket and segment into the guest's window.
-    fn tcp_reader(&self, key: TcpKey, flow: Arc<Flow>, mut stream: TcpStream) {
+    fn tcp_reader(&self, key: TcpKey, flow: Arc<Flow>, mut stream: &TcpStream) {
         // As much as the Mac has ready, in one call; it is cut into segments here.
         let mut buf = vec![0u8; READ_SIZE];
         let mss = if key.1.is_ipv4() { MSS } else { MSS6 };
@@ -2730,7 +2786,7 @@ mod tests {
             closed: false,
             lost: Unacked::default(),
         };
-        let flow = Flow::new(st, None);
+        let flow = Flow::new(st, None, Held::new(&nat.0.totals, CAPS.tcp).unwrap());
         let (queue, uploads) = std::sync::mpsc::channel();
         *flow.upload.lock().unwrap() = Some(queue);
         nat.0.tcp.lock().unwrap().insert((40000, GW_IP.into(), 80, GUEST_IP.into()), flow);
@@ -2749,9 +2805,11 @@ mod tests {
         }
         drop(queue);
         let me = nat.clone();
+        let held = Held::new(&nat.0.totals, 1).unwrap();
+        held.add(LATER * 4 * MSS);
         let key: TcpKey = (40000, GW_IP.into(), 80, GUEST_IP.into());
         // Left waiting when the test ends: at this speed it would take most of a minute.
-        let writer = std::thread::spawn(move || me.tcp_writer(key, None, uploads, &AtomicUsize::new(usize::MAX)));
+        let writer = std::thread::spawn(move || me.tcp_writer(key, None, uploads, &held));
         std::thread::sleep(Duration::from_millis(500));
         assert!(!writer.is_finished(), "all of it was taken in at once");
     }
@@ -2767,6 +2825,100 @@ mod tests {
             nat.handle(&tcp_from_guest(GW_IP, 80, seq, 1, TCP_ACK, b"x"));
         }
         assert_eq!(uploads.try_iter().count(), UPLOAD_HELD / UPLOAD_LEAST);
+    }
+
+    /// The end of a connection, said again and again while the host takes nothing, is kept once.
+    #[test]
+    fn an_end_said_again_and_again_is_kept_once() {
+        let (tx, _rx) = sync_channel(10_000);
+        let nat = Nat::new(tx, GMAC);
+        let uploads = connection(&nat);
+        nat.handle(&tcp_from_guest(GW_IP, 80, 1, 1, TCP_ACK | TCP_FIN, b"x"));
+        for _ in 0..1000 {
+            nat.handle(&tcp_from_guest(GW_IP, 80, 3, 1, TCP_ACK | TCP_FIN, &[]));
+            nat.handle(&tcp_from_guest(GW_IP, 80, 2, 1, TCP_ACK | TCP_FIN, &[]));
+        }
+        assert_eq!(uploads.try_iter().filter(|upload| upload.fin).count(), 1);
+    }
+
+    /// A connection both ends have finished with is still one while the host has yet to take what the guest sent.
+    #[test]
+    fn a_connection_still_being_written_counts_against_the_cap() {
+        let (nat, rx) = small_caps();
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let chunk = vec![7u8; 32 << 10];
+        let from = |sport: u16, seq: u32, ack: u32, flags: u8, payload: &[u8]| {
+            let seg = tcp_segment(GUEST_IP, GW_IP, sport, port, seq, ack, flags, 65535, &[], payload);
+            guest_ip_frame(GW_IP, PROTO_TCP, &seg)
+        };
+        let mut quiet = Vec::new();
+        for sport in [40000, 40001] {
+            nat.handle(&from(sport, 1000, 0, TCP_SYN, &[]));
+            let isn = next_tcp(&rx).1;
+            // The other end has said all it will, and takes nothing.
+            let (held, _) = server.accept().unwrap();
+            held.shutdown(Shutdown::Write).unwrap();
+            quiet.push(held);
+            while next_tcp(&rx).0 & TCP_FIN == 0 {}
+            let mut seq = 1001u32;
+            for _ in 0..60 {
+                nat.handle(&from(sport, seq, isn + 2, TCP_ACK, &chunk));
+                seq += chunk.len() as u32;
+                while rx.try_recv().is_ok() {}
+            }
+            nat.handle(&from(sport, seq, isn + 2, TCP_ACK | TCP_FIN, &[]));
+            while rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
+            assert!(nat.0.tcp.lock().unwrap().is_empty(), "both ends have finished");
+        }
+        nat.handle(&from(40002, 1000, 0, TCP_SYN, &[]));
+        assert_eq!(next_tcp(&rx).0, TCP_RST | TCP_ACK, "a third was opened with two still writing");
+        // Once nobody is there to take it, there is room again.
+        drop(quiet);
+        let opened = (0..50).any(|n| {
+            std::thread::sleep(Duration::from_millis(100));
+            nat.handle(&from(41000 + n, 1000, 0, TCP_SYN, &[]));
+            next_tcp(&rx).0 == TCP_SYN | TCP_ACK
+        });
+        assert!(opened);
+    }
+
+    #[test]
+    fn what_all_connections_hold_together_is_bounded_and_let_go_with_them() {
+        let totals = Arc::default();
+        let flows: Vec<_> = (0..CAPS.tcp).map(|_| Held::new(&totals, CAPS.tcp).unwrap()).collect();
+        assert!(Held::new(&totals, CAPS.tcp).is_none());
+        for held in &flows {
+            while held.room(MSS) {
+                held.add(MSS);
+            }
+        }
+        // Each gets one piece on its way, however much the others hold.
+        assert!(flows.iter().all(|held| held.queued.load(Ordering::Acquire) >= MSS));
+        assert!(totals.queued.load(Ordering::Acquire) <= UPLOADS_HELD + CAPS.tcp * MSS);
+        drop(flows);
+        assert_eq!((totals.flows.load(Ordering::Acquire), totals.queued.load(Ordering::Acquire)), (0, 0));
+    }
+
+    /// A connection that the folder or the printer turned down, as there were too many, leaves no port behind that
+    /// another program on the Mac could then come from.
+    #[test]
+    fn a_port_is_not_the_guests_any_more_once_its_connection_is_gone() {
+        let (nat, rx) = setup_closed();
+        let dir = std::env::temp_dir().join(format!("notvm-nat-ports-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dav = Dav::start_with(&dir, false, 0).unwrap();
+        nat.share(dav.clone());
+        nat.handle(&tcp_from_guest(GW_IP, 80, 1000, 0, TCP_SYN, &[]));
+        let isn = next_tcp(&rx).1;
+        while next_tcp(&rx).0 & (TCP_FIN | TCP_RST) == 0 {}
+        nat.handle(&tcp_from_guest(GW_IP, 80, 1001, isn + 2, TCP_ACK | TCP_FIN, &[]));
+        let forgotten = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            dav.admitted() == 0
+        });
+        assert!(forgotten, "{} left", dav.admitted());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2915,6 +3067,15 @@ mod tests {
 
     // ---- Limits on what the guest may open, and where it may go ----
 
+    #[test]
+    fn a_network_raises_the_limit_on_open_files() {
+        let _network = setup();
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `limit` is writable.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, 0);
+        assert!(limit.rlim_cur >= limit.rlim_max.min(10240), "{}", limit.rlim_cur);
+    }
+
     fn small_caps() -> (Nat, Receiver<Vec<u8>>) {
         let (tx, rx) = sync_channel(256);
         let nat = Nat::with_caps(tx, Caps { tcp: 2, udp: 2, pings: 1, ..CAPS });
@@ -2939,7 +3100,7 @@ mod tests {
                 closed: false,
                 lost: Unacked::default(),
             };
-            Flow::new(st, None)
+            Flow::new(st, None, Held::new(&nat.0.totals, 2).unwrap())
         };
         for n in 0..2u16 {
             let key = (1000 + n, IpAddr::V4(GW_IP), 80, IpAddr::V4(GUEST_IP));

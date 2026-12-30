@@ -73,6 +73,9 @@ struct Stream {
     /// Flips with every picture, which is how the guest tells them apart.
     odd: bool,
     asked: Option<Instant>,
+    /// Whether a thread is watching for the guest to stop asking. One is enough, however often the guest starts the
+    /// camera again.
+    watched: bool,
 }
 
 pub struct UsbCamera {
@@ -184,7 +187,7 @@ impl UsbCamera {
         stream.source = if self.test {
             let alive = Arc::new(());
             let (frames, watching) = (self.frames.clone(), Arc::downgrade(&alive));
-            std::thread::spawn(move || {
+            let drawing = std::thread::Builder::new().name("camera-bars".into()).spawn(move || {
                 let start = Instant::now();
                 for number in 1.. {
                     if watching.upgrade().is_none() {
@@ -197,7 +200,7 @@ impl UsbCamera {
                     );
                 }
             });
-            Some(Source::Test(alive))
+            drawing.is_ok().then_some(Source::Test(alive))
         } else {
             let session = avf::Session::start(width as usize, height as usize, self.frames.clone());
             if session.is_none() {
@@ -205,19 +208,27 @@ impl UsbCamera {
             }
             session.map(Source::Mac)
         };
+        if stream.watched {
+            return;
+        }
         let shared = Arc::downgrade(&self.stream);
-        std::thread::spawn(move || loop {
+        let watching = std::thread::Builder::new().name("camera-watch".into()).spawn(move || loop {
             std::thread::sleep(Duration::from_millis(250));
             let Some(shared) = shared.upgrade() else { return };
             let mut stream = shared.lock().unwrap();
-            if stream.source.is_none() {
-                return;
-            }
             if stream.asked.is_none_or(|at| at.elapsed() > IDLE) {
                 stream.source = None;
+            }
+            if stream.source.is_none() {
+                stream.watched = false;
                 return;
             }
         });
+        stream.watched = watching.is_ok();
+        if !stream.watched {
+            // Nothing would let the camera go again.
+            stream.source = None;
+        }
     }
 
     fn descriptor(&self, kind: u8, index: u8) -> Option<Vec<u8>> {
@@ -411,6 +422,22 @@ mod tests {
         assert_ne!(parity[0], parity[1]);
         ask(&camera, [0x02, 1, 0, 0, ENDPOINT, 0, 0, 0], &mut []);
         assert!(camera.stream.lock().unwrap().source.is_none());
+    }
+
+    #[test]
+    fn a_camera_started_again_and_again_is_watched_by_one_thread() {
+        let camera = UsbCamera { stream: Arc::default(), frames: Arc::default(), test: true };
+        for _ in 0..50 {
+            assert!(matches!(camera.transfer(ENDPOINT, false, &mut [0; PAYLOAD], &|| false), Outcome::Done(_)));
+            ask(&camera, [0x02, 1, 0, 0, ENDPOINT, 0, 0, 0], &mut []);
+        }
+        // What each of them holds of the camera.
+        assert_eq!(Arc::weak_count(&camera.stream), 1);
+        // It ends with the camera, and the next start has one again.
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(Arc::weak_count(&camera.stream), 0);
+        assert!(matches!(camera.transfer(ENDPOINT, false, &mut [0; PAYLOAD], &|| false), Outcome::Done(_)));
+        assert_eq!(Arc::weak_count(&camera.stream), 1);
     }
 
     #[test]
