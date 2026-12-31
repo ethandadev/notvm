@@ -319,6 +319,10 @@ given the file and answers the process with a generic icon.
   `replug`, `pause`, `resume`, `pressure`, `log`, `fork`, `suspend` and the resume from it, `shutdown` and `stop`;
   `--gpu` with 3D (glmark2 on the Mac's GPU), audio output, the serial socket, a serial device (a pty), `--gdb` on a
   socket, `--stealth --disposable`, a `.ndisk` on a backing disk, `--vm-network`, and an encrypted disk.
+- With the stricter sandbox of 1.6, a Debian machine without a window and without 3D, its disk reached over a link: boot, a
+  second disk, a USB disk and a stick made of files, the network and a forwarded port, a shared folder, a web share, the
+  clipboard helper with a file each way, printing to a PDF, audio, `mute`, `volume`, `screenshot`, `suspend` and the resume
+  from it. The sandbox's log named nothing that the machine needed.
 - For the window and 3D, headless, with the profile that `--window --gpu` gives: the machine's process with 3D (`glxinfo`
   names `virgl (Apple M3 Max)`, glmark2 scores 1353, a screenshot of glmark2's window in the guest), audio output
   (`aplay` of silence), a recording and `screenshot`, with no refusal in the sandbox's log; and the client described
