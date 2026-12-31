@@ -100,7 +100,7 @@ kernel, initrd, firmware and profile need nothing: they are open already.
 
 A window and 3D are drawn from the machine's process, through Apple's own graphics software. What that asks of the system
 shows only when it runs, and the four refusals that are new in 1.6 have not been run with it. These machines are to get
-them in a later version, once that has been tried. A test compares their profile with the one of 1.5.1
+them in a later version, once that has been tried. A test compares their profile with the one of 1.5
 (`confine::tests::a_machine_with_a_window_or_3d_has_the_profile_of_1_5_1`). The one thing they are given more is, with a fingerprint
 reader, the name under which its new list is written before it takes the old one's place.
 

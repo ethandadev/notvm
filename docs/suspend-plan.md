@@ -10,7 +10,7 @@ guest runs a single instruction: going back to it a second time, after the disk 
 filesystem.
 
 The version number says how the file is laid out, for which hardware, and which release's devices filled it in. A notvm
-that does not know the number says that another version wrote the file, and leaves it as it is. So 1.5.1 and older do
+that does not know the number says that another version wrote the file, and leaves it as it is. So 1.5 and older do
 with every file of 1.6, and 1.6 reads all of theirs.
 
 The file holds, in order: a header (version, the machine's shape), the interrupt controller, each processor, each
