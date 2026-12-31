@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>notvm changelog: release notes for every version | notvm</title>
-<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.5.0, with the release notes for each.">
+<meta name="description" content="What changed in each notvm release, from 0.1.0 to 1.6.0, with the release notes for each.">
 <link rel="canonical" href="https://notvm.ethandadev.com/changelog/">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
@@ -21,7 +21,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://notvm.ethandadev.com/changelog/">
 <meta property="og:title" content="notvm changelog: release notes for every version | notvm">
-<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.5.0, with the release notes for each.">
+<meta property="og:description" content="What changed in each notvm release, from 0.1.0 to 1.6.0, with the release notes for each.">
 <meta property="og:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -29,13 +29,13 @@
 <meta property="og:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="notvm changelog: release notes for every version | notvm">
-<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.5.0, with the release notes for each.">
+<meta name="twitter:description" content="What changed in each notvm release, from 0.1.0 to 1.6.0, with the release notes for each.">
 <meta name="twitter:image" content="https://notvm.ethandadev.com/img/social.png">
 <meta name="twitter:image:alt" content="The notvm app on a Mac, beside the words It thinks it's a laptop.">
 <link rel="stylesheet" href="/style.css?v=af602223">
 <link rel="stylesheet" href="/pages.css?v=994a72ae">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://notvm.ethandadev.com/"},{"@type":"ListItem","position":2,"name":"Changelog","item":"https://notvm.ethandadev.com/changelog/"}]}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.5.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-30","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","url":"https://notvm.ethandadev.com/changelog/","mainEntityOfPage":"https://notvm.ethandadev.com/changelog/","name":"notvm changelog","headline":"notvm changelog","description":"What changed in each notvm release, from 0.1.0 to 1.6.0, with the release notes for each.","inLanguage":"en","dateModified":"2026-12-31","datePublished":"2026-12-21","image":"https://notvm.ethandadev.com/img/social.png","author":{"@id":"https://notvm.ethandadev.com/#author"},"publisher":{"@id":"https://notvm.ethandadev.com/#author"},"isPartOf":{"@id":"https://notvm.ethandadev.com/#site"},"@type":"WebPage"}</script>
 </head>
 <body class="inner">
 <a class="skip" href="#main">Skip to the page</a>
@@ -44,8 +44,134 @@
 <div class="crumbs" role="navigation" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li aria-current="page">Changelog</li></ol></div>
 <article>
 <h1>notvm changelog</h1>
-<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.5.0.</p>
-<p class="fine">Newest first. These are the release notes, from 1.5.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<p class="lead">The release notes for every published version of notvm, newest first. The latest release is 1.6.0.</p>
+<p class="fine">Newest first. These are the release notes, from 1.6.0 back to 0.1.0. <a href="/feed.xml">Atom feed of releases</a></p>
+<section class="release" id="v1.6.0"><h2>notvm 1.6.0</h2><p class="fine"><time datetime="2026-12-31">31 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.6.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
+<p>This version corrects a security fault in shared folders. New machines start with newer firmware, and the machines you have stay as they are. Debian can set itself up. The app takes disks of more programs, and encrypts more of what a machine keeps. Nothing in the graphics has changed.</p>
+<h3>What matters most</h3>
+<ul>
+<li><strong>What you move out of a shared folder on the Mac is now out of the machine&#x27;s reach</strong>, also when you move it to the Trash. Until now, a program in the machine that had such a file open could go on reading it, and in a folder shared for writing also go on changing it, until the program closed it or the machine was shut down. It could also have given the file a second name in the shared folder, a hard link, and that stays. By reading the code, every version of notvm with shared folders has this. We found it ourselves and know of no use of it, but notvm cannot tell whether it happened to you.</li>
+<li>Files that have a second name are listed by <code>find FOLDER -type f -links +1</code> in Terminal on the Mac, with your shared folder in place of FOLDER. Many programs make such links for good reasons, so one in the list is no sign of harm by itself.</li>
+<li>A change that was already under way at the moment you move the file can still reach it.</li>
+<li>If the file is changed after you moved it out, and deleted later, there are rare cases in which a program that still has it open can read it once more. To be sure, shut the machine down first.</li>
+<li><strong>Leave Vulkan off for now, in this version and in those before it.</strong> While we tested Vulkan, a whole Mac crashed and restarted, in the software of its graphics chip. The cause is not proved. From what we read since, a faulty or hostile program in a machine with Vulkan turned on may be able to do the same, and then unsaved work in every app is lost. Vulkan is off unless you turned it on in the machine&#x27;s settings. We found nothing like it in the usual 3D, which is OpenGL. A correction is being written. <strong>Nothing of it is in this version.</strong></li>
+</ul>
+<h3>Who should update first</h3>
+<ul>
+<li>Everybody who shares a folder with a machine, and above all with a machine that runs what you do not trust.</li>
+<li>Shut down your machines before you update.</li>
+</ul>
+<h3>What changes in shared folders</h3>
+<ul>
+<li><strong>Programs in the machine can no longer make hard links in a shared folder.</strong> A hard link is a second name for the same file, and with one the machine could keep a file that you moved out. They are told &quot;Operation not permitted&quot;. Hard links that you make on the Mac still work, and symbolic links work as before.</li>
+<li>These fail in a shared folder: <code>ln</code> without <code>-s</code>, <code>cp -a</code> and <code>tar</code> with files that are hard links of each other, <code>git clone --local</code>, and installing packages into the folder with <code>dpkg</code>.</li>
+<li>These still work there: plain <code>cargo build</code>, <code>git clone</code> and <code>npm install</code>. A second <code>cargo build</code> warns &quot;hard linking files in the incremental compilation cache failed. copying files instead&quot;, and goes on.</li>
+<li><code>cargo build</code> also copies the finished program again each time, even if nothing has changed. That takes longer for a large program.</li>
+<li>The way out: do such work on the machine&#x27;s own disk and copy the result into the shared folder.</li>
+<li>A program in the machine that has a file open gets an error when you move that file out of the folder on the Mac. Moving it to another place within the folder changes nothing for it.</li>
+<li>A file that you delete on the Mac stays usable for a program in the machine that has it open, with three exceptions. There the program is told &quot;Stale file handle&quot;:</li>
+<li>the Mac changed the file, and deleted it before the machine used it again;</li>
+<li>a program on the Mac goes on writing to the file after it is deleted;</li>
+<li>a program on the Mac saves by exchanging the file for a temporary one outside the folder. Opening the file by its name again helps where there is one.</li>
+</ul>
+<h3>New machines have newer firmware</h3>
+<ul>
+<li>Firmware is what runs in a machine before its system starts. The newer one gives the system a start picture and the time that starting took, as a laptop does. Its boot menu is called Setup.</li>
+<li>A new Linux machine can run virtual machines of its own, on a Mac with an M3 or newer. You turn this on from the command line. The app does not offer it yet.</li>
+<li><strong>The machines you have do not change.</strong> Each keeps its hardware and its firmware when you update notvm. A copy keeps what the original has. This matters because Windows can tie its disk encryption to them.</li>
+<li>If you go back to notvm 1.5, it starts a machine made with 1.6 with the older firmware, and does not say so.</li>
+<li><strong>Going back to 1.5: shut your machines down in 1.6 first, do not leave one suspended.</strong> 1.5 resumes no machine that 1.6 suspended, whichever version made the machine. It says that another version of notvm wrote the saved state, and leaves it as it is. Do not discard it, although 1.5 offers that: 1.6 still resumes it. 1.6 resumes what 1.5 suspended.</li>
+<li>Debian installs on a new machine and starts from its disk. The installers of Fedora, Ubuntu, Pop!_OS, elementary OS, openSUSE and Gentoo start as far as their first screen. <strong>We have not tried Windows on a new machine.</strong></li>
+</ul>
+<h3>Debian sets itself up</h3>
+<ul>
+<li>Press Set Up by Itself beside Debian, give a name and a password, and Debian installs as far as its login screen with no further questions. You get the Xfce desktop.</li>
+<li>It needs an internet connection and a disk of at least 16 GB. On this Mac it took about 18 minutes, most of which depends on the download.</li>
+<li>notvm does not keep your password. The installer gets only a scrambled form of it, on a temporary drive that is deleted when the installer ends.</li>
+<li>If it cannot finish, it stops after some minutes and says why: it could not download from Debian, the disk is too small, or the installer stopped at a question. It also says what you can do.</li>
+</ul>
+<h3>Disks from other programs</h3>
+<ul>
+<li>The app now takes VDI, VHD and VHDX disks too, with the same button or by dropping them. It makes a copy and does not change your file.</li>
+<li>If a file cannot be copied, the app says why: it is damaged, it cannot be read, or it is too large.</li>
+<li>Some disk images need other files. The app shows their names and asks you before it reads them.</li>
+</ul>
+<h3>Encrypted disks</h3>
+<ul>
+<li>A machine installed from a system that notvm downloads can now be encrypted as it is made.</li>
+<li>A second disk can be encrypted, with a password of its own.</li>
+<li>If only the second disk is encrypted, the machine cannot be suspended or forked. The app says so where you choose the disk.</li>
+<li><strong>The fingerprints of an encrypted machine are now encrypted too.</strong> If they ever cannot be read, the machine still starts. It tells you to add them again, and keeps the old file.</li>
+<li>If you go back to notvm 1.5, it cannot read the encrypted fingerprints, and starts the machine without any. The file stays as it is until you add one there. Then 1.5 writes a new list over it: the fingerprints from before are gone, and the new ones lie unencrypted beside the disk until 1.6 starts the machine and encrypts them.</li>
+<li>The app forgets a saved password when you move its disk to the Trash, and a second disk&#x27;s when you detach it.</li>
+<li>Changing the password in the app changes the first disk only.</li>
+</ul>
+<h3>Network and sharing</h3>
+<ul>
+<li>A connection stays open when one side has finished and the other is still sending.</li>
+<li>A program that checks whether a quiet connection is still there now gets an answer. Before, it gave the connection up.</li>
+<li>Connections that nobody uses any more are closed.</li>
+<li><strong>If a shared file is replaced by another one on the Mac while the machine is suspended</strong>, a program in the machine that had it open gets the error &quot;Stale file handle&quot; after the resume. Open the file again. Many editors save by replacing the file. A file that is changed in place is not affected: the program reads the new text. This is for machines suspended with 1.6.</li>
+<li>A machine can add at most a million files and folders to a shared folder each time it runs. Those it removes do not count.</li>
+<li>A machine can print at most 30 documents a minute, and 500 each time it runs.</li>
+</ul>
+<h3>Also new or fixed</h3>
+<ul>
+<li><strong>The sandbox of a machine without a window and without 3D is stricter.</strong> You start such a machine from the command line. The sandbox is what macOS lets the machine&#x27;s process on the Mac do. It now also refuses programs that the machine does not need, cameras and microphones, and the network if you turned it off. <strong>Machines with a window, which is every machine in the app, and machines with 3D keep the sandbox of 1.5 for now.</strong> They get the stricter one in a later version, once that has been tried on a graphics chip. A machine with Vulkan, a camera, a microphone, a fingerprint reader or a bridged network still runs without the sandbox.</li>
+<li>The app now shows the memory a machine really takes. It used to show the same number as Activity Monitor, which can be up to twice the machine&#x27;s memory: macOS counts a page twice when both the machine and notvm have used it. <code>notvm ctl &lt;disk&gt; memory</code> says it too, and how much macOS counts twice. In a test with a Debian machine of 2 GB that had used all of its memory, notvm said 1,907 MB on the command line and macOS counted 3,520 MB. When the machine&#x27;s process was ended, the memory in use by the Mac&#x27;s programs fell by 1,909 MB. We have not looked at the number in the app&#x27;s window.</li>
+<li>The disk, the USB ports, the sound and the network card now stop using the machine&#x27;s memory when its system tells them to, as real ones do. This holds for the machines you have too, not only for new ones. Debian works with it. <strong>Windows was not tried.</strong></li>
+<li>A machine that was forced off can be started again at once. Before, notvm could say that its disk was in use.</li>
+<li>A copied machine appears in the list only when it is safely on the drive.</li>
+<li>For those who use the command line: up to 16 programs can be connected to a machine&#x27;s serial port at once, and one that has left makes room.</li>
+</ul>
+<h3>Fixed from earlier versions</h3>
+<ul>
+<li><strong>What the Mac and the machine both add to the end of one file is all kept.</strong> The machine could write over a line that the Mac had just added. If both write at the same moment, a line of the Mac can still land in the middle of one of the machine&#x27;s: Linux can send a line that crosses a 4 KB boundary of the file in two parts.</li>
+<li><strong>A file that you save or replace on the Mac is read right in the machine.</strong> The machine could go on showing the old text if the length was the same, or the old text cut to the new length if it had the file open.</li>
+<li>Making a file longer in the machine no longer cuts off what the Mac adds to it at that moment.</li>
+<li><code>--share-quota</code> counted wrongly after some renames in the folder, and when the shared folder itself had been moved on the Mac.</li>
+<li><strong>A line break pasted into the password of an encrypted disk.</strong> The part after the break was typed into the machine&#x27;s console. One line break at the end is now left out, so such a password opens its disk as before. With a line break in the middle, notvm asks for the password again.</li>
+<li>A fixed-size VHD disk, the kind with all its room taken from the start, could be chosen as if it were a raw disk. Writing to it could damage it. notvm now makes a copy of it, or says how to. A machine that already runs from such a file goes on as before.</li>
+</ul>
+<h3>How fast shared folders are now</h3>
+<p>Measured with a Linux machine on one Mac (M3 Max), 1.5.0 against a test version that had these corrections of shared folders, before the rest of 1.6 was added. We did not measure 1.6 itself again. Each time is the middle one of 21 runs, or of the number given.</p>
+<ul>
+<li>Faster: <code>git status</code> in a folder with 12,000 files takes 0.11 seconds and took 0.57, <code>ls -lR</code> there 0.48 instead of 0.96, looking up each of the files 0.43 instead of 0.88. Opening and reading a small file 10,000 times takes 1.39 instead of 1.54.</li>
+<li>The same: copying 1 GB into the machine, 0.32 seconds (24 runs).</li>
+<li>Slower: copying 1 GB from the machine to the folder, 0.52 seconds instead of 0.47 (24 runs). <code>cargo build</code> of a small program when nothing has changed, because it now copies the program: 0.026 seconds instead of 0.013. After a change 0.27 instead of 0.24, or 0.30 instead of 0.21 with <code>CARGO_INCREMENTAL=0</code> (6 runs each), most of it because the machine now reads a file again that may have changed on the Mac.</li>
+</ul>
+<h3>Known limits</h3>
+<ul>
+<li>A script that gives a password to the command line must give one line. Anything after it is typed into the machine.</li>
+<li>Somebody who can change the files of an encrypted machine can swap its list of fingerprints. A match still needs Touch ID on your Mac.</li>
+<li>In shared folders:</li>
+<li><code>npm install</code> of a package that brings a program of its own fails there, in 1.5.0 as well: the machine may make no symbolic link with &quot;..&quot; in it. <code>npm install --no-bin-links</code> is the way out.</li>
+<li>A machine cannot be suspended while its programs have more than 256 MB of files of a shared folder open that were deleted, or replaced on the Mac. notvm says so; close them first.</li>
+<li>File locks do not reach the other side: do not open one database, mailbox or document on the Mac and in the machine at once. <a href="https://github.com/ethandadev/notvm/blob/main/docs/command-line.md#shared-folders" rel="noopener">More about using a folder from both sides</a></li>
+<li>On a drive formatted as ExFAT, a file that the Mac puts in the place of another cannot be told apart from it. For work on both sides, use a folder on the Mac&#x27;s own disk.</li>
+<li>Folders shared with a macOS machine go through Apple&#x27;s own software. We did not look at it.</li>
+<li>What <a href="https://github.com/ethandadev/notvm/blob/main/docs/releases/1.5.0.md" rel="noopener">1.5.0</a> listed still holds, unless these notes say otherwise. Among it: shut a machine down or suspend it before another program copies its disk.</li>
+</ul>
+<h3>How we know</h3>
+<ul>
+<li><strong>3D and Vulkan were not tested.</strong> We run no graphics tests at present, because of the crash described above. The graphics libraries and the graphics server in this app are those of 1.5.0, byte for byte. No line of notvm&#x27;s own graphics code has changed since 1.5.0, but for a test.</li>
+<li>The app&#x27;s tests that show a window or draw something were not run, for the same reason.</li>
+<li>For the stricter sandbox, a test process with the same rules tried to get out and could not. A Debian machine without a window then ran in it, started from a disk reached through a link: its disks, a USB stick, the network, a shared folder, a folder over WebDAV, printing to a PDF, the clipboard and files through the helper, muted sound, suspend and resume all worked. The sandbox refused nothing that the machine needed. That a machine with a window or 3D has the sandbox of 1.5 is checked by comparing the rules, not by running one.</li>
+<li>Sharing was tried with Debian machines in the finished app. The network was tried in an app that differs from this one only in the sandbox of a machine with a window. 200 MB came in unchanged, and a port forwarded into the machine worked, also for 200 connections one after the other. A connection of which one side had finished went on carrying data the other way for three minutes. Five connections whose end the machine never confirmed were closed after about 10 minutes, and 200 that the machine had forgotten after about 30 minutes. The network still worked after that.</li>
+<li>Shared folders were used from both sides, with no fault. The limits on a shared folder&#x27;s size and on the size of one file held. The helper put text on the clipboard and passed a file each way; its uninstall left nothing of its own. The limits of a million files and of the number of printed documents were not tried with a machine.</li>
+<li>The newer firmware was tried on one Mac with an M3, without 3D. A Debian machine was started, restarted, suspended and resumed. It also started and restarted with Secure Boot on; there a start program without its signature was refused. Debian took as long to its login as with the older firmware. A second Debian ran inside a new machine as far as its login.</li>
+<li>Machines made with 1.4 and 1.5 were started, restarted and resumed with 1.6. The hardware they see is the same as before.</li>
+<li>Machines suspended by 1.5.0 with files of a shared folder open were resumed by 1.6. 1.5.0 refused machines suspended by 1.6 and left them as they were, and 1.6 still resumed them.</li>
+<li>A machine was forced off ten times and started again at once each time. notvm itself was also killed 14 times while the machine was writing to three disks. Nothing that they had confirmed was lost.</li>
+<li>While a Debian machine was writing, it was reset five times, restarted without warning three times, and suspended three times. Nothing that its disks had confirmed was lost.</li>
+<li>Debian&#x27;s installation by itself was tried with the newer firmware too, but in a machine without a graphics card. There it ends at a text login, with older firmware as well. Its desktop was seen only with the older firmware.</li>
+<li>Not tried: Windows, on new machines or on those you have. The other Linux systems were not installed, only their installers were started.</li>
+<li>Disk images that QEMU&#x27;s own tool made were copied: VDI, VHD, VHDX, qcow2 that needs a second file, and VMDK in parts. Each copy had the same content as its source, started a small Debian and kept what was written. The sources did not change. <strong>Not tried: images made by VirtualBox, VMware or Hyper-V themselves, and Windows in one.</strong></li>
+<li>A machine that 1.5.0 ran from a fixed-size VHD disk and suspended was resumed by 1.6.</li>
+<li>Debian machines with an encrypted first and second disk were restarted, suspended, resumed, made larger and given new passwords, and notvm was killed four times while they were writing. Nothing confirmed was lost. Debian was also installed onto a disk that was encrypted from the start. We searched the files beside the disks for text from the machine and found none. An enrolled finger was still there after a restart and after a new password. Not tried: adding fingerprints again when the list cannot be read.</li>
+<li>All of this with disks and passwords was done from the command line, not in the app&#x27;s window.</li>
+<li>Debian set itself up in test machines without 3D, once also with the network cable out for a minute. Not tried: the first start of the new Debian machine just as the app starts it, or with 3D turned on, and keyboards other than US.</li>
+</ul></section>
 <section class="release" id="v1.5.0"><h2>notvm 1.5.0</h2><p class="fine"><time datetime="2026-12-30">30 December 2026</time> &middot; <a href="https://github.com/ethandadev/notvm/releases/tag/v1.5.0" rel="noopener">Release page on GitHub</a></p><h3>What&#x27;s new</h3>
 <h3>What matters most</h3>
 <ul>
